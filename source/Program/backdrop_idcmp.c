@@ -458,11 +458,11 @@ BOOL backdrop_idcmp(BackdropInfo *info, struct IntuiMessage *msg, unsigned short
 		// Page up/Page down
 		case PAGEUP:
 		case PAGEDOWN: {
-			ULONG oldpos, pos;
+			ULONG oldpos = 0, pos = 0;
 			long newpos, diff;
 
 			// Get old position
-			GetAttr(PGA_Top, info->vert_scroller, &oldpos);
+			GETATTR_TO(PGA_Top, info->vert_scroller, oldpos);
 
 			// Get new position
 			newpos = info->offset_y - info->area.MinY;
@@ -477,7 +477,7 @@ BOOL backdrop_idcmp(BackdropInfo *info, struct IntuiMessage *msg, unsigned short
 			SetGadgetAttrs(info->vert_scroller, info->window, 0, PGA_Top, newpos, TAG_END);
 
 			// Get new position
-			GetAttr(PGA_Top, info->vert_scroller, &pos);
+			GETATTR_TO(PGA_Top, info->vert_scroller, pos);
 
 			// Change?
 			diff = oldpos - pos;
@@ -495,18 +495,18 @@ BOOL backdrop_idcmp(BackdropInfo *info, struct IntuiMessage *msg, unsigned short
 		// Home/End
 		case HOME:
 		case END: {
-			ULONG oldpos, pos;
+			ULONG oldpos = 0, pos = 0;
 			long diff;
 
 			// Get old position
-			GetAttr(PGA_Top, info->horiz_scroller, &oldpos);
+			GETATTR_TO(PGA_Top, info->horiz_scroller, oldpos);
 
 			// Update gadget
 			SetGadgetAttrs(
 				info->horiz_scroller, info->window, 0, PGA_Top, (msg->Code == HOME) ? 0 : 0xfffffff, TAG_END);
 
 			// Get new position
-			GetAttr(PGA_Top, info->horiz_scroller, &pos);
+			GETATTR_TO(PGA_Top, info->horiz_scroller, pos);
 
 			// Change?
 			diff = oldpos - pos;

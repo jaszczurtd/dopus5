@@ -669,7 +669,8 @@ void SAVEDS finder_creator_proc_code(void)
 			{
 				if ((node = Att_NewNode(list, name, (IPTR)fti, 0)))
 				{
-					strcpy(fti->fti_filename, name);
+					strncpy(fti->fti_filename, name, sizeof(fti->fti_filename) - 1);
+					fti->fti_filename[sizeof(fti->fti_filename) - 1] = 0;
 					strncpy(fti->fti_path, path, 256);
 
 					ftl = creator_generic("",				  //	char *args,
@@ -2455,7 +2456,8 @@ static int creator_handle_appwindow(creator_data *data)
 
 					if (!exists && (fti = AllocMemH(data->file_list->memory, sizeof(struct filetype_info))))
 					{
-						strcpy(fti->fti_filename, amsg->am_ArgList[a].wa_Name);
+						strncpy(fti->fti_filename, amsg->am_ArgList[a].wa_Name, sizeof(fti->fti_filename) - 1);
+						fti->fti_filename[sizeof(fti->fti_filename) - 1] = 0;
 						strncpy(fti->fti_path, buffer, 256);
 
 						if ((node = Att_NewNode(data->file_list, fti->fti_filename, (IPTR)fti, 0)))

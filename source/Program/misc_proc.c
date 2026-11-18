@@ -619,7 +619,7 @@ IPC_EntryCode(misc_proc)
 				CloseLibrary(ModuleBase);
 			}
 			else
-				CloseLibrary(ConfigOpusBase);  // In case library opens & interface doesn't
+				CloseLibrary(ModuleBase);  // In case library opens & interface doesn't
 		}
 		break;
 
@@ -758,7 +758,7 @@ IPC_EntryCode(misc_proc)
 			// Failed, need to free
 			else
 			{
-				CloseLibrary(ConfigOpusBase);  // In case library opens & interface doesn't
+				CloseLibrary(ModuleBase);  // In case library opens & interface doesn't
 				Att_RemList((Att_List *)read->files, 0);
 				FreeVec(read);
 			}
@@ -1027,7 +1027,7 @@ IPC_EntryCode(misc_proc)
 			}
 			else
 			{
-				CloseLibrary(ConfigOpusBase);  // In case library opens & interface doesn't
+				CloseLibrary(ModuleBase);  // In case library opens & interface doesn't
 			}
 
 			// Free list
@@ -1063,7 +1063,7 @@ IPC_EntryCode(misc_proc)
 				CloseLibrary(ModuleBase);
 			}
 			else
-				CloseLibrary(ConfigOpusBase);  // In case library opens & interface doesn't
+				CloseLibrary(ModuleBase);  // In case library opens & interface doesn't
 		}
 		break;
 

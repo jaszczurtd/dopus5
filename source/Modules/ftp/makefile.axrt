@@ -1,0 +1,16 @@
+# AxRT build of this component; shared rules and variables in axrt.mk.
+include makefile.objs
+
+AXRT_TOP      := ../..
+AXRT_KIND     := module
+AXRT_INCLUDES := -I../../Include -Iinit -Iinit/../ -I../../
+
+# Optional SFTP backend (make ... sftp=yes), as in makefile.aros.
+SFTP_CFLAGS ?=
+SFTP_LIBS   ?= -lssh2
+ifeq ($(sftp), yes)
+AXRT_OPTIONS += -DFTP_SFTP_BACKEND_LIBSSH2 $(SFTP_CFLAGS)
+AXRT_LIBS    += $(SFTP_LIBS)
+endif
+
+include $(AXRT_TOP)/axrt.mk

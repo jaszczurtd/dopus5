@@ -33,7 +33,7 @@ short functioned_get_line(struct Window *window,
 	storage = (x << 16) | y;
 
 	// Get selection
-	GetAttr(DLV_GetLine, GADGET(object), &storage);
+	GETATTR_TO(DLV_GetLine, GADGET(object), storage);
 
 	return (short)storage;
 }

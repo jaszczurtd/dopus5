@@ -1032,7 +1032,7 @@ static void drag_arrange(icon_data *data, int swap)
 		{
 			drop_item = (x << 16) | y;
 
-			GetAttr(DLV_GetLine, (Object *)GADGET(obj), &drop_item);
+			GETATTR_TO(DLV_GetLine, GADGET(obj), drop_item);
 
 			// Item dragged onto itself?
 			if (data->drag_item == drop_item)
@@ -1950,8 +1950,9 @@ void icon_pick_editor(icon_data *data)
 		// Save?
 		if (res == 1 || res == 65535)
 		{
-			sprintf(buffer, "%d/%s", data->use_iconedit, data->edit_command);
-			SetEnv("dopus/Icon Editor", buffer, TRUE);
+			// A command too long for the buffer is not saved truncated
+			if (snprintf(buffer, sizeof(buffer), "%d/%s", data->use_iconedit, data->edit_command) < (int)sizeof(buffer))
+				SetEnv("dopus/Icon Editor", buffer, TRUE);
 		}
 	}
 }
@@ -2184,7 +2185,7 @@ short icon_info(icon_data *data, char *name, struct Node *next)
 					{
 						drop_item = (p->x << 16) | p->y;
 
-						GetAttr(DLV_GetLine, (Object *)GADGET(obj), &drop_item);
+						GETATTR_TO(DLV_GetLine, GADGET(obj), drop_item);
 
 						// Find drop node
 						if (drop_item != -1)
@@ -2843,7 +2844,7 @@ void icon_draw_icon(icon_data *data)
 // Fix tooltype gadgets
 void icon_fix_toolgads(icon_data *data, Att_Node *sel)
 {
-	unsigned long seconds, micros;
+	ULONG seconds, micros;
 
 	// Get double-click time
 	CurrentTime(&seconds, &micros);

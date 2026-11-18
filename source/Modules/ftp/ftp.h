@@ -75,6 +75,12 @@ For more information on Directory Opus for Windows please see:
 #endif
 #include <netdb.h>
 #include <time.h>
+#ifdef DOPUS_AXRT
+	// AxRT programs call the Linux network stack directly; bsdsocket.library
+	// only provides the AROS-specific calls (CloseSocket, WaitSelect, ...).
+	#include <arpa/inet.h>
+	#include <unistd.h>
+#endif
 
 #include "ftp_tls.h"
 

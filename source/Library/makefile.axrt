@@ -1,0 +1,10 @@
+# AxRT build of this component; shared rules and variables in axrt.mk.
+include makefile.objs
+
+NAME          := dopus5.library
+AXRT_TOP      := ..
+AXRT_KIND     := module
+AXRT_OPTIONS  := -DLIBRARIES_DOPUS5_H -DCLIB_DOPUS5_PROTOS_H -DUSE_64BIT
+AXRT_INCLUDES := -I../ -I../Include
+
+include $(AXRT_TOP)/axrt.mk

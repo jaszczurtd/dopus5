@@ -1608,22 +1608,28 @@ BOOL show_get_dtpic(show_data *data, struct Node *node)
 			{
 				struct DataType *dt;
 				// long horiz,vert;
+				// The datatype stores a full IPTR per attribute; modeid and
+				// numcolours are ULONG fields in a packed structure, so a direct
+				// store would overwrite the field that follows them.
+				IPTR modeid = data->modeid, numcolours = data->numcolours;
 
 				// Get attributes of picture
 				GetDTAttrs(data->dt_object,
 						   PDTA_ModeID,
-						   &data->modeid,
+						   &modeid,
 						   PDTA_CRegs,
 						   &data->cregs,
 						   PDTA_NumColors,
-						   &data->numcolours,
+						   &numcolours,
 						   PDTA_BitMap,
 						   &data->dt_bm,
 						   DTA_DataType,
-						   (ULONG *)&dt,
+						   &dt,
 						   /*DTA_NominalVert,&vert,
 						   DTA_NominalHoriz,&horiz,*/
 						   TAG_END);
+				data->modeid = modeid;
+				data->numcolours = numcolours;
 
 #ifdef __AROS__
 				if (!data->dt_bm)

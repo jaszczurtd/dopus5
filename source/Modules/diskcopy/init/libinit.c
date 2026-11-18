@@ -413,6 +413,8 @@ static const USED_VAR __TEXTSEGMENT__ struct Resident ROMTag = {
 #endif
 };
 
+DOPUS_EXPORT_RESIDENT(ROMTag)
+
 #if defined(__MORPHOS__)
 /*
  * To tell the loader that this is a new emulppc elf and not

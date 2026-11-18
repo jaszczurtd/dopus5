@@ -731,11 +731,11 @@ void listerformat_end_drag(config_lister_data *data, BOOL ok)
 // Position an entry in the selected list
 void listerformat_position(config_lister_data *data, Att_Node *node)
 {
-	ULONG top, item;
+	ULONG top = 0, item;
 	Att_Node *pos;
 
 	// Get top item
-	GetAttr(DLV_Top, (Object *)GADGET(data->sel_lister), &top);
+	GETATTR_TO(DLV_Top, GADGET(data->sel_lister), top);
 
 	// Get item we dropped over
 	item = (data->drag_y - data->sel_lister->dims.Top) / data->window->RPort->TxHeight;

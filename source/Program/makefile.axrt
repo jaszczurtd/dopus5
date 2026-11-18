@@ -1,0 +1,10 @@
+# AxRT build of this component; shared rules and variables in axrt.mk.
+include makefile.objs
+
+NAME          := DirectoryOpus
+AXRT_TOP      := ..
+AXRT_KIND     := program
+AXRT_OPTIONS  := -DUSE_DRAWICONSTATE -DUSE_SCREENTITLE -DUSE_64BIT
+AXRT_INCLUDES := -I../ -I../Include
+
+include $(AXRT_TOP)/axrt.mk

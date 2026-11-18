@@ -763,12 +763,15 @@ static int hook_copy_pre(struct hook_rec_data *hc,
 
 		if (srcent)
 		{
-			sprintf(hc->hc_ui.ui_infotext_path,
-					"%s '%s' %s '%s'",
-					GetString(locale, MSG_FROM),
-					hc->hc_fromdirname,
-					GetString(locale, MSG_TO),
-					hc->hc_todirname);
+			// Long paths are cut to the buffer; mark the cut with "..."
+			if (snprintf(hc->hc_ui.ui_infotext_path,
+						 sizeof(hc->hc_ui.ui_infotext_path),
+						 "%s '%s' %s '%s'",
+						 GetString(locale, MSG_FROM),
+						 hc->hc_fromdirname,
+						 GetString(locale, MSG_TO),
+						 hc->hc_todirname) >= (int)sizeof(hc->hc_ui.ui_infotext_path))
+				strcpy(hc->hc_ui.ui_infotext_path + sizeof(hc->hc_ui.ui_infotext_path) - 4, "...");
 
 			lister_prog_name(hc->hc_prognode, srcent->ei_name);
 			lister_prog_info(hc->hc_prognode, hc->hc_ui.ui_infotext_path);

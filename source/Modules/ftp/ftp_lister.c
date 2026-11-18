@@ -864,8 +864,9 @@ int lst_server_err(struct opusftp_globals *og,
 		return 0;
 
 	// Trigger script
-	if ((og->og_hooks.dc_Script && ((errnode->fn_flags & LST_LOCAL) && og->og_oc.oc_env.e_script_error)) ||
-		errnode->fn_site.se_env->e_script_error)
+	if (og->og_hooks.dc_Script &&
+		(((errnode->fn_flags & LST_LOCAL) && og->og_oc.oc_env.e_script_error) ||
+		 errnode->fn_site.se_env->e_script_error))
 	{
 		ftp_format_handle(handle, errnode->fn_handle);
 
@@ -933,8 +934,9 @@ int lst_dos_err(struct opusftp_globals *og, struct ftp_node *ftpnode, ULONG flag
 		return 0;
 
 	// Trigger script
-	if (og->og_hooks.dc_Script && ((ftpnode->fn_flags & LST_LOCAL) && og->og_oc.oc_env.e_script_error) ||
-		ftpnode->fn_site.se_env->e_script_error)
+	if (og->og_hooks.dc_Script &&
+		(((ftpnode->fn_flags & LST_LOCAL) && og->og_oc.oc_env.e_script_error) ||
+		 ftpnode->fn_site.se_env->e_script_error))
 	{
 		ftp_format_handle(handle, ftpnode->fn_handle);
 

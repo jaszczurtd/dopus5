@@ -51,6 +51,17 @@ For more information on Directory Opus for Windows please see:
 #define STR(x) STR2(x)
 #define STR2(x) #x
 
+// AxRT loads a library with dlopen() and asks it for its Resident structure
+// through the exported __get_resident() function instead of scanning the
+// segment for RTC_MATCHWORD. Place the macro after the ROMTag definition.
+#if defined(DOPUS_AXRT)
+	#define DOPUS_EXPORT_RESIDENT(tag) \
+		__attribute__((visibility("default"))) APTR __get_resident(void); \
+		__attribute__((visibility("default"))) APTR __get_resident(void) { return (APTR)&(tag); }
+#else
+	#define DOPUS_EXPORT_RESIDENT(tag)
+#endif
+
 /****************************************************************************/
 
 #endif /* _MACROS_H */

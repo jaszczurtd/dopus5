@@ -7,6 +7,9 @@
 */bin.mos/*
 */bin.i386-aros/*
 */bin.x86_64-aros/*
+*/bin.x86_64-axrt/*
+# Header dependency files written by the x86_64-axrt build (-MMD).
+**/.objects/**/*.d
 .omg
 .DS_Store
 releases

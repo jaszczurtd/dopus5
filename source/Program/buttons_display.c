@@ -403,13 +403,13 @@ void buttons_refresh(Buttons *buttons, ULONG type)
 	{
 		// Get vertical position
 		if (buttons->vert_scroll)
-			GetAttr(PGA_Top, buttons->vert_scroll, (ULONG *)&buttons->button_top);
+			GETATTR_TO(PGA_Top, buttons->vert_scroll, buttons->button_top);
 		else
 			buttons->button_top = 0;
 
 		// Horizontal
 		if (buttons->horiz_scroll)
-			GetAttr(PGA_Top, buttons->horiz_scroll, (ULONG *)&buttons->button_left);
+			GETATTR_TO(PGA_Top, buttons->horiz_scroll, buttons->button_left);
 		else
 			buttons->button_left = 0;
 

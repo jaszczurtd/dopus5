@@ -634,7 +634,7 @@ static void address_drag_arrange(struct display_globals *dg, int swap)
 
 			D(bug("x %ld y %ld di %ld\n  ", (long)x, (long)y, (long)drop_item));
 
-			GetAttr(DLV_GetLine, GADGET(obj), &drop_item);
+			GETATTR_TO(DLV_GetLine, GADGET(obj), drop_item);
 
 			D(bug("di %ld\n  ", (long)drop_item));
 

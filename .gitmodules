@@ -1,4 +1,0 @@
-[submodule "documents/AROS"]
-	path = documents/AROS
-	url = https://github.com/aros-development-team/AROS.git
-	shallow = true

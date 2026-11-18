@@ -171,6 +171,19 @@
 	#define IsMinListEmpty(l) ((l)->mlh_TailPred == (struct MinNode *)(l))
 #endif
 
+/* GetAttr() always stores a full IPTR. On 64-bit systems a ULONG, LONG or
+ * int target would be overrun by four bytes, so the value goes through an
+ * IPTR and is then assigned to the target with the target's own type. The
+ * target's current value is passed in as well, for attributes that read
+ * their input from the storage (e.g. DLV_GetLine). */
+#define GETATTR_TO(attr, object, target)                    \
+	do                                                      \
+	{                                                       \
+		IPTR getattr_value = (IPTR)(target);               \
+		GetAttr((attr), (Object *)(object), &getattr_value); \
+		(target) = getattr_value;                          \
+	} while (0)
+
 /* Replacement functions for functions not available in some SDKs/GCCs */
 #if !defined(__MORPHOS__) && !defined(__AROS__)
 	#undef stccpy

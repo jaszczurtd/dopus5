@@ -967,7 +967,7 @@ void backdrop_pos_slider(BackdropInfo *info, short which)
 		if (which & SLIDER_HORZ)
 		{
 			// Get horizontal position
-			GetAttr(PGA_Top, (Object *)info->horiz_scroller, (ULONG *)&info->offset_x);
+			GETATTR_TO(PGA_Top, info->horiz_scroller, info->offset_x);
 			info->offset_x += info->area.MinX;
 		}
 
@@ -975,7 +975,7 @@ void backdrop_pos_slider(BackdropInfo *info, short which)
 		if (which & SLIDER_VERT)
 		{
 			// Get vertical position
-			GetAttr(PGA_Top, (Object *)info->vert_scroller, (ULONG *)&info->offset_y);
+			GETATTR_TO(PGA_Top, info->vert_scroller, info->offset_y);
 			info->offset_y += info->area.MinY;
 		}
 
