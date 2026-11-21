@@ -23,7 +23,7 @@ short functioned_get_line(struct Window *window,
 						  unsigned short y,
 						  struct Library *IntuitionBase)
 {
-	ULONG storage;
+	IPTR storage;
 
 	// Get window-relative coordinates
 	x -= window->LeftEdge;
@@ -33,7 +33,7 @@ short functioned_get_line(struct Window *window,
 	storage = (x << 16) | y;
 
 	// Get selection
-	GETATTR_TO(DLV_GetLine, GADGET(object), storage);
+	GetAttr(DLV_GetLine, (Object *)GADGET(object), &storage);
 
 	return (short)storage;
 }

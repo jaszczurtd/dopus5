@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Clean build of AxRuntime and DOpus5 (x86_64-axrt) from pinned sources.
 #
-#   build-all.sh [--install-deps] [--axrt-archive <file>]
+#   build-all.sh [--install-deps] [--axrt-archive <file>] [--axrt-patch <file>]
 #
 # Steps: build dependencies (optional apt install), AxRuntime at AXRT_SHA,
-# xadmaster headers from AROS-Contrib at CONTRIB_SHA, DOpus5 from the
+# xadmaster library from AROS-Contrib at CONTRIB_SHA, DOpus5 from the
 # repository that contains this script, report of unresolved symbols.
 #
 # Environment:
@@ -29,18 +29,20 @@ DEPS=(git gcc g++ make gawk bison flex bzip2 netpbm autoconf automake
       libx11-dev libxext-dev libc6-dev liblzo2-dev libxxf86vm-dev libpng-dev
       gcc-multilib libsdl1.2-dev byacc python3-mako libxcursor-dev cmake
       genisoimage dh-make yasm curl nasm xorriso mtools libjpeg-dev
-      libxinerama-dev rsync patchelf)
+      libxinerama-dev rsync patchelf libarchive-tools)
 
 DOPUS_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 WORK=${WORK:-$HOME/axrt-work}
 JOBS=${JOBS:-$(nproc)}
 install_deps=no
 axrt_archive=
+axrt_patch=
 
 while [[ $# -gt 0 ]]; do
     case $1 in
     --install-deps) install_deps=yes; shift ;;
     --axrt-archive) axrt_archive=$(realpath "$2"); shift 2 ;;
+    --axrt-patch) axrt_patch=$(realpath "$2"); shift 2 ;;
     *) echo "build-all: unknown argument $1" >&2; exit 2 ;;
     esac
 done
@@ -98,6 +100,16 @@ else
     fetch_commit AROS "$AXRT_REPO" "$AXRT_SHA"
 fi
 
+if [[ -n $axrt_patch ]]; then
+    step "apply local AxRuntime changes"
+    git -C AROS apply --check "$axrt_patch"
+    git -C AROS apply "$axrt_patch"
+    cp "$axrt_patch" "$LOGS/axrt.patch"
+    sha256sum "$LOGS/axrt.patch" > "$LOGS/axrt-patch.sha256"
+else
+    rm -f "$LOGS/axrt.patch" "$LOGS/axrt-patch.sha256"
+fi
+
 step "AROS-Contrib xad sources $CONTRIB_SHA"
 fetch_commit AROS/contrib "$CONTRIB_REPO" "$CONTRIB_SHA" workbench/libs/xad
 
@@ -109,7 +121,9 @@ mkdir -p "$BUILD" "$WORK/portssources"
 # Workaround: the AxRT rule that copies axrt.ld into Development/lib does not
 # create that directory (the axrt.specs rule next to it does, see
 # arch/all-runtime/axrt/mmakefile.src); with parallel make the copy can run
-# first and fail. Creating the directory up front removes the race.
+# first and fail. Creating the directory up front removes the race. The local
+# AxRuntime changes (--axrt-patch) fix the rule itself; the step stays for
+# builds of the pinned commit without a patch.
 (
     cd "$BUILD" &&
     ../AROS/configure --target=runtimelinux-x86_64 \
@@ -117,11 +131,12 @@ mkdir -p "$BUILD" "$WORK/portssources"
         --with-portssources="$WORK/portssources" --enable-debug &&
     mkdir -p "$SDK/lib" &&
     make -j "$JOBS" &&
-    make xadmaster-includes -j "$JOBS"
+    make xadmaster-library -j "$JOBS"
 ) > "$LOGS/axrt-build.log" 2>&1 || { tail -n 40 "$LOGS/axrt-build.log"; exit 1; }
 for f in lib/libaxrt-4.0.so lib/axrt.specs lib/axrt.ld include/proto/xadmaster.h; do
     [[ -f $SDK/$f ]] || { echo "build-all: missing $SDK/$f" >&2; exit 1; }
 done
+[[ -f $BUILD/bin/runtimelinux-x86_64/AROS/Libs/xadmaster.library ]]
 # Record of the sources fetched by the AxRT %fetch rules and of the toolchain.
 (cd "$WORK/portssources" && find . -type f ! -name '.*' -exec sha256sum {} + | sort -k2) \
     > "$LOGS/portssources.sha256"

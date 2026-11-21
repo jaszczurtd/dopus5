@@ -1607,13 +1607,10 @@ BOOL show_get_dtpic(show_data *data, struct Node *node)
 			else
 			{
 				struct DataType *dt;
-				// long horiz,vert;
-				// The datatype stores a full IPTR per attribute; modeid and
-				// numcolours are ULONG fields in a packed structure, so a direct
-				// store would overwrite the field that follows them.
 				IPTR modeid = data->modeid, numcolours = data->numcolours;
+				// long horiz,vert;
 
-				// Get attributes of picture
+				// Get attributes of picture (datatypes store an IPTR for each one)
 				GetDTAttrs(data->dt_object,
 						   PDTA_ModeID,
 						   &modeid,
@@ -1624,7 +1621,7 @@ BOOL show_get_dtpic(show_data *data, struct Node *node)
 						   PDTA_BitMap,
 						   &data->dt_bm,
 						   DTA_DataType,
-						   &dt,
+						   (ULONG *)&dt,
 						   /*DTA_NominalVert,&vert,
 						   DTA_NominalHoriz,&horiz,*/
 						   TAG_END);

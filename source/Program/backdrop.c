@@ -951,6 +951,7 @@ void backdrop_scroll(BackdropInfo *info, short dx, short dy)
 void backdrop_pos_slider(BackdropInfo *info, short which)
 {
 	short old_x, old_y;
+	IPTR pos;
 
 	// Lock window
 	GetSemaphore(&info->window_lock, SEMF_EXCLUSIVE, 0);
@@ -967,7 +968,8 @@ void backdrop_pos_slider(BackdropInfo *info, short which)
 		if (which & SLIDER_HORZ)
 		{
 			// Get horizontal position
-			GETATTR_TO(PGA_Top, info->horiz_scroller, info->offset_x);
+			GetAttr(PGA_Top, (Object *)info->horiz_scroller, &pos);
+			info->offset_x = pos;
 			info->offset_x += info->area.MinX;
 		}
 
@@ -975,7 +977,8 @@ void backdrop_pos_slider(BackdropInfo *info, short which)
 		if (which & SLIDER_VERT)
 		{
 			// Get vertical position
-			GETATTR_TO(PGA_Top, info->vert_scroller, info->offset_y);
+			GetAttr(PGA_Top, (Object *)info->vert_scroller, &pos);
+			info->offset_y = pos;
 			info->offset_y += info->area.MinY;
 		}
 

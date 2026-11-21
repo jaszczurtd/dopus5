@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+# prepare-run.sh <AxRT work directory> <new output directory>
+set -euo pipefail
+export LC_ALL=C.UTF-8
+if [[ $# != 2 ]]; then
+    echo "usage: $0 <AxRT work directory> <new output directory>" >&2
+    exit 2
+fi
+repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+work=$(realpath "$1")
+output=$(realpath -m "$2")
+case $output in
+    *$'\n'*|*$'\r'*) echo "output path contains a line break" >&2; exit 2 ;;
+esac
+runtime=$work/alt-runtimelinux-x86_64-d/bin/runtimelinux-x86_64/AROS
+bin=$repo/source/bin.x86_64-axrt
+for file in "$runtime/Development/lib/libaxrt-4.0.so" "$runtime/Libs/xadmaster.library" \
+    "$work/AROS/arch/all-runtimelinux/boot/deb/libaxrt/buildusersys.sh" \
+    "$repo/archive/basedata.lha" "$bin/DirectoryOpus" "$bin/dopus5.library"; do
+    [[ -f $file ]] || { echo "missing: $file" >&2; exit 1; }
+done
+# Keep user settings and existing installations out of the staging operation.
+[[ ! -e $output && ! -L $output ]] || { echo "output already exists: $output" >&2; exit 1; }
+mkdir -p "$output"
+rsync -a --exclude Development "$runtime/" "$output/AXRTSYS/"
+mkdir "$output/USERSYS" "$output/lib"
+bash -e "$work/AROS/arch/all-runtimelinux/boot/deb/libaxrt/buildusersys.sh" \
+    "$runtime" "$work/AROS" "$output/USERSYS"
+[[ -d $output/USERSYS/Locale ]] || { echo "AxRuntime needs the USERSYS fixes" >&2; exit 1; }
+bsdtar -xf "$repo/archive/basedata.lha" -C "$output"
+mkdir -p "$output/DOpus5/Libs" "$output/DOpus5/Modules"
+install -m 755 "$bin/DirectoryOpus" "$bin/DOpusRT5" "$bin/LoadDB" "$bin/viewfont" "$output/DOpus5/"
+install -m 755 "$bin/dopus5.library" "$output/DOpus5/Libs/"
+install -m 755 "$bin/"*.module "$output/DOpus5/Modules/"
+cp -a "$runtime/Development/lib/libaxrt-4.0.so" "$output/lib/"
+install -m 755 "$repo/axrt/run-dopus.sh" "$output/run-dopus"
+exec_path=$output/run-dopus
+exec_path=${exec_path//\\/\\\\}
+exec_path=${exec_path//\"/\\\"}
+exec_path=${exec_path//\$/\\\$}
+exec_path=${exec_path//\`/\\\`}
+exec_path=${exec_path//%/%%}
+# Desktop Entry string escaping is applied after quoting the Exec argument.
+exec_path=${exec_path//\\/\\\\}
+# Keep the executable field free of field codes: GLib checks it before
+# expanding %% in arguments, so a percent sign in its path would fail.
+printf '[Desktop Entry]\nType=Application\nName=Directory Opus\nExec=/usr/bin/env "%s"\nTerminal=false\n' \
+    "$exec_path" > "$output/dopus5-axrt.desktop"
+echo "Run: $output/run-dopus"
+echo "Autostart: copy $output/dopus5-axrt.desktop to ~/.config/autostart/"

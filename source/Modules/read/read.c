@@ -1576,10 +1576,10 @@ BOOL read_view(read_data *data)
 					{
 					// Vertical slider
 					case GAD_VERT_SCROLLER: {
-						unsigned long top = 0;
+						IPTR top;
 
 						// Get new top
-						GETATTR_TO(PGA_Top, data->vert_scroller, top);
+						GetAttr(PGA_Top, (Object *)data->vert_scroller, &top);
 						if (data->slider_div > 1)
 						{
 							top = UMult32(top, data->slider_div);
@@ -1607,10 +1607,10 @@ BOOL read_view(read_data *data)
 
 					// Horizontal slider
 					case GAD_HORIZ_SCROLLER: {
-						long top = 0;
+						IPTR top;
 
 						// Get new top
-						GETATTR_TO(PGA_Top, data->horiz_scroller, top);
+						GetAttr(PGA_Top, (Object *)data->horiz_scroller, &top);
 
 						// Scroll display
 						if (top != data->left)

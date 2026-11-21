@@ -931,11 +931,13 @@ void backdrop_make_visible(BackdropInfo *info, BackdropObject *object)
 	// Need to scroll?
 	if (scroll_x || scroll_y)
 	{
-		long oldpos = 0;
+		long oldpos;
+		IPTR pos;
 		short which;
 
 		// Get old horizontal position
-		GETATTR_TO(PGA_Top, info->horiz_scroller, oldpos);
+		GetAttr(PGA_Top, (Object *)info->horiz_scroller, &pos);
+		oldpos = pos;
 
 		// Add scroll factor
 		oldpos += scroll_x;
@@ -946,7 +948,8 @@ void backdrop_make_visible(BackdropInfo *info, BackdropObject *object)
 		SetGadgetAttrs(info->horiz_scroller, info->window, 0, PGA_Top, oldpos, TAG_END);
 
 		// Get old vertical position
-		GETATTR_TO(PGA_Top, info->vert_scroller, oldpos);
+		GetAttr(PGA_Top, (Object *)info->vert_scroller, &pos);
+		oldpos = pos;
 
 		// Add scroll factor
 		oldpos += scroll_y;

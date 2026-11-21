@@ -10,6 +10,7 @@
 
 #define __ARGS(x) x
 #define DOPUS_WIN_NAME "dOpUs5.win"
+#define DOPUS_FILETYPE_LOCK_NAME "FILETYPE LOCK"
 
 #ifdef __amigaos4__
 	#include <amiga_compiler.h>
@@ -171,19 +172,6 @@
 	#define IsMinListEmpty(l) ((l)->mlh_TailPred == (struct MinNode *)(l))
 #endif
 
-/* GetAttr() always stores a full IPTR. On 64-bit systems a ULONG, LONG or
- * int target would be overrun by four bytes, so the value goes through an
- * IPTR and is then assigned to the target with the target's own type. The
- * target's current value is passed in as well, for attributes that read
- * their input from the storage (e.g. DLV_GetLine). */
-#define GETATTR_TO(attr, object, target)                    \
-	do                                                      \
-	{                                                       \
-		IPTR getattr_value = (IPTR)(target);               \
-		GetAttr((attr), (Object *)(object), &getattr_value); \
-		(target) = getattr_value;                          \
-	} while (0)
-
 /* Replacement functions for functions not available in some SDKs/GCCs */
 #if !defined(__MORPHOS__) && !defined(__AROS__)
 	#undef stccpy
@@ -202,6 +190,15 @@ int stccpy(char *p, const char *q, int n);
 			static ULONG StuffChar = 0x16c04e75;                   \
 			RawDoFmt(string, data, (void(*)) & StuffChar, buffer); \
 		})
+#elif defined(__AROS__)
+	/* RawDoFmt() reads a memory stream at the size each conversion names
+	   (UWORD by default, ULONG for %l), so one IPTR per argument shifts every
+	   argument after the first number on 64-bit AROS. NewRawDoFmt() takes the
+	   arguments as a va_list and fetches each one at its own size. */
+	#include <exec/rawfmt.h>
+	#define lsprintf(buf, fmt, ...) \
+		NewRawDoFmt((CONST_STRPTR)(IPTR)(fmt), RAWFMTFUNC_STRING, (APTR)(buf), ##__VA_ARGS__)
+	#define LSprintf(buffer, string, data) RawDoFmt(string, (RAWARG)data, NULL, buffer)
 #else
 	#define lsprintf(buf, fmt, ...)                               \
 		({                                                        \

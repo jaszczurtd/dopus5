@@ -222,10 +222,44 @@ static BOOL XADFileInfoIsDirectory(struct xadFileInfo *xfi)
 	return (BOOL)(namelen > 0 && xfi->xfi_FileName[namelen - 1] == '/');
 }
 
+static char *XADFileInfoName(const struct xadFileInfo *xfi)
+{
+	char *name = xfi->xfi_FileName;
+
+	/* TAR paths commonly start with ./; AmigaDOS rejects that component. */
+	while (name && name[0] == '.' && name[1] == '/')
+		name += 2;
+	return name;
+}
+
+/* Archive names are AmigaDOS paths: a volume or assign before ':' is absolute,
+   and a leading or doubled '/' moves to the parent directory. Such names, and
+   names with a ".." component, would be written outside the destination. */
+static BOOL XADFileInfoLeavesDestination(const char *name)
+{
+	const char *part = name;
+
+	if (strchr(name, ':') || name[0] == '/' || strstr(name, "//"))
+		return TRUE;
+
+	while (part)
+	{
+		const char *end = strchr(part, '/');
+		size_t len = end ? (size_t)(end - part) : strlen(part);
+
+		if (len == 2 && part[0] == '.' && part[1] == '.')
+			return TRUE;
+		part = end ? end + 1 : NULL;
+	}
+	return FALSE;
+}
+
 static BOOL XADFileInfoSkipListerEntry(struct xadFileInfo *xfi)
 {
+	const char *name = xfi ? XADFileInfoName(xfi) : NULL;
+
 	return (BOOL)(!xfi || (xfi->xfi_Flags & (XADFIF_INFOTEXT | XADFIF_NOFILENAME)) ||
-				  !xfi->xfi_FileName || !xfi->xfi_FileName[0]);
+				  !name || !*name || !strcmp(name, ".") || XADFileInfoLeavesDestination(name));
 }
 
 static void UpdateTreeFromXADFileInfo(struct Tree *tree,
@@ -271,8 +305,8 @@ void BuildTree(struct xoData *data)
 		}
 
 		directory = XADFileInfoIsDirectory(xfi);
-		tree = FindDrw(data, (UBYTE *)xfi->xfi_FileName);
-		name = FilePart(xfi->xfi_FileName);
+		tree = FindDrw(data, (UBYTE *)XADFileInfoName(xfi));
+		name = FilePart(XADFileInfoName(xfi));
 
 		/* FindDrw() already materialised a trailing-slash directory path.
 		   Do not add FilePart("dir/") as an empty child entry. */
@@ -350,7 +384,7 @@ BOOL AllocPort(struct xoData *data)
 		AddPort(data->mp);
 		Permit();
 #else
-		sprintf(data->mp_name, "XADopus_%p", data->mp);	 // this is guaranteed to be unique
+		snprintf(data->mp_name, sizeof(data->mp_name), "XADopus_%p", data->mp);  // unique while the port exists
 		AddPort(data->mp);
 #endif
 
@@ -806,13 +840,17 @@ void _copy(struct xoData *data, char *name, char *Dest, BOOL CopyAs)
 						data->ptr, PW_FileName, (IPTR)tmp->fib.fib_FileName, PW_FileNum, ++count, TAG_DONE);
 					while (xfi && (!over))
 					{
-						if ((!strncmp(Drawer, xfi->xfi_FileName, total)) && (xfi->xfi_FileName[total] == '/'))
+						/* The tree holds names without a leading ./, so compare those. */
+						char *entry_name = XADFileInfoName(xfi);
+
+						if (!XADFileInfoSkipListerEntry(xfi) && (!strncmp(Drawer, entry_name, total)) &&
+							(entry_name[total] == '/'))
 						{
 							strcpy(TreeName, FileName);
-							AddPart(TreeName, &xfi->xfi_FileName[total + 1], 1024);
+							AddPart(TreeName, &entry_name[total + 1], 1024);
 							SetProgressWindowTags(data->ptr,
 												  PW_Info,
-												  (IPTR)&xfi->xfi_FileName[total],
+												  (IPTR)&entry_name[total],
 												  PW_FileDone,
 												  0,
 												  PW_FileSize,
@@ -1048,7 +1086,7 @@ BOOL ExtractF(struct xoData *data)
 	struct Hook prhk;
 	char FileName[1024];
 	BPTR dir;
-	ULONG total = 1;
+	ULONG total = 0;
 	BOOL over = FALSE;
 	xadERROR err;
 	BOOL retry;
@@ -1058,11 +1096,11 @@ BOOL ExtractF(struct xoData *data)
 
 	data->All = 5;
 
-	xfi = data->ArcInf->xai_FileInfo;
-	while (xfi->xfi_Next)
+	/* Count only the entries the loop below extracts, so the bar reaches the end. */
+	for (xfi = data->ArcInf->xai_FileInfo; xfi; xfi = xfi->xfi_Next)
 	{
-		total++;
-		xfi = xfi->xfi_Next;
+		if (!XADFileInfoSkipListerEntry(xfi))
+			total++;
 	}
 	xfi = data->ArcInf->xai_FileInfo;
 
@@ -1072,7 +1110,12 @@ BOOL ExtractF(struct xoData *data)
 
 	while (xfi && (!over))
 	{
-		strcpy(FileName, xfi->xfi_FileName);
+		if (XADFileInfoSkipListerEntry(xfi))
+		{
+			xfi = xfi->xfi_Next;
+			continue;
+		}
+		strcpy(FileName, XADFileInfoName(xfi));
 		*((char *)FilePart(FileName)) = 0;
 
 		SetProgressWindowTags(data->ptr,
@@ -1089,11 +1132,9 @@ BOOL ExtractF(struct xoData *data)
 							  TAG_DONE);
 
 		strcpy(FileName, data->listpath);
-		AddPart(FileName, xfi->xfi_FileName, 1024);
+		AddPart(FileName, XADFileInfoName(xfi), 1024);
 
-		if (xfi->xfi_Flags & (XADFIF_INFOTEXT | XADFIF_NOFILENAME))
-			;
-		else if (XADFileInfoIsDirectory(xfi))
+		if (XADFileInfoIsDirectory(xfi))
 		{
 			if ((dir = CreateDir(FileName)))
 				UnLock(dir);
@@ -1169,7 +1210,7 @@ int LIBFUNC L_Module_Entry(REG(a0, char *args),
 	ULONG err, total;
 	STRPTR filename;
 
-	struct MyPacket *pkt;
+	struct RexxMsg *pkt;
 	BOOL over = FALSE;
 	char *a0, *a2, *a3, *a5, *a6, *a7;
 
@@ -1467,14 +1508,16 @@ int LIBFUNC L_Module_Entry(REG(a0, char *args),
 					while (!over)
 					{
 						Wait(1L << data.mp->mp_SigBit);
-						while ((!over) && (pkt = (struct MyPacket *)GetMsg(data.mp)))
+						while ((!over) && (pkt = (struct RexxMsg *)GetMsg(data.mp)))
 						{
-							a0 = (char *)pkt->sp_Pkt.dp_Arg1;
-							a2 = (char *)pkt->sp_Pkt.dp_Arg3;
-							a3 = (char *)pkt->sp_Pkt.dp_Arg4;
-							a5 = (char *)pkt->sp_Pkt.dp_Arg6;
-							a6 = (char *)pkt->sp_Pkt.dp_Arg7;
-							a7 = pkt->a7;
+							// Opus sends custom handlers ARexx messages; on 64-bit
+							// a DosPacket overlay is shifted by one argument
+							a0 = (char *)pkt->rm_Args[0];
+							a2 = (char *)pkt->rm_Args[2];
+							a3 = (char *)pkt->rm_Args[3];
+							a5 = (char *)pkt->rm_Args[5];
+							a6 = (char *)pkt->rm_Args[6];
+							a7 = (char *)pkt->rm_Args[7];
 
 							if (!strcmp(a0, "inactive"))
 							{
