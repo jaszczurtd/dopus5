@@ -1021,7 +1021,7 @@ BOOL do_format(format_data *data, DiskHandle *disk, unsigned short type, short *
 	GetProgressWindowTags(status, PW_Window, (IPTR)&window, TAG_END);
 
 	// Is window not active?
-	if (!window || !(window->Flags & WFLG_WINDOWACTIVE))
+	if (!window || !(DOPUS_ATOMIC_LOAD(window->Flags) & WFLG_WINDOWACTIVE))
 		*noactive = 1;
 
 	// Close status window

@@ -375,7 +375,7 @@ BOOL workbench_running(void)
 		for (window = screen->FirstWindow; window; window = window->NextWindow)
 		{
 			// Look for Workbench windows
-			if (window->Flags & WFLG_WBENCHWINDOW)
+			if (DOPUS_ATOMIC_LOAD(window->Flags) & WFLG_WBENCHWINDOW)
 			{
 				wb = 1;
 				break;

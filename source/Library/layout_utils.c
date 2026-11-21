@@ -48,7 +48,7 @@ void LIBFUNC L_InitWindowDims(REG(a0, struct Window *window), REG(a1, WindowDime
 void LIBFUNC L_StoreWindowDims(REG(a0, struct Window *window), REG(a1, WindowDimensions *dims))
 {
 	// Is window zoomed?
-	if (window->Flags & WFLG_ZOOMED)
+	if (DOPUS_ATOMIC_LOAD(window->Flags) & WFLG_ZOOMED)
 	{
 		// Store zoom dimensions
 		dims->wd_Zoomed = *((struct IBox *)&window->LeftEdge);
@@ -74,11 +74,11 @@ BOOL LIBFUNC L_CheckWindowDims(REG(a0, struct Window *window), REG(a1, WindowDim
 	struct IBox *box;
 
 	// If zoom state has changed, sense changes
-	if ((window->Flags & WFLG_ZOOMED && !(dims->wd_Flags & WDF_ZOOMED)) ||
-		(!(window->Flags & WFLG_ZOOMED) && dims->wd_Flags & WDF_ZOOMED))
+	if ((DOPUS_ATOMIC_LOAD(window->Flags) & WFLG_ZOOMED && !(dims->wd_Flags & WDF_ZOOMED)) ||
+		(!(DOPUS_ATOMIC_LOAD(window->Flags) & WFLG_ZOOMED) && dims->wd_Flags & WDF_ZOOMED))
 	{
 		// Is window zoomed?
-		if (window->Flags & WFLG_ZOOMED)
+		if (DOPUS_ATOMIC_LOAD(window->Flags) & WFLG_ZOOMED)
 			box = &dims->wd_Normal;
 		else
 			box = &dims->wd_Zoomed;
@@ -88,7 +88,7 @@ BOOL LIBFUNC L_CheckWindowDims(REG(a0, struct Window *window), REG(a1, WindowDim
 	else
 	{
 		// Is window zoomed?
-		if (window->Flags & WFLG_ZOOMED)
+		if (DOPUS_ATOMIC_LOAD(window->Flags) & WFLG_ZOOMED)
 			box = &dims->wd_Zoomed;
 		else
 			box = &dims->wd_Normal;

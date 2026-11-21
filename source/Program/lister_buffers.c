@@ -394,7 +394,7 @@ void lister_show_buffer(Lister *lister, DirBuffer *buffer, int show, BOOL active
 		lister_resort(lister, 0);
 
 		// Clear save status flag
-		lister->flags &= ~LISTERF_SAVE_STATUS;
+		DOPUS_ATOMIC_AND(lister->flags, ~LISTERF_SAVE_STATUS);
 
 		// Does new buffer have a custom handler?
 		if (lister->cur_buffer->buf_CustomHandler[0] && active)

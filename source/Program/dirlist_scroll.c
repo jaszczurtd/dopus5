@@ -173,9 +173,7 @@ unsigned short scroller_top(unsigned short pot, unsigned short total, unsigned s
 	return (unsigned short)((((unsigned long)hidden * pot) + (MAXPOT >> 1)) >> 16);
 }
 
-// Scroll a lister
-// Called from the LISTER PROCESS
-void lister_scroll(Lister *lister, int x_dir, int y_dir)
+static void lister_scroll_locked(Lister *lister, int x_dir, int y_dir)
 {
 	// Iconified or icon view?
 	if (!lister_valid_window(lister) || lister->flags & LISTERF_VIEW_ICONS)
@@ -244,6 +242,21 @@ void lister_scroll(Lister *lister, int x_dir, int y_dir)
 		// Display window
 		lister_display_dir(lister);
 	}
+}
+
+// Scroll a lister
+// Called from the LISTER PROCESS. The offsets are read and changed with the
+// buffer locked, so a function process rereading the directory (which holds
+// the buffer exclusively while it resets them) cannot change them meanwhile
+void lister_scroll(Lister *lister, int x_dir, int y_dir)
+{
+	DirBuffer *buffer = lister->cur_buffer;
+
+	if (!buffer)
+		return;
+	buffer_lock(buffer, FALSE);
+	lister_scroll_locked(lister, x_dir, y_dir);
+	buffer_unlock(buffer);
 }
 
 // Scroll to show the first selected entry
@@ -500,7 +513,7 @@ BOOL lister_fix_horiz_len(Lister *lister)
 	old_len = buffer->buf_HorizLength;
 
 	// Clear 'recalc' flag
-	lister->more_flags &= ~LISTERF_NEED_RECALC;
+	DOPUS_ATOMIC_AND(lister->more_flags, ~LISTERF_NEED_RECALC);
 
 	// Is window empty?
 	if (IsListEmpty((struct List *)&buffer->entry_list))

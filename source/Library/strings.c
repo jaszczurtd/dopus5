@@ -44,7 +44,7 @@ BOOL LIBFUNC L_StrConcat(REG(a0, char *buf), REG(a1, char *cat), REG(d0, int lim
 	--lim;
 	if (a + b < lim)
 	{
-		strncpy(&buf[b], cat, a);
+		memcpy(&buf[b], cat, a);
 		buf[b + a] = 0;
 		return (1);
 	}

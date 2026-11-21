@@ -163,7 +163,7 @@ DOPUS_FUNC(function_runprog)
 					if (*args)
 					{
 						*(args - 1) = ' ';
-						strcat(command, args - 1);
+						memmove(command + strlen(command), args - 1, strlen(args - 1) + 1);
 					}
 				}
 			}

@@ -1597,7 +1597,7 @@ int count_path_parts(const char *path)
 // Forward an IPCMessage
 int ipc_forward(IPCData *ipc, IPCMessage *msg, ULONG flags)
 {
-	PutMsg(ipc->command_port, (struct Message *)msg);
+	DOPUS_PUTMSG(ipc->command_port, (struct Message *)msg);
 
 	return 1;
 }

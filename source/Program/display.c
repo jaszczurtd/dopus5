@@ -131,8 +131,8 @@ BOOL display_open(long flags)
 	BOOL pattern_started = FALSE;
 
 	// Clear "display-closed" flag (and any pending Workbench close, which this open supersedes)
-	GUI->flags &= ~(GUIF_CLOSED | GUIF_CLOSE_PENDING);
-	GUI->flags2 &= ~GUIF2_PATTERN_SHOWN;
+	DOPUS_ATOMIC_AND(GUI->flags, ~(GUIF_CLOSED | GUIF_CLOSE_PENDING));
+	DOPUS_ATOMIC_AND(GUI->flags2, ~GUIF2_PATTERN_SHOWN);
 
 	// Kill "hidden" clock if it's open
 	IPC_QuitName(&GUI->process_list, NAME_HIDDEN_CLOCK, 0);
@@ -501,7 +501,7 @@ BOOL display_open(long flags)
 
 			// No screen to front?
 			if (GUI->flags2 & GUIF2_NO_SCREENFRONT)
-				GUI->flags2 &= ~GUIF2_NO_SCREENFRONT;
+				DOPUS_ATOMIC_AND(GUI->flags2, ~GUIF2_NO_SCREENFRONT);
 
 			// Bring window's screen to front
 			else if (IntuitionBase->FirstScreen != GUI->window->WScreen)
@@ -565,7 +565,7 @@ BOOL display_open(long flags)
 			// Paint the icons over the backdrop picture if it arrives in time; the event loop
 			// then skips the refresh the pattern process asks for
 			if (pattern_started && display_wait_pattern())
-				GUI->flags2 |= GUIF2_PATTERN_SHOWN;
+				DOPUS_ATOMIC_OR(GUI->flags2, GUIF2_PATTERN_SHOWN);
 
 			// Show icons; the window was opened before the picture was ready, so clear it to
 			// the picture first if we have it
@@ -583,7 +583,7 @@ BOOL display_open(long flags)
 		return 0;
 
 	// Set "display open" flag
-	GUI->flags |= GUIF_OPEN;
+	DOPUS_ATOMIC_OR(GUI->flags, GUIF_OPEN);
 
 	// Get screen information
 	GUI->screen_info = ScreenInfo(GUI->screen_pointer);
@@ -731,7 +731,7 @@ void close_display(int close_flags, BOOL quit_all)
 		GetSemaphore(&GUI->backdrop->window_lock, SEMF_EXCLUSIVE, 0);
 
 		// Clear "display open" flag
-		GUI->flags &= ~GUIF_OPEN;
+		DOPUS_ATOMIC_AND(GUI->flags, ~GUIF_OPEN);
 
 		// Store main window position (if not backdrop)
 		if (close_flags & CLOSE_STOREPOS)
@@ -1077,7 +1077,7 @@ void display_popup(short type)
 void display_store_pos(void)
 {
 	// Window open (and not backdrop)?
-	if (GUI->window && !(GUI->window->Flags & WFLG_BACKDROP))
+	if (GUI->window && !(DOPUS_ATOMIC_LOAD(GUI->window->Flags) & WFLG_BACKDROP))
 	{
 		// Is window positioned in "default" position?
 		if (GUI->window->LeftEdge == 0 && GUI->window->TopEdge == GUI->window->WScreen->BarHeight + 1 &&

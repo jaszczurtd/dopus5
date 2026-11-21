@@ -372,11 +372,11 @@ IPC_EntryCode(buttons_code)
 				}
 
 				// Refresh changed?
-				if (buttons->bank->window.flags & BTNWF_SMART_REFRESH && buttons->window->Flags & WFLG_SIMPLE_REFRESH)
+				if (buttons->bank->window.flags & BTNWF_SMART_REFRESH && DOPUS_ATOMIC_LOAD(buttons->window->Flags) & WFLG_SIMPLE_REFRESH)
 					reopen = 1;
 
 				else if (!(buttons->bank->window.flags & BTNWF_SMART_REFRESH) &&
-						 !(buttons->window->Flags & WFLG_SIMPLE_REFRESH))
+						 !(DOPUS_ATOMIC_LOAD(buttons->window->Flags) & WFLG_SIMPLE_REFRESH))
 					reopen = 1;
 
 				// Don't reopen?
@@ -435,7 +435,7 @@ IPC_EntryCode(buttons_code)
 				// Refresh if window is open
 				if (buttons->window)
 				{
-					if (!(buttons->window->Flags & WFLG_BORDERLESS))
+					if (!(DOPUS_ATOMIC_LOAD(buttons->window->Flags) & WFLG_BORDERLESS))
 						SetWindowTitles(buttons->window, buttons->bank->window.name, (char *)-1);
 					buttons_refresh(buttons, BUTREFRESH_FONT | BUTREFRESH_RESIZE | BUTREFRESH_REFRESH);
 				}
@@ -460,7 +460,7 @@ IPC_EntryCode(buttons_code)
 				buttons_refresh(buttons, lmsg->flags);
 
 				// Refresh window title (kludgy)
-				if (!(lmsg->flags & BUTREFRESH_SELECTOR) && !(buttons->window->Flags & WFLG_BORDERLESS))
+				if (!(lmsg->flags & BUTREFRESH_SELECTOR) && !(DOPUS_ATOMIC_LOAD(buttons->window->Flags) & WFLG_BORDERLESS))
 					SetWindowTitles(buttons->window, buttons->bank->window.name, (char *)-1);
 				break;
 
@@ -620,7 +620,7 @@ IPC_EntryCode(buttons_code)
 					if (imsg->Qualifier & IEQUALIFIER_RBUTTON)
 					{
 						// Is the window active?
-						if (buttons->window->Flags & WFLG_WINDOWACTIVE)
+						if (DOPUS_ATOMIC_LOAD(buttons->window->Flags) & WFLG_WINDOWACTIVE)
 						{
 							BOOL cancel = 0;
 

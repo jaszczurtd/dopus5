@@ -1046,7 +1046,7 @@ BOOL join_join_files(join_data *data)
 		// Get current position in output file
 #if defined(__amigaos4__) && defined(DO_64BIT)
 		remove_pos = GetFilePosition(out);
-#elif defined(__MORPHOS__) && defined(DO_64BIT)
+#elif (defined(__MORPHOS__) || defined(DOPUS_AXRT)) && defined(DO_64BIT)
 		remove_pos = Seek64(out, 0, OFFSET_CURRENT);
 #else
 		remove_pos = Seek(out, 0, OFFSET_CURRENT);
@@ -1208,7 +1208,7 @@ BOOL join_join_files(join_data *data)
 			// Seek back to remove position
 #if defined(__amigaos4__) && defined(DO_64BIT)
 			ChangeFilePosition(out, remove_pos, OFFSET_BEGINNING);
-#elif defined(__MORPHOS__) && defined(DO_64BIT)
+#elif (defined(__MORPHOS__) || defined(DOPUS_AXRT)) && defined(DO_64BIT)
 			Seek64(out, remove_pos, OFFSET_BEGINNING);
 #else
 			Seek(out, remove_pos, OFFSET_BEGINNING);
@@ -1217,7 +1217,7 @@ BOOL join_join_files(join_data *data)
 			// Truncate file
 #if defined(__amigaos4__) && defined(DO_64BIT)
 			ChangeFileSize(out, 0, OFFSET_CURRENT);
-#elif defined(__MORPHOS__) && defined(DO_64BIT)
+#elif (defined(__MORPHOS__) || defined(DOPUS_AXRT)) && defined(DO_64BIT)
 			SetFileSize64(out, 0, OFFSET_CURRENT);
 #else
 			SetFileSize(out, 0, OFFSET_CURRENT);

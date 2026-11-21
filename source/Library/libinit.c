@@ -1308,6 +1308,12 @@ int UserLibInit(REG(a6, struct MyLibrary *libbase))
 	InitSemaphore(&data->filetype_cache.lock);
 	InitSemaphore(&data->allocbitmap_patch.lock);
 	InitSemaphore(&data->backfill_lock);
+#ifdef DOPUS_AXRT
+	InitSemaphore(&data->live_lock);
+	data->live_lock.ss_Link.ln_Name = DOPUS_LIVE_SEMAPHORE;
+	data->live_lock.ss_Link.ln_Pri = 0;
+	AddSemaphore(&data->live_lock);
+#endif
 	data->popup_delay = 10;
 
 #if defined(__amigaos4__) || defined(__AROS__)
@@ -1485,6 +1491,10 @@ void UserLibCleanup(REG(a6, struct MyLibrary *libbase))
 		// Remove low-memory handler
 		if (data->low_mem_handler.is_Node.ln_Pri == 50)
 			RemMemHandler(&data->low_mem_handler);
+
+#ifdef DOPUS_AXRT
+		RemSemaphore(&data->live_lock);
+#endif
 
 		// Remove patch information
 		if (wb_data)

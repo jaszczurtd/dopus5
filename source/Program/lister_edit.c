@@ -631,7 +631,7 @@ void lister_end_edit(Lister *lister, short flags)
 	FreeDeviceProc(proc);
 
 	// Clear RMBTRAP flag
-	lister->window->Flags &= ~WFLG_RMBTRAP;
+	DOPUS_ATOMIC_AND(lister->window->Flags, ~WFLG_RMBTRAP);
 }
 
 // Set edit position
@@ -932,7 +932,7 @@ BOOL lister_start_edit(Lister *lister, short x, short y, short item)
 		display_entry(lister->edit_entry, lister, line);
 
 	// Set RMBTRAP flag
-	lister->window->Flags |= WFLG_RMBTRAP;
+	DOPUS_ATOMIC_OR(lister->window->Flags, WFLG_RMBTRAP);
 	return 1;
 }
 

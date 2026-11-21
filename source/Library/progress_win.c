@@ -192,13 +192,10 @@ BOOL LIBFUNC L_CheckProgressAbort(REG(a0, ProgressWindow *prog))
 	// Valid window?
 	if (prog)
 	{
-		// Has it aborted?
-		if (prog->pw_Flags & PWF_ABORTED)
-		{
-			// Clear flag
-			prog->pw_Flags &= ~PWF_ABORTED;
+		// Has it aborted? Test and clear in one step, the progress
+		// process may set the flag again meanwhile
+		if (DOPUS_ATOMIC_TEST_CLEAR(prog->pw_Flags, PWF_ABORTED))
 			abort = 1;
-		}
 	}
 
 	return abort;
@@ -225,7 +222,7 @@ void SAVEDS progress_task(void)
 
 	// Open invisibly?
 	if (prog->pw_Flags & PWF_INVISIBLE)
-		prog->pw_Flags &= ~PWF_INVISIBLE;
+		DOPUS_ATOMIC_AND(prog->pw_Flags, ~PWF_INVISIBLE);
 
 	// Open progress window
 	else
@@ -258,12 +255,12 @@ void SAVEDS progress_task(void)
 				case IDCMP_CLOSEWINDOW:
 				case IDCMP_GADGETUP:
 
+					// Set flag first: the signalled task tests it as soon as it wakes
+					DOPUS_ATOMIC_OR(prog->pw_Flags, PWF_ABORTED);
+
 					// Task to signal?
 					if (prog->pw_SigTask)
 						Signal(prog->pw_SigTask, 1 << prog->pw_SigBit);
-
-					// Set flag
-					prog->pw_Flags |= PWF_ABORTED;
 					break;
 
 				// Refresh
@@ -641,7 +638,7 @@ void progress_open(ProgressWindow *prog)
 	SetWindowID(prog->pw_Window, &prog->pw_ID, WINDOW_UNDEFINED, 0);
 
 	// Activate window if owner was active
-	if (prog->pw_OwnerWindow && prog->pw_OwnerWindow->Flags & WFLG_WINDOWACTIVE)
+	if (prog->pw_OwnerWindow && DOPUS_ATOMIC_LOAD(prog->pw_OwnerWindow->Flags) & WFLG_WINDOWACTIVE)
 		ActivateWindow(prog->pw_Window);
 
 	// Add offset to coordinates
@@ -779,7 +776,7 @@ void progress_draw(ProgressWindow *prog, unsigned long flags)
 					pcent = 1;
 
 				// Calculate
-				else if ((pcent = L_CalcPercent(prog->pw_FileDone, prog->pw_FileSize, UtilityBase)) > 100)
+				else if ((pcent = L_CalcPercent(prog->pw_FileDone, prog->pw_FileSize, (struct Library *)UtilityBase)) > 100)
 					pcent = 100;
 			}
 
@@ -1047,7 +1044,7 @@ void progress_bar(ProgressWindow *prog, unsigned long flags, long count, long nu
 	if (count > 0)
 	{
 		// Get percentage
-		if ((full = L_CalcPercent(num, count, UtilityBase)) > 0)
+		if ((full = L_CalcPercent(num, count, (struct Library *)UtilityBase)) > 0)
 		{
 			// Get width of fill area
 			width = UDivMod32((prog->pw_Coords[PROG_GRAPH].Width - 2) * full, 100);

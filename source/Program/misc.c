@@ -465,7 +465,7 @@ BOOL check_closescreen(struct Screen *screen)
 		for (window = screen->FirstWindow; window; window = window->NextWindow)
 		{
 			// Not a Workbench tool window?
-			if (!(window->Flags & WFLG_WBENCHWINDOW))
+			if (!(DOPUS_ATOMIC_LOAD(window->Flags) & WFLG_WBENCHWINDOW))
 			{
 				// If this is one of Opus', GetWindowID() should know about it
 				if (GetWindowID(window) == WINDOW_UNKNOWN)

@@ -71,7 +71,7 @@ void ASM SAVEDS HookFileSet(REG(a0, Lister *lister), REG(a1, DirEntry *entry), R
 		case HFFS_NAME:
 			if (tag->ti_Data)
 				stccpy(entry->de_Node.dn_Name, (char *)tag->ti_Data, entry->de_NameLen - 1);
-			lister->more_flags |= LISTERF_NEED_RECALC;
+			DOPUS_ATOMIC_OR(lister->more_flags, LISTERF_NEED_RECALC);
 			break;
 
 		// Size
@@ -82,7 +82,7 @@ void ASM SAVEDS HookFileSet(REG(a0, Lister *lister), REG(a1, DirEntry *entry), R
 #else
 			entry->de_Size = tag->ti_Data;
 #endif
-			lister->more_flags |= LISTERF_NEED_RECALC;
+			DOPUS_ATOMIC_OR(lister->more_flags, LISTERF_NEED_RECALC);
 			break;
 
 		// Protection
@@ -100,7 +100,7 @@ void ASM SAVEDS HookFileSet(REG(a0, Lister *lister), REG(a1, DirEntry *entry), R
 		// Comment
 		case HFFS_COMMENT:
 			direntry_add_string(lister->cur_buffer, entry, DE_Comment, (char *)tag->ti_Data);
-			lister->more_flags |= LISTERF_NEED_RECALC;
+			DOPUS_ATOMIC_OR(lister->more_flags, LISTERF_NEED_RECALC);
 			break;
 
 		// Selected (flags)
@@ -136,13 +136,13 @@ void ASM SAVEDS HookFileSet(REG(a0, Lister *lister), REG(a1, DirEntry *entry), R
 		// Filetype
 		case HFFS_FILETYPE:
 			direntry_add_string(lister->cur_buffer, entry, DE_Filetype, (char *)tag->ti_Data);
-			lister->more_flags |= LISTERF_NEED_RECALC;
+			DOPUS_ATOMIC_OR(lister->more_flags, LISTERF_NEED_RECALC);
 			break;
 
 		// Display string
 		case HFFS_DISPLAY:
 			direntry_add_string(lister->cur_buffer, entry, DE_DisplayString, (char *)tag->ti_Data);
-			lister->more_flags |= LISTERF_NEED_RECALC;
+			DOPUS_ATOMIC_OR(lister->more_flags, LISTERF_NEED_RECALC);
 			break;
 
 		// Version info
@@ -154,7 +154,7 @@ void ASM SAVEDS HookFileSet(REG(a0, Lister *lister), REG(a1, DirEntry *entry), R
 			{
 				// Add version
 				direntry_add_version(lister->cur_buffer, entry, info->vi_Version, info->vi_Revision, info->vi_Days);
-				lister->more_flags |= LISTERF_NEED_RECALC;
+				DOPUS_ATOMIC_OR(lister->more_flags, LISTERF_NEED_RECALC);
 			}
 		}
 		break;

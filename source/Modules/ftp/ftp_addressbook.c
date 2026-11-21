@@ -574,12 +574,12 @@ address_drag_start(struct display_globals *dg, int item, int left, int top, int 
 			draginf, dg->dg_addrwp->wp_win->WScreen->MouseX + xoff, dg->dg_addrwp->wp_win->WScreen->MouseY + yoff);
 
 		// Save old flags
-		dg->dg_old_winflags = dg->dg_addrwp->wp_win->Flags;
+		dg->dg_old_winflags = DOPUS_ATOMIC_LOAD(dg->dg_addrwp->wp_win->Flags);
 		dg->dg_old_idcmp = dg->dg_addrwp->wp_win->IDCMPFlags;
 
 		// Set mousemove reporting and ticks
-		dg->dg_addrwp->wp_win->Flags |= WFLG_REPORTMOUSE | WFLG_RMBTRAP;
-		dg->dg_addrwp->wp_win->Flags &= ~WFLG_WINDOWTICKED;
+		DOPUS_ATOMIC_OR(dg->dg_addrwp->wp_win->Flags, WFLG_REPORTMOUSE | WFLG_RMBTRAP);
+		DOPUS_ATOMIC_AND(dg->dg_addrwp->wp_win->Flags, ~WFLG_WINDOWTICKED);
 		ModifyIDCMP(dg->dg_addrwp->wp_win, dg->dg_addrwp->wp_win->IDCMPFlags | IDCMP_INTUITICKS | IDCMP_MOUSEBUTTONS);
 
 		// Start deadlock timer
@@ -674,7 +674,7 @@ static void address_drag_arrange(struct display_globals *dg, int swap)
 					{
 						Remove((struct Node *)drag_node);
 						Insert(
-							dg->dg_og->og_SiteList, (struct Node *)drag_node, (struct Node *)drop_node->node.ln_Pred);
+							&dg->dg_og->og_SiteList->list, (struct Node *)drag_node, (struct Node *)drop_node->node.ln_Pred);
 					}
 				}
 				else
@@ -882,7 +882,7 @@ static void address_drag_end(struct display_globals *dg, int option)
 	dg->dg_draginfo = 0;
 
 	// Restore window flags & IDCMP
-	dg->dg_addrwp->wp_win->Flags = dg->dg_old_winflags;
+	DOPUS_WINDOW_RESTORE_FLAGS(dg->dg_addrwp->wp_win, dg->dg_old_winflags, WFLG_REPORTMOUSE | WFLG_RMBTRAP);
 	ModifyIDCMP(dg->dg_addrwp->wp_win, dg->dg_old_idcmp);
 
 	// Abort timer

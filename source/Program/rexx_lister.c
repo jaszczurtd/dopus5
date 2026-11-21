@@ -787,7 +787,7 @@ BOOL rexx_lister_cmd(struct RexxMsg *msg, short command, char *args)
 			case RXCMD_ABORT:
 
 				// Clear abort flag
-				lister->flags &= ~LISTERF_ABORTED;
+				DOPUS_ATOMIC_AND(lister->flags, ~LISTERF_ABORTED);
 				break;
 
 			// Flags
@@ -1931,13 +1931,13 @@ void rexx_lister_get_current(struct RexxMsg *msg, short type, short var_flag, ch
 		{
 			// Is lister the right type?
 			if (type == RXCMD_ALL ||
-				(type == RXCMD_ACTIVE && lister_valid_window(lister) && lister->window->Flags & WFLG_WINDOWACTIVE) ||
+				(type == RXCMD_ACTIVE && lister_valid_window(lister) && DOPUS_ATOMIC_LOAD(lister->window->Flags) & WFLG_WINDOWACTIVE) ||
 				(type == RXCMD_SOURCE && lister->flags & LISTERF_SOURCE) ||
 				(type == RXCMD_DEST && lister->flags & LISTERF_DEST))
 			{
 				// Increment count
 				++num;
-				lister->flags |= LISTERF_TEMP_FLAG;
+				DOPUS_ATOMIC_OR(lister->flags, LISTERF_TEMP_FLAG);
 			}
 		}
 
@@ -1949,7 +1949,7 @@ void rexx_lister_get_current(struct RexxMsg *msg, short type, short var_flag, ch
 		{
 			// Increment count
 			++num;
-			lister->flags |= LISTERF_TEMP_FLAG;
+			DOPUS_ATOMIC_OR(lister->flags, LISTERF_TEMP_FLAG);
 		}
 	}
 
@@ -2001,7 +2001,7 @@ void rexx_lister_get_current(struct RexxMsg *msg, short type, short var_flag, ch
 				}
 
 				// Clear temp flag
-				lister->flags &= ~LISTERF_TEMP_FLAG;
+				DOPUS_ATOMIC_AND(lister->flags, ~LISTERF_TEMP_FLAG);
 			}
 		}
 

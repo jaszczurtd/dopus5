@@ -278,7 +278,7 @@ void key_finder(IPCData *ipc)
 	SetWindowID(window, 0, WINDOW_KEYFINDER, 0);
 
 	// Set flag to show key finder is active
-	GUI->flags2 |= GUIF2_KEY_FINDER;
+	DOPUS_ATOMIC_OR(GUI->flags2, GUIF2_KEY_FINDER);
 
 	// Event loop
 	FOREVER
@@ -462,7 +462,7 @@ void key_finder(IPCData *ipc)
 	}
 
 	// Clear flag to show key finder is gone
-	GUI->flags2 &= ~GUIF2_KEY_FINDER;
+	DOPUS_ATOMIC_AND(GUI->flags2, ~GUIF2_KEY_FINDER);
 
 	// Close window, free list
 	CloseConfigWindow(window);

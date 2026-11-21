@@ -493,6 +493,9 @@ typedef struct
 	// Promoted in CONFIG_VERSION_15.
 	UWORD env_wheel_scroll_lines;  // Mouse wheel lines per notch (was dopus/WheelScrollLines)
 	UWORD env_pad_15;			   // Pad to keep ULONG alignment
+#ifdef DOPUS_AXRT
+	#define ENV_AXRT_DEFAULTS 0x4C58  // env_pad_15: Linux defaults applied (config_default.c)
+#endif
 
 	// Promoted in CONFIG_VERSION_16. Steals 4 reserved bytes so the on-disk
 	// layout after pad stays compatible.

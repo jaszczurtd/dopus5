@@ -28,13 +28,13 @@ For more information on Directory Opus for Windows please see:
 void lister_busy(Lister *lister, int lock_only)
 {
 	// Resets abort flag
-	lister->flags &= ~LISTERF_ABORTED;
+	DOPUS_ATOMIC_AND(lister->flags, ~LISTERF_ABORTED);
 
 	// Make sure we're not already locked
 	if (!(lister->flags & LISTERF_LOCK))
 	{
 		// Set lock flag
-		lister->flags |= LISTERF_LOCK;
+		DOPUS_ATOMIC_OR(lister->flags, LISTERF_LOCK);
 
 		// Is lister open?
 		if (lister->window)
@@ -57,7 +57,7 @@ void lister_busy(Lister *lister, int lock_only)
 	// Want to just lock lister?
 	if (lock_only)
 	{
-		lister->flags |= LISTERF_LOCKED;
+		DOPUS_ATOMIC_OR(lister->flags, LISTERF_LOCKED);
 	}
 
 	// Or make window busy
@@ -66,18 +66,18 @@ void lister_busy(Lister *lister, int lock_only)
 		// If window is source or destination, store that status
 		if (lister->flags & LISTERF_SOURCE)
 		{
-			lister->flags |= LISTERF_STORED_SOURCE;
-			lister->flags &= ~LISTERF_SOURCE;
+			DOPUS_ATOMIC_OR(lister->flags, LISTERF_STORED_SOURCE);
+			DOPUS_ATOMIC_AND(lister->flags, ~LISTERF_SOURCE);
 		}
 		if (lister->flags & LISTERF_DEST)
 		{
-			lister->flags |= LISTERF_STORED_DEST;
-			lister->flags &= ~LISTERF_DEST;
+			DOPUS_ATOMIC_OR(lister->flags, LISTERF_STORED_DEST);
+			DOPUS_ATOMIC_AND(lister->flags, ~LISTERF_DEST);
 		}
 
 		// Set busy flag
-		lister->flags |= LISTERF_BUSY;
-		lister->flags &= ~LISTERF_BUSY_VISUAL;
+		DOPUS_ATOMIC_OR(lister->flags, LISTERF_BUSY);
+		DOPUS_ATOMIC_AND(lister->flags, ~LISTERF_BUSY_VISUAL);
 
 		// Send timer request
 		StartTimer(lister->busy_timer, 2, 0);
@@ -96,7 +96,7 @@ void lister_busy(Lister *lister, int lock_only)
 void lister_unbusy(Lister *lister, int lock_only)
 {
 	// Clear locked flag
-	lister->flags &= ~LISTERF_LOCKED;
+	DOPUS_ATOMIC_AND(lister->flags, ~LISTERF_LOCKED);
 
 	// Want to stop being busy
 	if (!lock_only && lister->flags & LISTERF_BUSY)
@@ -108,7 +108,7 @@ void lister_unbusy(Lister *lister, int lock_only)
 		StopTimer(lister->busy_timer);
 
 		// Clear flag
-		lister->flags &= ~LISTERF_BUSY;
+		DOPUS_ATOMIC_AND(lister->flags, ~LISTERF_BUSY);
 		if (lister->window)
 			lister_show_status(lister);
 
@@ -131,7 +131,7 @@ void lister_unbusy(Lister *lister, int lock_only)
 	if (lister->flags & LISTERF_LOCK && !(lister->flags & (LISTERF_BUSY | LISTERF_LOCKED)))
 	{
 		// Clear lock flags
-		lister->flags &= ~LISTERF_LOCK;
+		DOPUS_ATOMIC_AND(lister->flags, ~LISTERF_LOCK);
 
 		// Is window open?
 		if (lister->window)
@@ -165,16 +165,16 @@ void check_lister_stored(Lister *lister)
 		{
 			if (lister->flags & LISTERF_SOURCEDEST_LOCK || !(current = lister_source()) ||
 				current->flags & LISTERF_SOURCEDEST_LOCK)
-				lister->flags |= LISTERF_SOURCE;
-			lister->flags &= ~LISTERF_STORED_SOURCE;
+				DOPUS_ATOMIC_OR(lister->flags, LISTERF_SOURCE);
+			DOPUS_ATOMIC_AND(lister->flags, ~LISTERF_STORED_SOURCE);
 		}
 
 		if (lister->flags & LISTERF_STORED_DEST)
 		{
 			if (lister->flags & LISTERF_SOURCEDEST_LOCK || !(current = lister_dest()) ||
 				current->flags & LISTERF_SOURCEDEST_LOCK)
-				lister->flags |= LISTERF_DEST;
-			lister->flags &= ~LISTERF_STORED_DEST;
+				DOPUS_ATOMIC_OR(lister->flags, LISTERF_DEST);
+			DOPUS_ATOMIC_AND(lister->flags, ~LISTERF_STORED_DEST);
 		}
 	}
 }

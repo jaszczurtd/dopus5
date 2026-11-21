@@ -11,6 +11,7 @@
 #define __ARGS(x) x
 #define DOPUS_WIN_NAME "dOpUs5.win"
 #define DOPUS_FILETYPE_LOCK_NAME "FILETYPE LOCK"
+#define DOPUS_LIVE_SEMAPHORE "DOpus Live Processes"
 
 #ifdef __amigaos4__
 	#include <amiga_compiler.h>
@@ -38,6 +39,100 @@
 #endif
 
 #include <proto/exec.h>
+
+#ifdef DOPUS_AXRT
+	/* Tasks run in parallel on AxRT. Port owners walk mp_MsgList under Forbid()
+	   (IPC_ListQuit(), the filetype sniffer, window message stripping), and
+	   Forbid() is a real lock there, so senders to those ports take it too. */
+	#define DOPUS_PUTMSG(port, msg) \
+		do                          \
+		{                           \
+			Forbid();               \
+			PutMsg((port), (msg));  \
+			Permit();               \
+		} while (0)
+#else
+	#define DOPUS_PUTMSG(port, msg) PutMsg((port), (msg))
+#endif
+
+#ifdef DOPUS_AXRT
+	/* Flags and counters that several processes change must not lose updates
+	   when the processes run on different cores. Window and gadget Flags are
+	   shared with Intuition's input handler, which runs gadget classes and
+	   changes them too: DOpus changes them only through DOPUS_ATOMIC_* and
+	   reads them through DOPUS_ATOMIC_LOAD. */
+	#define DOPUS_ATOMIC_OR(var, bits) __atomic_or_fetch(&(var), (bits), __ATOMIC_SEQ_CST)
+	#define DOPUS_ATOMIC_AND(var, bits) __atomic_and_fetch(&(var), (bits), __ATOMIC_SEQ_CST)
+	#define DOPUS_ATOMIC_XOR(var, bits) __atomic_xor_fetch(&(var), (bits), __ATOMIC_SEQ_CST)
+	#define DOPUS_ATOMIC_ADD(var, n) __atomic_add_fetch(&(var), (n), __ATOMIC_SEQ_CST)
+	/* Clears bits and returns which of them were set */
+	#define DOPUS_ATOMIC_TEST_CLEAR(var, bits) (__atomic_fetch_and(&(var), ~(bits), __ATOMIC_SEQ_CST) & (bits))
+	/* Reads a value that another process may change at the same time */
+	#define DOPUS_ATOMIC_LOAD(var) __atomic_load_n(&(var), __ATOMIC_SEQ_CST)
+	/* A field that several processes read and change: every access, also a
+	   plain read or |=, is atomic. The field must be naturally aligned. */
+	#define DOPUS_SHARED _Atomic
+	/* Replaces the bits of var under mask with those of value */
+	#define DOPUS_ATOMIC_MERGE(var, mask, value)                                                          \
+		({                                                                                                \
+			__typeof__(var) _dopus_cur = __atomic_load_n(&(var), __ATOMIC_SEQ_CST);                       \
+			__typeof__(var) _dopus_mask = (mask), _dopus_val = (value);                                   \
+			while (!__atomic_compare_exchange_n(&(var),                                                   \
+												&_dopus_cur,                                              \
+												(_dopus_cur & ~_dopus_mask) | (_dopus_val & _dopus_mask), \
+												0,                                                        \
+												__ATOMIC_SEQ_CST,                                         \
+												__ATOMIC_SEQ_CST))                                        \
+				;                                                                                         \
+                                                                                                          \
+		})
+	/* Undoes a temporary change of a window's Flags: puts back only the bits
+	   that were changed, so that changes Intuition made meanwhile stay */
+	#define DOPUS_WINDOW_RESTORE_FLAGS(window, old, bits) DOPUS_ATOMIC_MERGE((window)->Flags, bits, old)
+	/* Clears a pointer only while it still points at old */
+	#define DOPUS_ATOMIC_CLEAR_IF(var, old)                                                            \
+		({                                                                                             \
+			__typeof__(var) _dopus_old = (old);                                                        \
+			__atomic_compare_exchange_n(&(var), &_dopus_old, (__typeof__(var))0, 0, __ATOMIC_SEQ_CST, \
+										__ATOMIC_SEQ_CST);                                             \
+		})
+#else
+	#define DOPUS_ATOMIC_OR(var, bits) ((var) |= (bits))
+	#define DOPUS_ATOMIC_AND(var, bits) ((var) &= (bits))
+	#define DOPUS_ATOMIC_XOR(var, bits) ((var) ^= (bits))
+	#define DOPUS_ATOMIC_ADD(var, n) ((var) += (n))
+	#define DOPUS_ATOMIC_LOAD(var) (var)
+	#define DOPUS_SHARED
+	#define DOPUS_ATOMIC_MERGE(var, mask, value) ((var) = ((var) & ~(mask)) | ((value) & (mask)))
+	#define DOPUS_WINDOW_RESTORE_FLAGS(window, old, bits) ((window)->Flags = (old))
+	#define DOPUS_ATOMIC_TEST_CLEAR(var, bits) \
+		({                                     \
+			__typeof__(var) _dopus_old = (var); \
+			(var) &= ~(bits);                   \
+			_dopus_old & (bits);                \
+		})
+	#define DOPUS_ATOMIC_CLEAR_IF(var, old) \
+		do                                  \
+		{                                   \
+			if ((var) == (old))             \
+				(var) = 0;                  \
+		} while (0)
+#endif
+
+#ifndef IsMinListEmpty
+	#define IsMinListEmpty(x) (((x)->mlh_TailPred) == (struct MinNode *)(x))
+#endif
+
+#ifdef DOPUS_AXRT
+	/* Changes to a layer's DamageList. Intuition and layers make theirs under
+	   LockLayer(); Forbid() keeps them out only on a single CPU. Never held
+	   across BeginRefresh(), which takes LockLayerInfo() before the layer. */
+	#define DOPUS_DAMAGE_LOCK(layer) LockLayer(0, (layer))
+	#define DOPUS_DAMAGE_UNLOCK(layer) UnlockLayer(layer)
+#else
+	#define DOPUS_DAMAGE_LOCK(layer) ((void)0)
+	#define DOPUS_DAMAGE_UNLOCK(layer) ((void)0)
+#endif
 #include <proto/dos.h>
 #include <proto/locale.h>
 #include <proto/graphics.h>

@@ -835,7 +835,9 @@ static DragInfo *drag_start_window(icon_data *data, int xoff, int yoff)
 	struct Image *image;
 	short x, y;
 	DragInfo *draginf;
+#ifndef USE_DRAWICONSTATE
 	struct BitMap bitmap;
+#endif
 
 	data->drag_item = -1;
 
@@ -912,12 +914,12 @@ static DragInfo *drag_start_window(icon_data *data, int xoff, int yoff)
 			draginf, data->window->WScreen->MouseX + data->drag_x, data->window->WScreen->MouseY + data->drag_y);
 
 		// Save old flags
-		data->old_winflags = data->window->Flags;
+		data->old_winflags = DOPUS_ATOMIC_LOAD(data->window->Flags);
 		data->old_idcmp = data->window->IDCMPFlags;
 
 		// Set mousemove reporting and ticks
-		data->window->Flags |= WFLG_REPORTMOUSE | WFLG_RMBTRAP;
-		data->window->Flags &= ~WFLG_WINDOWTICKED;
+		DOPUS_ATOMIC_OR(data->window->Flags, WFLG_REPORTMOUSE | WFLG_RMBTRAP);
+		DOPUS_ATOMIC_AND(data->window->Flags, ~WFLG_WINDOWTICKED);
 		ModifyIDCMP(data->window, data->window->IDCMPFlags | IDCMP_INTUITICKS | IDCMP_MOUSEBUTTONS);
 
 		// Start deadlock timer
@@ -996,12 +998,12 @@ static DragInfo *drag_start(icon_data *data, int item, int width, int height, in
 		ShowDragImage(draginf, data->window->WScreen->MouseX + xoff, data->window->WScreen->MouseY + yoff);
 
 		// Save old flags
-		data->old_winflags = data->window->Flags;
+		data->old_winflags = DOPUS_ATOMIC_LOAD(data->window->Flags);
 		data->old_idcmp = data->window->IDCMPFlags;
 
 		// Set mousemove reporting and ticks
-		data->window->Flags |= WFLG_REPORTMOUSE | WFLG_RMBTRAP;
-		data->window->Flags &= ~WFLG_WINDOWTICKED;
+		DOPUS_ATOMIC_OR(data->window->Flags, WFLG_REPORTMOUSE | WFLG_RMBTRAP);
+		DOPUS_ATOMIC_AND(data->window->Flags, ~WFLG_WINDOWTICKED);
 		ModifyIDCMP(data->window, data->window->IDCMPFlags | IDCMP_INTUITICKS | IDCMP_MOUSEBUTTONS);
 
 		// Start deadlock timer
@@ -1200,8 +1202,11 @@ BOOL icon_send_appmsg(icon_data *data, struct Window *window, char *name)
 	DOpusAppMessage *msg;
 	BOOL ok = FALSE;
 
+	// FindAppWindow() returns in Forbid() so the window can't go
 	if ((appwin = WB_FindAppWindow(window)))
 	{
+		BOOL forbidden = TRUE;
+
 		if ((replyport = CreateMsgPort()))
 		{
 			if ((msg = AllocAppMessage(0, replyport, 1)))
@@ -1219,6 +1224,10 @@ BOOL icon_send_appmsg(icon_data *data, struct Window *window, char *name)
 
 					PutMsg(port, (struct Message *)msg);
 
+					// The message is sent; stop holding the window
+					Permit();
+					forbidden = FALSE;
+
 					while (1)
 					{
 						WaitPort(replyport);
@@ -1235,6 +1244,9 @@ BOOL icon_send_appmsg(icon_data *data, struct Window *window, char *name)
 			}
 			DeleteMsgPort(replyport);
 		}
+
+		if (forbidden)
+			Permit();
 	}
 
 	return ok;
@@ -1253,7 +1265,7 @@ static void drag_end(icon_data *data, int option)
 	data->draginfo = 0;
 
 	// Restore window flags & IDCMP
-	data->window->Flags = data->old_winflags;
+	DOPUS_WINDOW_RESTORE_FLAGS(data->window, data->old_winflags, WFLG_REPORTMOUSE | WFLG_RMBTRAP);
 	ModifyIDCMP(data->window, data->old_idcmp);
 
 	// Abort timer
@@ -2751,7 +2763,9 @@ void icon_draw_icon(icon_data *data)
 {
 	struct Region *region, *old_region = 0;
 	struct Image *image;
+#ifndef USE_DRAWICONSTATE
 	struct BitMap bitmap;
+#endif
 	short x, y;
 
 	// Get image to display

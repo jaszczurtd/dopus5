@@ -92,7 +92,7 @@ void backdrop_init_info(BackdropInfo *info, struct Window *window, short no_icon
 		backdrop_get_font(info);
 
 		// If not backdrop window, add scroll bars
-		if (!(window->Flags & WFLG_BACKDROP))
+		if (!(DOPUS_ATOMIC_LOAD(window->Flags) & WFLG_BACKDROP))
 		{
 			// Create scroll bars
 			if (AddScrollBars(window, &info->boopsi_list, GUI->draw_info, SCROLL_VERT | SCROLL_HORIZ | SCROLL_NOIDCMP))
@@ -764,7 +764,7 @@ void backdrop_calc_virtual(BackdropInfo *info)
 	GetSemaphore(&info->window_lock, SEMF_EXCLUSIVE, 0);
 
 	// Non-backdrop window open?
-	if (info->window && !(info->window->Flags & WFLG_BACKDROP))
+	if (info->window && !(DOPUS_ATOMIC_LOAD(info->window->Flags) & WFLG_BACKDROP))
 		virtual_ok = 1;
 
 	// Otherwise, reset offset
@@ -880,7 +880,7 @@ void backdrop_scroll(BackdropInfo *info, short dx, short dy)
 	if (info->window && (!info->lister || !(info->lister->more_flags & LISTERF_TITLEBARRED)))
 	{
 		// Backdrop window?
-		if (info->window->Flags & WFLG_BACKDROP)
+		if (DOPUS_ATOMIC_LOAD(info->window->Flags) & WFLG_BACKDROP)
 		{
 			// 0,0 offset
 			info->offset_x = 0;
@@ -956,7 +956,7 @@ void backdrop_pos_slider(BackdropInfo *info, short which)
 	GetSemaphore(&info->window_lock, SEMF_EXCLUSIVE, 0);
 
 	// Non-backdrop window open?
-	if (info->window && !(info->window->Flags & WFLG_BACKDROP) &&
+	if (info->window && !(DOPUS_ATOMIC_LOAD(info->window->Flags) & WFLG_BACKDROP) &&
 		(!info->lister || !(info->lister->more_flags & LISTERF_TITLEBARRED)))
 	{
 		// Store old positions

@@ -216,12 +216,31 @@ IPCData *LIBFUNC L_IPC_ProcStartup(REG(a0, IPTR *data), REG(a1, ULONG (*ASM code
 	if (data)
 		*data = (IPTR)msg->data;
 
+#ifdef DOPUS_AXRT
+	// Processes in main's lists count as running until IPC_Free(); they
+	// run in parallel with main, which waits for this lock before freeing
+	// shared data (the launcher, not listed, outlives main). Taken before
+	// the startup code, so it comes before every lock the process takes.
+	if (ipc->list)
+	{
+		ObtainSemaphoreShared(&((struct LibData *)((struct MyLibrary *)dopuslibbase_global)->ml_UserData)->live_lock);
+		ipc->flags |= IPCF_LIVE;
+	}
+#endif
+
 	// Run startup code, create command and reply ports
 	if (!CallStartupCode(code, ipc, msg->data) || !(ipc->command_port = CreateMsgPort()) ||
 		!(ipc->reply_port = CreateMsgPort()))
 	{
 		msg->command = 0;
 		success = 0;
+#ifdef DOPUS_AXRT
+		if (ipc->flags & IPCF_LIVE)
+		{
+			ipc->flags &= ~IPCF_LIVE;
+			ReleaseSemaphore(&((struct LibData *)((struct MyLibrary *)dopuslibbase_global)->ml_UserData)->live_lock);
+		}
+#endif
 	}
 
 	// Were we successful?
@@ -255,6 +274,10 @@ void LIBFUNC L_IPC_Free(REG(a0, IPCData *ipc))
 {
 	if (ipc)
 	{
+#ifdef DOPUS_AXRT
+		BOOL live = (ipc->flags & IPCF_LIVE) && ipc->proc == (struct Process *)FindTask(0);
+#endif
+
 		// Mark as invalid
 		ipc->flags |= IPCF_INVALID;
 
@@ -263,6 +286,14 @@ void LIBFUNC L_IPC_Free(REG(a0, IPCData *ipc))
 
 		// Free command port
 		L_IPC_Flush(ipc);
+#ifdef DOPUS_AXRT
+		// Senders find this IPCData through a window or a port under Forbid()
+		// and send to it before Permit() (help key, button drops). Forbid() is
+		// a real lock on AxRT, so taking it keeps them away while the ports go;
+		// what arrived since the first flush is flushed here.
+		Forbid();
+		L_IPC_Flush(ipc);
+#endif
 		DeleteMsgPort(ipc->command_port);
 
 		// Free reply port
@@ -270,6 +301,14 @@ void LIBFUNC L_IPC_Free(REG(a0, IPCData *ipc))
 
 		// Free IPC data
 		FreeVec(ipc);
+
+#ifdef DOPUS_AXRT
+		Permit();
+
+		// Last access to shared data of this process
+		if (live)
+			ReleaseSemaphore(&((struct LibData *)((struct MyLibrary *)dopuslibbase_global)->ml_UserData)->live_lock);
+#endif
 	}
 }
 
@@ -292,6 +331,102 @@ void LIBFUNC L_IPC_Flush(REG(a0, IPCData *ipc))
 		}
 	}
 }
+
+#ifdef DOPUS_AXRT
+/*
+ * Diagnostics: DOPUS_IPC_WATCHDOG=<ms> reports a synchronous IPC_Command()
+ * that waits longer than that, with the chain of processes that wait for
+ * each other in IPC_Command() and the cycle, if the chain closes. Without
+ * the variable IPC_Command() waits as before.
+ */
+	#include <aros/debug.h>
+
+	#define IPC_WAITS 64
+	#define IPC_WAIT_NAME 32
+
+// Copies of the names: a process in the table may end while it is reported
+static struct
+{
+	struct Task *waiter, *target;
+	char waiter_name[IPC_WAIT_NAME], target_name[IPC_WAIT_NAME];
+	ULONG command;
+} ipc_waits[IPC_WAITS];
+static LONG ipc_watchdog_ms = -2;
+
+static LONG ipc_watchdog(void)
+{
+	if (ipc_watchdog_ms == -2)
+	{
+		char *v = getenv("DOPUS_IPC_WATCHDOG");
+		ipc_watchdog_ms = (v && *v) ? atoi(v) : -1;
+	}
+	return ipc_watchdog_ms;
+}
+
+static void ipc_copy_name(char *buf, struct Task *task)
+{
+	stccpy(buf, (task && task->tc_Node.ln_Name) ? task->tc_Node.ln_Name : "?", IPC_WAIT_NAME);
+}
+
+// Table entries change under Forbid(), a real lock on AxRT
+static short ipc_wait_add(struct Task *waiter, IPCData *target, ULONG command)
+{
+	short slot;
+
+	Forbid();
+	for (slot = 0; slot < IPC_WAITS && ipc_waits[slot].waiter; slot++)
+		;
+	if (slot < IPC_WAITS)
+	{
+		ipc_waits[slot].waiter = waiter;
+		ipc_waits[slot].target = target->proc ? &target->proc->pr_Task : 0;
+		ipc_copy_name(ipc_waits[slot].waiter_name, waiter);
+		ipc_copy_name(ipc_waits[slot].target_name, ipc_waits[slot].target);
+		ipc_waits[slot].command = command;
+	}
+	Permit();
+	return slot;
+}
+
+static void ipc_wait_remove(short slot)
+{
+	if (slot < IPC_WAITS)
+	{
+		Forbid();
+		ipc_waits[slot].waiter = 0;
+		Permit();
+	}
+}
+
+static void ipc_wait_report(struct Task *waiter, LONG ms)
+{
+	struct Task *task = waiter;
+	short step, slot;
+
+	Forbid();
+	for (step = 0; step < 16; step++)
+	{
+		for (slot = 0; slot < IPC_WAITS && ipc_waits[slot].waiter != task; slot++)
+			;
+		if (slot == IPC_WAITS)
+			break;
+		if (step == 0)
+			bug("[IPC] %s waits for a reply longer than %ld ms:\n", ipc_waits[slot].waiter_name, (long)ms);
+		bug("[IPC]   %s -> %s, command 0x%lx\n",
+			ipc_waits[slot].waiter_name,
+			ipc_waits[slot].target_name,
+			(unsigned long)ipc_waits[slot].command);
+		if (!(task = ipc_waits[slot].target))
+			break;
+		if (task == waiter)
+		{
+			bug("[IPC]   cycle: deadlock\n");
+			break;
+		}
+	}
+	Permit();
+}
+#endif
 
 // Send an IPC command
 IPTR LIBFUNC L_IPC_Command(REG(a0, IPCData *ipc),
@@ -366,11 +501,17 @@ IPTR LIBFUNC L_IPC_Command(REG(a0, IPCData *ipc),
 	}
 
 	// Send the message
-	PutMsg(ipc->command_port, (struct Message *)msg);
+	DOPUS_PUTMSG(ipc->command_port, (struct Message *)msg);
 
 	// Waiting for reply?
 	if (reply)
 	{
+#ifdef DOPUS_AXRT
+		LONG watch_ms = ipc_watchdog(), waited_ms = 0;
+		short wait_slot = (watch_ms >= 0) ? ipc_wait_add(task, ipc, command) : IPC_WAITS;
+		BOOL reported = FALSE;
+#endif
+
 		// Loop for a reply
 		FOREVER
 		{
@@ -420,11 +561,36 @@ IPTR LIBFUNC L_IPC_Command(REG(a0, IPCData *ipc),
 			*/
 
 			// Wait for a message
+#ifdef DOPUS_AXRT
+			if (watch_ms >= 0)
+			{
+				ULONG sig = 1UL << reply->mp_SigBit;
+
+				// Poll every 100 ms to notice a long wait
+				while (!(SetSignal(0, sig) & sig))
+				{
+					Delay(5);
+					waited_ms += 100;
+					if (!reported && waited_ms > watch_ms)
+					{
+						ipc_wait_report(task, watch_ms);
+						reported = TRUE;
+					}
+				}
+				continue;
+			}
+#endif
 			Wait(1 << reply->mp_SigBit);
 			/*
 							((sender_ipc)?(1<<sender_ipc->command_port->mp_SigBit):0));
 			*/
 		}
+
+#ifdef DOPUS_AXRT
+		if (reported)
+			bug("[IPC] %s got its reply after %ld ms\n", task->tc_Node.ln_Name ? task->tc_Node.ln_Name : "?", (long)waited_ms);
+		ipc_wait_remove(wait_slot);
+#endif
 
 		// Get result of command
 		result = msg->command;

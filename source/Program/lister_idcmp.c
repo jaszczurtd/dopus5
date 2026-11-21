@@ -568,7 +568,7 @@ void lister_process_msg(Lister *lister, struct IntuiMessage *msg)
 				if (!(lister->flags & LISTERF_LOCK))
 				{
 					// Toggle flag
-					lister->flags ^= LISTERF_KEY_SELECTION;
+					DOPUS_ATOMIC_XOR(lister->flags, LISTERF_KEY_SELECTION);
 
 					// Initialise area with new size
 					lister_init_filelist(lister);
@@ -992,11 +992,11 @@ void lister_process_msg(Lister *lister, struct IntuiMessage *msg)
 		{
 			lister->down_gadget = msg->IAddress;
 			ModifyIDCMP(lister->window, lister->window->IDCMPFlags | IDCMP_INTUITICKS);
-			lister->window->Flags |= WFLG_REPORTMOUSE;
+			DOPUS_ATOMIC_OR(lister->window->Flags, WFLG_REPORTMOUSE);
 		}
 
 		// Is gadget selected?
-		if (!(lister->down_gadget->Flags & GFLG_SELECTED))
+		if (!(DOPUS_ATOMIC_LOAD(lister->down_gadget->Flags) & GFLG_SELECTED))
 			break;
 
 		// Look at gadget ID
@@ -1054,7 +1054,7 @@ void lister_process_msg(Lister *lister, struct IntuiMessage *msg)
 
 		// Clear down gadget (IDCMP_INTUITICKS stays on for hover tracking)
 		lister->down_gadget = 0;
-		lister->window->Flags &= ~WFLG_REPORTMOUSE;
+		DOPUS_ATOMIC_AND(lister->window->Flags, ~WFLG_REPORTMOUSE);
 
 		// Look at GadgetID
 		switch (gadget->GadgetID)
@@ -1123,7 +1123,7 @@ void lister_process_msg(Lister *lister, struct IntuiMessage *msg)
 
 					// If we're not the source now set stored source bit
 					if (!(lister->flags & LISTERF_SOURCE))
-						lister->flags |= LISTERF_STORED_SOURCE;
+						DOPUS_ATOMIC_OR(lister->flags, LISTERF_STORED_SOURCE);
 				}
 
 				// Check path for FTP
@@ -1158,10 +1158,10 @@ void lister_process_msg(Lister *lister, struct IntuiMessage *msg)
 
 		// Lock format
 		case GAD_LOCK:
-			if (gadget->Flags & GFLG_SELECTED)
-				lister->more_flags |= LISTERF_LOCK_FORMAT;
+			if (DOPUS_ATOMIC_LOAD(gadget->Flags) & GFLG_SELECTED)
+				DOPUS_ATOMIC_OR(lister->more_flags, LISTERF_LOCK_FORMAT);
 			else
-				lister->more_flags &= ~LISTERF_LOCK_FORMAT;
+				DOPUS_ATOMIC_AND(lister->more_flags, ~LISTERF_LOCK_FORMAT);
 			break;
 
 		// Zoom
@@ -1176,8 +1176,7 @@ void lister_process_msg(Lister *lister, struct IntuiMessage *msg)
 
 		// Clear pointer to current lister
 		Forbid();
-		if (GUI->current_lister == lister)
-			GUI->current_lister = 0;
+		DOPUS_ATOMIC_CLEAR_IF(GUI->current_lister, lister);
 		Permit();
 
 		// Left button up
@@ -1230,7 +1229,7 @@ void lister_process_msg(Lister *lister, struct IntuiMessage *msg)
 			if (msg->Code == SELECTUP)
 			{
 				// Turn off mouse movements
-				lister->window->Flags &= ~WFLG_REPORTMOUSE;
+				DOPUS_ATOMIC_AND(lister->window->Flags, ~WFLG_REPORTMOUSE);
 
 				// Dragging separator?
 				if (lister->title_sel == 2)
@@ -1358,7 +1357,7 @@ void lister_process_msg(Lister *lister, struct IntuiMessage *msg)
 
 		// Unless we're playing with a toolbar, turn off mouse movements
 		if (!(lister->flags & LISTERF_TOOLBAR) || lister->tool_sel == -1)
-			lister->window->Flags &= ~WFLG_REPORTMOUSE;
+			DOPUS_ATOMIC_AND(lister->window->Flags, ~WFLG_REPORTMOUSE);
 
 		// Right button?
 		if (msg->Code == MENUDOWN)
@@ -1447,7 +1446,7 @@ void lister_process_msg(Lister *lister, struct IntuiMessage *msg)
 				lister_title_highlight(lister, item, lister->title_sel);
 
 				// Turn on mouse movements
-				lister->window->Flags |= WFLG_REPORTMOUSE;
+				DOPUS_ATOMIC_OR(lister->window->Flags, WFLG_REPORTMOUSE);
 				break;
 			}
 		}
@@ -1620,7 +1619,7 @@ void lister_process_msg(Lister *lister, struct IntuiMessage *msg)
 					if (info->id_DiskState == ID_VALIDATED)
 					{
 						// Activate window if not active
-						if (!(lister->window->Flags & WFLG_WINDOWACTIVE))
+						if (!(DOPUS_ATOMIC_LOAD(lister->window->Flags) & WFLG_WINDOWACTIVE))
 							ActivateWindow(lister->window);
 
 						// Start edit

@@ -15,7 +15,7 @@ short config_menus_which_list(config_menus_data *data, short x, short y)
 		if (CheckObjectArea((object = GetObject(data->objlist, pos)), x, y))
 		{
 			// If gadget is disabled, can't drop on it
-			if (GADGET(object)->Flags & GFLG_DISABLED)
+			if (DOPUS_ATOMIC_LOAD(GADGET(object)->Flags) & GFLG_DISABLED)
 				return -1;
 
 			// Return list number

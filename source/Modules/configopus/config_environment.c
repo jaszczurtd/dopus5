@@ -379,7 +379,7 @@ unsigned long LIBFUNC L_Config_Environment(REG(a0, Cfg_Environment *env),
 			while ((msg = GetWindowMsg(data->window->UserPort)))
 			{
 				struct IntuiMessage msg_copy;
-				struct Gadget *gadget;
+				struct Gadget *gadget = 0;
 				UWORD gadgetid = 0;
 
 				// Copy message and reply
@@ -779,7 +779,7 @@ unsigned long LIBFUNC L_Config_Environment(REG(a0, Cfg_Environment *env),
 							_config_env_palette_presets(data);
 
 							// Make sure gadget is deselected
-							gadget->Flags &= ~GFLG_SELECTED;
+							DOPUS_ATOMIC_AND(gadget->Flags, ~GFLG_SELECTED);
 							RefreshGList(gadget, data->window, 0, 1);
 
 							// Update sliders
@@ -830,7 +830,7 @@ unsigned long LIBFUNC L_Config_Environment(REG(a0, Cfg_Environment *env),
 							config_env_picture_menu(data, gadgetid - GAD_ENVIRONMENT_PICTURE_DESK_PREFS);
 
 							// Make sure gadget is deselected
-							gadget->Flags &= ~GFLG_SELECTED;
+							DOPUS_ATOMIC_AND(gadget->Flags, ~GFLG_SELECTED);
 							RefreshGList(gadget, data->window, 0, 1);
 						}
 						break;

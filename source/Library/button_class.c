@@ -257,7 +257,7 @@ IPTR LIBFUNC button_dispatch(REG(a0, Class *cl), REG(a2, Object *obj), REG(a1, M
 		data->justify = GetTagData(GTCustom_Justify, JUSTIFY_CENTER, tags);
 
 		// Get title
-		if (gadget->GadgetText && gadget->Flags & GFLG_LABELSTRING)
+		if (gadget->GadgetText && DOPUS_ATOMIC_LOAD(gadget->Flags) & GFLG_LABELSTRING)
 		{
 			char *ptr;
 			short pos = 0;
@@ -300,14 +300,14 @@ IPTR LIBFUNC button_dispatch(REG(a0, Class *cl), REG(a2, Object *obj), REG(a1, M
 			if ((tag = FindTagItem(GA_Disabled, ((struct opSet *)msg)->ops_AttrList)))
 			{
 				// Check state has changed
-				if (tag->ti_Data && !(gadget->Flags & GFLG_DISABLED))
+				if (tag->ti_Data && !(DOPUS_ATOMIC_LOAD(gadget->Flags) & GFLG_DISABLED))
 				{
-					gadget->Flags |= GFLG_DISABLED;
+					DOPUS_ATOMIC_OR(gadget->Flags, GFLG_DISABLED);
 					redraw = 1;
 				}
-				else if (!tag->ti_Data && gadget->Flags & GFLG_DISABLED)
+				else if (!tag->ti_Data && DOPUS_ATOMIC_LOAD(gadget->Flags) & GFLG_DISABLED)
 				{
-					gadget->Flags &= ~GFLG_DISABLED;
+					DOPUS_ATOMIC_AND(gadget->Flags, ~GFLG_DISABLED);
 					redraw = 1;
 				}
 
@@ -457,14 +457,14 @@ IPTR LIBFUNC button_dispatch(REG(a0, Class *cl), REG(a2, Object *obj), REG(a1, M
 			// Disabled?
 			if ((tag = FindTagItem(GA_Disabled, tags)))
 			{
-				if (tag->ti_Data && !(gadget->Flags & GFLG_DISABLED))
+				if (tag->ti_Data && !(DOPUS_ATOMIC_LOAD(gadget->Flags) & GFLG_DISABLED))
 				{
-					gadget->Flags |= GFLG_DISABLED;
+					DOPUS_ATOMIC_OR(gadget->Flags, GFLG_DISABLED);
 					redraw = 1;
 				}
-				else if (!tag->ti_Data && gadget->Flags & GFLG_DISABLED)
+				else if (!tag->ti_Data && DOPUS_ATOMIC_LOAD(gadget->Flags) & GFLG_DISABLED)
 				{
-					gadget->Flags &= ~GFLG_DISABLED;
+					DOPUS_ATOMIC_AND(gadget->Flags, ~GFLG_DISABLED);
 					redraw = 1;
 				}
 
@@ -480,14 +480,14 @@ IPTR LIBFUNC button_dispatch(REG(a0, Class *cl), REG(a2, Object *obj), REG(a1, M
 				if ((tag = FindTagItem(GTCB_Checked, tags)))
 				{
 					// Check state has changed
-					if (tag->ti_Data && !(gadget->Flags & GFLG_SELECTED))
+					if (tag->ti_Data && !(DOPUS_ATOMIC_LOAD(gadget->Flags) & GFLG_SELECTED))
 					{
-						gadget->Flags |= GFLG_SELECTED;
+						DOPUS_ATOMIC_OR(gadget->Flags, GFLG_SELECTED);
 						redraw = 1;
 					}
-					else if (!tag->ti_Data && gadget->Flags & GFLG_SELECTED)
+					else if (!tag->ti_Data && DOPUS_ATOMIC_LOAD(gadget->Flags) & GFLG_SELECTED)
 					{
-						gadget->Flags &= ~GFLG_SELECTED;
+						DOPUS_ATOMIC_AND(gadget->Flags, ~GFLG_SELECTED);
 						redraw = 1;
 					}
 				}
@@ -533,20 +533,19 @@ IPTR LIBFUNC button_dispatch(REG(a0, Class *cl), REG(a2, Object *obj), REG(a1, M
 		// Let string gadget handle itself
 		if (data->flags & BUTTONF_STRING)
 		{
-			unsigned short flags;
+			UWORD cleared = 0;
 
-			// Save gadget flags
-			flags = gadget->Flags;
-
-			// Disabled, but no ghosting?
-			if (gadget->Flags & GFLG_DISABLED && data->flags & BUTTONF_NO_GHOST)
-				gadget->Flags &= ~GFLG_DISABLED;
+			// Disabled, but no ghosting? Render as enabled
+			if (data->flags & BUTTONF_NO_GHOST)
+				cleared = DOPUS_ATOMIC_TEST_CLEAR(gadget->Flags, GFLG_DISABLED);
 
 			// Do gadget rendering
 			retval = DoSuperMethodA(cl, obj, msg);
 
-			// Restore flags
-			gadget->Flags = flags;
+			// Put back only the bit cleared here; other flags may have changed
+			// meanwhile (the owner sets attributes from its own process)
+			if (cleared)
+				DOPUS_ATOMIC_OR(gadget->Flags, cleared);
 		}
 		break;
 
@@ -605,14 +604,14 @@ IPTR LIBFUNC button_dispatch(REG(a0, Class *cl), REG(a2, Object *obj), REG(a1, M
 					if (msg->MethodID == GM_GOACTIVE)
 					{
 						// Save old selection state
-						if (gadget->Flags & GFLG_SELECTED)
+						if (DOPUS_ATOMIC_LOAD(gadget->Flags) & GFLG_SELECTED)
 							data->flags |= BUTTONF_SEL;
 						else
 							data->flags &= ~BUTTONF_SEL;
 
 						// Start action
 						data->flags |= BUTTONF_INSIDE;
-						gadget->Flags ^= GFLG_SELECTED;
+						DOPUS_ATOMIC_XOR(gadget->Flags, GFLG_SELECTED);
 						redraw = 1;
 					}
 
@@ -624,7 +623,7 @@ IPTR LIBFUNC button_dispatch(REG(a0, Class *cl), REG(a2, Object *obj), REG(a1, M
 						if (!(data->flags & BUTTONF_INSIDE))
 						{
 							data->flags |= BUTTONF_INSIDE;
-							gadget->Flags ^= GFLG_SELECTED;
+							DOPUS_ATOMIC_XOR(gadget->Flags, GFLG_SELECTED);
 							redraw = 1;
 						}
 					}
@@ -633,7 +632,7 @@ IPTR LIBFUNC button_dispatch(REG(a0, Class *cl), REG(a2, Object *obj), REG(a1, M
 					else if (data->flags & BUTTONF_INSIDE)
 					{
 						data->flags &= ~BUTTONF_INSIDE;
-						gadget->Flags ^= GFLG_SELECTED;
+						DOPUS_ATOMIC_XOR(gadget->Flags, GFLG_SELECTED);
 						redraw = 1;
 					}
 
@@ -646,17 +645,17 @@ IPTR LIBFUNC button_dispatch(REG(a0, Class *cl), REG(a2, Object *obj), REG(a1, M
 				else
 				{
 					// Has selection state changed?
-					if ((gadget->Flags & GFLG_SELECTED && !(data->flags & BUTTONF_SEL)) ||
-						(!(gadget->Flags & GFLG_SELECTED) && data->flags & BUTTONF_SEL))
+					if ((DOPUS_ATOMIC_LOAD(gadget->Flags) & GFLG_SELECTED && !(data->flags & BUTTONF_SEL)) ||
+						(!(DOPUS_ATOMIC_LOAD(gadget->Flags) & GFLG_SELECTED) && data->flags & BUTTONF_SEL))
 					{
 						// Button selected!
 						retval |= GMR_VERIFY;
 					}
 
 					// Deselect non-toggleselect buttons
-					if (gadget->Flags & GFLG_SELECTED && !(gadget->Activation & GACT_TOGGLESELECT))
+					if (DOPUS_ATOMIC_LOAD(gadget->Flags) & GFLG_SELECTED && !(gadget->Activation & GACT_TOGGLESELECT))
 					{
-						gadget->Flags &= ~GFLG_SELECTED;
+						DOPUS_ATOMIC_AND(gadget->Flags, ~GFLG_SELECTED);
 						redraw = 1;
 					}
 				}
@@ -775,7 +774,7 @@ void button_render(Class *cl, struct Gadget *gadget, ButtonData *data, struct gp
 	gadget_box = *((struct IBox *)&gadget->LeftEdge);
 
 	// Adjust for relative position and size
-	if (gadget->Flags & GFLG_RELRIGHT)
+	if (DOPUS_ATOMIC_LOAD(gadget->Flags) & GFLG_RELRIGHT)
 	{
 		// Requester?
 		if (render->gpr_GInfo->gi_Requester)
@@ -789,7 +788,7 @@ void button_render(Class *cl, struct Gadget *gadget, ButtonData *data, struct gp
 			gadget_box.Left += render->gpr_GInfo->gi_Window->Width;
 		}
 	}
-	if (gadget->Flags & GFLG_RELBOTTOM)
+	if (DOPUS_ATOMIC_LOAD(gadget->Flags) & GFLG_RELBOTTOM)
 	{
 		// Requester?
 		if (render->gpr_GInfo->gi_Requester)
@@ -803,7 +802,7 @@ void button_render(Class *cl, struct Gadget *gadget, ButtonData *data, struct gp
 			gadget_box.Top += render->gpr_GInfo->gi_Window->Height;
 		}
 	}
-	if (gadget->Flags & GFLG_RELWIDTH)
+	if (DOPUS_ATOMIC_LOAD(gadget->Flags) & GFLG_RELWIDTH)
 	{
 		// Requester?
 		if (render->gpr_GInfo->gi_Requester)
@@ -817,7 +816,7 @@ void button_render(Class *cl, struct Gadget *gadget, ButtonData *data, struct gp
 			gadget_box.Width += render->gpr_GInfo->gi_Window->Width;
 		}
 	}
-	if (gadget->Flags & GFLG_RELHEIGHT)
+	if (DOPUS_ATOMIC_LOAD(gadget->Flags) & GFLG_RELHEIGHT)
 	{
 		// Requester?
 		if (render->gpr_GInfo->gi_Requester)
@@ -837,17 +836,17 @@ void button_render(Class *cl, struct Gadget *gadget, ButtonData *data, struct gp
 	SetDrMd(rp, JAM1);
 
 	// Image in the border?
-	if (gadget->Flags & GFLG_GADGIMAGE && gadget->Activation & GACT_TOPBORDER)
+	if (DOPUS_ATOMIC_LOAD(gadget->Flags) & GFLG_GADGIMAGE && gadget->Activation & GACT_TOPBORDER)
 	{
 		long state;
 
 		// Get state; is window active?
-		if (render->gpr_GInfo->gi_Window->Flags & WFLG_WINDOWACTIVE)
+		if (DOPUS_ATOMIC_LOAD(render->gpr_GInfo->gi_Window->Flags) & WFLG_WINDOWACTIVE)
 		{
 			// Selected, busy or normal?
-			if (gadget->Flags & GFLG_SELECTED)
+			if (DOPUS_ATOMIC_LOAD(gadget->Flags) & GFLG_SELECTED)
 				state = IDS_SELECTED;
-			else if (gadget->Flags & GFLG_DISABLED)
+			else if (DOPUS_ATOMIC_LOAD(gadget->Flags) & GFLG_DISABLED)
 				state = IDS_DISABLED;
 			else
 				state = IDS_NORMAL;
@@ -857,9 +856,9 @@ void button_render(Class *cl, struct Gadget *gadget, ButtonData *data, struct gp
 		else
 		{
 			// Selected, busy or normal?
-			if (gadget->Flags & GFLG_SELECTED)
+			if (DOPUS_ATOMIC_LOAD(gadget->Flags) & GFLG_SELECTED)
 				state = IDS_INACTIVESELECTED;
-			else if (gadget->Flags & GFLG_DISABLED)
+			else if (DOPUS_ATOMIC_LOAD(gadget->Flags) & GFLG_DISABLED)
 				state = IDS_INACTIVEDISABLED;
 			else
 				state = IDS_INACTIVENORMAL;
@@ -944,7 +943,7 @@ void button_render(Class *cl, struct Gadget *gadget, ButtonData *data, struct gp
 
 		// Set pen to fill background
 		SetAPen(rp,
-				(gadget->Flags & GFLG_SELECTED) ? ((struct StringInfo *)gadget->SpecialInfo)->Extension->ActivePens[1]
+				(DOPUS_ATOMIC_LOAD(gadget->Flags) & GFLG_SELECTED) ? ((struct StringInfo *)gadget->SpecialInfo)->Extension->ActivePens[1]
 												: ((struct StringInfo *)gadget->SpecialInfo)->Extension->Pens[1]);
 
 		// Fill left-side?
@@ -1008,7 +1007,7 @@ void button_render(Class *cl, struct Gadget *gadget, ButtonData *data, struct gp
 		short bgpen, height, pcent;
 
 		// Get background pen depending on window activity
-		bgpen = (render->gpr_GInfo->gi_Window->Flags & WFLG_WINDOWACTIVE) ? pens[FILLPEN] : pens[BACKGROUNDPEN];
+		bgpen = (DOPUS_ATOMIC_LOAD(render->gpr_GInfo->gi_Window->Flags) & WFLG_WINDOWACTIVE) ? pens[FILLPEN] : pens[BACKGROUNDPEN];
 
 		// Get pointer to gauge data
 		gauge = (GaugeData *)data;
@@ -1044,7 +1043,7 @@ void button_render(Class *cl, struct Gadget *gadget, ButtonData *data, struct gp
 		box.Height -= 2;
 
 		// Get percentage free
-		pcent = L_CalcPercent(gauge->free, gauge->total, UtilityBase);
+		pcent = L_CalcPercent(gauge->free, gauge->total, (struct Library *)UtilityBase);
 
 		// Get height of selected area
 		height = UDivMod32(box.Height * pcent, 100);
@@ -1071,7 +1070,7 @@ void button_render(Class *cl, struct Gadget *gadget, ButtonData *data, struct gp
 			if (height > 2)
 			{
 				// Get background pen if active and set
-				if (render->gpr_GInfo->gi_Window->Flags & WFLG_WINDOWACTIVE)
+				if (DOPUS_ATOMIC_LOAD(render->gpr_GInfo->gi_Window->Flags) & WFLG_WINDOWACTIVE)
 				{
 					// Over 90%?
 					if (pcent >= 90 && gauge->fillpen_alert > -1)
@@ -1097,7 +1096,7 @@ void button_render(Class *cl, struct Gadget *gadget, ButtonData *data, struct gp
 		long state = IDS_NORMAL;
 
 		// Selected border?
-		if (gadget->Flags & GFLG_SELECTED && !(data->flags & BUTTONF_CHECK))
+		if (DOPUS_ATOMIC_LOAD(gadget->Flags) & GFLG_SELECTED && !(data->flags & BUTTONF_CHECK))
 			state = IDS_SELECTED;
 		else if (data->flags & BUTTONF_VIEW)
 			state = IDS_SELECTED;
@@ -1117,7 +1116,7 @@ void button_render(Class *cl, struct Gadget *gadget, ButtonData *data, struct gp
 
 			// Fill button interior
 			SetAPen(rp,
-					pens[(gadget->Flags & GFLG_SELECTED && !(data->flags & BUTTONF_CHECK)) ? FILLPEN : BACKGROUNDPEN]);
+					pens[(DOPUS_ATOMIC_LOAD(gadget->Flags) & GFLG_SELECTED && !(data->flags & BUTTONF_CHECK)) ? FILLPEN : BACKGROUNDPEN]);
 			RectFill(rp,
 					 box.Left + ((data->flags & BUTTONF_THIN) ? 1 : 2),
 					 box.Top + 1,
@@ -1136,7 +1135,7 @@ void button_render(Class *cl, struct Gadget *gadget, ButtonData *data, struct gp
 		}
 
 		// Selected check gadget?
-		if (data->flags & BUTTONF_CHECK && gadget->Flags & GFLG_SELECTED)
+		if (data->flags & BUTTONF_CHECK && DOPUS_ATOMIC_LOAD(gadget->Flags) & GFLG_SELECTED)
 		{
 			struct Image *image;
 
@@ -1227,8 +1226,8 @@ void button_render(Class *cl, struct Gadget *gadget, ButtonData *data, struct gp
 		// Set pen for text
 		if (data->place == PLACETEXT_IN)
 		{
-			SetAPen(rp, pens[(gadget->Flags & GFLG_SELECTED) ? FILLTEXTPEN : TEXTPEN]);
-			SetBPen(rp, pens[(gadget->Flags & GFLG_SELECTED) ? FILLPEN : BACKGROUNDPEN]);
+			SetAPen(rp, pens[(DOPUS_ATOMIC_LOAD(gadget->Flags) & GFLG_SELECTED) ? FILLTEXTPEN : TEXTPEN]);
+			SetBPen(rp, pens[(DOPUS_ATOMIC_LOAD(gadget->Flags) & GFLG_SELECTED) ? FILLPEN : BACKGROUNDPEN]);
 		}
 		else
 		{
@@ -1307,10 +1306,10 @@ void button_render(Class *cl, struct Gadget *gadget, ButtonData *data, struct gp
 	if (!(data->flags & BUTTONF_STRING))
 	{
 		// Get button image if there is one
-		if (gadget->Flags & GFLG_SELECTED && gadget->SelectRender && gadget->Flags & GFLG_GADGHIMAGE)
+		if (DOPUS_ATOMIC_LOAD(gadget->Flags) & GFLG_SELECTED && gadget->SelectRender && DOPUS_ATOMIC_LOAD(gadget->Flags) & GFLG_GADGHIMAGE)
 			image = (struct Image *)gadget->SelectRender;
-		else if ((!(gadget->Flags & GFLG_SELECTED) || !(gadget->Flags & GFLG_GADGHIMAGE)) && gadget->GadgetRender &&
-				 gadget->Flags & GFLG_GADGIMAGE)
+		else if ((!(DOPUS_ATOMIC_LOAD(gadget->Flags) & GFLG_SELECTED) || !(DOPUS_ATOMIC_LOAD(gadget->Flags) & GFLG_GADGHIMAGE)) && gadget->GadgetRender &&
+				 DOPUS_ATOMIC_LOAD(gadget->Flags) & GFLG_GADGIMAGE)
 			image = (struct Image *)gadget->GadgetRender;
 
 		// Draw image
@@ -1320,13 +1319,13 @@ void button_render(Class *cl, struct Gadget *gadget, ButtonData *data, struct gp
 						   image,
 						   box.Left,
 						   box.Top,
-						   (gadget->Flags & GFLG_SELECTED) ? IDS_SELECTED : IDS_NORMAL,
+						   (DOPUS_ATOMIC_LOAD(gadget->Flags) & GFLG_SELECTED) ? IDS_SELECTED : IDS_NORMAL,
 						   render->gpr_GInfo->gi_DrInfo);
 		}
 	}
 
 	// Disabled?
-	if (gadget->Flags & GFLG_DISABLED && !(data->flags & BUTTONF_NO_GHOST))
+	if (DOPUS_ATOMIC_LOAD(gadget->Flags) & GFLG_DISABLED && !(data->flags & BUTTONF_NO_GHOST))
 	{
 		unsigned short ghost[2];
 
@@ -1385,7 +1384,7 @@ void button_field_shrink(StringData *sdata, struct Gadget *gadget, struct Window
 		height = gadget->Height;
 
 		// Adjust for relative height
-		if (gadget->Flags & GFLG_RELHEIGHT)
+		if (DOPUS_ATOMIC_LOAD(gadget->Flags) & GFLG_RELHEIGHT)
 		{
 			// Requester?
 			if (req)
@@ -1422,6 +1421,6 @@ void button_field_shrink(StringData *sdata, struct Gadget *gadget, struct Window
 	gadget->Height -= shrink << 1;
 
 	// Rel bottom?
-	if (gadget->Flags & GFLG_RELBOTTOM)
+	if (DOPUS_ATOMIC_LOAD(gadget->Flags) & GFLG_RELBOTTOM)
 		gadget->TopEdge++;
 }

@@ -261,7 +261,7 @@ long SmartAskReplace(struct Window *parent,
 						buf2, GetString(&locale, MSG_REPLACE_SIZE_SMALLER), file_old->fib_Size - file_new->fib_Size);
 
 				// Add to string
-				strcat(buf, buf2);
+				memmove(buf + strlen(buf), buf2, strlen(buf2) + 1); // buf2 follows buf
 
 				// Same date?
 				if (date_test == TEST_SAME)
@@ -276,7 +276,7 @@ long SmartAskReplace(struct Window *parent,
 					lsprintf(buf2, GetString(&locale, MSG_REPLACE_DATE_OLDER), datebuf[0]);
 
 				// Add to string
-				strcat(buf, buf2);
+				memmove(buf + strlen(buf), buf2, strlen(buf2) + 1); // buf2 follows buf
 
 				// Got version info?
 				if (got_version == 3)
@@ -306,7 +306,7 @@ long SmartAskReplace(struct Window *parent,
 								 patch[0]);
 
 					// Add to string
-					strcat(buf, buf2);
+					memmove(buf + strlen(buf), buf2, strlen(buf2) + 1); // buf2 follows buf
 				}
 
 				// Take off last newline

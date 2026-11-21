@@ -2469,7 +2469,7 @@ void LIBFUNC L_AddWindowMenus(REG(a0, struct Window *window), REG(a1, const Menu
 	SetMenuStrip(window, wdata->menu_strip);
 
 	// Clear RMBTRAP flag in window
-	window->Flags &= ~WFLG_RMBTRAP;
+	DOPUS_ATOMIC_AND(window->Flags, ~WFLG_RMBTRAP);
 }
 
 /****************************************************************************
@@ -2487,7 +2487,7 @@ void LIBFUNC L_FreeWindowMenus(REG(a0, struct Window *window))
 	}
 
 	// Set RMBTRAP flag in window
-	window->Flags |= WFLG_RMBTRAP;
+	DOPUS_ATOMIC_OR(window->Flags, WFLG_RMBTRAP);
 }
 
 /****************************************************************************
@@ -2549,7 +2549,7 @@ void _layout_add_gad_image(APTR *memory, struct Gadget *gadget, struct Image *im
 			gadget->GadgetRender = (APTR)image;
 
 		// Set image flags
-		gadget->Flags |= GFLG_GADGIMAGE;
+		DOPUS_ATOMIC_OR(gadget->Flags, GFLG_GADGIMAGE);
 	}
 }
 

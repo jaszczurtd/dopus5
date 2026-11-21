@@ -392,6 +392,9 @@ For more information on Directory Opus for Windows please see:
 #define IPCF_INVALID (1 << 0)
 #define IPCF_LISTED (1 << 1)
 #define IPCF_STARTED (1 << 2)
+#ifdef DOPUS_AXRT
+	#define IPCF_LIVE (1 << 3)  // Holds LibData live_lock
+#endif
 
 #define IPCDATA(ipc) ((APTR)ipc->userdata)
 #define SET_IPCDATA(ipc, data) ipc->userdata = (APTR)data
@@ -1161,6 +1164,9 @@ typedef struct
 	long menu_id_base;	// Base ID for menu
 
 	struct Hook *render_hook;  // WBAPPICONA_RenderHook from AddAppIconA()
+#ifdef DOPUS_AXRT
+	long pending_acks;	// Removal notifications not yet replied, see wb.c
+#endif
 } AppEntry;
 
 struct AppSnapshotMsg

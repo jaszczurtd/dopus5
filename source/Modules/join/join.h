@@ -34,7 +34,8 @@ For more information on Directory Opus for Windows please see:
 // Do not change these defintions unless AROS becomes 64bit aware.
 #undef DO_64BIT
 #ifdef USE_64BIT
-	#if defined(__amigaos4__) || defined(__MORPHOS__)
+	// AxRT has the MorphOS Seek64() and SetFileSize64()
+	#if defined(__amigaos4__) || defined(__MORPHOS__) || defined(DOPUS_AXRT)
 		#define DO_64BIT
 	#endif
 #endif

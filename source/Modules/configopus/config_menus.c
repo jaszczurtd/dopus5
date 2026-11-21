@@ -528,7 +528,7 @@ IPTR LIBFUNC L_Config_Menus(REG(a0, IPCData *ipc),
 					else if (msg_copy.Code == 0x7f)
 					{
 						// Check list isn't disabled
-						if (GADGET(GetObject(data->objlist, GAD_MENUS_MENU_DEL + data->active))->Flags & GFLG_DISABLED)
+						if (DOPUS_ATOMIC_LOAD(GADGET(GetObject(data->objlist, GAD_MENUS_MENU_DEL + data->active))->Flags) & GFLG_DISABLED)
 							break;
 
 						// Menu?
@@ -554,7 +554,7 @@ IPTR LIBFUNC L_Config_Menus(REG(a0, IPCData *ipc),
 					else if (msg_copy.Code == '+' || msg_copy.Code == '=')
 					{
 						// Check list isn't disabled
-						if (GADGET(GetObject(data->objlist, GAD_MENUS_MENU_ADD + data->active))->Flags & GFLG_DISABLED)
+						if (DOPUS_ATOMIC_LOAD(GADGET(GetObject(data->objlist, GAD_MENUS_MENU_ADD + data->active))->Flags) & GFLG_DISABLED)
 							break;
 
 						// Add menu?
@@ -942,7 +942,7 @@ void config_menus_check_disable(config_menus_data *data, short type)
 	object = GetObject(data->objlist, GAD_MENUS_MENU + type);
 
 	// If parent list is disabled, disable everything
-	if (object && GADGET(object)->Flags & GFLG_DISABLED)
+	if (object && DOPUS_ATOMIC_LOAD(GADGET(object)->Flags) & GFLG_DISABLED)
 		disable_all = 1;
 
 	// Otherwise

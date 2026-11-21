@@ -22,6 +22,9 @@ For more information on Directory Opus for Windows please see:
 */
 
 #include "play.h"
+#ifdef DOPUS_AXRT
+	#include "play_host.h"
+#endif
 #include <devices/audio.h>
 #include <dopus/common.h>
 #if defined(__amigaos3__) || defined(__MORPHOS__)
@@ -170,6 +173,86 @@ void play_free(play_data *data)
 }
 
 // Play a sound file
+#ifdef DOPUS_AXRT
+// Waits for the host player and signals the module task when it ends
+static void play_host_waiter(play_data *data, struct Task *parent)
+{
+	play_host_wait(data->host_pid);
+	Forbid();
+	data->host_pid = 0;
+	data->host_waiter = 0;
+	Signal(parent, 1 << data->dt_signal);
+	Permit();
+}
+
+// Host path of a file on the AxRT root volume ("ROOT:x/y" is "/x/y")
+static BOOL play_host_path(const char *file, char *buf, int size)
+{
+	BPTR lock;
+	BOOL ok = FALSE;
+	char *name;
+
+	if (!(name = AllocVec(1024, 0)))
+		return FALSE;
+	if ((lock = Lock((STRPTR)file, ACCESS_READ)))
+	{
+		if (NameFromLock(lock, name, 1024) && !strncmp(name, "ROOT:", 5) && (int)strlen(name + 5) + 2 <= size)
+		{
+			buf[0] = '/';
+			strcpy(buf + 1, name + 5);
+			ok = TRUE;
+		}
+		UnLock(lock);
+	}
+	FreeVec(name);
+	return ok;
+}
+
+// Play through the Linux audio server; -1 if that is not possible
+static short play_host_file(play_data *data)
+{
+	char *path;
+	BOOL res;
+
+	if (!(path = AllocVec(1024, 0)))
+		return -1;
+	if (!play_host_path(data->file, path, 1024) || (data->host_pid = play_host_start(path)) <= 0)
+	{
+		data->host_pid = 0;
+		FreeVec(path);
+		return -1;
+	}
+	FreeVec(path);
+
+	SetSignal(0, 1 << data->dt_signal);
+	if (!(data->host_waiter = NewCreateTask(TASKTAG_PC, play_host_waiter,
+											TASKTAG_NAME, "dopus_play_host",
+											TASKTAG_ARG1, data,
+											TASKTAG_ARG2, FindTask(0),
+											TAG_DONE)))
+	{
+		play_host_stop(data->host_pid);
+		play_host_wait(data->host_pid);
+		data->host_pid = 0;
+		return -1;
+	}
+
+	play_update_info(data, (char *)-1, "???", "Linux audio", GetString(locale, MSG_STATUS_PLAYING));
+	if (data->window)
+		ClearWindowBusy(data->window);
+
+	// Until the player ends, or Next/Abort: then stop it and wait for the waiter
+	res = wait_for_play(data, 1);
+	Forbid();
+	if (data->host_waiter && data->host_pid)
+		play_host_stop(data->host_pid);
+	Permit();
+	while (data->host_waiter)
+		Wait(1 << data->dt_signal);
+	return res;
+}
+#endif
+
 BOOL play_file(play_data *data)
 {
 	short volume;
@@ -184,6 +267,15 @@ BOOL play_file(play_data *data)
 
 	// Initialise info fields
 	play_update_info(data, FilePart(data->file), 0, 0, GetString(locale, MSG_STATUS_LOADING));
+
+#ifdef DOPUS_AXRT
+	{
+		short res;
+
+		if ((res = play_host_file(data)) >= 0)
+			return (BOOL)res;
+	}
+#endif
 
 	// If we've got datatypes, see if it matches
 	if (DataTypesBase && (data->dt_object = NewDTObject(data->file,
@@ -315,7 +407,7 @@ void play_update_length(play_data *data)
 	GetDTAttrs(data->dt_object, SDTA_SampleLength, &length, SDTA_Period, &period, TAG_DONE);
 
 	// Get time to play
-	minutes = DivideU(UDivMod32((length * period), data->clock), 60, &seconds, UtilityBase);
+	minutes = DivideU(UDivMod32((length * period), data->clock), 60, &seconds, (struct Library *)UtilityBase);
 	if (minutes == 0 && seconds == 0)
 		seconds = 1;
 

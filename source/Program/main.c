@@ -25,6 +25,7 @@ For more information on Directory Opus for Windows please see:
 #include <stdlib.h>
 
 #include "dopus.h"
+#include "linux_places.h"
 #include "eliza.h"
 //#include "scripts.h"
 #include <proto/newicon.h>
@@ -253,7 +254,7 @@ void startup_open_dopuslib()
 #ifdef __amigaos4__
 		if (OpenLibIFace("intuition.library", (APTR)&IntuitionBase, (APTR)&IIntuition, 0))
 #else
-		if ((IntuitionBase = (struct IntuitionBase *)OpenLibrary("intuition.library", 0)))
+		if ((IntuitionBase = (APTR)OpenLibrary("intuition.library", 0)))
 #endif
 		{
 			struct EasyStruct easy;
@@ -589,7 +590,7 @@ void startup_init_gui()
 
 	// Locale patches installed?
 	if (locale.li_LocaleBase && ((struct LocaleBase *)locale.li_LocaleBase)->lb_SysPatches)
-		GUI->flags |= GUIF_LOCALE_OK;
+		DOPUS_ATOMIC_OR(GUI->flags, GUIF_LOCALE_OK);
 
 	// Calculate width of date field
 	if (locale.li_LocaleBase)
@@ -619,7 +620,7 @@ void startup_init_gui()
 
 	// See if SysIHack is running
 	if (FindTask("\xab sysihack \xbb"))
-		GUI->flags |= GUIF_SYSIHACK;
+		DOPUS_ATOMIC_OR(GUI->flags, GUIF_SYSIHACK);
 
 	// Allocate a string for spaces, and the global undo buffer
 	if (!(str_space_string = AllocMemH(global_memory_pool, MAXDISPLAYLENGTH)) ||
@@ -645,19 +646,20 @@ void startup_init_gui()
 
 	// Set requester pattern hook in library
 	SetReqBackFill(&GUI->req_pattern.hook, &GUI->screen_pointer);
-	GUI->flags2 |= GUIF2_BACKFILL_SET;
+	DOPUS_ATOMIC_OR(GUI->flags2, GUIF2_BACKFILL_SET);
 
 	// Build kickstart version string
 	if (GetVar("Kickstart", GUI->ver_kickstart, 15, GVF_GLOBAL_ONLY) < 1)
 	{
-		char *ptr3;
-		ULONG ptr, *ptr2;
 		UWORD ver, rev;
 
 #ifdef __AROS__
 		ver = ((struct Library *)SysBase)->lib_Version;
 		rev = ((struct Library *)SysBase)->lib_Revision;
 #else
+		char *ptr3;
+		ULONG ptr, *ptr2;
+
 		ptr2 = (ULONG *)0xffffec;
 		ptr = 0x1000000 - (*ptr2);
 		ptr3 = (char *)ptr + 12;
@@ -812,54 +814,54 @@ void startup_process_args(int argc, char **argv)
 #else
 		if (FindPort("WORKBENCH") == NULL)
 #endif
-			GUI->flags |= GUIF_DO_WBSTARTUP;
+			DOPUS_ATOMIC_OR(GUI->flags, GUIF_DO_WBSTARTUP);
 	}
 
 	// Got arguments?
 	if (arg_array)
 	{
 		// Tool priority
-		if ((ptr = FindToolType(arg_array, "TOOLPRI")))
+		if ((ptr = FindToolType((APTR)arg_array, "TOOLPRI")))
 			SetTaskPri((struct Task *)main_proc, atoi(ptr));
 
 		// Commodity priority
-		if ((ptr = FindToolType(arg_array, "CX_PRIORITY")))
+		if ((ptr = FindToolType((APTR)arg_array, "CX_PRIORITY")))
 			GUI->cx_pri = atoi(ptr);
 
 		// Environment file
-		if ((ptr = FindToolType(arg_array, "ENVIRONMENT")))
+		if ((ptr = FindToolType((APTR)arg_array, "ENVIRONMENT")))
 		{
 			strcpy(environment->path, ptr);
 			check_env = 1;
 		}
 
 		// Start hidden?
-		if ((ptr = FindToolType(arg_array, "CX_POPUP")) && MatchToolValue(ptr, "no"))
-			GUI->flags |= GUIF_HIDE_START | GUIF_QUIET;
+		if ((ptr = FindToolType((APTR)arg_array, "CX_POPUP")) && MatchToolValue(ptr, "no"))
+			DOPUS_ATOMIC_OR(GUI->flags, GUIF_HIDE_START | GUIF_QUIET);
 
 		// Quiet
-		if (FindToolType(arg_array, "QUIET"))
-			GUI->flags |= GUIF_QUIET;
+		if (FindToolType((APTR)arg_array, "QUIET"))
+			DOPUS_ATOMIC_OR(GUI->flags, GUIF_QUIET);
 
 		// No front
-		if (FindToolType(arg_array, "NOSCREENTOFRONT"))
-			GUI->flags2 |= GUIF2_NO_SCREENFRONT;
+		if (FindToolType((APTR)arg_array, "NOSCREENTOFRONT"))
+			DOPUS_ATOMIC_OR(GUI->flags2, GUIF2_NO_SCREENFRONT);
 
 		// Do Workbench startup drawer?
-		if ((ptr = FindToolType(arg_array, "WBSTARTUP")))
+		if ((ptr = FindToolType((APTR)arg_array, "WBSTARTUP")))
 		{
 			if ((MatchToolValue(ptr, "yes")))
-				GUI->flags |= GUIF_DO_WBSTARTUP;
+				DOPUS_ATOMIC_OR(GUI->flags, GUIF_DO_WBSTARTUP);
 			else
-				GUI->flags &= ~GUIF_DO_WBSTARTUP;
+				DOPUS_ATOMIC_AND(GUI->flags, ~GUIF_DO_WBSTARTUP);
 		}
 
 		// Drawer to run instead of SYS:WBStartup?
-		if ((ptr = FindToolType(arg_array, "STARTUPDRAWER")))
+		if ((ptr = FindToolType((APTR)arg_array, "STARTUPDRAWER")))
 			stccpy(GUI->startup_drawer, ptr, sizeof(GUI->startup_drawer));
 
 		// Startup picture?
-		if ((ptr = FindToolType(arg_array, "STARTUPPIC")))
+		if ((ptr = FindToolType((APTR)arg_array, "STARTUPPIC")))
 		{
 			// Get picture name
 			stccpy(GUI->startup_pic, ptr, 79);
@@ -1047,7 +1049,7 @@ void startup_init_ipc()
 	main_ipc.proc = (struct Process *)task;
 	main_ipc.list = 0;
 	main_ipc.command_port = CreateMsgPort();
-	GUI->flags |= GUIF_OK;
+	DOPUS_ATOMIC_OR(GUI->flags, GUIF_OK);
 }
 
 // Initialise message ports
@@ -1084,39 +1086,39 @@ void startup_init_ports()
 void startup_get_env(void)
 {
 	// Clear flags
-	GUI->flags &= ~(GUIF_CLOCK | GUIF_SAVE_ICONS | GUIF_FILE_FILTER | GUIF_DEFPUBSCR | GUIF_VIEW_ICONS |
-					GUIF_ICON_ACTION | GUIF_SHOW_ALL);
+	DOPUS_ATOMIC_AND(GUI->flags, ~(GUIF_CLOCK | GUIF_SAVE_ICONS | GUIF_FILE_FILTER | GUIF_DEFPUBSCR | GUIF_VIEW_ICONS |
+					GUIF_ICON_ACTION | GUIF_SHOW_ALL));
 
 	// Main system variable
 	if (GetVar("dopus/dopus", GUI->work_buffer, sizeof(GUI->work_buffer), GVF_GLOBAL_ONLY) > 0)
 	{
 		// Clock?
 		if (strstr(GUI->work_buffer, "-clock-"))
-			GUI->flags |= GUIF_CLOCK;
+			DOPUS_ATOMIC_OR(GUI->flags, GUIF_CLOCK);
 
 		// Create icons?
 		if (strstr(GUI->work_buffer, "-icons-"))
-			GUI->flags |= GUIF_SAVE_ICONS;
+			DOPUS_ATOMIC_OR(GUI->flags, GUIF_SAVE_ICONS);
 
 		// File filter?
 		if (strstr(GUI->work_buffer, "-filter-"))
-			GUI->flags |= GUIF_FILE_FILTER;
+			DOPUS_ATOMIC_OR(GUI->flags, GUIF_FILE_FILTER);
 
 		// Def public screen?
 		if (strstr(GUI->work_buffer, "-defpub-"))
-			GUI->flags |= GUIF_DEFPUBSCR;
+			DOPUS_ATOMIC_OR(GUI->flags, GUIF_DEFPUBSCR);
 
 		// View icons?
 		if (strstr(GUI->work_buffer, "-showicons-"))
-			GUI->flags |= GUIF_VIEW_ICONS;
+			DOPUS_ATOMIC_OR(GUI->flags, GUIF_VIEW_ICONS);
 
 		// Icon action?
 		if (strstr(GUI->work_buffer, "-iconaction-"))
-			GUI->flags |= GUIF_ICON_ACTION;
+			DOPUS_ATOMIC_OR(GUI->flags, GUIF_ICON_ACTION);
 
 		// Show all?
 		if (strstr(GUI->work_buffer, "-showall-"))
-			GUI->flags |= GUIF_SHOW_ALL;
+			DOPUS_ATOMIC_OR(GUI->flags, GUIF_SHOW_ALL);
 	}
 }
 
@@ -1228,6 +1230,12 @@ void startup_init_filetypes()
 void startup_init_notification()
 {
 	// Start notification of filetype directory
+#ifdef DOPUS_AXRT
+	// Linux places for the device list
+	places_init();
+	places_sync();
+#endif
+
 	GUI->filetype_notify = start_file_notify("DOpus5:Filetypes", NOTIFY_FILETYPES_CHANGED, GUI->appmsg_port);
 
 	// Start notification of modules directory
@@ -1362,14 +1370,14 @@ void startup_misc_final()
 {
 	// Launch startup script
 	RunScript(SCRIPT_STARTUP, 0);
-	GUI->flags |= GUIF_DONE_STARTUP;
+	DOPUS_ATOMIC_OR(GUI->flags, GUIF_DONE_STARTUP);
 
 	// Is REXX running?
 	Forbid();
 	if (FindPort("REXX"))
 	{
 		// Set flag so we know it is
-		GUI->flags |= GUIF_REXX;
+		DOPUS_ATOMIC_OR(GUI->flags, GUIF_REXX);
 
 		// Launch process to scan for modules
 		misc_startup("dopus_module_sniffer", MAIN_SNIFF_MODULES, GUI->window, 0, 0);

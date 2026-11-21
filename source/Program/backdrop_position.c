@@ -50,7 +50,7 @@ long backdrop_arrange_objects(BackdropInfo *info)
 	lock_listlock(&info->objects, 0);
 
 	// If window is backdrop, bounds-check icons
-	if (info->window && info->window->Flags & WFLG_BACKDROP)
+	if (info->window && DOPUS_ATOMIC_LOAD(info->window->Flags) & WFLG_BACKDROP)
 	{
 		// Go through backdrop list
 		for (object = (BackdropObject *)info->objects.list.lh_Head; object->node.ln_Succ;
@@ -273,7 +273,7 @@ void backdrop_position_object(BackdropInfo *info,
 			rect.MaxY = rect.MinY + height - 1;
 
 			// Would this take icon outside the display on a backdrop window?
-			if (info->window && info->window->Flags & WFLG_BACKDROP)
+			if (info->window && DOPUS_ATOMIC_LOAD(info->window->Flags) & WFLG_BACKDROP)
 			{
 				// See if icon is out of display
 				if (rect.MaxX > info->area.MaxX || rect.MaxY > info->area.MaxY)
@@ -324,7 +324,7 @@ void backdrop_position_object(BackdropInfo *info,
 					}
 
 					// Otherwise, too high for backdrop window?
-					else if (info->window && info->window->Flags & WFLG_BACKDROP &&
+					else if (info->window && DOPUS_ATOMIC_LOAD(info->window->Flags) & WFLG_BACKDROP &&
 							 y > pos_area->ip_Area.Top + pos_area->ip_Area.Height)
 					{
 						// Fail
@@ -467,7 +467,7 @@ struct MinList *backdrop_build_poslist(BackdropInfo *bdinfo, ULONG flags)
 					info->ip_Area = *((struct IBox *)&desk->data.dt_Data);
 
 					// Is the main window open, in backdrop mode?
-					if (bdinfo->window && bdinfo->window->Flags & WFLG_BACKDROP)
+					if (bdinfo->window && DOPUS_ATOMIC_LOAD(bdinfo->window->Flags) & WFLG_BACKDROP)
 					{
 						// See if area is outside of bounds
 						if (info->ip_Area.Left > bdinfo->size.MaxX || info->ip_Area.Top > bdinfo->size.MaxY)

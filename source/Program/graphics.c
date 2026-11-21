@@ -78,7 +78,7 @@ void show_list_selector(Lister *lister, short line, BOOL erase)
 	top += (height - image_height) >> 1;
 
 	// Is lister in damage refresh mode?
-	if (lister->window->Flags & WFLG_WINDOWREFRESH)
+	if (DOPUS_ATOMIC_LOAD(lister->window->Flags) & WFLG_WINDOWREFRESH)
 	{
 		struct Rectangle rect;
 
@@ -99,7 +99,9 @@ void show_list_selector(Lister *lister, short line, BOOL erase)
 		rect.MaxY = top + image_height - 1;
 
 		// Add to damage list
+		DOPUS_DAMAGE_LOCK(lister->window->WLayer);
 		OrRectRegion(lister->window->WLayer->DamageList, &rect);
+		DOPUS_DAMAGE_UNLOCK(lister->window->WLayer);
 
 		// Continue with refresh
 		BeginRefresh(lister->window);
@@ -158,7 +160,7 @@ void fill_out_cover_gadget(struct Gadget *gadget, struct Gadget *cover)
 
 	// Fix flags, etc
 	cover->NextGadget = 0;
-	cover->Flags &= GFLG_RELBOTTOM | GFLG_RELRIGHT;
+	DOPUS_ATOMIC_AND(cover->Flags, GFLG_RELBOTTOM | GFLG_RELRIGHT);
 	cover->Activation = 0;
 	cover->GadgetType = GTYP_BOOLGADGET;
 	cover->GadgetRender = 0;
@@ -173,7 +175,7 @@ void LockScreenLayer(struct Screen *screen)
 	{
 		// Lock layerinfo
 		LockLayerInfo(&screen->LayerInfo);
-		GUI->flags |= GUIF_LAYER_LOCKED;
+		DOPUS_ATOMIC_OR(GUI->flags, GUIF_LAYER_LOCKED);
 	}
 }
 
@@ -185,6 +187,6 @@ void UnlockScreenLayer(struct Screen *screen)
 	{
 		// Unlock layerinfo
 		UnlockLayerInfo(&screen->LayerInfo);
-		GUI->flags &= ~GUIF_LAYER_LOCKED;
+		DOPUS_ATOMIC_AND(GUI->flags, ~GUIF_LAYER_LOCKED);
 	}
 }

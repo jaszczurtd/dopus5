@@ -236,7 +236,7 @@ IPTR LIBFUNC listview_dispatch(REG(a0, Class *cl), REG(a2, Object *obj), REG(a1,
 													GA_Height,
 													data->dims.Height - 4 - (data->arrow_height << 1),
 													GA_Disabled,
-													(gadget->Flags & GFLG_DISABLED) ? TRUE : FALSE,
+													(DOPUS_ATOMIC_LOAD(gadget->Flags) & GFLG_DISABLED) ? TRUE : FALSE,
 													PGA_Freedom,
 													FREEVERT,
 													PGA_NewLook,
@@ -294,7 +294,7 @@ IPTR LIBFUNC listview_dispatch(REG(a0, Class *cl), REG(a2, Object *obj), REG(a1,
 																  GA_Image,
 																  image,
 																  GA_Disabled,
-																  (gadget->Flags & GFLG_DISABLED) ? TRUE : FALSE,
+																  (DOPUS_ATOMIC_LOAD(gadget->Flags) & GFLG_DISABLED) ? TRUE : FALSE,
 																  ICA_TARGET,
 																  gadget,
 																  ICA_MAP,
@@ -341,7 +341,7 @@ IPTR LIBFUNC listview_dispatch(REG(a0, Class *cl), REG(a2, Object *obj), REG(a1,
 						 GA_Image,
 						 image,
 						 GA_Disabled,
-						 (gadget->Flags & GFLG_DISABLED) ? TRUE : FALSE,
+						 (DOPUS_ATOMIC_LOAD(gadget->Flags) & GFLG_DISABLED) ? TRUE : FALSE,
 						 ICA_TARGET,
 						 gadget,
 						 ICA_MAP,
@@ -597,7 +597,7 @@ IPTR LIBFUNC listview_dispatch(REG(a0, Class *cl), REG(a2, Object *obj), REG(a1,
 				data->sel = -1;
 
 			// Changed?
-			if (data->sel != old && !(gadget->Flags & GFLG_DISABLED))
+			if (data->sel != old && !(DOPUS_ATOMIC_LOAD(gadget->Flags) & GFLG_DISABLED))
 			{
 				// Save selection
 				if (!redraw)
@@ -616,7 +616,7 @@ IPTR LIBFUNC listview_dispatch(REG(a0, Class *cl), REG(a2, Object *obj), REG(a1,
 		if (msg->MethodID == OM_SET && (tag = FindTagItem(GA_Disabled, tags)))
 		{
 			// Different to current state?
-			if ((tag->ti_Data && !(gadget->Flags & GFLG_DISABLED)) || (!tag->ti_Data && gadget->Flags & GFLG_DISABLED))
+			if ((tag->ti_Data && !(DOPUS_ATOMIC_LOAD(gadget->Flags) & GFLG_DISABLED)) || (!tag->ti_Data && DOPUS_ATOMIC_LOAD(gadget->Flags) & GFLG_DISABLED))
 			{
 				struct TagItem distags[2];
 				short a;
@@ -641,7 +641,7 @@ IPTR LIBFUNC listview_dispatch(REG(a0, Class *cl), REG(a2, Object *obj), REG(a1,
 				}
 
 				// Change disable state and redraw
-				gadget->Flags ^= GFLG_DISABLED;
+				DOPUS_ATOMIC_XOR(gadget->Flags, GFLG_DISABLED);
 				redraw = 1;
 			}
 		}
@@ -889,7 +889,7 @@ IPTR LIBFUNC listview_dispatch(REG(a0, Class *cl), REG(a2, Object *obj), REG(a1,
 			retval = GMR_NOREUSE;
 
 			// Ok to go active?
-			if (!(gadget->Flags & GFLG_DISABLED) && input->gpi_IEvent)
+			if (!(DOPUS_ATOMIC_LOAD(gadget->Flags) & GFLG_DISABLED) && input->gpi_IEvent)
 			{
 				// Left button down and valid list?
 				if (input->gpi_IEvent->ie_Code == SELECTDOWN && data->labels &&
@@ -922,7 +922,7 @@ IPTR LIBFUNC listview_dispatch(REG(a0, Class *cl), REG(a2, Object *obj), REG(a1,
 						}
 
 						// Set selected flag
-						gadget->Flags |= GFLG_SELECTED;
+						DOPUS_ATOMIC_OR(gadget->Flags, GFLG_SELECTED);
 					}
 				}
 			}
@@ -932,7 +932,7 @@ IPTR LIBFUNC listview_dispatch(REG(a0, Class *cl), REG(a2, Object *obj), REG(a1,
 		else if (msg->MethodID == GM_GOINACTIVE)
 		{
 			// Clear selected flag
-			gadget->Flags &= ~GFLG_SELECTED;
+			DOPUS_ATOMIC_AND(gadget->Flags, ~GFLG_SELECTED);
 
 			// If we're showing selection with checks, we need to redraw last selection
 			if ((data->flags & (LVF_SHOW_SELECTED | LVF_SELECTED_CHECK)) == (LVF_SHOW_SELECTED | LVF_SELECTED_CHECK))
@@ -1356,7 +1356,7 @@ void listview_render(Class *cl, struct Gadget *gadget, ListViewData *data, struc
 		}
 
 		// Disabled?
-		if (gadget->Flags & GFLG_DISABLED)
+		if (DOPUS_ATOMIC_LOAD(gadget->Flags) & GFLG_DISABLED)
 		{
 			unsigned short ghost[2];
 
@@ -1548,13 +1548,13 @@ void listview_draw_item(Class *cl,
 	// Does this item need a highlight select?
 	if (high)
 	{
-		if ((!(data->flags & LVF_CANCEL) && gadget->Flags & GFLG_SELECTED) ||
+		if ((!(data->flags & LVF_CANCEL) && DOPUS_ATOMIC_LOAD(gadget->Flags) & GFLG_SELECTED) ||
 			(data->flags & LVF_SHOW_SELECTED && !(data->flags & LVF_SELECTED_CHECK)))
 			selected = 1;
 	}
 
 	// Highlight selection?
-	if (high && !(gadget->Flags & GFLG_SELECTED) && data->flags & LVF_SELECTED_HIGH)
+	if (high && !(DOPUS_ATOMIC_LOAD(gadget->Flags) & GFLG_SELECTED) && data->flags & LVF_SELECTED_HIGH)
 	{
 		fpen = drawinfo->dri_Pens[HIGHLIGHTTEXTPEN];
 	}

@@ -1297,7 +1297,7 @@ BOOL read_view(read_data *data)
 				if (msg->Class == IDCMP_MENUVERIFY)
 				{
 					// Check right button is down and window is active
-					if (msg->Qualifier & IEQUALIFIER_RBUTTON && data->window->Flags & WFLG_WINDOWACTIVE)
+					if (msg->Qualifier & IEQUALIFIER_RBUTTON && DOPUS_ATOMIC_LOAD(data->window->Flags) & WFLG_WINDOWACTIVE)
 					{
 						// See if mouse is within window boundaries
 						if (msg->MouseX > data->window->BorderLeft &&
@@ -1971,7 +1971,7 @@ BOOL read_view(read_data *data)
 							data->sel_bottom_line = data->sel_top_line;
 
 							// Turn on mouse reporting and ticks and disable menus
-							data->window->Flags |= WFLG_REPORTMOUSE | WFLG_RMBTRAP;
+							DOPUS_ATOMIC_OR(data->window->Flags, WFLG_REPORTMOUSE | WFLG_RMBTRAP);
 							ModifyIDCMP(data->window, data->window->IDCMPFlags | IDCMP_INTUITICKS);
 
 							// Show highlighted text
@@ -1986,10 +1986,10 @@ BOOL read_view(read_data *data)
 					else if (msg_copy.Code == SELECTUP)
 					{
 						// Are we highlighting?
-						if (data->window->Flags & WFLG_REPORTMOUSE)
+						if (DOPUS_ATOMIC_LOAD(data->window->Flags) & WFLG_REPORTMOUSE)
 						{
 							// Turn off mouse reporting and ticks and enable menus
-							data->window->Flags &= ~(WFLG_REPORTMOUSE | WFLG_RMBTRAP);
+							DOPUS_ATOMIC_AND(data->window->Flags, ~(WFLG_REPORTMOUSE | WFLG_RMBTRAP));
 							ModifyIDCMP(data->window, data->window->IDCMPFlags & ~IDCMP_INTUITICKS);
 
 							// Was the highlight ok?
@@ -2048,7 +2048,7 @@ BOOL read_view(read_data *data)
 				case IDCMP_INTUITICKS:
 
 					// Is mouse button down?
-					if (!(msg_copy.Qualifier & IEQUALIFIER_LEFTBUTTON) || !(data->window->Flags & WFLG_REPORTMOUSE))
+					if (!(msg_copy.Qualifier & IEQUALIFIER_LEFTBUTTON) || !(DOPUS_ATOMIC_LOAD(data->window->Flags) & WFLG_REPORTMOUSE))
 						break;
 
 					// Get scroll direction
@@ -2086,7 +2086,7 @@ BOOL read_view(read_data *data)
 					short old_pos, old_line;
 
 					// Is mouse button down?
-					if (!(msg_copy.Qualifier & IEQUALIFIER_LEFTBUTTON) || !(data->window->Flags & WFLG_REPORTMOUSE))
+					if (!(msg_copy.Qualifier & IEQUALIFIER_LEFTBUTTON) || !(DOPUS_ATOMIC_LOAD(data->window->Flags) & WFLG_REPORTMOUSE))
 						break;
 
 					// Save old end

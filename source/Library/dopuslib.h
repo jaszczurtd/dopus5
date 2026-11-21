@@ -151,6 +151,14 @@ struct LibData
 	BPTR path_list;
 	struct SignalSemaphore path_lock;
 
+#ifdef DOPUS_AXRT
+	// Held shared by every running IPC process, see ipc.c
+	struct SignalSemaphore live_lock;
+
+	// Replies to AppIcon removal notifications, read by the launcher
+	struct MsgPort *app_ack_port;
+#endif
+
 	// struct Library		*int_base;
 	ULONG pad2;
 	struct MinList error_list;
@@ -297,6 +305,15 @@ void launcher_proc(void);
 // datatypes
 ULONG ASM dt_dispatch(REG(a0, Class *cl), REG(a2, Object *obj), REG(a1, Msg msg));
 void dt_install_patch(struct LibData *data);
+void send_notify_msg(ULONG type,
+					 IPTR data,
+					 ULONG flags,
+					 short wait,
+					 char *name,
+					 struct FileInfoBlock *fib,
+					 struct MyLibrary *libbase,
+					 struct MsgPort *ack_port,
+					 long *ack_count);
 void dt_remove_patch(struct LibData *data);
 
 //-----PROTOTYPES-----//

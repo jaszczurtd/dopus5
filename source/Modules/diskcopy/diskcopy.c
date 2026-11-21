@@ -734,7 +734,7 @@ BOOL start_diskcopy(diskcopy_data *data)
 		GetProgressWindowTags(status, PW_Window, (IPTR)&window, TAG_END);
 
 		// Is window not active?
-		if (!window || !(window->Flags & WFLG_WINDOWACTIVE))
+		if (!window || !(DOPUS_ATOMIC_LOAD(window->Flags) & WFLG_WINDOWACTIVE))
 			noactive = 1;
 
 		// Close status window
@@ -834,7 +834,7 @@ BOOL do_diskcopy(diskcopy_data *data, APTR status)
 	root_track = DivideU(data->source->dh_root,
 						 data->source->dh_geo->de_BlocksPerTrack * data->source->dh_geo->de_Surfaces,
 						 &root_offset,
-						 UtilityBase);
+						 (struct Library *)UtilityBase);
 	root_offset *= data->source->dh_blocksize;
 
 	// Got Info?

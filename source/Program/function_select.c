@@ -378,15 +378,15 @@ int function_select_complex(IPCData *ipc, SelectData *data, struct Window *paren
 						gadget = GADGET(GetObject(objlist, GAD_SELECT_PROTECTION + bit));
 
 						// Gadget not disabled?
-						if (!(gadget->Flags & GFLG_DISABLED))
+						if (!(DOPUS_ATOMIC_LOAD(gadget->Flags) & GFLG_DISABLED))
 						{
 							// Toggle state
-							gadget->Flags ^= GFLG_SELECTED;
+							DOPUS_ATOMIC_XOR(gadget->Flags, GFLG_SELECTED);
 							RefreshGList(gadget, window, 0, 1);
 							data->bits ^= (1 << (15 - bit));
 
 							// Need to turn opposite bit off if this is on
-							if (gadget->Flags & GFLG_SELECTED)
+							if (DOPUS_ATOMIC_LOAD(gadget->Flags) & GFLG_SELECTED)
 							{
 								if (bit < 8)
 									bit += 8;
@@ -419,13 +419,13 @@ int function_select_complex(IPCData *ipc, SelectData *data, struct Window *paren
 						break;
 
 					// Set bit in select data
-					if (gadget->Flags & GFLG_SELECTED)
+					if (DOPUS_ATOMIC_LOAD(gadget->Flags) & GFLG_SELECTED)
 						data->bits |= 1 << (15 - bit);
 					else
 						data->bits &= ~(1 << (15 - bit));
 
 					// Need to turn opposite bit off if this is on
-					if (gadget->Flags & GFLG_SELECTED)
+					if (DOPUS_ATOMIC_LOAD(gadget->Flags) & GFLG_SELECTED)
 					{
 						if (bit < 8)
 							bit += 8;

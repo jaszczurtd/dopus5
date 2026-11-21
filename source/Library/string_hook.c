@@ -192,10 +192,10 @@ ULONG ASM string_edit_hook(REG(a0, HookData *hook), REG(a2, struct SGWork *work)
 						for (gadget = work->Gadget->NextGadget; gadget; gadget = gadget->NextGadget)
 						{
 							// Not disabled?
-							if (!(gadget->Flags & GFLG_DISABLED))
+							if (!(DOPUS_ATOMIC_LOAD(gadget->Flags) & GFLG_DISABLED))
 							{
 								// Tab cycle set?
-								if (gadget->Flags & GFLG_TABCYCLE)
+								if (DOPUS_ATOMIC_LOAD(gadget->Flags) & GFLG_TABCYCLE)
 								{
 									// Activate next gadget
 									work->Actions |= SGA_NEXTACTIVE;

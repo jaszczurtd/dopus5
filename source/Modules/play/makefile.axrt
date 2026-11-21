@@ -1,6 +1,9 @@
 # AxRT build of this component; shared rules and variables in axrt.mk.
 include makefile.objs
 
+# Playback through the Linux audio server
+COMMON_OBJS   += play_host.o
+
 AXRT_TOP      := ../..
 AXRT_KIND     := module
 AXRT_INCLUDES := -I../../Include -Iinit -Iinit/../ -I../../

@@ -42,7 +42,7 @@ void quit(BOOL script)
 	if (GUI)
 	{
 		// Clear 'startup' flag for scripts
-		GUI->flags &= ~GUIF_DONE_STARTUP;
+		DOPUS_ATOMIC_AND(GUI->flags, ~GUIF_DONE_STARTUP);
 
 		// Close commodities
 		cx_remove(GUI->cx);
@@ -70,7 +70,7 @@ void quit(BOOL script)
 			RunScript(SCRIPT_SHUTDOWN, 0);
 
 		// Set quit flag
-		GUI->flags |= GUIF_PENDING_QUIT;
+		DOPUS_ATOMIC_OR(GUI->flags, GUIF_PENDING_QUIT);
 
 		// Send quit notifications while ARexx and application hooks are still alive
 		quit_notify();
@@ -111,6 +111,28 @@ void quit(BOOL script)
 		IPC_ListQuit(&GUI->startmenu_list, &main_ipc, 0, TRUE);
 		IPC_ListQuit(&GUI->process_list, &main_ipc, 0, TRUE);
 		IPC_ListQuit(&GUI->function_list, &main_ipc, 0, TRUE);
+
+#ifdef DOPUS_AXRT
+		// The lists are empty once each process said goodbye, but processes
+		// still clean up in parallel; wait (at most 5 s) until all are done
+		{
+			struct SignalSemaphore *live;
+			short count;
+
+			Forbid();
+			live = FindSemaphore((CONST_STRPTR)DOPUS_LIVE_SEMAPHORE);
+			Permit();
+			for (count = 0; live && count < 250; count++)
+			{
+				if (AttemptSemaphore(live))
+				{
+					ReleaseSemaphore(live);
+					break;
+				}
+				Delay(1);
+			}
+		}
+#endif
 
 		// Free buffers
 		buffers_clear(0);
@@ -199,8 +221,10 @@ void quit(BOOL script)
 	DeleteMsgPort(main_ipc.command_port);
 	DeleteMsgPort(main_ipc.reply_port);
 
+#ifndef DOPUS_AXRT
 	// Pause here for a couple of seconds to let everything clean up
 	Delay(3 * 50);
+#endif
 
 	// Free global data
 	FreeMemHandle(global_memory_pool);

@@ -2893,6 +2893,8 @@
 			 /* s */)
 
 #ifndef NO_INLINE_STDARG
+	// Replaces the generic GCC version from clib/dopus5_protos.h
+	#undef SimpleRequestTags
 	#define SimpleRequestTags(window, title, buttons, message, ...)                 \
 		({                                                                          \
 			IPTR __args[] = {AROS_PP_VARIADIC_CAST2IPTR(__VA_ARGS__)};              \

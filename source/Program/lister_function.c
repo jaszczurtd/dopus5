@@ -56,8 +56,8 @@ int lister_do_function(Lister *lister, IPTR func)
 		// If not special buffer or icons, make lister the source
 		if (spec_ok)
 		{
-			lister->flags |= LISTERF_SOURCE;
-			lister->flags &= ~(LISTERF_DEST | LISTERF_STORED_SOURCE | LISTERF_STORED_DEST);
+			DOPUS_ATOMIC_OR(lister->flags, LISTERF_SOURCE);
+			DOPUS_ATOMIC_AND(lister->flags, ~(LISTERF_DEST | LISTERF_STORED_SOURCE | LISTERF_STORED_DEST));
 			lister_check_source(lister);
 			show_status = 1;
 		}
@@ -76,8 +76,8 @@ int lister_do_function(Lister *lister, IPTR func)
 		// If not special buffer, make lister the destination
 		if (spec_ok)
 		{
-			lister->flags |= LISTERF_DEST;
-			lister->flags &= ~(LISTERF_SOURCE | LISTERF_STORED_SOURCE | LISTERF_STORED_DEST);
+			DOPUS_ATOMIC_OR(lister->flags, LISTERF_DEST);
+			DOPUS_ATOMIC_AND(lister->flags, ~(LISTERF_SOURCE | LISTERF_STORED_SOURCE | LISTERF_STORED_DEST));
 			lister_check_dest(lister);
 			show_status = 1;
 		}
@@ -96,8 +96,8 @@ int lister_do_function(Lister *lister, IPTR func)
 		// If not special buffer, lock lister as source
 		if (spec_ok)
 		{
-			lister->flags |= LISTERF_SOURCE | LISTERF_SOURCEDEST_LOCK;
-			lister->flags &= ~(LISTERF_DEST | LISTERF_STORED_SOURCE | LISTERF_STORED_DEST);
+			DOPUS_ATOMIC_OR(lister->flags, LISTERF_SOURCE | LISTERF_SOURCEDEST_LOCK);
+			DOPUS_ATOMIC_AND(lister->flags, ~(LISTERF_DEST | LISTERF_STORED_SOURCE | LISTERF_STORED_DEST));
 			show_status = 1;
 		}
 		break;
@@ -116,8 +116,8 @@ int lister_do_function(Lister *lister, IPTR func)
 		// If not special buffer, lock lister as destination
 		if (spec_ok)
 		{
-			lister->flags |= LISTERF_DEST | LISTERF_SOURCEDEST_LOCK;
-			lister->flags &= ~(LISTERF_SOURCE | LISTERF_STORED_SOURCE | LISTERF_STORED_DEST);
+			DOPUS_ATOMIC_OR(lister->flags, LISTERF_DEST | LISTERF_SOURCEDEST_LOCK);
+			DOPUS_ATOMIC_AND(lister->flags, ~(LISTERF_SOURCE | LISTERF_STORED_SOURCE | LISTERF_STORED_DEST));
 			show_status = 1;
 		}
 		break;
@@ -132,7 +132,7 @@ int lister_do_function(Lister *lister, IPTR func)
 			break;
 		}
 
-		lister->flags &= ~LISTERF_SOURCEDEST_LOCK;
+		DOPUS_ATOMIC_AND(lister->flags, ~LISTERF_SOURCEDEST_LOCK);
 		if (lister->flags & LISTERF_SOURCE)
 			lister_check_source(lister);
 		else if (lister->flags & LISTERF_DEST)
@@ -153,8 +153,8 @@ int lister_do_function(Lister *lister, IPTR func)
 		// If not locked, turn off
 		if (!(lister->cur_buffer->more_flags & DWF_LOCK_STATE))
 		{
-			lister->flags &= ~(LISTERF_SOURCE | LISTERF_DEST | LISTERF_STORED_SOURCE | LISTERF_STORED_DEST |
-							   LISTERF_SOURCEDEST_LOCK);
+			DOPUS_ATOMIC_AND(lister->flags, ~(LISTERF_SOURCE | LISTERF_DEST | LISTERF_STORED_SOURCE | LISTERF_STORED_DEST |
+							   LISTERF_SOURCEDEST_LOCK));
 			show_status = 1;
 		}
 		break;
@@ -321,9 +321,9 @@ int lister_do_function(Lister *lister, IPTR func)
 
 		// Toggle state
 		if (lister->flags & LISTERF_LOCK_POS)
-			lister->flags &= ~LISTERF_LOCK_POS;
+			DOPUS_ATOMIC_AND(lister->flags, ~LISTERF_LOCK_POS);
 		else
-			lister->flags |= LISTERF_LOCK_POS;
+			DOPUS_ATOMIC_OR(lister->flags, LISTERF_LOCK_POS);
 
 		// Close lister and re-open it
 		lister_close(lister, 0);
@@ -345,15 +345,15 @@ int lister_do_function(Lister *lister, IPTR func)
 				lister_dual_leave(lister);
 
 			// Set icon mode flag
-			lister->flags |= LISTERF_VIEW_ICONS;
+			DOPUS_ATOMIC_OR(lister->flags, LISTERF_VIEW_ICONS);
 
 			// Icon action?
 			if (func == MENU_LISTER_ICON_ACTION)
-				lister->flags |= LISTERF_ICON_ACTION;
+				DOPUS_ATOMIC_OR(lister->flags, LISTERF_ICON_ACTION);
 
 			// Clear source, etc flags
 			else
-				lister->flags &= ~(LISTERF_SOURCE | LISTERF_DEST | LISTERF_SOURCEDEST_LOCK | LISTERF_ICON_ACTION);
+				DOPUS_ATOMIC_AND(lister->flags, ~(LISTERF_SOURCE | LISTERF_DEST | LISTERF_SOURCEDEST_LOCK | LISTERF_ICON_ACTION));
 			break;
 		}
 
@@ -439,22 +439,22 @@ int lister_do_function(Lister *lister, IPTR func)
 			}
 
 			// Set icon mode flag
-			lister->flags |= LISTERF_VIEW_ICONS;
+			DOPUS_ATOMIC_OR(lister->flags, LISTERF_VIEW_ICONS);
 
 			// Icon action?
 			if (func == MENU_LISTER_ICON_ACTION)
-				lister->flags |= LISTERF_ICON_ACTION;
+				DOPUS_ATOMIC_OR(lister->flags, LISTERF_ICON_ACTION);
 
 			// Clear source, etc flags
 			else
-				lister->flags &= ~(LISTERF_SOURCE | LISTERF_DEST | LISTERF_SOURCEDEST_LOCK | LISTERF_ICON_ACTION);
-			lister->flags &= ~LISTERF_KEY_SELECTION;
+				DOPUS_ATOMIC_AND(lister->flags, ~(LISTERF_SOURCE | LISTERF_DEST | LISTERF_SOURCEDEST_LOCK | LISTERF_ICON_ACTION));
+			DOPUS_ATOMIC_AND(lister->flags, ~LISTERF_KEY_SELECTION);
 
 			// If window position is locked, unlock it
 			if (lister->flags & LISTERF_LOCK_POS && func != MENU_LISTER_ICON_ACTION)
 			{
 				// Clear flag; close lister
-				lister->flags &= ~LISTERF_LOCK_POS;
+				DOPUS_ATOMIC_AND(lister->flags, ~LISTERF_LOCK_POS);
 				lister_close(lister, 0);
 
 				// Position to use
@@ -485,7 +485,7 @@ int lister_do_function(Lister *lister, IPTR func)
 		if (!lister->window)
 		{
 			// Clear flags
-			lister->flags &= ~(LISTERF_VIEW_ICONS | LISTERF_ICON_ACTION);
+			DOPUS_ATOMIC_AND(lister->flags, ~(LISTERF_VIEW_ICONS | LISTERF_ICON_ACTION));
 			break;
 		}
 
@@ -534,7 +534,7 @@ int lister_do_function(Lister *lister, IPTR func)
 			lister->other_dims = current;
 
 			// Clear flags
-			lister->flags &= ~(LISTERF_VIEW_ICONS | LISTERF_ICON_ACTION);
+			DOPUS_ATOMIC_AND(lister->flags, ~(LISTERF_VIEW_ICONS | LISTERF_ICON_ACTION));
 
 			// Refresh and resize
 			lister_mode_change(lister, &dims);
@@ -556,7 +556,7 @@ int lister_do_function(Lister *lister, IPTR func)
 			if (!(lister->flags & LISTERF_VIEW_ICONS))
 			{
 				// Set show all
-				lister->flags |= LISTERF_SHOW_ALL;
+				DOPUS_ATOMIC_OR(lister->flags, LISTERF_SHOW_ALL);
 
 				// Switch to icon mode (recursive)
 				lister_do_function(lister, MENU_LISTER_VIEW_ICON);
@@ -565,7 +565,7 @@ int lister_do_function(Lister *lister, IPTR func)
 
 			// In icon mode, toggle flag
 			else
-				lister->flags ^= LISTERF_SHOW_ALL;
+				DOPUS_ATOMIC_XOR(lister->flags, LISTERF_SHOW_ALL);
 
 			// Fix backdrop flag
 			if (lister->flags & LISTERF_SHOW_ALL)

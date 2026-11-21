@@ -233,13 +233,21 @@ void cx_hotkey(long id)
 	FreeSemaphore(&GUI->hotkeys_lock);
 }
 
+#ifdef DOPUS_AXRT
+// Tasks run in parallel here: the input handler must not wait for a LayerInfo
+// that a DOpus drag loop holds while it waits for input events
+	#define CX_LOCK_LAYERS(li) AttemptSemaphore(&(li)->Lock)
+#else
+	#define CX_LOCK_LAYERS(li) (LockLayerInfo(li), TRUE)
+#endif
+
 // Right mousebutton filter
 STATIC void SAVEDS cx_right_button(register CxMsg *cxm, CxObj *co)
 {
 	struct InputEvent *ie;
 	struct Window *window = 0;
 	CxData *data;
-	BOOL lock = 0;
+	BOOL lock = 0, got = 0;
 	short x = 0, y = 0;
 
 	// Get InputEvent from CxMsg
@@ -352,10 +360,10 @@ STATIC void SAVEDS cx_right_button(register CxMsg *cxm, CxObj *co)
 					y = GUI->screen_pointer->MouseY;
 
 					// Lock layers
-					LockLayerInfo(&GUI->screen_pointer->LayerInfo);
+					got = CX_LOCK_LAYERS(&GUI->screen_pointer->LayerInfo);
 
 					// Find layer
-					if ((layer = WhichLayer(&GUI->screen_pointer->LayerInfo, x, y)))
+					if (got && (layer = WhichLayer(&GUI->screen_pointer->LayerInfo, x, y)))
 					{
 						ULONG id;
 
@@ -455,7 +463,7 @@ STATIC void SAVEDS cx_right_button(register CxMsg *cxm, CxObj *co)
 						{
 							// Only trap right button, if window is inactive
 							if (ie->ie_Code == IECODE_RBUTTON &&
-								!(((struct Window *)layer->Window)->Flags & WFLG_WINDOWACTIVE))
+								!(DOPUS_ATOMIC_LOAD(((struct Window *)layer->Window)->Flags) & WFLG_WINDOWACTIVE))
 							{
 								IPCData *ipc;
 
@@ -479,7 +487,7 @@ STATIC void SAVEDS cx_right_button(register CxMsg *cxm, CxObj *co)
 						{
 							// Only trap right button, if window is inactive
 							if (ie->ie_Code == IECODE_RBUTTON &&
-								!(((struct Window *)layer->Window)->Flags & WFLG_WINDOWACTIVE))
+								!(DOPUS_ATOMIC_LOAD(((struct Window *)layer->Window)->Flags) & WFLG_WINDOWACTIVE))
 							{
 								// Over any objects?
 								if (cx_over_icon(GUI->backdrop, x, y))
@@ -526,7 +534,7 @@ STATIC void SAVEDS cx_right_button(register CxMsg *cxm, CxObj *co)
 						{
 							// Only trap right button, if window is inactive
 							if (ie->ie_Code == IECODE_RBUTTON &&
-								!(((struct Window *)layer->Window)->Flags & WFLG_WINDOWACTIVE))
+								!(DOPUS_ATOMIC_LOAD(((struct Window *)layer->Window)->Flags) & WFLG_WINDOWACTIVE))
 							{
 								// Get window pointer
 								window = layer->Window;
@@ -568,7 +576,7 @@ STATIC void SAVEDS cx_right_button(register CxMsg *cxm, CxObj *co)
 					}
 
 					// Set flag to say we locked
-					lock = 1;
+					lock = got;
 				}
 			}
 		}
@@ -588,13 +596,13 @@ STATIC void SAVEDS cx_right_button(register CxMsg *cxm, CxObj *co)
 				y = GUI->screen_pointer->MouseY;
 
 				// Lock layers
-				LockLayerInfo(&GUI->screen_pointer->LayerInfo);
+				got = CX_LOCK_LAYERS(&GUI->screen_pointer->LayerInfo);
 
 				// If we have a popup window we need to look for both
 				num = (data->popup_window) ? 0 : 1;
 
 				// Go through windows to see if we're still valid
-				for (window = GUI->screen_pointer->FirstWindow; window; window = window->NextWindow)
+				for (window = (got) ? GUI->screen_pointer->FirstWindow : 0; window; window = window->NextWindow)
 				{
 					// Match the one we're looking for?
 					if (window == data->button_window)
@@ -633,7 +641,7 @@ STATIC void SAVEDS cx_right_button(register CxMsg *cxm, CxObj *co)
 				}
 
 				// Set flag to say we locked
-				lock = 1;
+				lock = got;
 			}
 
 			// If no window, clear flag
@@ -666,7 +674,7 @@ STATIC void SAVEDS cx_right_button(register CxMsg *cxm, CxObj *co)
 	if (window)
 	{
 		// If window is inactive, we need to send it a message
-		if (!(window->Flags & WFLG_WINDOWACTIVE))
+		if (!(DOPUS_ATOMIC_LOAD(window->Flags) & WFLG_WINDOWACTIVE))
 		{
 			struct IntuiMessage *msg;
 
@@ -694,7 +702,7 @@ STATIC void SAVEDS cx_right_button(register CxMsg *cxm, CxObj *co)
 				msg->IDCMPWindow = window;
 
 				// Send message to the window
-				PutMsg(window->UserPort, (struct Message *)msg);
+				DOPUS_PUTMSG(window->UserPort, (struct Message *)msg);
 
 				// Dispose of the event if it's a button one
 				if (code != IECODE_NOBUTTON)
@@ -729,11 +737,10 @@ STATIC void SAVEDS cx_right_button(register CxMsg *cxm, CxObj *co)
 					y = GUI->screen_pointer->MouseY;
 
 					// Lock layers
-					if (!lock)
-						LockLayerInfo(&GUI->screen_pointer->LayerInfo);
+					got = (lock) ? TRUE : CX_LOCK_LAYERS(&GUI->screen_pointer->LayerInfo);
 
 					// Find layer
-					if ((layer = WhichLayer(&GUI->screen_pointer->LayerInfo, x, y)))
+					if (got && (layer = WhichLayer(&GUI->screen_pointer->LayerInfo, x, y)))
 					{
 						ULONG id;
 
@@ -752,7 +759,7 @@ STATIC void SAVEDS cx_right_button(register CxMsg *cxm, CxObj *co)
 					}
 
 					// Set flag to say we locked layers
-					lock = 1;
+					lock = got;
 
 					// Ok to release button?
 					if (ok)

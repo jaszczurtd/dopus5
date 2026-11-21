@@ -274,7 +274,7 @@ ULONG LIBFUNC L_Config_Scripts(
 											  data->window->TopEdge + msg_copy.MouseY + data->drag_y);
 
 								// Set mouse move reporting and ticks
-								data->window->Flags |= WFLG_REPORTMOUSE | WFLG_RMBTRAP;
+								DOPUS_ATOMIC_OR(data->window->Flags, WFLG_REPORTMOUSE | WFLG_RMBTRAP);
 								ModifyIDCMP(data->window, data->window->IDCMPFlags | IDCMP_INTUITICKS);
 
 								// Start timer

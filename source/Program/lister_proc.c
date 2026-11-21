@@ -81,6 +81,12 @@ IPC_StartupCode(lister_init, Lister *, lister, static)
 		return 0;
 	StartTimer(lister->foo_timer, 5, 0);
 
+#ifdef DOPUS_AXRT
+	// Watch on the shown directory (optional, see lister_host_notify_update)
+	lister->host_notify_port = CreateMsgPort();
+	lister->host_notify_timer = AllocTimer(UNIT_VBLANK, lister->timer_port);
+#endif
+
 	// Create regions
 	if (!(lister->title_region = NewRegion()) || !(lister->refresh_extra = NewRegion()))
 		return 0;
@@ -104,7 +110,7 @@ IPC_StartupCode(lister_init, Lister *, lister, static)
 	lister_build_menu(lister);
 
 	// Initialise flags
-	lister->flags |= LISTERF_FIRST_TIME;
+	DOPUS_ATOMIC_OR(lister->flags, LISTERF_FIRST_TIME);
 	lister->flags2 |= LISTERF2_UNAVAILABLE;
 	lister->tool_sel = -1;
 	lister->tool_hover_but = -1;
@@ -126,7 +132,7 @@ IPC_StartupCode(lister_init, Lister *, lister, static)
 	{
 		// Proportional	font?
 		if (lister->font->tf_Flags & FPF_PROPORTIONAL)
-			lister->more_flags |= LISTERF_PROP_FONT;
+			DOPUS_ATOMIC_OR(lister->more_flags, LISTERF_PROP_FONT);
 
 		// Set font in text area
 		InitRastPort(&lister->text_area.rast);
@@ -137,6 +143,125 @@ IPC_StartupCode(lister_init, Lister *, lister, static)
 }
 
 // The code that actually runs a lister
+#ifdef DOPUS_AXRT
+// Linux programs change files without going through the dos.library patches
+// that keep listers current, so a lister also watches its directory through
+// the file system (emul-handler turns inotify into DOS notification)
+static void lister_host_notify_update(Lister *lister)
+{
+	DirBuffer *buffer = lister->cur_buffer;
+	char path[sizeof(lister->host_notify_path)];
+	struct NotifyRequest *notify;
+
+	// While a function has the lister busy, the buffer is its own; and a
+	// function process may be filling a buffer at any time, so look again
+	// next time rather than wait for it here
+	if (lister->flags & (LISTERF_BUSY | LISTERF_LOCK))
+		return;
+	path[0] = 0;
+	if (buffer)
+	{
+		if (!GetSemaphore(&buffer->semaphore, SEMF_SHARED | SEMF_ATTEMPT, 0))
+			return;
+
+		// Plain directory?
+		if ((buffer->flags & DWF_VALID) && !buffer->buf_CustomHandler[0] &&
+			!(buffer->more_flags & (DWF_DEVICE_LIST | DWF_CACHE_LIST)))
+			stccpy(path, buffer->buf_Path, sizeof(path));
+		FreeSemaphore(&buffer->semaphore);
+	}
+
+	// Same as before (also when the watch could not be set up)?
+	if (!strcmp(path, lister->host_notify_path))
+		return;
+
+	// Stop the old watch
+	if (lister->host_notify)
+	{
+		EndNotify(lister->host_notify);
+		FreeVec(lister->host_notify);
+		lister->host_notify = 0;
+	}
+	strcpy(lister->host_notify_path, path);
+
+	// Watch the new directory
+	if (path[0] && lister->host_notify_port &&
+		(notify = AllocVec(sizeof(struct NotifyRequest) + strlen(path) + 1, MEMF_CLEAR)))
+	{
+		notify->nr_Name = (STRPTR)(notify + 1);
+		strcpy((char *)notify->nr_Name, path);
+		notify->nr_Flags = NRF_SEND_MESSAGE | NRF_WAIT_REPLY;
+		notify->nr_stuff.nr_Msg.nr_Port = lister->host_notify_port;
+		if (StartNotify(notify))
+			lister->host_notify = notify;
+		else
+			FreeVec(notify);
+	}
+}
+
+// Is a function waiting for the lister until its own reread ends (see
+// LISTER_BUSY)? With abort, those requests are refused (lister closing)
+static BOOL lister_host_busy_waiting(Lister *lister, BOOL abort)
+{
+	ListerWaiter *waiter;
+	BOOL found = FALSE;
+
+	for (waiter = (ListerWaiter *)lister->wait_list.mlh_Head; waiter->node.mln_Succ;
+		 waiter = (ListerWaiter *)waiter->node.mln_Succ)
+	{
+		if (waiter->type == LISTERWAIT_AUTO_CMD && waiter->msg && waiter->msg->command == LISTER_BUSY)
+		{
+			found = TRUE;
+			if (abort)
+				waiter->msg->command = IPC_ABORT;
+		}
+	}
+	return found;
+}
+
+// Notification arrived: reply at once and reread a moment later, so that a
+// burst of changes costs one reread
+static void lister_host_notify_check(Lister *lister)
+{
+	struct Message *msg;
+	BOOL changed = 0;
+
+	if (!lister->host_notify_port)
+		return;
+
+	while ((msg = GetMsg(lister->host_notify_port)))
+	{
+		ReplyMsg(msg);
+		changed = 1;
+	}
+
+	if (changed && lister->host_notify_timer && !TimerActive(lister->host_notify_timer))
+		StartTimer(lister->host_notify_timer, 0, 300000);
+
+	if (lister->host_notify_timer && CheckTimer(lister->host_notify_timer) && lister->host_notify)
+	{
+		// A reread started here makes the lister busy only once its function
+		// runs; until it has been busy and idle again, queue the next one.
+		// Give up waiting for that after about three seconds.
+		if (lister->host_notify_reading && !(lister->flags & LISTERF_LOCK) && ++lister->host_notify_reading > 10)
+			lister->host_notify_reading = 0;
+
+		// Reread now, or after the lister is no longer busy (and after a
+		// function that waits for it)
+		if (!(lister->flags & LISTERF_LOCK) && !lister->host_notify_reading && !lister_host_busy_waiting(lister, FALSE))
+		{
+			lister->host_notify_reading = 1;
+			read_directory(lister, lister->cur_buffer->buf_Path, GETDIRF_RESELECT);
+		}
+		else
+		{
+			DOPUS_ATOMIC_OR(lister->flags, LISTERF_RESCAN);
+			lister_dual_queue_rescan(lister);
+		}
+	}
+}
+#endif
+
 IPC_EntryCode(lister_code)
 {
 	Lister *lister;
@@ -154,13 +279,13 @@ IPC_EntryCode(lister_code)
 	}
 
 	// Increment lister count
-	++main_lister_count;
+	DOPUS_ATOMIC_ADD(main_lister_count, 1);
 
 	// Time for cookie?
 	if (!(GUI->flags & GUIF_LISTER_COOKIE) && main_lister_count == 42)
 	{
 		misc_startup("6*9", LISTER_COOKIE, 0, 0, 0);
-		GUI->flags |= GUIF_LISTER_COOKIE;
+		DOPUS_ATOMIC_OR(GUI->flags, GUIF_LISTER_COOKIE);
 	}
 
 	// Initialise list for temporary sniffs
@@ -207,7 +332,7 @@ IPC_EntryCode(lister_code)
 			(CheckTimer(lister->busy_timer)))
 		{
 			// We've been busy for long enough; update status bar
-			lister->flags |= LISTERF_BUSY_VISUAL;
+			DOPUS_ATOMIC_OR(lister->flags, LISTERF_BUSY_VISUAL);
 			if (lister_valid_window(lister))
 				lister_show_status(lister);
 		}
@@ -224,7 +349,7 @@ IPC_EntryCode(lister_code)
 			}
 
 			// Anything in the sniff list?
-			if (!IsListEmpty((struct List *)&sniff_list))
+			if (!IsMinListEmpty(&sniff_list))
 			{
 				// Check layers aren't locked
 				if (lister->window && lister->window->WScreen->LayerInfo.LockLayersCount == 0)
@@ -314,7 +439,7 @@ IPC_EntryCode(lister_code)
 				if (imsg->Class == IDCMP_MENUVERIFY)
 				{
 					// Ignore if not right button, or window is inactive
-					if ((imsg->Qualifier & IEQUALIFIER_RBUTTON) && (lister->window->Flags & WFLG_WINDOWACTIVE))
+					if ((imsg->Qualifier & IEQUALIFIER_RBUTTON) && (DOPUS_ATOMIC_LOAD(lister->window->Flags) & WFLG_WINDOWACTIVE))
 					{
 						// Did event happen over the window?
 						if (imsg->MouseX >= 0 && imsg->MouseY >= 0 && imsg->MouseX < lister->window->Width &&
@@ -352,7 +477,7 @@ IPC_EntryCode(lister_code)
 
 				// Clear 'no active' flag on button click, a bit kludgy
 				if (msg_copy.Class == IDCMP_MOUSEBUTTONS)
-					lister->more_flags &= ~LISTERF_NO_ACTIVE;
+					DOPUS_ATOMIC_AND(lister->more_flags, ~LISTERF_NO_ACTIVE);
 
 				// Refresh/resize messages get handled differently
 				if (msg_copy.Class == IDCMP_REFRESHWINDOW || msg_copy.Class == IDCMP_CHANGEWINDOW ||
@@ -405,6 +530,12 @@ IPC_EntryCode(lister_code)
 			}
 		}
 
+#ifdef DOPUS_AXRT
+		// Changes from outside DOpus
+		lister_host_notify_check(lister);
+		lister_host_notify_update(lister);
+#endif
+
 		// Application messages
 		if ((amsg = (DOpusAppMessage *)GetMsg(lister->app_port)))
 		{
@@ -452,7 +583,7 @@ IPC_EntryCode(lister_code)
 				if (amsg->da_Msg.am_NumArgs == 0)
 				{
 					// Clear iconified flag
-					lister->flags &= ~LISTERF_ICONIFIED;
+					DOPUS_ATOMIC_AND(lister->flags, ~LISTERF_ICONIFIED);
 
 					// Open lister
 					lister_open(lister, GUI->screen_pointer);
@@ -554,7 +685,7 @@ IPC_EntryCode(lister_code)
 
 							// Is lister locked?
 							if (cfg->lister.flags & DLSTF_LOCK_POS)
-								lister->flags |= LISTERF_LOCK_POS;
+								DOPUS_ATOMIC_OR(lister->flags, LISTERF_LOCK_POS);
 
 							// Lister is iconified?
 							if (cfg->lister.flags & DLSTF_ICONIFIED)
@@ -574,16 +705,16 @@ IPC_EntryCode(lister_code)
 							// View as icons?
 							if (cfg->lister.flags & DLSTF_ICON)
 							{
-								lister->flags |= LISTERF_VIEW_ICONS;
+								DOPUS_ATOMIC_OR(lister->flags, LISTERF_VIEW_ICONS);
 								if (cfg->lister.flags & DLSTF_ICON_ACTION)
-									lister->flags |= LISTERF_ICON_ACTION;
+									DOPUS_ATOMIC_OR(lister->flags, LISTERF_ICON_ACTION);
 								if (cfg->lister.flags & DLSTF_SHOW_ALL)
-									lister->flags |= LISTERF_SHOW_ALL;
+									DOPUS_ATOMIC_OR(lister->flags, LISTERF_SHOW_ALL);
 							}
 
 							// No activate?
 							if (cfg->lister.flags & DLSTF_NOACTIVE)
-								lister->more_flags |= LISTERF_NO_ACTIVE;
+								DOPUS_ATOMIC_OR(lister->more_flags, LISTERF_NO_ACTIVE);
 
 							// Need to open?
 							if (open && data)
@@ -677,7 +808,7 @@ IPC_EntryCode(lister_code)
 							}
 
 							// Clear the 'first time' flag
-							lister->flags &= ~LISTERF_FIRST_TIME;
+							DOPUS_ATOMIC_AND(lister->flags, ~LISTERF_FIRST_TIME);
 							break;
 						}
 					}
@@ -700,7 +831,7 @@ IPC_EntryCode(lister_code)
 					{
 						if (lister->window && !(lister->more_flags & LISTERF_NO_ACTIVE))
 							ActivateWindow(lister->window);
-						lister->flags &= ~LISTERF_FIRST_TIME;
+						DOPUS_ATOMIC_AND(lister->flags, ~LISTERF_FIRST_TIME);
 						lister->flags2 &= ~LISTERF2_UNAVAILABLE;
 
 						// Read device list?
@@ -746,7 +877,7 @@ IPC_EntryCode(lister_code)
 				case LISTER_UNICONIFY:
 
 					// Clear iconified flag
-					lister->flags &= ~LISTERF_ICONIFIED;
+					DOPUS_ATOMIC_AND(lister->flags, ~LISTERF_ICONIFIED);
 
 					// Open lister
 					lister_open(lister, GUI->screen_pointer);
@@ -782,7 +913,7 @@ IPC_EntryCode(lister_code)
 					// Can we quit immediately?
 					if (!(lister->flags & LISTERF_BUSY))
 					{
-						lister->flags |= LISTERF_BUSY;
+						DOPUS_ATOMIC_OR(lister->flags, LISTERF_BUSY);
 						quit_flag = 1;
 					}
 
@@ -817,7 +948,7 @@ IPC_EntryCode(lister_code)
 					else if (data)
 					{
 						// Clear iconified flag
-						lister->flags &= ~LISTERF_ICONIFIED;
+						DOPUS_ATOMIC_AND(lister->flags, ~LISTERF_ICONIFIED);
 
 						// Open lister
 						lister_open(lister, GUI->screen_pointer);
@@ -868,6 +999,16 @@ IPC_EntryCode(lister_code)
 						// Is lister already busy?
 						if (lister->flags & LISTERF_BUSY)
 						{
+#ifdef DOPUS_AXRT
+							// Busy only with a reread it started for a file system
+							// notification: a function waiting for the lister gets it
+							// as soon as that ends (the request comes back through the
+							// waiters), instead of losing it to the reread
+							if (lmsg && lmsg->msg.mn_ReplyPort && lister->host_notify_reading &&
+								lister_new_waiter(lister, lmsg, 0, LISTERWAIT_AUTO_CMD))
+								lmsg = 0;
+							else
+#endif
 							if (lmsg)
 								lmsg->command = IPC_ABORT;
 						}
@@ -893,6 +1034,9 @@ IPC_EntryCode(lister_code)
 
 						// Make un-busy
 						lister_unbusy(lister, flags);
+#ifdef DOPUS_AXRT
+						lister->host_notify_reading = 0;
+#endif
 
 						// Pending flags?
 						if (!(lister->flags & LISTERF_BUSY))
@@ -901,13 +1045,17 @@ IPC_EntryCode(lister_code)
 							if (pending_quit)
 							{
 								quit_flag = 1;
-								lister->flags |= LISTERF_BUSY;
+								DOPUS_ATOMIC_OR(lister->flags, LISTERF_BUSY);
 							}
 
-							// Pending rescan
-							else if (lister->flags & LISTERF_RESCAN)
+							// Pending rescan (after a function that waits for the lister)
+							else if ((lister->flags & LISTERF_RESCAN)
+#ifdef DOPUS_AXRT
+									 && !lister_host_busy_waiting(lister, FALSE)
+#endif
+							)
 							{
-								lister->flags &= ~LISTERF_RESCAN;
+								DOPUS_ATOMIC_AND(lister->flags, ~LISTERF_RESCAN);
 								if (!lister_dual_do_rescans(lister))
 									read_directory(lister, lister->cur_buffer->buf_Path, GETDIRF_RESELECT);
 							}
@@ -1077,7 +1225,7 @@ IPC_EntryCode(lister_code)
 					// Window open?
 					if (lister->window)
 					{
-						lister->flags &= ~LISTERF_NO_REFRESH;
+						DOPUS_ATOMIC_AND(lister->flags, ~LISTERF_NO_REFRESH);
 
 						// A request for no particular panel refreshes both
 						if ((IPTR)data || !lister_dual_refresh_all(lister, flags))
@@ -1117,12 +1265,16 @@ IPC_EntryCode(lister_code)
 					if (select && lmsg->data_free == select)
 					{
 						lister_proc_view_side(lister, select->side);
+						buffer_lock(lister->cur_buffer, FALSE);
 						MakeReselect(select->reselect, lister->cur_buffer, select->flags);
+						buffer_unlock(lister->cur_buffer);
 					}
 					else
 					{
 						lister = lister_dual_active_side(lister);
+						buffer_lock(lister->cur_buffer, FALSE);
 						MakeReselect((ReselectionData *)data, lister->cur_buffer, flags);
+						buffer_unlock(lister->cur_buffer);
 					}
 					lister_dual_active_side(lister);
 					break;
@@ -1245,7 +1397,7 @@ IPC_EntryCode(lister_code)
 				case LISTER_PROGRESS_OFF:
 					lister_progress_off(lister);
 					if (flags)
-						lister->flags |= LISTERF_NO_REFRESH;
+						DOPUS_ATOMIC_OR(lister->flags, LISTERF_NO_REFRESH);
 					break;
 
 				// Progress count
@@ -1382,7 +1534,7 @@ IPC_EntryCode(lister_code)
 					// Otherwise, set flag to queue rescan
 					else
 					{
-						lister->flags |= LISTERF_RESCAN;
+						DOPUS_ATOMIC_OR(lister->flags, LISTERF_RESCAN);
 						lister_dual_queue_rescan(lister);
 					}
 					lister_dual_active_side(lister);
@@ -1546,8 +1698,8 @@ IPC_EntryCode(lister_code)
 						ULONG old_flags = lister->flags;
 
 						// Get flags
-						lister->flags &= ~LISTERF_SHOW_ALL;
-						lister->flags |= flags & ~(LISTERF_ICON_ACTION | LISTERF_VIEW_ICONS);
+						DOPUS_ATOMIC_AND(lister->flags, ~LISTERF_SHOW_ALL);
+						DOPUS_ATOMIC_OR(lister->flags, flags & ~(LISTERF_ICON_ACTION | LISTERF_VIEW_ICONS));
 
 						// Switch to icon mode
 						lister_do_function(
@@ -1635,13 +1787,13 @@ IPC_EntryCode(lister_code)
 
 					// Sniffing on?
 					if (lmsg->flags)
-						lister->flags |= LISTERF_SNIFFING;
+						DOPUS_ATOMIC_OR(lister->flags, LISTERF_SNIFFING);
 
 					// Turn off
 					else
 					{
 						// Clear flag
-						lister->flags &= ~LISTERF_SNIFFING;
+						DOPUS_ATOMIC_AND(lister->flags, ~LISTERF_SNIFFING);
 
 						// Anyone waiting to find out about this?
 						if (!(lister->flags & LISTERF_BUSY) && !(IsListEmpty((struct List *)&lister->wait_list)))
@@ -1656,7 +1808,7 @@ IPC_EntryCode(lister_code)
 
 					// Saying hello?
 					if (lmsg->flags & 1)
-						lister->more_flags |= LISTERF_CONFIGURE;
+						DOPUS_ATOMIC_OR(lister->more_flags, LISTERF_CONFIGURE);
 
 					// Saying goodbye (bits 8+ name the panel)
 					else
@@ -1668,7 +1820,7 @@ IPC_EntryCode(lister_code)
 							lister_change_format(lister, (ListFormat *)lmsg->data_free);
 
 						// Clear flag
-						lister->more_flags &= ~LISTERF_CONFIGURE;
+						DOPUS_ATOMIC_AND(lister->more_flags, ~LISTERF_CONFIGURE);
 
 						// Save?
 						if (((IPTR)lmsg->data) & CONFIG_SAVE && lmsg->data_free)
@@ -1765,6 +1917,9 @@ IPC_EntryCode(lister_code)
 					 1 << lister->timer_port->mp_SigBit | 1 << lister->abort_signal | 1 << lister->hot_name_bit |
 					 1 << lister->filter_name_bit |
 					 ((lister->window) ? 1 << lister->window->UserPort->mp_SigBit : 0) |
+#ifdef DOPUS_AXRT
+					 ((lister->host_notify_port) ? 1 << lister->host_notify_port->mp_SigBit : 0) |
+#endif
 					 ((lister->backdrop_info->notify_req) ? 1 << lister->backdrop_info->notify_port->mp_SigBit : 0));
 
 			// Abort?
@@ -1782,17 +1937,23 @@ IPC_EntryCode(lister_code)
 	}
 
 	// Set flag to indicate closing
-	lister->flags |= LISTERF_CLOSING;
+	DOPUS_ATOMIC_OR(lister->flags, LISTERF_CLOSING);
 
 	// Close display
 	lister_close(lister, 1);
 
 	// Anyone waiting to find out when lister finishes?
 	if (!(IsListEmpty((struct List *)&lister->wait_list)))
+	{
+#ifdef DOPUS_AXRT
+		// A function still waiting for the lister does not get it
+		lister_host_busy_waiting(lister, TRUE);
+#endif
 		lister_relieve_waiters(lister, LISTERWAIT_ALL);
+	}
 
 	// Free sniff list
-	if (!IsListEmpty((struct List *)&sniff_list))
+	if (!IsMinListEmpty(&sniff_list))
 	{
 		SniffData *sniff;
 
@@ -1814,6 +1975,12 @@ void lister_cleanup(Lister *lister, BOOL bye)
 
 	// Detach from any dual lister state
 	lister_dual_detach_closing(lister);
+
+	// No longer the current lister: it is freed below, and lister activation
+	// reads the pointer
+	Forbid();
+	DOPUS_ATOMIC_CLEAR_IF(GUI->current_lister, lister);
+	Permit();
 
 	// Send goodbye message?
 	if (bye)
@@ -1896,10 +2063,30 @@ void lister_cleanup(Lister *lister, BOOL bye)
 	if (lister->filter_name_bit != -1)
 		FreeSignal(lister->filter_name_bit);
 
+#ifdef DOPUS_AXRT
+	// Stop watching the directory
+	if (lister->host_notify)
+	{
+		EndNotify(lister->host_notify);
+		FreeVec(lister->host_notify);
+	}
+	if (lister->host_notify_port)
+	{
+		struct Message *msg;
+
+		while ((msg = GetMsg(lister->host_notify_port)))
+			ReplyMsg(msg);
+		DeleteMsgPort(lister->host_notify_port);
+	}
+#endif
+
 	// Free timer stuff
 	if (lister->timer_port)
 	{
 		// Close timers
+#ifdef DOPUS_AXRT
+		FreeTimer(lister->host_notify_timer);
+#endif
 		FreeTimer(lister->foo_timer);
 		FreeTimer(lister->icon_drag_timer);
 		FreeTimer(lister->busy_timer);
@@ -1939,7 +2126,7 @@ void lister_cleanup(Lister *lister, BOOL bye)
 	lister_free(lister);
 
 	// Decrement count
-	--main_lister_count;
+	DOPUS_ATOMIC_ADD(main_lister_count, -1);
 }
 
 // Sends abort from lister to locking process
@@ -1960,7 +2147,7 @@ void lister_send_abort(Lister *lister)
 	}
 
 	// Set abort flag
-	lister->flags |= LISTERF_ABORTED;
+	DOPUS_ATOMIC_OR(lister->flags, LISTERF_ABORTED);
 
 	// Custom lister handler?
 	if (lister->cur_buffer->buf_CustomHandler[0])

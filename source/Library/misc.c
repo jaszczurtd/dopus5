@@ -246,7 +246,7 @@ void LIBFUNC L_SetBusyPointer(REG(a0, struct Window *wind))
 
 void LIBFUNC L_ActivateStrGad(REG(a0, struct Gadget *gad), REG(a1, struct Window *win))
 {
-	if (!(gad->Flags & GFLG_SELECTED) && !(gad->Flags & GFLG_DISABLED))
+	if (!(DOPUS_ATOMIC_LOAD(gad->Flags) & GFLG_SELECTED) && !(DOPUS_ATOMIC_LOAD(gad->Flags) & GFLG_DISABLED))
 	{
 		struct StringInfo *sinfo;
 
@@ -448,7 +448,7 @@ void LIBFUNC L_DivideToString(REG(a0, char *string),
 	}
 
 	// Do division
-	whole = L_DivideU(bytes, div, &remainder, UtilityBase);
+	whole = L_DivideU(bytes, div, &remainder, (struct Library *)UtilityBase);
 
 	// Get whole number string
 	L_ItoaU(whole, string, sep);
@@ -1070,14 +1070,41 @@ char *strstri(char *string, char *substring)
 	return 0;
 }
 
+#ifdef DOPUS_AXRT
+// Every task is a thread of this process, so the kernel knows the count
+static long host_task_count(void)
+{
+	char buf[2048], *p;
+	LONG len = 0;
+	BPTR file;
+
+	if ((file = Open("ROOT:proc/self/status", MODE_OLDFILE)))
+	{
+		len = Read(file, buf, sizeof(buf) - 1);
+		Close(file);
+	}
+	if (len <= 0)
+		return 0;
+	buf[len] = 0;
+	return (p = strstr(buf, "\nThreads:")) ? atoi(p + 9) : 0;
+}
+#endif
+
 // Statistics
 long LIBFUNC L_GetStatistics(REG(d0, long id), REG(a6, struct MyLibrary *libbase))
 {
+#ifdef DOPUS_AXRT
+	(void)libbase;
+
+	// Task count?
+	if (id == STATID_TASKCOUNT)
+		return host_task_count();
+#else
 	struct LibData *data;
 
-#if defined(__amigaos4__) || defined(__AROS__)
+	#if defined(__amigaos4__) || defined(__AROS__)
 	libbase = dopuslibbase_global;
-#endif
+	#endif
 
 	// Get data pointer
 	data = (struct LibData *)libbase->ml_UserData;
@@ -1085,6 +1112,7 @@ long LIBFUNC L_GetStatistics(REG(d0, long id), REG(a6, struct MyLibrary *libbase
 	// Task count?
 	if (id == STATID_TASKCOUNT)
 		return data->task_count;
+#endif
 	else if (id == STATID_CPU_USAGE)
 		return GetCPUUsage();
 

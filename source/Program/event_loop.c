@@ -367,9 +367,9 @@ void event_loop()
 
 				// No tools menu?
 				if (ipc_msg->flags)
-					GUI->flags |= GUIF_NO_TOOLS_MENU;
+					DOPUS_ATOMIC_OR(GUI->flags, GUIF_NO_TOOLS_MENU);
 				else
-					GUI->flags &= ~GUIF_NO_TOOLS_MENU;
+					DOPUS_ATOMIC_AND(GUI->flags, ~GUIF_NO_TOOLS_MENU);
 
 				// Rebuild and reset menus
 				display_build_user_menu();
@@ -433,7 +433,7 @@ void event_loop()
 					if (!(ipc_msg->flags && GUI->flags2 & GUIF2_PATTERN_SHOWN))
 						backdrop_show_objects(GUI->backdrop, BDSF_CLEAR);
 				}
-				GUI->flags2 &= ~GUIF2_PATTERN_SHOWN;
+				DOPUS_ATOMIC_AND(GUI->flags2, ~GUIF2_PATTERN_SHOWN);
 				break;
 
 			// Save position list
@@ -487,7 +487,7 @@ void event_loop()
 					close_display(CLOSE_ALL | CLOSE_STOREPOS, 0);
 
 					// Set flag
-					GUI->flags |= GUIF_CLOSED;
+					DOPUS_ATOMIC_OR(GUI->flags, GUIF_CLOSED);
 
 					// Close the Workbench screen again (to be sure)
 					CloseWorkBench();
@@ -498,7 +498,7 @@ void event_loop()
 
 				// Not OK; clear flag
 				else
-					GUI->flags &= ~GUIF_CLOSE_PENDING;
+					DOPUS_ATOMIC_AND(GUI->flags, ~GUIF_CLOSE_PENDING);
 				break;
 
 			// Refresh drives
@@ -618,13 +618,13 @@ void event_loop()
 						strcmp(get_our_pubscreen(), "Workbench") == 0)
 					{
 						// Set flag
-						GUI->flags |= GUIF_CLOSE_PENDING;
+						DOPUS_ATOMIC_OR(GUI->flags, GUIF_CLOSE_PENDING);
 
 						// Launch process to shut Opus down; it gets the screen, not the
 						// window, which a reset can close while the process is running.
 						// If it fails to start no reply comes, so clear the flag now.
 						if (!misc_startup("dopus_closewb", MAIN_CLOSEWB, 0, GUI->window->WScreen, TRUE))
-							GUI->flags &= ~GUIF_CLOSE_PENDING;
+							DOPUS_ATOMIC_AND(GUI->flags, ~GUIF_CLOSE_PENDING);
 					}
 				}
 
@@ -642,7 +642,7 @@ void event_loop()
 								display_open(0);
 
 							// Clear flags
-							GUI->flags &= ~(GUIF_CLOSED | GUIF_CLOSE_PENDING);
+							DOPUS_ATOMIC_AND(GUI->flags, ~(GUIF_CLOSED | GUIF_CLOSE_PENDING));
 						}
 					}
 				}
@@ -662,7 +662,7 @@ void event_loop()
 					if (!(GUI->flags & GUIF_REXX))
 					{
 						// Set flag
-						GUI->flags |= GUIF_REXX;
+						DOPUS_ATOMIC_OR(GUI->flags, GUIF_REXX);
 
 						// Launch process to scan for modules
 						misc_startup("dopus_module_sniffer", MAIN_SNIFF_MODULES, GUI->window, SNIFF_REXX, 0);
@@ -737,7 +737,7 @@ void event_loop()
 						StopTimer(drag_timer);
 
 						// Notify messages to process?
-						while (!(IsListEmpty((struct List *)&notify_list)))
+						while (!(IsMinListEmpty(&notify_list)))
 						{
 							DOpusNotify *notify;
 
@@ -931,7 +931,7 @@ void event_loop()
 					display_open(0);
 
 				// Clear flags
-				GUI->flags &= ~(GUIF_CLOSED | GUIF_CLOSE_PENDING);
+				DOPUS_ATOMIC_AND(GUI->flags, ~(GUIF_CLOSED | GUIF_CLOSE_PENDING));
 			}
 
 			// Menu timer?
@@ -1018,7 +1018,7 @@ void event_loop()
 		SetBusyPointer(GUI->window);
 
 	// Messages to clean up
-	while (!(IsListEmpty((struct List *)&notify_list)))
+	while (!(IsMinListEmpty(&notify_list)))
 	{
 		struct MinNode *node;
 
@@ -1238,7 +1238,7 @@ BOOL menu_process_event(IPTR id, struct MenuItem *item, struct Window *window)
 	case MENU_CREATE_ICONS:
 
 		// Toggle flag
-		GUI->flags ^= GUIF_SAVE_ICONS;
+		DOPUS_ATOMIC_XOR(GUI->flags, GUIF_SAVE_ICONS);
 
 		// Fix menus
 		display_reset_menus(0, 1);
@@ -1251,7 +1251,7 @@ BOOL menu_process_event(IPTR id, struct MenuItem *item, struct Window *window)
 	case MENU_FILTER:
 
 		// Toggle flag
-		GUI->flags ^= GUIF_FILE_FILTER;
+		DOPUS_ATOMIC_XOR(GUI->flags, GUIF_FILE_FILTER);
 
 		// Fix menus
 		display_reset_menus(0, 1);
@@ -1264,7 +1264,7 @@ BOOL menu_process_event(IPTR id, struct MenuItem *item, struct Window *window)
 	case MENU_DEFPUBSCR:
 
 		// Toggle flag
-		GUI->flags ^= GUIF_DEFPUBSCR;
+		DOPUS_ATOMIC_XOR(GUI->flags, GUIF_DEFPUBSCR);
 
 		// Fix screen
 		if (GUI->screen)
@@ -1280,9 +1280,9 @@ BOOL menu_process_event(IPTR id, struct MenuItem *item, struct Window *window)
 
 		// Get desired state of clock
 		if ((state = item->Flags & CHECKED))
-			GUI->flags |= GUIF_CLOCK;
+			DOPUS_ATOMIC_OR(GUI->flags, GUIF_CLOCK);
 		else
-			GUI->flags &= ~GUIF_CLOCK;
+			DOPUS_ATOMIC_AND(GUI->flags, ~GUIF_CLOCK);
 
 		// Refresh title bar
 		if (window)
@@ -1514,30 +1514,30 @@ BOOL menu_process_event(IPTR id, struct MenuItem *item, struct Window *window)
 
 	// Show as name
 	case MENU_LISTER_VIEW_NAME:
-		GUI->flags &= ~(GUIF_VIEW_ICONS | GUIF_ICON_ACTION);
+		DOPUS_ATOMIC_AND(GUI->flags, ~(GUIF_VIEW_ICONS | GUIF_ICON_ACTION));
 		display_fix_menu(GUI->window, WINDOW_BACKDROP, 0);
 		env_update_settings(1);
 		break;
 
 	// Show as icon
 	case MENU_LISTER_VIEW_ICON:
-		GUI->flags |= GUIF_VIEW_ICONS;
-		GUI->flags &= ~GUIF_ICON_ACTION;
+		DOPUS_ATOMIC_OR(GUI->flags, GUIF_VIEW_ICONS);
+		DOPUS_ATOMIC_AND(GUI->flags, ~GUIF_ICON_ACTION);
 		display_fix_menu(GUI->window, WINDOW_BACKDROP, 0);
 		env_update_settings(1);
 		break;
 
 	// Icon action
 	case MENU_LISTER_ICON_ACTION:
-		GUI->flags |= GUIF_ICON_ACTION;
-		GUI->flags &= ~GUIF_VIEW_ICONS;
+		DOPUS_ATOMIC_OR(GUI->flags, GUIF_ICON_ACTION);
+		DOPUS_ATOMIC_AND(GUI->flags, ~GUIF_VIEW_ICONS);
 		display_fix_menu(GUI->window, WINDOW_BACKDROP, 0);
 		env_update_settings(1);
 		break;
 
 	// Show all
 	case MENU_LISTER_SHOW_ALL:
-		GUI->flags ^= GUIF_SHOW_ALL;
+		DOPUS_ATOMIC_XOR(GUI->flags, GUIF_SHOW_ALL);
 		display_fix_menu(GUI->window, WINDOW_BACKDROP, 0);
 		env_update_settings(1);
 		break;

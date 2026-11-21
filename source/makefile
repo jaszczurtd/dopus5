@@ -106,7 +106,8 @@ endif
 # REVISION is derived from PROG_REVISION in Include/dopus/version.h so the
 # release archive filename (DOpus5_<REV>_<platform>.lha) always matches the
 # binary's reported version. Bumping the version.h value is the only step.
-REVISION := $(shell awk '/^\#define[ \t]+PROG_REVISION/ {print $$3; exit}' Include/dopus/version.h)
+HASH := \#
+REVISION := $(shell awk '/^$(HASH)define[ \t]+PROG_REVISION/ {print $$3; exit}' Include/dopus/version.h)
 ifeq ($(debug), no)
 TYPE :=
 VERSION := _$(REVISION)_

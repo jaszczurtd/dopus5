@@ -5,9 +5,10 @@ as native Linux ELF files. It is built from AROS: Intuition windows become X11
 windows, Amiga libraries are shared objects loaded with `dlopen()`, and tasks
 are POSIX threads. The `x86_64-axrt` platform builds DOpus5 for it.
 
-The port runs as a native Linux process under X11. Listers, basic file
-operations and xadopus archive browsing/extraction are available. Runtime
-limitations listed below still prevent using it as a complete desktop replacement.
+The port runs as a native Linux process under X11. Listers, file operations,
+drag and drop between listers, xadopus archives, FTP and audio playback work
+with the runtime changes described under Build. The limitations listed below
+still prevent using it as a complete desktop replacement.
 
 ## Build
 
@@ -50,8 +51,24 @@ needs the requester activation fix (`DoActivateGadget` must pass its
 requester to `GetGadgetLeft/Top`), the USERSYS helper fixes (quoted paths,
 failure propagation and a `Locale` directory) and the host filesystem date
 fix from mainline AROS (without it a date that Copy or Move sets can land
-one hour early). Keep these changes in your AxRuntime checkout and export
-them against the pinned base:
+one hour early). The features and fixes of the port that need the runtime:
+
+- exec for real parallel tasks: semaphore, port and list fixes from mainline
+  AROS, `Forbid()`/`Permit()` as a global lock with waiters ordered by
+  priority, task fixes, the allocator lock;
+- `WhichLayer()` on a screen's LayerInfo through X11 (drop targets);
+- emul-handler notifications through inotify, file comments and Amiga
+  protection bits in extended attributes, dates with ticks, 64-bit file
+  sizes and `Seek64()`/`SetFileSize64()`;
+- the host time zone in the default locale (archive times);
+- no crash when a launched ELF has no `__startup_entry` (`C:Copy`);
+- commodities whose input handler cannot deadlock input.device (DOpus
+  start-up hung now and then).
+- an overlay window in the X11 driver that shows what programs draw into
+  the screen's RastPort (the DOpus drag image).
+
+Keep these changes in your AxRuntime checkout and export them against the
+pinned base:
 
 ```sh
 git -C /path/to/AxRuntime diff --binary 02753ed87d22c5431a4c4e3bd12a9c7e62195449 > /tmp/axrt.patch
@@ -115,23 +132,14 @@ doubled `/`, or a `..` component) are neither listed nor extracted.
 
 ## Current limitations
 
-- The pinned runtime uses signed 32-bit DOS file sizes. Sizes from 2 GiB
-  appear incorrectly and larger files can wrap; large-file operations are
-  unsupported until the runtime and DOpus size interfaces are extended.
-- Drag-and-drop lacks correct window lookup and a visible drag image.
-  Some context menus also depend on that window lookup.
-- Changes made by Linux applications do not notify DOpus listers. Reread
-  the directory to see them. File comments are not supported by the host
-  filesystem handler.
-- Archive listers show entry times in UTC, not in local time.
-- The runtime's task synchronization still needs work. Stress tests and
-  use as a daily desktop remain outside the verified functionality.
 - Global shortcuts, desktop ownership beside Caja, and integration with
   Linux applications require further session work. Use the main menu while
   DOpus has focus; its backdrop can be covered by the session desktop.
-- FTP, audio playback and ARexx script execution have not been validated.
-  All modules still build. xadopus uses DOpus's internal message interface;
-  it does not require a running RexxMast interpreter.
+- ARexx script execution has not been validated. xadopus uses DOpus's
+  internal message interface; it does not require a running RexxMast
+  interpreter.
+- Launching AxRT commands by double-click or from Execute Command runs them
+  as Workbench programs; a command without the AxRT start-up entry fails.
 
 ## How the platform is wired
 
@@ -155,10 +163,55 @@ Places where AxRT needs different code than AROS, guarded by `DOPUS_AXRT`:
 
 - `Include/dopus/lib_macros.h`: `DOPUS_EXPORT_RESIDENT()` defines
   `__get_resident()`; on other platforms the macro is empty.
+- `Include/dopus/common.h`: tasks run in parallel, so `DOPUS_PUTMSG()` sends
+  under `Forbid()` to ports that their owners walk under `Forbid()`,
+  `DOPUS_ATOMIC_*()` change shared flags and counters atomically, and
+  `DOPUS_DAMAGE_LOCK()` takes the layer lock around changes to a layer's
+  `DamageList`. Elsewhere they expand to the plain code.
+- `Library/ipc.c`: processes on the IPC lists hold the "DOpus Live
+  Processes" semaphore until `IPC_Free()`, so the main process waits for
+  them at exit instead of sleeping; `IPC_Free()` drops its ports under
+  `Forbid()`; `DOPUS_IPC_WATCHDOG` (see Diagnostics).
+- `Library/launcher.c`, `Library/wb.c`: an `AppEntry` is freed after all
+  receivers replied to its removal, not after five seconds.
+- `Program/linux_places.c`: the device list shows the volumes, `HOME:`, the
+  XDG user directories and mounted media (as assigns), not the runtime's
+  internal assigns.
+- `Program/lister_proc.c`: a lister watches its directory with
+  `StartNotify()` and rereads it after changes by Linux programs.
+- `Include/libraries/dopus5.h`, `Library/64bit.c`: file sizes above 2 GiB
+  come from the runtime's 64-bit examine data; `join` uses 64-bit sizes.
+- `Modules/play/play_host.c`: playback through `pw-play`.
+- `Library/config_open.c`: the default lister format hides dot files.
+- `Program/buttons_edit.c`, `Program/cx.c`: renames and layer locks that
+  `Forbid()` alone no longer excludes.
 - `Modules/ftp/ftp.h`: includes `<arpa/inet.h>` and `<unistd.h>`. AxRT
   programs use the Linux network stack directly and its `bsdsocket.library`
   only provides the AROS-specific calls (`CloseSocket()`, `WaitSelect()` and
   others), so `inet_addr()` and `gethostname()` come from glibc.
+
+## Diagnostics
+
+- `make x86_64-axrt all AXRT_SDK=... SANITIZE=thread` (or `address`) builds
+  with the sanitizer into `bin.x86_64-axrt-thread` (or `-address`).
+  `SANITIZE=thread prepare-run.sh <AxRT work directory> <new directory>`
+  prepares a run directory from that build; its `run-dopus` preloads the
+  sanitizer runtime and starts DOpus through `setarch -R`, because GCC 13's
+  ThreadSanitizer cannot map its shadow memory with 32 bits of mmap
+  randomisation. ThreadSanitizer runs with `detect_deadlocks=0`, since the
+  deadlock detector reports two lock order inversions in the runtime's
+  start-up in every program, and AddressSanitizer with `detect_leaks=0`.
+  Options from `TSAN_OPTIONS` and `ASAN_OPTIONS` come after these and win. The address build can go on after an error: with
+  `ASAN_OPTIONS=halt_on_error=0` one run reports all of them.
+- `DOPUS_IPC_WATCHDOG=<ms>` makes every synchronous IPC command that waits
+  longer than that print the chain of DOpus processes waiting for each
+  other and whether it closes into a deadlock. It polls every 100 ms, so it
+  slows DOpus down.
+- With the runtime changes, `AXRT_FORBID_DIAG=<ms>` prints `Forbid()`
+  sections held or waited for longer than that, with the calling address.
+- Valgrind's Helgrind sees the runtime's semaphores and spinlocks through
+  annotations when the runtime was built with `valgrind/helgrind.h`
+  (`valgrind` is in the `build-all.sh` package list).
 
 ## Workarounds
 
@@ -166,6 +219,12 @@ Every place where the AxRT build switches off, stubs or bypasses code is
 listed here with its reason.
 
 - DOpus5 code: none. No component is disabled or replaced by a stub.
+- Warnings: `axrt.mk` passes `-Wno-cpp`, because the `#warning` lines in the
+  code are notes for its developers; all other compiler warnings count, and
+  the build has none. ld prints "axrt.ld contains output sections" once per
+  link: `axrt.ld` goes into the object list as in the AxRT build. With `-T`
+  and `INSERT AFTER .data` the note goes, but modules then link the fallback
+  `__LIBS_LIST__` of `libautoinit.a` twice.
 - AxRuntime build: `build-all.sh` creates `Development/lib` before `make`.
   The AxRT rule that copies `axrt.ld` there does not create the directory
   (the `axrt.specs` rule next to it does, `arch/all-runtime/axrt/mmakefile.src`),

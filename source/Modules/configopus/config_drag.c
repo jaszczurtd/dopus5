@@ -102,12 +102,12 @@ void config_drag_init(CfgDragInfo *drag)
 	config_drag_move(drag);
 
 	// Save old flags
-	drag->old_flags = drag->window->Flags;
+	drag->old_flags = DOPUS_ATOMIC_LOAD(drag->window->Flags);
 	drag->old_idcmp = drag->window->IDCMPFlags;
 
 	// Set mousemove reporting and ticks
-	drag->window->Flags |= WFLG_REPORTMOUSE | WFLG_RMBTRAP;
-	drag->window->Flags &= ~WFLG_WINDOWTICKED;
+	DOPUS_ATOMIC_OR(drag->window->Flags, WFLG_REPORTMOUSE | WFLG_RMBTRAP);
+	DOPUS_ATOMIC_AND(drag->window->Flags, ~WFLG_WINDOWTICKED);
 	ModifyIDCMP(drag->window, drag->window->IDCMPFlags | IDCMP_INTUITICKS);
 
 	// Start deadlock timer
@@ -158,7 +158,7 @@ struct Window *config_drag_end(CfgDragInfo *drag, short ok)
 	// Restore flags in window
 	if (drag->window)
 	{
-		drag->window->Flags = drag->old_flags;
+		DOPUS_WINDOW_RESTORE_FLAGS(drag->window, drag->old_flags, WFLG_REPORTMOUSE | WFLG_RMBTRAP);
 		ModifyIDCMP(drag->window, drag->old_idcmp);
 	}
 

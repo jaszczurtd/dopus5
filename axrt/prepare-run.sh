@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 # prepare-run.sh <AxRT work directory> <new output directory>
+# SANITIZE=thread (or address) takes the binaries of that diagnostic build
+# and makes run-dopus preload the sanitizer runtime.
 set -euo pipefail
 export LC_ALL=C.UTF-8
 if [[ $# != 2 ]]; then
@@ -13,7 +15,18 @@ case $output in
     *$'\n'*|*$'\r'*) echo "output path contains a line break" >&2; exit 2 ;;
 esac
 runtime=$work/alt-runtimelinux-x86_64-d/bin/runtimelinux-x86_64/AROS
-bin=$repo/source/bin.x86_64-axrt
+sanitize=${SANITIZE:-}
+case $sanitize in
+    '') san_lib= ;;
+    thread) san_lib=libtsan.so ;;
+    address) san_lib=libasan.so ;;
+    *) echo "SANITIZE must be thread or address" >&2; exit 2 ;;
+esac
+bin=$repo/source/bin.x86_64-axrt${sanitize:+-$sanitize}
+if [[ -n $san_lib ]]; then
+    # the runtime has to come first, before libaxrt, so it is preloaded
+    san_lib=$(realpath -e "$(gcc -print-file-name=$san_lib)") || { echo "no $san_lib in gcc" >&2; exit 1; }
+fi
 for file in "$runtime/Development/lib/libaxrt-4.0.so" "$runtime/Libs/xadmaster.library" \
     "$work/AROS/arch/all-runtimelinux/boot/deb/libaxrt/buildusersys.sh" \
     "$repo/archive/basedata.lha" "$bin/DirectoryOpus" "$bin/dopus5.library"; do
@@ -34,6 +47,7 @@ install -m 755 "$bin/dopus5.library" "$output/DOpus5/Libs/"
 install -m 755 "$bin/"*.module "$output/DOpus5/Modules/"
 cp -a "$runtime/Development/lib/libaxrt-4.0.so" "$output/lib/"
 install -m 755 "$repo/axrt/run-dopus.sh" "$output/run-dopus"
+[[ -z $san_lib ]] || printf '%s\n%s\n' "$sanitize" "$san_lib" > "$output/sanitizer"
 exec_path=$output/run-dopus
 exec_path=${exec_path//\\/\\\\}
 exec_path=${exec_path//\"/\\\"}

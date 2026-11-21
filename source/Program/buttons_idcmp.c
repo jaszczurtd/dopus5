@@ -109,7 +109,7 @@ int buttons_process_msg(Buttons *buttons, struct IntuiMessage *msg)
 		++buttons->tick_count;
 
 		// No gadget down?
-		if (!buttons->down_gadget || !(buttons->down_gadget->Flags & GFLG_SELECTED))
+		if (!buttons->down_gadget || !(DOPUS_ATOMIC_LOAD(buttons->down_gadget->Flags) & GFLG_SELECTED))
 			break;
 
 		// Skip this scroll event?

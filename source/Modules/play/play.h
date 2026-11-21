@@ -48,6 +48,10 @@ typedef struct
 
 	APTR dt_object;
 	BYTE dt_signal;
+#ifdef DOPUS_AXRT
+	int host_pid;			  // Host player process, 0 if none
+	struct Task *host_waiter;  // Task waiting for it
+#endif
 	// struct Library      *dt_base;
 
 	// struct Library      *music_base;

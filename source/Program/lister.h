@@ -286,7 +286,7 @@ typedef struct ListerWindow
 
 	short abort_signal;	 // Signal for abort
 
-	ULONG flags;  // Flags
+	DOPUS_SHARED ULONG flags;  // Flags
 
 	char *title;  // Title buffer
 
@@ -333,6 +333,14 @@ typedef struct ListerWindow
 
 	struct MsgPort *timer_port;	 // Timer port
 	TimerHandle *busy_timer;	 // Timer request for busy
+
+#ifdef DOPUS_AXRT
+	struct MsgPort *host_notify_port;	// File system notifications for the shown directory
+	struct NotifyRequest *host_notify;	// Watch on that directory
+	TimerHandle *host_notify_timer;		// Collects a burst of notifications into one reread
+	char host_notify_path[512];			// Path the watch was last set up for
+	short host_notify_reading;			// Reread started from a notification (see lister_host_notify_check)
+#endif
 
 	PopUpMenu lister_menu;	// Lister menus
 	PopUpMenu lister_tool_menu_old;
@@ -431,7 +439,7 @@ typedef struct ListerWindow
 
 	ListFormat user_format;	 // User-defined format
 
-	ULONG more_flags;  // Some more flags
+	DOPUS_SHARED ULONG more_flags;  // Some more flags
 
 	GUI_Element title_area;		  // List title
 	struct Region *title_region;  // Region for title clipping
@@ -491,6 +499,12 @@ typedef struct ListerWindow
 
 #ifndef __amigaos3__
 	#pragma pack()
+#endif
+
+#ifdef DOPUS_AXRT
+// The structure is packed; atomic access needs the fields aligned
+_Static_assert(offsetof(Lister, flags) % 4 == 0, "Lister.flags not aligned");
+_Static_assert(offsetof(Lister, more_flags) % 4 == 0, "Lister.more_flags not aligned");
 #endif
 
 #define LISTERF_BUSY (1 << 1)			   // Lister is busy

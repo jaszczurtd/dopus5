@@ -424,7 +424,7 @@ void buttons_edit(IPCData *my_ipc, buttons_edit_packet *packet)
 	my_ipc->proc->pr_Task.tc_Node.ln_Name = NAME_BUTTON_EDITOR_RUN;
 
 	// Set flag
-	GUI->flags |= GUIF_BUTTON_EDITOR;
+	DOPUS_ATOMIC_OR(GUI->flags, GUIF_BUTTON_EDITOR);
 
 	// Open configuration library
 	if (!(ConfigOpusBase = OpenModule(config_name))
@@ -466,11 +466,18 @@ void buttons_edit(IPCData *my_ipc, buttons_edit_packet *packet)
 	// Configure buttons
 	ret = Config_Buttons(&startup, my_ipc, &main_ipc, GUI->screen_pointer, (IPTR)&GUI->command_list.list);
 
-	// Change our name back
+	// Change our name back. On AxRT Forbid() does not keep out IPC_FindProc(),
+	// which looks for the name under the list lock
+#ifdef DOPUS_AXRT
+	GetSemaphore(&GUI->process_list.lock, SEMF_EXCLUSIVE, 0);
+#endif
 	my_ipc->proc->pr_Task.tc_Node.ln_Name = NAME_BUTTON_EDITOR;
+#ifdef DOPUS_AXRT
+	FreeSemaphore(&GUI->process_list.lock);
+#endif
 
 	// Clear flag
-	GUI->flags &= ~GUIF_BUTTON_EDITOR;
+	DOPUS_ATOMIC_AND(GUI->flags, ~GUIF_BUTTON_EDITOR);
 
 	// Permit now we've cleaned up
 	Permit();

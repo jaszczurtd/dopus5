@@ -1,6 +1,9 @@
 # AxRT build of this component; shared rules and variables in axrt.mk.
 include makefile.objs
 
+# Linux places (XDG user directories, mounted media) as assigns
+COMMON_OBJS   += linux_places.o
+
 NAME          := DirectoryOpus
 AXRT_TOP      := ..
 AXRT_KIND     := program

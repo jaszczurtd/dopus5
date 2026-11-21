@@ -22,6 +22,7 @@ For more information on Directory Opus for Windows please see:
 */
 
 #include "dopus.h"
+#include "linux_places.h"
 
 #ifndef __amigaos3__
 	#pragma pack(2)
@@ -157,7 +158,7 @@ DOPUS_FUNC(function_devicelist)
 		custom = lister->old_buffer;
 
 	// Set "device list" flag
-	lister->flags |= LISTERF_DEVICE_LIST;
+	DOPUS_ATOMIC_OR(lister->flags, LISTERF_DEVICE_LIST);
 
 	// Clear flag
 	lister->cur_buffer->flags &= ~DWF_VALID;
@@ -250,7 +251,12 @@ DOPUS_FUNC(function_devicelist)
 	}
 
 	// Device list
+#ifdef DOPUS_AXRT
+	// Places of the Linux desktop instead of the runtime's internal assigns
+	else if ((places_sync(), doslist = LockDosList(LDF_DEVICES | LDF_VOLUMES | LDF_ASSIGNS | LDF_READ)))
+#else
 	else if ((doslist = LockDosList(LDF_DEVICES | LDF_VOLUMES | LDF_ASSIGNS | LDF_READ)))
+#endif
 	{
 		short max_name_width = 0, max_dev_width = 0, max_full_width = 0, max_free_width = 0, max_used_width = 0,
 			  need_vol = 0;
@@ -302,6 +308,10 @@ DOPUS_FUNC(function_devicelist)
 				{
 					// Convert name
 					BtoCStr(list_entry->dol_Name, device_name, 32);
+#ifdef DOPUS_AXRT
+					if (type_order[type] == LDF_ASSIGNS && !places_is_place(device_name))
+						continue;
+#endif
 					strcat(device_name, ":");
 
 					// Get pathname

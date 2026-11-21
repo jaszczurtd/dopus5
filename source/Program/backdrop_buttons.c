@@ -60,12 +60,12 @@ BOOL backdrop_handle_button(BackdropInfo *info, struct IntuiMessage *msg, unsign
 			if (info->lister->flags & LISTERF_SHOW_TITLE)
 			{
 				lister_refresh_name(info->lister);
-				info->lister->flags &= ~LISTERF_SHOW_TITLE;
+				DOPUS_ATOMIC_AND(info->lister->flags, ~LISTERF_SHOW_TITLE);
 			}
 		}
 
 		// Quickly set RMBTRAP
-		info->window->Flags |= WFLG_RMBTRAP;
+		DOPUS_ATOMIC_OR(info->window->Flags, WFLG_RMBTRAP);
 
 		// If the icon positioning flag is set, we don't look for an icon
 		if (!(GUI->flags2 & GUIF2_ICONPOS) || !(info->flags & BDIF_MAIN_DESKTOP))
@@ -235,7 +235,7 @@ BOOL backdrop_handle_button(BackdropInfo *info, struct IntuiMessage *msg, unsign
 					flush_port(info->window->UserPort);
 
 					// Enable menus again
-					info->window->Flags &= ~WFLG_RMBTRAP;
+					DOPUS_ATOMIC_AND(info->window->Flags, ~WFLG_RMBTRAP);
 				}
 
 				// Otherwise
@@ -283,7 +283,7 @@ BOOL backdrop_handle_button(BackdropInfo *info, struct IntuiMessage *msg, unsign
 					info->seconds = 0;
 
 					// Enable menus again
-					info->window->Flags &= ~WFLG_RMBTRAP;
+					DOPUS_ATOMIC_AND(info->window->Flags, ~WFLG_RMBTRAP);
 					store = 0;
 				}
 			}
@@ -307,7 +307,7 @@ BOOL backdrop_handle_button(BackdropInfo *info, struct IntuiMessage *msg, unsign
 			{
 				// Set flag, enable mouse reporting
 				info->flags |= BDIF_RUBBERBAND;
-				info->window->Flags |= WFLG_REPORTMOUSE;
+				DOPUS_ATOMIC_OR(info->window->Flags, WFLG_REPORTMOUSE);
 
 				// Turn ticks on
 				ModifyIDCMP(info->window, info->window->IDCMPFlags | IDCMP_INTUITICKS);
@@ -485,6 +485,9 @@ BOOL backdrop_handle_button(BackdropInfo *info, struct IntuiMessage *msg, unsign
 							{
 								// Do app stuff
 								backdrop_drop_appwindow(info, appwindow, x - window->LeftEdge, y - window->TopEdge);
+
+								// FindAppWindow left us in (nested) Forbid()
+								Permit();
 							}
 
 							// Permit

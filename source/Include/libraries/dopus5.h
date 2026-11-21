@@ -1696,8 +1696,12 @@ typedef struct
 #define ID_AFS_MULTI (0x6D754146L)	   // muAFS  - AFS multiuser
 #define ID_PFS_FLOPPY (0x50465300L)	   // PFS\00 - floppyPFS
 #define ID_PFS_HARD (0x50465301L)	   // PFS\01 - PFS1
+#ifndef ID_PFS2_DISK
 #define ID_PFS2_DISK (0x50465302L)	   // PFS\02 - PFS2
+#endif
+#ifndef ID_PFS3_DISK
 #define ID_PFS3_DISK (0x50465303L)	   // PFS\03 - PFS3
+#endif
 #define ID_PFS2_SC_DISK (0x50445302L)  // PDS\02 - PFS2 Direct SCSI
 #define ID_PFS3_SC_DISK (0x50445303L)  // PDS\03 - PFS3 Direct SCSI
 #define ID_PFS3_MULTI (0x6d755046L)	   // muPF   - PFS3 multiuser
@@ -2896,13 +2900,46 @@ typedef struct FileInfoBlock64_s
 
 // Returns file size from FIB pointer
 #ifdef USE_64BIT
-	#ifdef __AROS__
+	#if defined(DOPUS_AXRT)
+		// The AxRT file system keeps fib_Size at most 0x7FFFFFFF and puts the
+		// full size into fib_Reserved behind a magic number. A FIB filled by
+		// another handler may still hold an old value there, so the full size
+		// counts only when it agrees with fib_Size.
+		#define DOPUS_FIB_SIZE64_MAGIC 0x53363421
+static inline UQUAD dopus_fib_size(const struct FileInfoBlock *fib)
+{
+	ULONG magic;
+	UQUAD size;
+
+	__builtin_memcpy(&magic, &fib->fib_Reserved[0], sizeof(magic));
+	__builtin_memcpy(&size, &fib->fib_Reserved[sizeof(magic)], sizeof(size));
+	if (magic == DOPUS_FIB_SIZE64_MAGIC &&
+		((size > 0x7FFFFFFF) ? fib->fib_Size == 0x7FFFFFFF : (UQUAD)fib->fib_Size == size))
+		return size;
+	return (ULONG)fib->fib_Size;
+}
+		#define GETFIBSIZE(fib) dopus_fib_size((const struct FileInfoBlock *)(fib))
+static inline void dopus_set_fib_size(struct FileInfoBlock *fib, UQUAD size)
+{
+	ULONG magic = DOPUS_FIB_SIZE64_MAGIC;
+
+	fib->fib_Size = (size > 0x7FFFFFFF) ? 0x7FFFFFFF : (LONG)size;
+	__builtin_memcpy(&fib->fib_Reserved[0], &magic, sizeof(magic));
+	__builtin_memcpy(&fib->fib_Reserved[sizeof(magic)], &size, sizeof(size));
+}
+		#define SETFIBSIZE(fib, size) dopus_set_fib_size((struct FileInfoBlock *)(fib), (size))
+	#elif defined(__AROS__)
 		#define GETFIBSIZE(fib) (((FileInfoBlock64 *)(fib))->fib_Size)
 	#else
 		#define GETFIBSIZE(fib) (((FileInfoBlock64 *)(fib))->fib_Size64)
 	#endif
 #else
 	#define GETFIBSIZE(fib) ((fib)->fib_Size)
+#endif
+
+// Sets the file size in a FIB (GETFIBSIZE is not always an lvalue)
+#ifndef SETFIBSIZE
+	#define SETFIBSIZE(fib, size) (GETFIBSIZE(fib) = (size))
 #endif
 
 #endif

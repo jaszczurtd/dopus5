@@ -684,21 +684,21 @@ void buffer_sort_reversesep(DirBuffer *buffer, BOOL do_reverse)
 		}
 
 		// Get first file and directory pointers
-		if (!(IsListEmpty((struct List *)&file_list)))
+		if (!(IsMinListEmpty(&file_list)))
 			buffer->first_file = (DirEntry *)file_list.mlh_Head;
-		if (!(IsListEmpty((struct List *)&dir_list)))
+		if (!(IsMinListEmpty(&dir_list)))
 			buffer->first_dir = (DirEntry *)dir_list.mlh_Head;
 
 		// Directories first (or no files)
-		if ((format->sort.separation == SEPARATE_DIRSFIRST && !(IsListEmpty((struct List *)&dir_list))) ||
-			IsListEmpty((struct List *)&file_list))
+		if ((format->sort.separation == SEPARATE_DIRSFIRST && !(IsMinListEmpty(&dir_list))) ||
+			IsMinListEmpty(&file_list))
 		{
 			// Patch directory list in
 			buffer->entry_list.mlh_Head = dir_list.mlh_Head;
 			dir_list.mlh_Head->mln_Pred = (struct MinNode *)&buffer->entry_list.mlh_Head;
 
 			// Anything in file list?
-			if (!(IsListEmpty((struct List *)&file_list)))
+			if (!(IsMinListEmpty(&file_list)))
 			{
 				// Patch file list in; link the two lists together
 				dir_list.mlh_TailPred->mln_Succ = file_list.mlh_Head;
@@ -714,14 +714,14 @@ void buffer_sort_reversesep(DirBuffer *buffer, BOOL do_reverse)
 		}
 
 		// Files first, or no directories
-		else if (!(IsListEmpty((struct List *)&file_list)))
+		else if (!(IsMinListEmpty(&file_list)))
 		{
 			// Patch file list in
 			buffer->entry_list.mlh_Head = file_list.mlh_Head;
 			file_list.mlh_Head->mln_Pred = (struct MinNode *)&buffer->entry_list.mlh_Head;
 
 			// Anything in directory list?
-			if (!(IsListEmpty((struct List *)&dir_list)))
+			if (!(IsMinListEmpty(&dir_list)))
 			{
 				// Patch dir list in; link the two lists together
 				file_list.mlh_TailPred->mln_Succ = dir_list.mlh_Head;
@@ -802,7 +802,7 @@ void buffer_sort_selected(DirBuffer *buffer)
 	}
 
 	// Something in the temporary list?
-	if (!(IsListEmpty((struct List *)&temp)))
+	if (!(IsMinListEmpty(&temp)))
 	{
 		// If we have a first file, get its predecessor
 		if (first_file)

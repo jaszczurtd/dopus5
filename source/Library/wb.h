@@ -440,9 +440,9 @@ enum {
 #define WBPF_ACTIVE (1 << 1)	 // Opus handles the calls; otherwise they go straight to wb_old_function
 
 extern ULONG usecount[WB_PATCH_COUNT];
-extern APTR wb_old_function[WB_PATCH_COUNT];
-extern APTR wb_patch_base[WB_PATCH_COUNT];
-extern volatile UBYTE wb_patch_flags[WB_PATCH_COUNT];
+extern DOPUS_SHARED APTR wb_old_function[WB_PATCH_COUNT];
+extern DOPUS_SHARED APTR wb_patch_base[WB_PATCH_COUNT];
+extern volatile DOPUS_SHARED UBYTE wb_patch_flags[WB_PATCH_COUNT];
 
 #define WB_PATCH_ACTIVE(patch) (wb_patch_flags[patch] & WBPF_ACTIVE)
 

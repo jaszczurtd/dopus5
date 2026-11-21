@@ -261,7 +261,7 @@ ULONG LIBFUNC L_Module_Entry(REG(a0, struct List *files),
 							ShowDragImage(data->drag, msg_copy.MouseX + data->drag_x, msg_copy.MouseY + data->drag_y);
 
 							// Set mouse move reporting
-							data->window->Flags |= WFLG_REPORTMOUSE;
+							DOPUS_ATOMIC_OR(data->window->Flags, WFLG_REPORTMOUSE);
 						}
 					}
 				}
@@ -646,7 +646,7 @@ void listerformat_end_drag(config_lister_data *data, BOOL ok)
 
 		// Clear flags
 		if (data->window)
-			data->window->Flags &= ~WFLG_REPORTMOUSE;
+			DOPUS_ATOMIC_AND(data->window->Flags, ~WFLG_REPORTMOUSE);
 
 		// Valid drop?
 		if (ok)

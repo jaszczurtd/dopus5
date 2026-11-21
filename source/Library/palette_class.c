@@ -85,9 +85,9 @@ IPTR ASM SAVEDS palette_dispatch(REG(a0, Class *cl), REG(a2, Object *obj), REG(a
 			char *ptr = 0;
 
 			// Get title pointer
-			if (gadget->Flags & GFLG_LABELSTRING)
+			if (DOPUS_ATOMIC_LOAD(gadget->Flags) & GFLG_LABELSTRING)
 				ptr = (char *)gadget->GadgetText;
-			else if (!(gadget->Flags & GFLG_LABELIMAGE))
+			else if (!(DOPUS_ATOMIC_LOAD(gadget->Flags) & GFLG_LABELIMAGE))
 				ptr = (char *)gadget->GadgetText->IText;
 
 			// Got a title?
@@ -220,8 +220,8 @@ IPTR ASM SAVEDS palette_dispatch(REG(a0, Class *cl), REG(a2, Object *obj), REG(a
 			}
 
 			// Get the size of each pen selector
-			data->pen_width = L_DivideU(gadget->Width - 8, data->pen_cols, &rem_h, UtilityBase);
-			data->pen_height = L_DivideU(gadget->Height - 5, data->pen_rows, &rem_v, UtilityBase);
+			data->pen_width = L_DivideU(gadget->Width - 8, data->pen_cols, &rem_h, (struct Library *)UtilityBase);
+			data->pen_height = L_DivideU(gadget->Height - 5, data->pen_rows, &rem_v, (struct Library *)UtilityBase);
 
 			// Get internal size of the gadget
 			data->box.Left = gadget->LeftEdge + 3 + (rem_h >> 1);
@@ -247,7 +247,7 @@ IPTR ASM SAVEDS palette_dispatch(REG(a0, Class *cl), REG(a2, Object *obj), REG(a
 				// Map to top of palette
 				if (data->pen_sel >= data->pen_count && data->pen_count > 0)
 				{
-					L_DivideU(data->pen_sel, data->pen_count, &rem, UtilityBase);
+					L_DivideU(data->pen_sel, data->pen_count, &rem, (struct Library *)UtilityBase);
 					data->pen_sel = rem;
 				}
 
@@ -336,14 +336,14 @@ IPTR ASM SAVEDS palette_dispatch(REG(a0, Class *cl), REG(a2, Object *obj), REG(a
 		// Disabled?
 		if ((tag = FindTagItem(GA_Disabled, tags)))
 		{
-			if (tag->ti_Data && !(gadget->Flags & GFLG_DISABLED))
+			if (tag->ti_Data && !(DOPUS_ATOMIC_LOAD(gadget->Flags) & GFLG_DISABLED))
 			{
-				gadget->Flags |= GFLG_DISABLED;
+				DOPUS_ATOMIC_OR(gadget->Flags, GFLG_DISABLED);
 				redraw = 1;
 			}
-			else if (!tag->ti_Data && gadget->Flags & GFLG_DISABLED)
+			else if (!tag->ti_Data && DOPUS_ATOMIC_LOAD(gadget->Flags) & GFLG_DISABLED)
 			{
-				gadget->Flags &= ~GFLG_DISABLED;
+				DOPUS_ATOMIC_AND(gadget->Flags, ~GFLG_DISABLED);
 				redraw = 1;
 			}
 		}
@@ -438,15 +438,15 @@ IPTR ASM SAVEDS palette_dispatch(REG(a0, Class *cl), REG(a2, Object *obj), REG(a
 				short x, y;
 
 				// Ok to activate?
-				if (!(gadget->Flags & GFLG_DISABLED) && data->pen_array && data->pen_count > 0)
+				if (!(DOPUS_ATOMIC_LOAD(gadget->Flags) & GFLG_DISABLED) && data->pen_array && data->pen_count > 0)
 				{
 					retval = GMR_MEACTIVE;
 
 					// Going active?
-					if (!(gadget->Flags & GFLG_SELECTED))
+					if (!(DOPUS_ATOMIC_LOAD(gadget->Flags) & GFLG_SELECTED))
 					{
 						// Set active flag
-						gadget->Flags |= GFLG_SELECTED;
+						DOPUS_ATOMIC_OR(gadget->Flags, GFLG_SELECTED);
 
 						// Store last selection
 						data->old_sel = data->pen_sel;
@@ -487,10 +487,10 @@ IPTR ASM SAVEDS palette_dispatch(REG(a0, Class *cl), REG(a2, Object *obj), REG(a
 			}
 
 			// Button is no longer active
-			else if (gadget->Flags & GFLG_SELECTED)
+			else if (DOPUS_ATOMIC_LOAD(gadget->Flags) & GFLG_SELECTED)
 			{
 				// Clear select flag
-				gadget->Flags &= ~GFLG_SELECTED;
+				DOPUS_ATOMIC_AND(gadget->Flags, ~GFLG_SELECTED);
 
 				// Cancel?
 				if (input->gpi_IEvent->ie_Code == MENUDOWN)
@@ -515,7 +515,7 @@ IPTR ASM SAVEDS palette_dispatch(REG(a0, Class *cl), REG(a2, Object *obj), REG(a
 
 		// Otherwise, get default
 		else
-			retval = (gadget->Flags & GFLG_SELECTED) ? GMR_MEACTIVE : GMR_NOREUSE;
+			retval = (DOPUS_ATOMIC_LOAD(gadget->Flags) & GFLG_SELECTED) ? GMR_MEACTIVE : GMR_NOREUSE;
 
 		// Need a redraw?
 		if (redraw)
@@ -742,7 +742,7 @@ void palette_render(Class *cl, struct Gadget *gadget, PaletteData *data, struct 
 	if (data->pen_array && data->pen_count > 0)
 	{
 		// Calculate column and row of selection
-		row = L_DivideU(data->pen_sel, data->pen_cols, &col, UtilityBase);
+		row = L_DivideU(data->pen_sel, data->pen_cols, &col, (struct Library *)UtilityBase);
 
 		// Different to previous one?
 		if (row != data->last_row || col != data->last_col)
@@ -783,7 +783,7 @@ void palette_render(Class *cl, struct Gadget *gadget, PaletteData *data, struct 
 	}
 
 	// Disabled?
-	if (gadget->Flags & GFLG_DISABLED || !data->pen_array || data->pen_count < 1)
+	if (DOPUS_ATOMIC_LOAD(gadget->Flags) & GFLG_DISABLED || !data->pen_array || data->pen_count < 1)
 	{
 		// Set ghosting pattern
 		SetAfPt(rp, ghost, 1);

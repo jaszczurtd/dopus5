@@ -338,8 +338,14 @@ void check_app_list(struct LibData *data, BOOL purge)
 		// Get next entry
 		next = (AppEntry *)entry->node.mln_Succ;
 
-		// Has this entry's time expired?
+		// Has this entry's time expired? On AxRT processes run in parallel, so
+		// instead of five seconds the receivers' replies to the removal
+		// notification decide (see wb.c)
+#ifdef DOPUS_AXRT
+		if (entry->pending_acks <= 0 || purge)
+#else
 		if (++entry->menu_id_base == 5 || purge)
+#endif
 		{
 			free_app_entry(entry, &data->wb_data);
 			++count;
@@ -395,16 +401,25 @@ void SAVEDS launcher_proc(void)
 	// Create reply port (better not fail!)
 	reply_port = CreateMsgPort();
 
+#ifdef DOPUS_AXRT
+	// Port for replies to AppIcon removal notifications
+	data->app_ack_port = CreateMsgPort();
+#endif
+
 	// Copy environment variables
 	CopyLocalEnv((struct Library *)DOSBase);
 
 	// Set program name
 	SetProgramName(ipc->proc->pr_Task.tc_Node.ln_Name);
 
-	// We need to initialise task count
+	// We need to initialise task count (on AxRT the exec task lists change
+	// under the runtime's own locks, not Forbid(); L_GetStatistics() asks
+	// the kernel instead)
 	Forbid();
+#ifndef DOPUS_AXRT
 	data->task_count = L_Att_NodeCount((Att_List *)&((struct ExecBase *)SysBase)->TaskReady);
 	data->task_count += L_Att_NodeCount((Att_List *)&((struct ExecBase *)SysBase)->TaskWait);
+#endif
 
 	// Install patches
 	if (!(data->flags & LIBDF_NO_PATCHES))
@@ -873,7 +888,11 @@ void SAVEDS launcher_proc(void)
 		// Wait for message
 		if ((waitres =
 				 Wait(1 << ipc->command_port->mp_SigBit | 1 << reply_port->mp_SigBit | data->error_wait |
-					  ((timer) ? 1 << timer->port->mp_SigBit : 0) | 1 << data->low_mem_signal | SIGBREAKF_CTRL_F)) &
+					  ((timer) ? 1 << timer->port->mp_SigBit : 0) | 1 << data->low_mem_signal | SIGBREAKF_CTRL_F
+#ifdef DOPUS_AXRT
+					  | ((data->app_ack_port) ? 1 << data->app_ack_port->mp_SigBit : 0)
+#endif
+						  )) &
 			SIGBREAKF_CTRL_F)
 		{
 			// Update dos list
@@ -890,6 +909,20 @@ void SAVEDS launcher_proc(void)
 			// Broadcast notify message
 			SendNotifyMsg(DN_FLUSH_MEM, 0, 0, 0, 0, 0);
 		}
+
+#ifdef DOPUS_AXRT
+		// Replies to AppIcon removal notifications
+		if (data->app_ack_port)
+		{
+			DOpusNotify *ack;
+
+			while ((ack = (DOpusNotify *)GetMsg(data->app_ack_port)))
+			{
+				DOPUS_ATOMIC_ADD(((AppEntry *)ack->dn_Data)->pending_acks, -1);
+				FreeVec(ack);
+			}
+		}
+#endif
 	}
 
 	// Free signal bit
@@ -920,6 +953,12 @@ void SAVEDS launcher_proc(void)
 	// Delete reply port
 	DeleteMsgPort(reply_port);
 
+#ifdef DOPUS_AXRT
+	// Late replies must not signal this task once it is gone
+	if (data->app_ack_port)
+		data->app_ack_port->mp_Flags = PA_IGNORE;
+#endif
+
 	// Free timers
 	FreeTimer(secondtimer);
 	FreeTimer(timer);
@@ -949,7 +988,10 @@ LaunchProc *launcher_launch(struct LibData *data, LaunchPacket *packet, struct M
 	struct DiskObject *icon;
 	LaunchProc *launch;
 	short arg_count, arg = 0;
-	BPTR old_dir, cur_dir = 0, parent;
+#ifndef __AROS__
+	BPTR old_dir;
+#endif
+	BPTR cur_dir = 0, parent;
 	short result = 0;
 	char *proc_name, *default_tool = 0;
 

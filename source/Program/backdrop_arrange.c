@@ -32,7 +32,7 @@ void backdrop_icon_position(BackdropInfo *info, BackdropObject *icon, short x, s
 	icon->flags &= ~BDOF_NO_POSITION;
 
 	// If a backdrop window, check if object off screen now
-	if (info->window->Flags & WFLG_BACKDROP)
+	if (DOPUS_ATOMIC_LOAD(info->window->Flags) & WFLG_BACKDROP)
 	{
 		// Do bounds check, adjust position if necessary
 		if (icon->pos.Left + icon->pos.Width + 4 > info->window->Width)
@@ -1100,7 +1100,7 @@ void backdrop_make_visible(BackdropInfo *info, BackdropObject *object)
 	short scroll_x = 0, scroll_y = 0;
 
 	// Non-backdrop window open?
-	if (!info->window || info->window->Flags & WFLG_BACKDROP ||
+	if (!info->window || DOPUS_ATOMIC_LOAD(info->window->Flags) & WFLG_BACKDROP ||
 		(info->lister && info->lister->more_flags & LISTERF_TITLEBARRED))
 		return;
 
@@ -1398,7 +1398,7 @@ BOOL backdrop_resize_to_fit(BackdropInfo *info)
 		return FALSE;
 
 	// The desktop / backdrop window can't be resized (it's the screen).
-	if (window->Flags & WFLG_BACKDROP)
+	if (DOPUS_ATOMIC_LOAD(window->Flags) & WFLG_BACKDROP)
 		return FALSE;
 
 	// Titlebar-minimised listers must be restored first.

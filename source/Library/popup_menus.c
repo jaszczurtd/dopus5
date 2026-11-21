@@ -325,7 +325,7 @@ UWORD LIBFUNC L_DoPopUpMenu(REG(a0, struct Window *window),
 	// Save window's port and flags
 	data->old_port = window->UserPort;
 	data->old_idcmp = window->IDCMPFlags;
-	data->old_flags = window->Flags;
+	data->old_flags = DOPUS_ATOMIC_LOAD(window->Flags);
 
 	// Install our own port and set our flags
 	Forbid();
@@ -357,11 +357,11 @@ UWORD LIBFUNC L_DoPopUpMenu(REG(a0, struct Window *window),
 	ModifyIDCMP(window,
 				IDCMP_CHANGEWINDOW | IDCMP_MOUSEBUTTONS | IDCMP_MOUSEMOVE | IDCMP_NEWSIZE | IDCMP_INACTIVEWINDOW |
 					IDCMP_RAWKEY | IDCMP_REFRESHWINDOW);
-	window->Flags |= WFLG_REPORTMOUSE | WFLG_RMBTRAP;
+	DOPUS_ATOMIC_OR(window->Flags, WFLG_REPORTMOUSE | WFLG_RMBTRAP);
 	Permit();
 
 	// Is window active?
-	if (window->Flags & WFLG_WINDOWACTIVE)
+	if (DOPUS_ATOMIC_LOAD(window->Flags) & WFLG_WINDOWACTIVE)
 		data->was_active = 1;
 
 	// Open main list
@@ -819,7 +819,7 @@ void popup_cleanup(PopUpData *data)
 		Forbid();
 		data->parent_window->UserPort = data->old_port;
 		ModifyIDCMP(data->parent_window, data->old_idcmp);
-		data->parent_window->Flags = data->old_flags;
+		DOPUS_WINDOW_RESTORE_FLAGS(data->parent_window, data->old_flags, WFLG_REPORTMOUSE | WFLG_RMBTRAP);
 		Permit();
 
 		// Flush port

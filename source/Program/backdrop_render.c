@@ -334,7 +334,7 @@ void backdrop_scroll_objects(BackdropInfo *info, short off_x, short off_y)
 			}
 
 			// Damaged simple-refresh?
-			if (info->window->Flags & WFLG_SIMPLE_REFRESH && info->window->WLayer->Flags & LAYERREFRESH)
+			if (DOPUS_ATOMIC_LOAD(info->window->Flags) & WFLG_SIMPLE_REFRESH && info->window->WLayer->Flags & LAYERREFRESH)
 			{
 				// Forbid
 #ifdef LOCKLAYER_OK
@@ -389,6 +389,8 @@ void backdrop_scroll_objects(BackdropInfo *info, short off_x, short off_y)
 			// Set refresh region
 			if (!damage)
 				ClearRegion(info->temp_region);
+			else
+				DOPUS_DAMAGE_LOCK(info->window->WLayer);
 			for (a = 0; a < count; a++)
 			{
 				// Bounds check region
@@ -404,6 +406,8 @@ void backdrop_scroll_objects(BackdropInfo *info, short off_x, short off_y)
 				// Add to damage list, or to the region we refresh manually
 				OrRectRegion((damage) ? info->window->WLayer->DamageList : info->temp_region, &rect[a]);
 			}
+			if (damage)
+				DOPUS_DAMAGE_UNLOCK(info->window->WLayer);
 
 			// Manual refresh? Install region
 			if (!damage)
@@ -503,7 +507,11 @@ void backdrop_show_objects(BackdropInfo *info, UWORD flags)
 
 			// And our region with damagelist
 			if (info->clip_region)
+			{
+				DOPUS_DAMAGE_LOCK(info->window->WLayer);
 				AndRegionRegion(info->clip_region, info->window->WLayer->DamageList);
+				DOPUS_DAMAGE_UNLOCK(info->window->WLayer);
+			}
 
 			// Begin the refresh
 			BeginRefresh(info->window);
@@ -721,7 +729,10 @@ void backdrop_draw_object(BackdropInfo *info,
 	struct Image *image = 0;
 	struct Rectangle rect;
 	short len;
-	BOOL comp = 0, draw = 1, state = 0, draw_image = 1, draw_label = 1;
+	BOOL draw = 1, state = 0, draw_image = 1, draw_label = 1;
+#ifndef USE_DRAWICONSTATE
+	BOOL comp = 0;
+#endif
 	short has_border;
 	struct Hook *render_hook = NULL;
 
@@ -753,8 +764,10 @@ void backdrop_draw_object(BackdropInfo *info,
 					imagedata = image->ImageData;
 				state = 1;
 			}
+#ifndef USE_DRAWICONSTATE
 			else
 				comp = 1;
+#endif
 		}
 	}
 
@@ -849,7 +862,9 @@ void backdrop_draw_object(BackdropInfo *info,
 		// Ok to draw?
 		if (draw)
 		{
+#ifndef USE_DRAWICONSTATE
 			struct BitMap bitmap;
+#endif
 			BOOL use_mask = 0;
 
 			// Full icon?

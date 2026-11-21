@@ -163,7 +163,7 @@ void lister_display_dir(Lister *lister)
 		element = (!scroll_x_amount) ? &lister->list_area : &lister->text_area;
 
 		// Is the window smart refresh?
-		if (!(lister->window->Flags & WFLG_SIMPLE_REFRESH))
+		if (!(DOPUS_ATOMIC_LOAD(lister->window->Flags) & WFLG_SIMPLE_REFRESH))
 		{
 			// Scroll display
 			ClipBlit(&lister->text_area.rast,
@@ -214,7 +214,9 @@ void lister_display_dir(Lister *lister)
 #else
 				Forbid();
 #endif
+				DOPUS_DAMAGE_LOCK(lister->window->WLayer);
 				OrRectRegion(lister->window->WLayer->DamageList, &rect);
+				DOPUS_DAMAGE_UNLOCK(lister->window->WLayer);
 #ifdef LOCKLAYER_OK
 				UnlockLayer(lister->window->WLayer);
 #else
@@ -1074,14 +1076,14 @@ void lister_refresh_display(Lister *lister, ULONG flags)
 			// Hide title if needed
 			if (lister->cur_buffer->more_flags & DWF_HIDE_TITLE)
 			{
-				lister->more_flags &= ~LISTERF_TITLE;
+				DOPUS_ATOMIC_AND(lister->more_flags, ~LISTERF_TITLE);
 				flags |= REFRESHF_FULL;
 			}
 
 			// Show title
 			else if (!(lister->more_flags & LISTERF_HIDE_TITLE))
 			{
-				lister->more_flags |= LISTERF_TITLE;
+				DOPUS_ATOMIC_OR(lister->more_flags, LISTERF_TITLE);
 				flags |= REFRESHF_FULL;
 			}
 		}

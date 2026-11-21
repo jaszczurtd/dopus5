@@ -574,7 +574,7 @@ void lister_relieve_waiters(Lister *lister, short type)
 
 			// Send command to ourselves?
 			if (waiter->type == LISTERWAIT_AUTO_CMD && type != LISTERWAIT_ALL)
-				PutMsg(lister->ipc->command_port, (struct Message *)waiter->msg);
+				DOPUS_PUTMSG(lister->ipc->command_port, (struct Message *)waiter->msg);
 
 			// Reply to this message
 			else
@@ -785,13 +785,13 @@ Lister *lister_open_new(char *path, BackdropObject *object, struct Window *paren
 	if (mode & LISTERMODE_ICON)
 	{
 		// Force new lister into icon view mode
-		lister->flags |= LISTERF_VIEW_ICONS;
+		DOPUS_ATOMIC_OR(lister->flags, LISTERF_VIEW_ICONS);
 		if (mode & LISTERMODE_ICON_ACTION)
-			lister->flags |= LISTERF_ICON_ACTION;
+			DOPUS_ATOMIC_OR(lister->flags, LISTERF_ICON_ACTION);
 
 		// Show all?
 		if (mode & LISTERMODE_SHOW_ALL)
-			lister->flags |= LISTERF_SHOW_ALL;
+			DOPUS_ATOMIC_OR(lister->flags, LISTERF_SHOW_ALL);
 	}
 
 	return lister;
@@ -814,7 +814,7 @@ void lister_zoom_window(Lister *lister)
 	if (lister->more_flags & LISTERF_TITLEBARRED)
 	{
 		// Clear flag
-		lister->more_flags &= ~LISTERF_TITLEBARRED;
+		DOPUS_ATOMIC_AND(lister->more_flags, ~LISTERF_TITLEBARRED);
 
 		// Add scrollers back again
 		if (lister->backdrop_info->vert_scroller)
@@ -861,12 +861,11 @@ void lister_zoom_window(Lister *lister)
 						lister->window->BorderTop);
 
 		// Set flag
-		lister->more_flags |= LISTERF_TITLEBARRED;
+		DOPUS_ATOMIC_OR(lister->more_flags, LISTERF_TITLEBARRED);
 
 		// Clear pointer to current lister (titlebar-minimized listers aren't eligible)
 		Forbid();
-		if (GUI->current_lister == lister)
-			GUI->current_lister = 0;
+		DOPUS_ATOMIC_CLEAR_IF(GUI->current_lister, lister);
 		Permit();
 	}
 

@@ -1,0 +1,250 @@
+/*
+
+Directory Opus 5
+AxRT (Linux) port: places of the Linux desktop as assigns
+
+This program is free software; you can redistribute it and/or
+modify it under the terms of the AROS Public License version 1.1.
+
+*/
+
+/*
+ * On AxRT the assigns of the runtime (C:, LIBS:, DEVS: ...) are internal
+ * paths that mean nothing to a Linux user. The device list shows instead what
+ * a Linux file manager shows: the volumes, the home directory, the XDG user
+ * directories (Desktop, Documents ... under their localised names) and the
+ * mounted removable media. The last two are made assigns here, so that the
+ * rest of DOpus can use them like any other device.
+ */
+
+#include "dopus.h"
+#include "linux_places.h"
+
+#define MAX_PLACES 32
+#define PLACE_NAME_LEN 32
+#define PLACE_PATH_LEN 512
+
+typedef struct
+{
+	char name[PLACE_NAME_LEN];
+	char path[PLACE_PATH_LEN];
+} Place;
+
+// places_lock guards the table of our names for readers that may hold the
+// DOS list (the device list); it is never held while the DOS list is taken.
+// places_sync_lock keeps one synchronisation at a time, around the assigns.
+static struct SignalSemaphore places_lock, places_sync_lock;
+static BOOL places_ready;
+static char places_ours[MAX_PLACES][PLACE_NAME_LEN];
+static short places_count;
+
+void places_init(void)
+{
+	if (!places_ready)
+	{
+		InitSemaphore(&places_lock);
+		InitSemaphore(&places_sync_lock);
+		places_ready = TRUE;
+	}
+}
+
+// Add a candidate unless the name is already taken by an earlier one
+static void places_add(Place *list, short *count, const char *name, const char *path)
+{
+	short num;
+
+	if (!*name || strlen(name) >= PLACE_NAME_LEN || strchr(name, ':') || strchr(name, '/') ||
+		strlen(path) >= PLACE_PATH_LEN || *count >= MAX_PLACES)
+		return;
+	for (num = 0; num < *count; num++)
+		if (!stricmp(list[num].name, name))
+			return;
+	strcpy(list[*count].name, name);
+	strcpy(list[*count].path, path);
+	(*count)++;
+}
+
+static const char *places_basename(const char *path)
+{
+	const char *last = path, *ptr;
+
+	for (ptr = path; *ptr; ptr++)
+		if ((*ptr == '/' || *ptr == ':') && ptr[1])
+			last = ptr + 1;
+	return last;
+}
+
+// XDG user directories from ~/.config/user-dirs.dirs
+static void places_read_xdg(Place *list, short *count)
+{
+	char line[600], path[PLACE_PATH_LEN], name[PLACE_NAME_LEN];
+	BPTR file;
+
+	if (!(file = Open("HOME:.config/user-dirs.dirs", MODE_OLDFILE)))
+		return;
+
+	while (FGets(file, line, sizeof(line)))
+	{
+		char *value, *end;
+
+		// XDG_xxx_DIR="..."
+		if (strncmp(line, "XDG_", 4) || !(value = strchr(line, '"')) || !(end = strchr(++value, '"')))
+			continue;
+		*end = 0;
+
+		if (!strncmp(value, "$HOME/", 6) && value[6])
+			lsprintf(path, "HOME:%s", value + 6);
+		else if (value[0] == '/' && value[1])
+			lsprintf(path, "ROOT:%s", value + 1);
+		else
+			continue;
+
+		// Assign name: the directory's own (localised) name
+		stccpy(name, places_basename(path), sizeof(name));
+		if ((end = name + strlen(name) - 1) >= name && *end == '/')
+			*end = 0;
+		places_add(list, count, name, path);
+	}
+
+	Close(file);
+}
+
+// Undo the octal escapes (\040 for a space) of /proc/self/mounts
+static void places_unescape(char *str)
+{
+	char *in = str, *out = str;
+
+	while (*in)
+	{
+		if (in[0] == '\\' && in[1] >= '0' && in[1] <= '3' && in[2] >= '0' && in[2] <= '7' && in[3] >= '0' && in[3] <= '7')
+		{
+			*out++ = (char)(((in[1] - '0') << 6) | ((in[2] - '0') << 3) | (in[3] - '0'));
+			in += 4;
+		}
+		else
+			*out++ = *in++;
+	}
+	*out = 0;
+}
+
+// Removable and extra media: what is mounted under /media, /run/media or /mnt
+static void places_read_mounts(Place *list, short *count)
+{
+	char line[600], path[PLACE_PATH_LEN];
+	BPTR file;
+
+	if (!(file = Open("ROOT:proc/self/mounts", MODE_OLDFILE)))
+		return;
+
+	while (FGets(file, line, sizeof(line)))
+	{
+		char *point, *end;
+
+		// device mountpoint type options ...
+		if (!(point = strchr(line, ' ')) || !(end = strchr(++point, ' ')))
+			continue;
+		*end = 0;
+		places_unescape(point);
+
+		if (strncmp(point, "/media/", 7) && strncmp(point, "/run/media/", 11) && strncmp(point, "/mnt/", 5))
+			continue;
+
+		lsprintf(path, "ROOT:%s", point + 1);
+		places_add(list, count, places_basename(point), path);
+	}
+
+	Close(file);
+}
+
+static BOOL places_is_ours(const char *name)
+{
+	short num;
+
+	for (num = 0; num < places_count; num++)
+		if (!stricmp(places_ours[num], name))
+			return TRUE;
+	return FALSE;
+}
+
+// Is there a device, volume or assign of that name that we did not make?
+static BOOL places_taken(const char *name)
+{
+	struct DosList *dos;
+	BOOL taken = FALSE;
+
+	if (places_is_ours(name))
+		return FALSE;
+	if ((dos = LockDosList(LDF_DEVICES | LDF_VOLUMES | LDF_ASSIGNS | LDF_READ)))
+	{
+		taken = (FindDosEntry(dos, (STRPTR)name, LDF_DEVICES | LDF_VOLUMES | LDF_ASSIGNS) != NULL);
+		UnLockDosList(LDF_DEVICES | LDF_VOLUMES | LDF_ASSIGNS | LDF_READ);
+	}
+	return taken;
+}
+
+void places_sync(void)
+{
+	Place list[MAX_PLACES];
+	char made[MAX_PLACES][PLACE_NAME_LEN];
+	short count = 0, num, done = 0;
+
+	if (!places_ready)
+		return;
+
+	places_read_xdg(list, &count);
+	places_read_mounts(list, &count);
+
+	ObtainSemaphore(&places_sync_lock);
+
+	// Make or refresh our assigns (the table only changes below, by us)
+	for (num = 0; num < count; num++)
+	{
+		BPTR lock;
+
+		if (places_taken(list[num].name))
+			continue;
+		if (!(lock = Lock(list[num].path, ACCESS_READ)))
+			continue;
+		if (!AssignLock(list[num].name, lock))
+		{
+			UnLock(lock);
+			continue;
+		}
+		strcpy(made[done++], list[num].name);
+	}
+
+	// Remove the ones that are gone (unmounted media, removed directories)
+	for (num = 0; num < places_count; num++)
+	{
+		short look;
+
+		for (look = 0; look < done; look++)
+			if (!stricmp(made[look], places_ours[num]))
+				break;
+		if (look == done)
+			AssignLock(places_ours[num], BNULL);
+	}
+
+	ObtainSemaphore(&places_lock);
+	for (num = 0; num < done; num++)
+		strcpy(places_ours[num], made[num]);
+	places_count = done;
+	ReleaseSemaphore(&places_lock);
+
+	ReleaseSemaphore(&places_sync_lock);
+}
+
+BOOL places_is_place(const char *name)
+{
+	BOOL ok;
+
+	if (!stricmp(name, "HOME"))
+		return TRUE;
+	if (!places_ready)
+		return FALSE;
+
+	ObtainSemaphoreShared(&places_lock);
+	ok = places_is_ours(name);
+	ReleaseSemaphore(&places_lock);
+	return ok;
+}

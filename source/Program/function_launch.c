@@ -810,7 +810,7 @@ void function_unlock_paths(FunctionHandle *handle, PathList *list, int locker)
 
 				// Set flag to indicate deferred title update
 				if (node->flags & LISTNF_NO_TITLE)
-					node->lister->flags |= LISTERF_SHOW_TITLE;
+					DOPUS_ATOMIC_OR(node->lister->flags, LISTERF_SHOW_TITLE);
 			}
 		}
 	}
@@ -894,17 +894,26 @@ void function_progress_file(FunctionHandle *handle, long size, long count)
 // File progress
 void function_progress_file64(FunctionHandle *handle, QUAD *size, QUAD *count)
 {
+	QUAD *copy;
+
 	// Got a lister with the progress requester?
 	if (!handle || !handle->progress_lister)
 		return;
 
-	// Setting size?
-	if (size)
-		IPC_Command(handle->progress_lister->ipc, LISTER_FILE_PROGRESS_TOTAL64, 0, (APTR)size, 0, 0);
+	// The command does not wait for the lister, so it carries its own copy of
+	// the value (freed with the message); the caller goes on changing its own
+	if (!(copy = AllocVec(sizeof(QUAD), MEMF_ANY)))
+		return;
+	*copy = (size) ? *size : *count;
 
-	// Setting count
-	else
-		IPC_Command(handle->progress_lister->ipc, LISTER_FILE_PROGRESS_UPDATE64, 0, (APTR)count, 0, 0);
+	// Setting size or count (a command that was not sent leaves the copy here)
+	if (!IPC_Command(handle->progress_lister->ipc,
+					 (size) ? LISTER_FILE_PROGRESS_TOTAL64 : LISTER_FILE_PROGRESS_UPDATE64,
+					 0,
+					 (APTR)copy,
+					 copy,
+					 0))
+		FreeVec(copy);
 }
 
 // Progress information

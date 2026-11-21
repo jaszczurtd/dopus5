@@ -590,7 +590,7 @@ BOOL buttons_fix_drag(Buttons *buttons)
 void buttons_fix_internal(Buttons *buttons)
 {
 	// No border?
-	if (buttons->window->Flags & WFLG_BORDERLESS)
+	if (DOPUS_ATOMIC_LOAD(buttons->window->Flags) & WFLG_BORDERLESS)
 	{
 		// Use absolute size of window
 		buttons->internal.Left = 0;

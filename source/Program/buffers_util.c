@@ -204,22 +204,22 @@ int check_special_buffer(Lister *lister, BOOL active)
 			buffer_active(lister->cur_buffer, 0);
 
 		// Clear device list flag
-		lister->flags &= ~LISTERF_DEVICE_LIST;
+		DOPUS_ATOMIC_AND(lister->flags, ~LISTERF_DEVICE_LIST);
 
 		// See if lister was source or destination
 		check_lister_stored(lister);
 
 		// If lister isn't a source or destination now, clear lock flag
 		if (!(lister->flags & (LISTERF_SOURCE | LISTERF_DEST)))
-			lister->flags &= ~LISTERF_SOURCEDEST_LOCK;
+			DOPUS_ATOMIC_AND(lister->flags, ~LISTERF_SOURCEDEST_LOCK);
 
 		// Hidden title?
 		if (lister->more_flags & LISTERF_HIDE_TITLE && !(lister->cur_buffer->more_flags & DWF_HIDE_TITLE) &&
 			!(lister->flags & LISTERF_VIEW_ICONS))
 		{
 			// Set title flag
-			lister->more_flags |= LISTERF_TITLE;
-			lister->more_flags &= ~LISTERF_HIDE_TITLE;
+			DOPUS_ATOMIC_OR(lister->more_flags, LISTERF_TITLE);
+			DOPUS_ATOMIC_AND(lister->more_flags, ~LISTERF_HIDE_TITLE);
 
 			// Clear file area
 			EraseRect(&lister->list_area.rast,
@@ -273,8 +273,8 @@ void buffer_show_special(Lister *lister, char *title)
 		if (lister->more_flags & LISTERF_TITLE)
 		{
 			// Hide title
-			lister->more_flags &= ~LISTERF_TITLE;
-			lister->more_flags |= LISTERF_HIDE_TITLE;
+			DOPUS_ATOMIC_AND(lister->more_flags, ~LISTERF_TITLE);
+			DOPUS_ATOMIC_OR(lister->more_flags, LISTERF_HIDE_TITLE);
 
 			// Fix file area
 			lister_init_filelist(lister);
@@ -299,7 +299,7 @@ void buffer_show_special(Lister *lister, char *title)
 	lister_update_pathfield(lister);
 
 	// Turn lister off
-	lister->flags &= ~(LISTERF_SOURCE | LISTERF_DEST);
+	DOPUS_ATOMIC_AND(lister->flags, ~(LISTERF_SOURCE | LISTERF_DEST));
 }
 
 // Low-memory handler to flush buffers

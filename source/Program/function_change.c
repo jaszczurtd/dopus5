@@ -453,7 +453,7 @@ DOPUS_FUNC(function_change)
 						strcpy(fib.fib_Comment, comment);
 					else
 						fib.fib_Comment[0] = 0;
-					GETFIBSIZE(&fib) = entry->entry->de_Size;
+					SETFIBSIZE(&fib, entry->entry->de_Size);
 					fib.fib_DirEntryType = entry->entry->de_Node.dn_Type;
 					fib.fib_Date = date;
 					fib.fib_Protection = protection;

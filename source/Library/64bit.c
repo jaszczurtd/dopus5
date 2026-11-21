@@ -56,9 +56,13 @@ void LIBFUNC L_ItoaU64(REG(a0, UQUAD *num), REG(a1, char *str), REG(d0, int str_
 		pos++;
 	} while (number > 0);
 
+	// Move the digits and the terminating zero to the start of the buffer;
+	// nothing after the zero belongs to the buffer any more
 	if (str < result)
 	{
-		for (pos = 0; pos < str_size; pos++)
+		int len = (int)(str + str_size - result);
+
+		for (pos = 0; pos < len; pos++)
 			str[pos] = result[pos];
 	}
 }
@@ -217,6 +221,10 @@ BOOL LIBFUNC L_ExamineLock64(REG(d0, BPTR lock), REG(a0, FileInfoBlock64 *fib))
 #ifdef __MORPHOS__
 	success = Examine64(lock, fib, TAG_DONE);
 #elif defined(__AROS__)
+	#ifdef DOPUS_AXRT
+	// No full size left over from an earlier entry (see GETFIBSIZE)
+	memset(((struct FileInfoBlock *)fib)->fib_Reserved, 0, sizeof(((struct FileInfoBlock *)fib)->fib_Reserved));
+	#endif
 	success = Examine(lock, (struct FileInfoBlock *)fib);
 #else
 	success = Examine(lock, (struct FileInfoBlock *)fib);
@@ -257,6 +265,9 @@ BOOL LIBFUNC L_ExamineNext64(REG(d0, BPTR lock), REG(a0, FileInfoBlock64 *fib))
 #ifdef __MORPHOS__
 	success = ExNext64(lock, fib, TAG_DONE);
 #elif defined(__AROS__)
+	#ifdef DOPUS_AXRT
+	memset(((struct FileInfoBlock *)fib)->fib_Reserved, 0, sizeof(((struct FileInfoBlock *)fib)->fib_Reserved));
+	#endif
 	success = ExNext(lock, (struct FileInfoBlock *)fib);
 #else
 	success = ExNext(lock, (struct FileInfoBlock *)fib);
@@ -306,6 +317,9 @@ BOOL LIBFUNC L_ExamineHandle64(REG(d0, BPTR fh), REG(a0, FileInfoBlock64 *fib))
 #ifdef __MORPHOS__
 	success = ExamineFH64(fh, fib, TAG_DONE);
 #elif defined(__AROS__)
+	#ifdef DOPUS_AXRT
+	memset(((struct FileInfoBlock *)fib)->fib_Reserved, 0, sizeof(((struct FileInfoBlock *)fib)->fib_Reserved));
+	#endif
 	success = ExamineFH(fh, (struct FileInfoBlock *)fib);
 #else
 	success = ExamineFH(fh, (struct FileInfoBlock *)fib);

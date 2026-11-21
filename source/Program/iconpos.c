@@ -68,7 +68,7 @@ void iconpos_configure(IPCData *ipc, struct MsgPort *port)
 	FreeSemaphore(&environment->desktop_lock);
 
 	// Set flag to say we're positioning
-	GUI->flags2 |= GUIF2_ICONPOS;
+	DOPUS_ATOMIC_OR(GUI->flags2, GUIF2_ICONPOS);
 
 	// Display requester
 	ret = super_request_args(GUI->screen_pointer,
@@ -80,7 +80,7 @@ void iconpos_configure(IPCData *ipc, struct MsgPort *port)
 							 0);
 
 	// Clear positioning flag
-	GUI->flags2 &= ~GUIF2_ICONPOS;
+	DOPUS_ATOMIC_AND(GUI->flags2, ~GUIF2_ICONPOS);
 
 	// Lock position list
 	lock_listlock(&GUI->iconpos_list, 0);

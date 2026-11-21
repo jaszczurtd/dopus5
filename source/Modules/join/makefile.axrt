@@ -3,6 +3,7 @@ include makefile.objs
 
 AXRT_TOP      := ../..
 AXRT_KIND     := module
+AXRT_OPTIONS  := -DUSE_64BIT
 AXRT_INCLUDES := -I../../Include -Iinit -Iinit/../ -I../../
 
 include $(AXRT_TOP)/axrt.mk

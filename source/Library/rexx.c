@@ -222,7 +222,7 @@ struct RexxMsg *LIBFUNC L_CreateRexxMsgEx(REG(a0, struct MsgPort *port),
 		return 0;
 
 	// Create message
-	if (!(msg = CreateRexxMsg(port, (CONST_STRPTR)extension, (CONST_STRPTR)host)))
+	if (!(msg = CreateRexxMsg(port, extension, host)))
 		return 0;
 
 	// Allocate list
@@ -331,7 +331,11 @@ long LIBFUNC L_GetRexxVarEx(REG(a0, struct RexxMsg *msg), REG(a1, char *varname)
 
 	// Standard ARexx message?
 	if (IsRexxMsg(msg))
+#ifdef __AROS__
+		return GetRexxVar((struct RexxMsg *)msg, varname, bufpointer);
+#else
 		return GetRexxVar((struct RexxMsg *)msg, varname, (STRPTR *)bufpointer);
+#endif
 
 	// Check for valid DOpus ARexx message
 	if (msg->rm_Node.mn_Node.ln_Name != RexxMsgIdentifier)

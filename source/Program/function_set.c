@@ -206,8 +206,8 @@ DOPUS_FUNC(function_set)
 		if (lister)
 		{
 			// Set "stored source" flag
-			lister->flags |= LISTERF_STORED_SOURCE;
-			lister->flags &= ~LISTERF_STORED_DEST;
+			DOPUS_ATOMIC_OR(lister->flags, LISTERF_STORED_SOURCE);
+			DOPUS_ATOMIC_AND(lister->flags, ~LISTERF_STORED_DEST);
 		}
 		break;
 
@@ -217,8 +217,8 @@ DOPUS_FUNC(function_set)
 		if (lister)
 		{
 			// Set "stored dest" flag
-			lister->flags |= LISTERF_STORED_DEST;
-			lister->flags &= ~LISTERF_STORED_SOURCE;
+			DOPUS_ATOMIC_OR(lister->flags, LISTERF_STORED_DEST);
+			DOPUS_ATOMIC_AND(lister->flags, ~LISTERF_STORED_SOURCE);
 		}
 		break;
 
@@ -228,7 +228,7 @@ DOPUS_FUNC(function_set)
 		if (lister)
 		{
 			// Clear "stored" flags
-			lister->flags &= ~(LISTERF_STORED_SOURCE | LISTERF_STORED_DEST);
+			DOPUS_ATOMIC_AND(lister->flags, ~(LISTERF_STORED_SOURCE | LISTERF_STORED_DEST));
 		}
 		break;
 
@@ -244,11 +244,11 @@ DOPUS_FUNC(function_set)
 
 			// Turn off?
 			if (on == 0 || on == 2)
-				lister->flags &= ~LISTERF_SOURCEDEST_LOCK;
+				DOPUS_ATOMIC_AND(lister->flags, ~LISTERF_SOURCEDEST_LOCK);
 
 			// Turn on
 			else
-				lister->flags |= LISTERF_SOURCEDEST_LOCK;
+				DOPUS_ATOMIC_OR(lister->flags, LISTERF_SOURCEDEST_LOCK);
 		}
 		break;
 
@@ -260,11 +260,11 @@ DOPUS_FUNC(function_set)
 
 		// Turn off?
 		if (on == 0 || on == 2)
-			GUI->flags |= GUIF_NO_NOTIFY;
+			DOPUS_ATOMIC_OR(GUI->flags, GUIF_NO_NOTIFY);
 
 		// Turn on
 		else
-			GUI->flags &= ~GUIF_NO_NOTIFY;
+			DOPUS_ATOMIC_AND(GUI->flags, ~GUIF_NO_NOTIFY);
 	}
 	break;
 

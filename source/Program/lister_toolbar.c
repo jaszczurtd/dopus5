@@ -444,7 +444,7 @@ void lister_toolbar_click(Lister *lister, short x, short y, unsigned short code,
 		lister->tool_button = 0;
 
 		// Clear mousemove flag
-		lister->window->Flags &= ~WFLG_REPORTMOUSE;
+		DOPUS_ATOMIC_AND(lister->window->Flags, ~WFLG_REPORTMOUSE);
 	}
 
 	// Another button release?
@@ -542,7 +542,7 @@ void lister_toolbar_click(Lister *lister, short x, short y, unsigned short code,
 				lister->tool_button = code;
 
 				// Set mousemove flag
-				lister->window->Flags |= WFLG_REPORTMOUSE;
+				DOPUS_ATOMIC_OR(lister->window->Flags, WFLG_REPORTMOUSE);
 
 				// Clear image pointers
 				lister->toolbar_image[0] = 0;

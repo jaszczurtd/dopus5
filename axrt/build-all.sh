@@ -29,7 +29,7 @@ DEPS=(git gcc g++ make gawk bison flex bzip2 netpbm autoconf automake
       libx11-dev libxext-dev libc6-dev liblzo2-dev libxxf86vm-dev libpng-dev
       gcc-multilib libsdl1.2-dev byacc python3-mako libxcursor-dev cmake
       genisoimage dh-make yasm curl nasm xorriso mtools libjpeg-dev
-      libxinerama-dev rsync patchelf libarchive-tools)
+      libxinerama-dev rsync patchelf libarchive-tools valgrind)
 
 DOPUS_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 WORK=${WORK:-$HOME/axrt-work}

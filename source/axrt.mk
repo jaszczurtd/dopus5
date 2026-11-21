@@ -43,18 +43,29 @@ AXRT_LIBDIR := $(AXRT_SDK)/lib
 AXRT_SPECS  := $(AXRT_LIBDIR)/axrt.specs
 AXRT_LD     := $(AXRT_LIBDIR)/axrt.ld
 
-DESTDIR  := $(AXRT_TOP)/bin.$(ARCH)-axrt
+# Diagnostic build: SANITIZE=thread (or address) builds into separate
+# directories with the sanitizer; see axrt/README.md for running it.
+SANSUFFIX := $(if $(SANITIZE),-$(SANITIZE))
+DESTDIR  := $(AXRT_TOP)/bin.$(ARCH)-axrt$(SANSUFFIX)
 TARGET   := $(DESTDIR)/$(NAME)
-OBJDIR   := .objects/$(ARCH)-axrt
+OBJDIR   := .objects/$(ARCH)-axrt$(SANSUFFIX)
 CC       := gcc
 OPTIMIZE := -O2
 OPTIONS  := -DDOPUS_AXRT -DCOMPDATE=$(NEWDATE) -DARCH=$(ARCH) $(AXRT_OPTIONS)
 INCLUDES := $(AXRT_INCLUDES) -I$(AXRT_SDK)/include
-WARNINGS := -Wall -Wno-pointer-sign -fno-strict-aliasing -Werror-implicit-function-declaration
+# -Wno-cpp: the #warning lines in the upstream code are notes for its
+# developers, not diagnostics; every other warning counts (zero warnings).
+WARNINGS := -Wall -Wno-pointer-sign -Wno-cpp -fno-strict-aliasing -Werror-implicit-function-declaration
 # -fPIC: programs are shared objects that start both from Linux and from AxRT
 # (dual-run); libraries and modules are loaded with dlopen().
 CFLAGS   := -specs=$(AXRT_SPECS) -fPIC $(OPTIONS) $(DEBUG) $(DEBUGSYM) $(OPTIMIZE) -MMD -MP
 LDFLAGS  := -L$(AXRT_LIBDIR) -specs=$(AXRT_SPECS) -shared -Wl,-Map=$(TARGET).map
+ifdef SANITIZE
+# AddressSanitizer with -fsanitize-recover and halt_on_error=0 reports every
+# error of a run, not only the first (ThreadSanitizer always goes on)
+CFLAGS   += -fsanitize=$(SANITIZE) $(if $(filter address,$(SANITIZE)),-fsanitize-recover=address) -g -fno-omit-frame-pointer
+LDFLAGS  += -fsanitize=$(SANITIZE)
+endif
 
 ifeq ($(AXRT_KIND), module)
 # Same switches as the %(module) rule of the AxRT build system: no program
@@ -69,7 +80,11 @@ OBJS := $(addprefix $(OBJDIR)/,$(COMMON_OBJS))
 .PHONY : all clean cleanall
 all : $(TARGET)
 
-# axrt.ld goes into the object list for the section order AxRT expects.
+# axrt.ld goes into the object list for the section order AxRT expects, as
+# in the AxRT build. ld notes for it that it "contains output sections" (one
+# line per link). With -T and INSERT the note goes, but modules then pull the
+# fallback __LIBS_LIST__ of libautoinit.a: the script defines its symbols only
+# after the archives are scanned.
 $(TARGET) : $(OBJS) $(AXRT_LD)
 	@mkdir -p $(DESTDIR)
 	$(CC) $(OBJS) $(AXRT_LD) $(LDFLAGS) $(AXRT_LIBS) -o $@

@@ -121,7 +121,7 @@ static void env_bank_list_clear(struct MinList *list)
 static BOOL env_bank_list_empty(struct MinList *list)
 {
 	env_bank_lists_ensure_init();
-	return IsListEmpty((struct List *)list);
+	return IsMinListEmpty(list);
 }
 
 static BOOL env_drop_banks_contains(const char *path)

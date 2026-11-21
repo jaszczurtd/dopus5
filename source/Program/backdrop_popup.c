@@ -42,7 +42,7 @@ BOOL backdrop_test_rmb(BackdropInfo *info, struct IntuiMessage *msg, struct Intu
 	BOOL ret = 0;
 
 	// If not right button or window is inactive, ignore
-	if (!(msg->Qualifier & IEQUALIFIER_RBUTTON) || !(info->window->Flags & WFLG_WINDOWACTIVE))
+	if (!(msg->Qualifier & IEQUALIFIER_RBUTTON) || !(DOPUS_ATOMIC_LOAD(info->window->Flags) & WFLG_WINDOWACTIVE))
 		return 0;
 
 	// Lock screen layers
@@ -1465,7 +1465,7 @@ void popup_default_menu(BackdropInfo *info, PopUpHandle *menu, short *extnum)
 	// disable bit for backdrop windows / no-icon situations.
 	{
 		ULONG fit_flags = flags;
-		if (info->window && (info->window->Flags & WFLG_BACKDROP))
+		if (info->window && (DOPUS_ATOMIC_LOAD(info->window->Flags) & WFLG_BACKDROP))
 			fit_flags |= POPUPF_DISABLED;
 		else if (IsListEmpty(&info->objects.list))
 			fit_flags |= POPUPF_DISABLED;

@@ -52,7 +52,7 @@ BOOL backdrop_start_drag(BackdropInfo *info, short x, short y)
 	info->last_y = y;
 
 	// Stop menu actions, start mouse reporting
-	info->window->Flags |= WFLG_RMBTRAP | WFLG_REPORTMOUSE;
+	DOPUS_ATOMIC_OR(info->window->Flags, WFLG_RMBTRAP | WFLG_REPORTMOUSE);
 
 	// Turn ticks on
 	ModifyIDCMP(info->window, info->window->IDCMPFlags | IDCMP_INTUITICKS);
@@ -183,13 +183,13 @@ BOOL backdrop_stop_drag(BackdropInfo *info)
 		// Clear flag and mouse reporting (IDCMP_INTUITICKS stays on for
 		// lister toolbar tooltip hover tracking)
 		info->flags &= ~BDIF_RUBBERBAND;
-		info->window->Flags &= ~(WFLG_REPORTMOUSE | WFLG_RMBTRAP);
+		DOPUS_ATOMIC_AND(info->window->Flags, ~(WFLG_REPORTMOUSE | WFLG_RMBTRAP));
 
 		// If icon positioning, unlock layers
 		if (GUI->flags & GUIF_DRAGGING)
 		{
 			UnlockLayers(&info->window->WScreen->LayerInfo);
-			GUI->flags &= ~GUIF_DRAGGING;
+			DOPUS_ATOMIC_AND(GUI->flags, ~GUIF_DRAGGING);
 		}
 	}
 
@@ -266,11 +266,11 @@ BOOL backdrop_stop_drag(BackdropInfo *info)
 		}
 
 		// Clear drag flag
-		GUI->flags &= ~GUIF_DRAGGING;
+		DOPUS_ATOMIC_AND(GUI->flags, ~GUIF_DRAGGING);
 
 		// Start menu actions, stop mouse reporting (IDCMP_INTUITICKS stays
 		// on for lister toolbar tooltip hover tracking)
-		info->window->Flags &= ~(WFLG_RMBTRAP | WFLG_REPORTMOUSE);
+		DOPUS_ATOMIC_AND(info->window->Flags, ~(WFLG_RMBTRAP | WFLG_REPORTMOUSE));
 
 		// Unlock backdrop list
 		unlock_listlock(&info->objects);
@@ -344,7 +344,7 @@ void backdrop_show_drag(BackdropInfo *info, BackdropObject *first, short x, shor
 		if (!(GUI->flags & GUIF_DRAGGING))
 		{
 			// Set drag flag
-			GUI->flags |= GUIF_DRAGGING;
+			DOPUS_ATOMIC_OR(GUI->flags, GUIF_DRAGGING);
 
 			// Lock layer
 			LockLayers(&info->window->WScreen->LayerInfo);

@@ -684,7 +684,7 @@ void select_show_info(Lister *lister, BOOL dodef)
 	{
 		// Refresh title bar
 		lister_refresh_name(lister);
-		lister->flags &= ~LISTERF_SHOW_TITLE;
+		DOPUS_ATOMIC_AND(lister->flags, ~LISTERF_SHOW_TITLE);
 	}
 }
 
@@ -702,10 +702,10 @@ void lister_set_title(Lister *lister)
 		return;
 
 	// Is window refreshing?
-	if (lister->window->Flags & WFLG_WINDOWREFRESH)
+	if (DOPUS_ATOMIC_LOAD(lister->window->Flags) & WFLG_WINDOWREFRESH)
 	{
 		// Defer title update
-		lister->flags |= LISTERF_TITLE_DEFERRED;
+		DOPUS_ATOMIC_OR(lister->flags, LISTERF_TITLE_DEFERRED);
 		return;
 	}
 
@@ -721,7 +721,7 @@ void lister_set_title(Lister *lister)
 #else
 	SetWindowTitles(lister->window, lister->title, (char *)-1);
 #endif
-	lister->flags &= ~LISTERF_TITLE_DEFERRED;
+	DOPUS_ATOMIC_AND(lister->flags, ~LISTERF_TITLE_DEFERRED);
 }
 
 // Show title

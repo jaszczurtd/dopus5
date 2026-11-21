@@ -130,7 +130,7 @@ void get_colour_table()
 	// Already got palette?
 	if (GUI->flags & GUIF_GOT_PALETTE)
 		return;
-	GUI->flags |= GUIF_GOT_PALETTE;
+	DOPUS_ATOMIC_OR(GUI->flags, GUIF_GOT_PALETTE);
 
 	// Initialise pens
 	for (pen = 0; pen < 20; pen++)
@@ -206,7 +206,7 @@ void get_colour_table()
 		GUI->screen_pointer->ViewPort.ColorMap->Count >= 8 && magicwb_pens_wanted())
 	{
 		// Whether we or Workbench hold them, pens 4-7 have the MagicWB colours; draw icons in them
-		GUI->flags2 |= GUIF2_MAGICWB_PENS;
+		DOPUS_ATOMIC_OR(GUI->flags2, GUIF2_MAGICWB_PENS);
 
 		for (pen = 0; pen < 4; pen++)
 		{
@@ -261,7 +261,7 @@ void free_colour_table()
 	// Haven't got palette?
 	if (!(GUI->flags & GUIF_GOT_PALETTE))
 		return;
-	GUI->flags &= ~GUIF_GOT_PALETTE;
+	DOPUS_ATOMIC_AND(GUI->flags, ~GUIF_GOT_PALETTE);
 
 	// Only 39+
 	if (((struct Library *)GfxBase)->lib_Version >= 39)
@@ -290,7 +290,7 @@ void free_colour_table()
 
 	// Clear allocation flags
 	GUI->pen_alloc = 0;
-	GUI->flags2 &= ~GUIF2_MAGICWB_PENS;
+	DOPUS_ATOMIC_AND(GUI->flags2, ~GUIF2_MAGICWB_PENS);
 }
 
 // Should 8 colour icons draw colours 4-7 in the last four pens? Not when the

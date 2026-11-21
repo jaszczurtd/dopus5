@@ -141,7 +141,7 @@ short select_select_files(Lister *lister, UWORD qual, short mouse_x, short mouse
 	StartTimer(lister->scroll_timer, 0, timer_micro);
 
 	// Turn mouse move reporting on
-	lister->window->Flags |= WFLG_REPORTMOUSE;
+	DOPUS_ATOMIC_OR(lister->window->Flags, WFLG_REPORTMOUSE);
 
 	// Start ticks
 	oldidcmp = lister->window->IDCMPFlags;
@@ -954,7 +954,7 @@ short select_select_files(Lister *lister, UWORD qual, short mouse_x, short mouse
 	StopTimer(lister->edit_timer);
 
 	// Turn mouse move reporting off
-	lister->window->Flags &= ~WFLG_REPORTMOUSE;
+	DOPUS_ATOMIC_AND(lister->window->Flags, ~WFLG_REPORTMOUSE);
 
 	// Turn ticks off
 	ModifyIDCMP(lister->window, oldidcmp);

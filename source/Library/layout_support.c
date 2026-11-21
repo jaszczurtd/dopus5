@@ -156,7 +156,7 @@ void LIBFUNC L_UpdateGadgetValue(REG(a0, ObjectList *list),
 	// Button (toggle only)
 	case BUTTON_KIND:
 		if (gadget->Activation & GACT_TOGGLESELECT)
-			object->gl_info.gl_gadget.data = (gadget->Flags & GFLG_SELECTED) ? 1 : 0;
+			object->gl_info.gl_gadget.data = (DOPUS_ATOMIC_LOAD(gadget->Flags) & GFLG_SELECTED) ? 1 : 0;
 		if (msg)
 			msg->Code = object->gl_info.gl_gadget.data;
 		break;
@@ -185,7 +185,7 @@ void LIBFUNC L_UpdateGadgetValue(REG(a0, ObjectList *list),
 	case CHECKBOX_KIND:
 
 		// Get value
-		if (gadget->Flags & GFLG_SELECTED)
+		if (DOPUS_ATOMIC_LOAD(gadget->Flags) & GFLG_SELECTED)
 			object->gl_info.gl_gadget.data = 1;
 		else
 			object->gl_info.gl_gadget.data = 0;
@@ -521,9 +521,9 @@ void LIBFUNC L_SetGadgetValue(REG(a0, ObjectList *list), REG(d0, UWORD id), REG(
 
 			// Toggle display
 			if (value)
-				gadget->Flags |= GFLG_SELECTED;
+				DOPUS_ATOMIC_OR(gadget->Flags, GFLG_SELECTED);
 			else
-				gadget->Flags &= ~GFLG_SELECTED;
+				DOPUS_ATOMIC_AND(gadget->Flags, ~GFLG_SELECTED);
 			RefreshGList(gadget, list->window, 0, 1);
 		}
 		break;
@@ -1033,7 +1033,7 @@ struct Gadget *LIBFUNC L_FindKeyEquivalent(REG(a0, ObjectList *first_list),
 						do
 						{
 							// Before 39, read disabled flag
-							if (!(state = gadget->Flags & GFLG_DISABLED))
+							if (!(state = DOPUS_ATOMIC_LOAD(gadget->Flags) & GFLG_DISABLED))
 
 								// Break out if enabled
 								break;
@@ -1078,21 +1078,21 @@ struct Gadget *LIBFUNC L_FindKeyEquivalent(REG(a0, ObjectList *first_list),
 									if (gadget->Activation & GACT_TOGGLESELECT)
 									{
 										// Toggle select
-										gadget->Flags ^= GFLG_SELECTED;
+										DOPUS_ATOMIC_XOR(gadget->Flags, GFLG_SELECTED);
 										RefreshGList(gadget, list->window, 0, 1);
 
 										// Store value
-										msg->Code = (gadget->Flags & GFLG_SELECTED) ? 1 : 0;
+										msg->Code = (DOPUS_ATOMIC_LOAD(gadget->Flags) & GFLG_SELECTED) ? 1 : 0;
 										object->gl_info.gl_gadget.data = msg->Code;
 									}
 
 									// Highlight gadget
 									else
 									{
-										gadget->Flags |= GFLG_SELECTED;
+										DOPUS_ATOMIC_OR(gadget->Flags, GFLG_SELECTED);
 										RefreshGList(gadget, list->window, 0, 1);
 										Delay(5);
-										gadget->Flags &= ~GFLG_SELECTED;
+										DOPUS_ATOMIC_AND(gadget->Flags, ~GFLG_SELECTED);
 										RefreshGList(gadget, list->window, 0, 1);
 									}
 								}
@@ -1110,10 +1110,10 @@ struct Gadget *LIBFUNC L_FindKeyEquivalent(REG(a0, ObjectList *first_list),
 									gadget = 0;
 								else
 								{
-									gadget->Flags |= GFLG_SELECTED;
+									DOPUS_ATOMIC_OR(gadget->Flags, GFLG_SELECTED);
 									RefreshGList(gadget, list->window, 0, 1);
 									Delay(5);
-									gadget->Flags &= ~GFLG_SELECTED;
+									DOPUS_ATOMIC_AND(gadget->Flags, ~GFLG_SELECTED);
 									RefreshGList(gadget, list->window, 0, 1);
 								}
 								break;
@@ -1137,7 +1137,7 @@ struct Gadget *LIBFUNC L_FindKeyEquivalent(REG(a0, ObjectList *first_list),
 									short status;
 
 									// Get status
-									status = !(gadget->Flags & GFLG_SELECTED);
+									status = !(DOPUS_ATOMIC_LOAD(gadget->Flags) & GFLG_SELECTED);
 
 									// Toggle gadget status
 									SetGadgetAttrs(gadget, list->window, 0, GTCB_Checked, status, TAG_END);

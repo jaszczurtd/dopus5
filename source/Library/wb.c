@@ -75,10 +75,11 @@ asm(".text                       \n\
 
 // Patch state (see wb.h). The use count has to be increased as soon as we
 // enter a function, so none of this can be stored in wb_data.
+// Patch functions read the rest while it is being installed (DOPUS_SHARED).
 ULONG usecount[WB_PATCH_COUNT];
-APTR wb_old_function[WB_PATCH_COUNT];
-APTR wb_patch_base[WB_PATCH_COUNT];
-volatile UBYTE wb_patch_flags[WB_PATCH_COUNT];
+DOPUS_SHARED APTR wb_old_function[WB_PATCH_COUNT];
+DOPUS_SHARED APTR wb_patch_base[WB_PATCH_COUNT];
+volatile DOPUS_SHARED UBYTE wb_patch_flags[WB_PATCH_COUNT];
 
 //// AddAppWindow patch
 PATCHED_5(struct AppWindow *,
@@ -707,7 +708,21 @@ PATCHED_1(BOOL, LIBFUNC L_WB_RemoveAppIcon, a0, struct AppIcon *, icon)
 			}
 
 			// Send notification
+#ifdef DOPUS_AXRT
+			// Receivers may still use the entry until they handle this message;
+			// their replies tell the launcher when it can be freed
+			send_notify_msg(DN_APP_ICON_LIST,
+							(IPTR)entry,
+							DNF_ICON_REMOVED,
+							FALSE,
+							0,
+							0,
+							libbase,
+							((struct LibData *)libbase->ml_UserData)->app_ack_port,
+							&entry->pending_acks);
+#else
 			L_SendNotifyMsg(DN_APP_ICON_LIST, (IPTR)entry, DNF_ICON_REMOVED, FALSE, 0, 0, libbase);
+#endif
 
 			//*********************************************************************TRUE ???
 
@@ -985,8 +1000,8 @@ APTR LIBFUNC L_LockAppList(REG(a6, struct MyLibrary *libbase))
 	// Get a lock on the list
 	L_GetSemaphore(&wb_data->patch_lock, SEMF_SHARED, 0);
 
-	// Increment lock count
-	++wb_data->lock_count;
+	// Increment lock count (other processes hold the list shared too)
+	DOPUS_ATOMIC_ADD(wb_data->lock_count, 1);
 
 	// Return indicates start of list
 	return wb_data;
@@ -1044,14 +1059,14 @@ void LIBFUNC L_UnlockAppList(REG(a6, struct MyLibrary *libbase))
 	// Get Workbench data pointer
 	wb_data = &((struct LibData *)libbase->ml_UserData)->wb_data;
 
-	// Check it's locked
+	// Check it's locked; count down while we still hold the list
 	if (wb_data->lock_count > 0)
 	{
+		// Decrement lock count
+		DOPUS_ATOMIC_ADD(wb_data->lock_count, -1);
+
 		// Unlock the list
 		L_FreeSemaphore(&wb_data->patch_lock);
-
-		// Decrement lock count
-		--wb_data->lock_count;
 	}
 }
 
@@ -2093,8 +2108,8 @@ PATCHED_3(APTR, LIBFUNC L_PatchedAddTask, a1, struct Task *, task, a2, APTR, ini
 		// Get data pointer
 		data = (struct LibData *)libbase->ml_UserData;
 
-		// Increment task count
-		++data->task_count;
+		// Increment task count (tasks start from several processes at once)
+		DOPUS_ATOMIC_ADD(data->task_count, 1);
 
 		// Call original function
 		ret = WB_CALL_OLD_3(APTR, WB_PATCH_ADDTASK, a1, task, a2, initialPC, a3, finalPC);
@@ -2131,7 +2146,7 @@ PATCHED_1(void, LIBFUNC L_PatchedRemTask, a1, struct Task *, task)
 		data = (struct LibData *)libbase->ml_UserData;
 
 		// Decrement task count
-		--data->task_count;
+		DOPUS_ATOMIC_ADD(data->task_count, -1);
 
 		// the usage count has to be decreased before the task kicks the bucket
 		atomic_dec(&usecount[WB_PATCH_REMTASK]);
@@ -2617,6 +2632,12 @@ void LIBFUNC L_WB_Install_Patch(REG(a6, struct MyLibrary *libbase))
 			if (!(wb_patch_flags[patch] & WBPF_INSTALLED) || wb_patch_base[patch] != libptr)
 			{
 				wb_patch_base[patch] = libptr;
+#ifdef DOPUS_AXRT
+				// Forbid() does not stop other cores: a patch function may run as
+				// soon as the vector changes and must already find where to pass
+				// the call on
+				wb_old_function[patch] = __AROS_GETVECADDR(libptr, -wb_patches[patch].offset / LIB_VECTSIZE);
+#endif
 				wb_old_function[patch] = wb_set_vector(libptr, patch, wb_patch_function(patch));
 				wb_patch_flags[patch] |= WBPF_INSTALLED;
 			}

@@ -323,13 +323,13 @@ FileChange *function_filechange_modify(FunctionHandle *handle, char *path, char 
 		case FM_Size:
 			change->flags |= FMF_SIZE;
 			//#warning What about the high 32-bits? Using FM_Size64 for 64 bit sizes
-			GETFIBSIZE(change->fib) = tagdata;
+			SETFIBSIZE(change->fib, tagdata);
 			break;
 
 		// 64 Bit Size
 		case FM_Size64:
 			change->flags |= FMF_SIZE;
-			GETFIBSIZE(change->fib) = *(UQUAD *)tagdata;
+			SETFIBSIZE(change->fib, *(UQUAD *)tagdata);
 			break;
 
 		// Date

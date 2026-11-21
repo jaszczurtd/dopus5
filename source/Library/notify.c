@@ -117,26 +117,40 @@ void LIBFUNC L_SendNotifyMsg(REG(d0, ULONG type),
 							 REG(a1, struct FileInfoBlock *fib),
 							 REG(a6, struct MyLibrary *libbase))
 {
+	send_notify_msg(type, data, flags, wait, name, fib, libbase, 0, 0);
+}
+
+// Send a notify message; without waiting, a non-NULL ack_port receives the
+// replies and *ack_count counts the messages sent
+void send_notify_msg(ULONG type,
+					 IPTR data,
+					 ULONG flags,
+					 short wait,
+					 char *name,
+					 struct FileInfoBlock *fib,
+					 struct MyLibrary *libbase,
+					 struct MsgPort *ack_port,
+					 long *ack_count)
+{
 	NotifyNode *node;
 	struct Task *this_task = 0;
-	struct MsgPort reply_port;
+	struct MsgPort *reply_port = 0;
 	short count = 0;
 
 #if defined(__amigaos4__) || defined(__AROS__)
 	libbase = dopuslibbase_global;
 #endif
 
-	// Initialise fake reply port if needed
+	// Create a reply port if needed (a real one: a port built on the stack
+	// lacks what the system initialises in CreateMsgPort())
 	if (wait)
 	{
 		// Get current task
 		this_task = FindTask(0);
 
-		// Fill out port
-		reply_port.mp_Flags = PA_SIGNAL;
-		reply_port.mp_SigBit = SIGB_INTUITION;
-		reply_port.mp_SigTask = this_task;
-		NewList(&reply_port.mp_MsgList);
+		// No port, no waiting
+		if (!(reply_port = CreateMsgPort()))
+			wait = 0;
 	}
 
 	// Lock notify list
@@ -195,15 +209,22 @@ void LIBFUNC L_SendNotifyMsg(REG(d0, ULONG type),
 					if (node->port->mp_SigTask != this_task)
 					{
 						// Set reply port address
-						msg->dn_Msg.mn_ReplyPort = &reply_port;
+						msg->dn_Msg.mn_ReplyPort = reply_port;
 
 						// Increment count
 						++count;
 					}
 				}
 
+				// Acknowledged message?
+				else if (ack_port && ack_count)
+				{
+					msg->dn_Msg.mn_ReplyPort = ack_port;
+					DOPUS_ATOMIC_ADD(*ack_count, 1);
+				}
+
 				// Send message
-				PutMsg(node->port, (struct Message *)msg);
+				DOPUS_PUTMSG(node->port, (struct Message *)msg);
 			}
 		}
 	}
@@ -220,8 +241,8 @@ void LIBFUNC L_SendNotifyMsg(REG(d0, ULONG type),
 			DOpusNotify *msg;
 
 			// Get replies
-			WaitPort(&reply_port);
-			while ((msg = (DOpusNotify *)GetMsg(&reply_port)))
+			WaitPort(reply_port);
+			while ((msg = (DOpusNotify *)GetMsg(reply_port)))
 			{
 				// Free message
 				FreeVec(msg);
@@ -231,6 +252,9 @@ void LIBFUNC L_SendNotifyMsg(REG(d0, ULONG type),
 			}
 		}
 	}
+
+	if (reply_port)
+		DeleteMsgPort(reply_port);
 }
 
 // Change notification flags

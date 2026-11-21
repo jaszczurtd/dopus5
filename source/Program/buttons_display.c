@@ -258,7 +258,7 @@ void buttons_refresh(Buttons *buttons, ULONG type)
 		}
 
 		// Set window limits
-		WindowLimits(buttons->window, 0, 0, (ULONG)-1, (ULONG)-1);
+		WindowLimits(buttons->window, 0, 0, (UWORD)~0, (UWORD)~0);
 
 		// See if window size can be changed
 		if (!(buttons->flags & BUTTONF_RESIZED))

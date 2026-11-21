@@ -42,28 +42,28 @@ void lister_init_display(Lister *lister)
 	{
 		// Title hidden?
 		if (lister->more_flags & LISTERF_HIDE_TITLE || lister->cur_buffer->more_flags & DWF_HIDE_TITLE)
-			lister->more_flags &= ~LISTERF_TITLE;
+			DOPUS_ATOMIC_AND(lister->more_flags, ~LISTERF_TITLE);
 
 		// No title in icon mode, or when showing a special buffer
 		else if (lister->flags & LISTERF_VIEW_ICONS || lister->cur_buffer == lister->special_buffer)
 		{
 			// Hidden title
-			lister->more_flags &= ~LISTERF_TITLE;
-			lister->more_flags |= LISTERF_HIDE_TITLE;
+			DOPUS_ATOMIC_AND(lister->more_flags, ~LISTERF_TITLE);
+			DOPUS_ATOMIC_OR(lister->more_flags, LISTERF_HIDE_TITLE);
 		}
 
 		// Otherwise
 		else
 		{
 			// Want a title
-			lister->more_flags |= LISTERF_TITLE;
-			lister->more_flags &= ~LISTERF_HIDE_TITLE;
+			DOPUS_ATOMIC_OR(lister->more_flags, LISTERF_TITLE);
+			DOPUS_ATOMIC_AND(lister->more_flags, ~LISTERF_HIDE_TITLE);
 		}
 	}
 
 	// No title!
 	else
-		lister->more_flags &= ~(LISTERF_TITLE | LISTERF_HIDE_TITLE);
+		DOPUS_ATOMIC_AND(lister->more_flags, ~(LISTERF_TITLE | LISTERF_HIDE_TITLE));
 
 	// Viewing icons?
 	if (icons)
@@ -139,7 +139,7 @@ void lister_init_display(Lister *lister)
 		lister->toolbar_area.box.Top = lister->name_area.rect.MaxY + 2;
 		lister->toolbar_area.box.Width = lister->window->GZZWidth;
 		lister->toolbar_area.box.Height = lister->toolbar->height;
-		lister->flags |= LISTERF_TOOLBAR;
+		DOPUS_ATOMIC_OR(lister->flags, LISTERF_TOOLBAR);
 	}
 
 	// No toolbar, use name area dimensions
@@ -147,7 +147,7 @@ void lister_init_display(Lister *lister)
 	{
 		lister->toolbar_area.box = lister->name_area.box;
 		++lister->toolbar_area.box.Height;
-		lister->flags &= ~LISTERF_TOOLBAR;
+		DOPUS_ATOMIC_AND(lister->flags, ~LISTERF_TOOLBAR);
 	}
 
 	// Initialise toolbar area
@@ -264,7 +264,7 @@ void lister_refresh(Lister *lister, unsigned short mode)
 		if (lister->flags & LISTERF_RESIZED)
 		{
 			// Skip this refresh
-			lister->flags &= ~LISTERF_RESIZED;
+			DOPUS_ATOMIC_AND(lister->flags, ~LISTERF_RESIZED);
 			EndRefresh(lister->window, TRUE);
 			return;
 		}
@@ -460,7 +460,7 @@ void lister_add_pathfield(Lister *lister)
 	// Add gadgets
 	AddGList(lister->window, &lister->parent_button, pos, 2, 0);
 	RefreshGList(&lister->parent_button, lister->window, 0, 2);
-	lister->flags |= LISTERF_PATH_FIELD;
+	DOPUS_ATOMIC_OR(lister->flags, LISTERF_PATH_FIELD);
 
 	// Update the path field
 	lister_update_pathfield(lister);
@@ -501,7 +501,7 @@ void lister_remove_pathfield(Lister *lister, BOOL clear)
 {
 	// Remove gadget
 	RemoveGList(lister->window, &lister->parent_button, 2);
-	lister->flags &= ~LISTERF_PATH_FIELD;
+	DOPUS_ATOMIC_AND(lister->flags, ~LISTERF_PATH_FIELD);
 
 	// Erase border area
 	if (clear)
@@ -555,8 +555,8 @@ void lister_mode_change(Lister *lister, struct IBox *dims)
 		if (lister->more_flags & LISTERF_HIDE_TITLE && !(lister->cur_buffer->more_flags & DWF_HIDE_TITLE))
 		{
 			// Fix flag
-			lister->more_flags |= LISTERF_TITLE;
-			lister->more_flags &= ~LISTERF_HIDE_TITLE;
+			DOPUS_ATOMIC_OR(lister->more_flags, LISTERF_TITLE);
+			DOPUS_ATOMIC_AND(lister->more_flags, ~LISTERF_HIDE_TITLE);
 		}
 	}
 
@@ -582,7 +582,7 @@ void lister_mode_change(Lister *lister, struct IBox *dims)
 	// Otherwise, set flag to indicate mode change
 	else
 	{
-		lister->more_flags |= LISTERF_MODE_CHANGED;
+		DOPUS_ATOMIC_OR(lister->more_flags, LISTERF_MODE_CHANGED);
 	}
 }
 
@@ -626,7 +626,7 @@ REF_CALLBACK_BEGIN(void, lister_refresh_callback, d0, ULONG, type, a0, struct Wi
 					StoreWindowDims(lister->window, &lister->dimensions);
 
 					// Set flag for resize
-					lister->flags |= LISTERF_RESIZED;
+					DOPUS_ATOMIC_OR(lister->flags, LISTERF_RESIZED);
 
 					// Turn on size verify
 					ModifyIDCMP(lister->window, lister->window->IDCMPFlags | IDCMP_SIZEVERIFY);
@@ -723,8 +723,8 @@ REF_CALLBACK_BEGIN(void, lister_refresh_callback, d0, ULONG, type, a0, struct Wi
 				lister_refresh(lister, LREFRESH_FULL);
 
 				// Clear flags
-				lister->flags &= ~LISTERF_RESIZED;
-				lister->more_flags &= ~LISTERF_MODE_CHANGED;
+				DOPUS_ATOMIC_AND(lister->flags, ~LISTERF_RESIZED);
+				DOPUS_ATOMIC_AND(lister->more_flags, ~LISTERF_MODE_CHANGED);
 			}
 
 			// Otherwise
@@ -741,7 +741,9 @@ REF_CALLBACK_BEGIN(void, lister_refresh_callback, d0, ULONG, type, a0, struct Wi
 				if (lister->flags & LISTERF_RESIZED)
 				{
 					// Or in extra refresh areas
+					DOPUS_DAMAGE_LOCK(lister->window->WLayer);
 					OrRegionRegion(lister->refresh_extra, lister->window->WLayer->DamageList);
+					DOPUS_DAMAGE_UNLOCK(lister->window->WLayer);
 
 					// Clear extra region
 					ClearRegion(lister->refresh_extra);
@@ -786,7 +788,7 @@ REF_CALLBACK_BEGIN(void, lister_refresh_callback, d0, ULONG, type, a0, struct Wi
 				if (lister->flags & LISTERF_RESIZED)
 				{
 					// Clear resize flag
-					lister->flags &= ~LISTERF_RESIZED;
+					DOPUS_ATOMIC_AND(lister->flags, ~LISTERF_RESIZED);
 
 					// Turn off size verify
 					ModifyIDCMP(lister->window, lister->window->IDCMPFlags & ~IDCMP_SIZEVERIFY);

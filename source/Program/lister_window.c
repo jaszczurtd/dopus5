@@ -164,7 +164,7 @@ struct Window *lister_open_window(Lister *lister, struct Screen *screen)
 		// Fix selection flags
 		lock_gad->Activation |= GACT_TOGGLESELECT;
 		if (lister->more_flags & LISTERF_LOCK_FORMAT)
-			lock_gad->Flags |= GFLG_SELECTED;
+			DOPUS_ATOMIC_OR(lock_gad->Flags, GFLG_SELECTED);
 	}
 
 	// Open lister window
@@ -248,7 +248,7 @@ struct Window *lister_open_window(Lister *lister, struct Screen *screen)
 		CloseFont(lister->font);
 
 	// Clear proportional font flag
-	lister->more_flags &= ~LISTERF_PROP_FONT;
+	DOPUS_ATOMIC_AND(lister->more_flags, ~LISTERF_PROP_FONT);
 
 	// Open font
 	if ((lister->font = OpenDiskFont(&lister->lister_font)))
@@ -256,7 +256,7 @@ struct Window *lister_open_window(Lister *lister, struct Screen *screen)
 		// Proportional	font?
 		if (lister->font->tf_Flags & FPF_PROPORTIONAL)
 		{
-			lister->more_flags |= LISTERF_PROP_FONT;
+			DOPUS_ATOMIC_OR(lister->more_flags, LISTERF_PROP_FONT);
 		}
 	}
 
@@ -299,7 +299,7 @@ struct Window *lister_open_window(Lister *lister, struct Screen *screen)
 		// Clear image in original gadget if lister is locked
 		if (lister->flags & LISTERF_LOCK_POS)
 		{
-			gadget->Flags &= ~GFLG_GADGIMAGE;
+			DOPUS_ATOMIC_AND(gadget->Flags, ~GFLG_GADGIMAGE);
 			gadget->GadgetRender = 0;
 		}
 	}
@@ -314,7 +314,7 @@ struct Window *lister_open_window(Lister *lister, struct Screen *screen)
 		if (lister->flags & LISTERF_LOCK_POS)
 		{
 			// Clear image in original gadget
-			gadget->Flags &= ~GFLG_GADGIMAGE;
+			DOPUS_ATOMIC_AND(gadget->Flags, ~GFLG_GADGIMAGE);
 			gadget->GadgetRender = 0;
 		}
 
@@ -409,20 +409,20 @@ struct Window *lister_open_window(Lister *lister, struct Screen *screen)
 	// Is lister busy?
 	if (lister->flags & LISTERF_BUSY || lister->old_flags & LISTERF_BUSY)
 	{
-		lister->flags &= ~(LISTERF_BUSY | LISTERF_LOCK | LISTERF_LOCKED);
+		DOPUS_ATOMIC_AND(lister->flags, ~(LISTERF_BUSY | LISTERF_LOCK | LISTERF_LOCKED));
 		lister_busy(lister, 0);
 	}
 	else if (lister->flags & LISTERF_LOCKED || lister->old_flags & LISTERF_LOCKED)
 	{
-		lister->flags &= ~(LISTERF_BUSY | LISTERF_LOCK | LISTERF_LOCKED);
+		DOPUS_ATOMIC_AND(lister->flags, ~(LISTERF_BUSY | LISTERF_LOCK | LISTERF_LOCKED));
 		lister_busy(lister, 1);
 	}
 
 	// Initialise lister flags
-	lister->flags &= LISTERF_LOCK_POS | LISTERF_BUSY | LISTERF_LOCK | LISTERF_LOCKED | LISTERF_VIEW_ICONS |
+	DOPUS_ATOMIC_AND(lister->flags, LISTERF_LOCK_POS | LISTERF_BUSY | LISTERF_LOCK | LISTERF_LOCKED | LISTERF_VIEW_ICONS |
 					 LISTERF_SHOW_ALL | LISTERF_PATH_FIELD | LISTERF_STORED_SOURCE | LISTERF_STORED_DEST |
-					 LISTERF_ICON_ACTION | LISTERF_FIRST_TIME;
-	lister->more_flags &= ~LISTERF_TITLEBARRED;
+					 LISTERF_ICON_ACTION | LISTERF_FIRST_TIME);
+	DOPUS_ATOMIC_AND(lister->more_flags, ~LISTERF_TITLEBARRED);
 
 	// Update selection count if in icon mode
 	if (lister->flags & LISTERF_ICON_ACTION)
@@ -612,14 +612,14 @@ void lister_close_window(Lister *lister, BOOL run_script)
 	lister->old_flags = lister->flags;
 
 	// Clear flags
-	lister->flags &= LISTERF_LOCK_POS | LISTERF_ICONIFIED | LISTERF_BUSY | LISTERF_VIEW_ICONS | LISTERF_ICON_ACTION |
-					 LISTERF_SHOW_ALL;
+	DOPUS_ATOMIC_AND(lister->flags, LISTERF_LOCK_POS | LISTERF_ICONIFIED | LISTERF_BUSY | LISTERF_VIEW_ICONS | LISTERF_ICON_ACTION |
+					 LISTERF_SHOW_ALL);
 
 	// Store source/destination status
 	if (lister->old_flags & LISTERF_SOURCE)
-		lister->flags |= LISTERF_STORED_SOURCE;
+		DOPUS_ATOMIC_OR(lister->flags, LISTERF_STORED_SOURCE);
 	else if (lister->old_flags & LISTERF_DEST)
-		lister->flags |= LISTERF_STORED_DEST;
+		DOPUS_ATOMIC_OR(lister->flags, LISTERF_STORED_DEST);
 }
 
 // Iconify a lister
@@ -679,7 +679,7 @@ BOOL lister_iconify(Lister *lister)
 	}
 
 	// Set iconify flag
-	lister->flags |= LISTERF_ICONIFIED;
+	DOPUS_ATOMIC_OR(lister->flags, LISTERF_ICONIFIED);
 
 	// Lister is busy?
 	if (lister->flags & LISTERF_BUSY)
@@ -688,13 +688,13 @@ BOOL lister_iconify(Lister *lister)
 		lister_set_busy_icon(lister);
 
 		// Clear source/dest flags
-		lister->flags &= ~(LISTERF_STORED_SOURCE | LISTERF_STORED_DEST | LISTERF_SOURCEDEST_LOCK);
+		DOPUS_ATOMIC_AND(lister->flags, ~(LISTERF_STORED_SOURCE | LISTERF_STORED_DEST | LISTERF_SOURCEDEST_LOCK));
 	}
 
 	// Otherwise, clear source/dest flags
 	else
 	{
-		lister->flags &= ~(LISTERF_SOURCE | LISTERF_DEST | LISTERF_SOURCEDEST_LOCK);
+		DOPUS_ATOMIC_AND(lister->flags, ~(LISTERF_SOURCE | LISTERF_DEST | LISTERF_SOURCEDEST_LOCK));
 	}
 	return 1;
 }

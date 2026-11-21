@@ -73,7 +73,7 @@ BOOL backdrop_idcmp(BackdropInfo *info, struct IntuiMessage *msg, unsigned short
 		if (info->lister)
 		{
 			// Clear 'sized' flag in lister
-			info->lister->flags &= ~LISTERF_RESIZED;
+			DOPUS_ATOMIC_AND(info->lister->flags, ~LISTERF_RESIZED);
 
 			// Save event for lister too
 			if (flags & BIDCMPF_LISTER)
@@ -182,7 +182,7 @@ BOOL backdrop_idcmp(BackdropInfo *info, struct IntuiMessage *msg, unsigned short
 		}
 
 		// Check gadget is selected
-		if (!(info->down_gadget->Flags & GFLG_SELECTED))
+		if (!(DOPUS_ATOMIC_LOAD(info->down_gadget->Flags) & GFLG_SELECTED))
 			break;
 
 		// Look at gadget ID

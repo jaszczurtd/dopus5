@@ -187,16 +187,16 @@ static short lister_dual_other_side(short side)
 
 static void lister_dual_role_flags(Lister *lister, ListerDualState *state, short side)
 {
-	lister->flags &= ~(LISTERF_SOURCE | LISTERF_DEST | LISTERF_STORED_SOURCE | LISTERF_STORED_DEST |
-					   LISTERF_SOURCEDEST_LOCK);
+	DOPUS_ATOMIC_AND(lister->flags, ~(LISTERF_SOURCE | LISTERF_DEST | LISTERF_STORED_SOURCE | LISTERF_STORED_DEST |
+					   LISTERF_SOURCEDEST_LOCK));
 
 	if (side == state->active)
-		lister->flags |= LISTERF_SOURCE;
+		DOPUS_ATOMIC_OR(lister->flags, LISTERF_SOURCE);
 	else
-		lister->flags |= LISTERF_DEST;
+		DOPUS_ATOMIC_OR(lister->flags, LISTERF_DEST);
 
 	if (state->locked)
-		lister->flags |= LISTERF_SOURCEDEST_LOCK;
+		DOPUS_ATOMIC_OR(lister->flags, LISTERF_SOURCEDEST_LOCK);
 }
 
 static void lister_dual_init_side_offsets(ListerDualState *state, short side)
@@ -335,7 +335,7 @@ static void lister_dual_update_title_mode(Lister *lister, ListerDualState *state
 	if (!lister || !state || !(environment->env->lister_options & LISTEROPTF_TITLES) ||
 		(lister->flags & LISTERF_VIEW_ICONS))
 	{
-		lister->more_flags &= ~(LISTERF_TITLE | LISTERF_HIDE_TITLE);
+		DOPUS_ATOMIC_AND(lister->more_flags, ~(LISTERF_TITLE | LISTERF_HIDE_TITLE));
 		return;
 	}
 
@@ -351,13 +351,13 @@ static void lister_dual_update_title_mode(Lister *lister, ListerDualState *state
 
 	if (show_titles)
 	{
-		lister->more_flags |= LISTERF_TITLE;
-		lister->more_flags &= ~LISTERF_HIDE_TITLE;
+		DOPUS_ATOMIC_OR(lister->more_flags, LISTERF_TITLE);
+		DOPUS_ATOMIC_AND(lister->more_flags, ~LISTERF_HIDE_TITLE);
 	}
 	else
 	{
-		lister->more_flags &= ~LISTERF_TITLE;
-		lister->more_flags |= LISTERF_HIDE_TITLE;
+		DOPUS_ATOMIC_AND(lister->more_flags, ~LISTERF_TITLE);
+		DOPUS_ATOMIC_OR(lister->more_flags, LISTERF_HIDE_TITLE);
 	}
 }
 
@@ -388,7 +388,7 @@ static void lister_dual_resize_gadget(Lister *lister, struct Gadget *gadget, str
 	if (!lister_valid_window(lister) || !gadget || !rect)
 		return;
 
-	gadget->Flags &= ~(GFLG_RELRIGHT | GFLG_RELBOTTOM | GFLG_RELWIDTH | GFLG_RELHEIGHT);
+	DOPUS_ATOMIC_AND(gadget->Flags, ~(GFLG_RELRIGHT | GFLG_RELBOTTOM | GFLG_RELWIDTH | GFLG_RELHEIGHT));
 	gadget->LeftEdge = rect->MinX;
 	gadget->TopEdge = rect->MinY;
 	gadget->Width = lister_dual_rect_width(rect);
@@ -401,8 +401,8 @@ static void lister_dual_resize_bottom_gadget(Lister *lister, struct Gadget *gadg
 		return;
 
 	gadget->LeftEdge = rect->MinX;
-	gadget->Flags &= ~(GFLG_RELRIGHT | GFLG_RELWIDTH | GFLG_RELHEIGHT);
-	gadget->Flags |= GFLG_RELBOTTOM;
+	DOPUS_ATOMIC_AND(gadget->Flags, ~(GFLG_RELRIGHT | GFLG_RELWIDTH | GFLG_RELHEIGHT));
+	DOPUS_ATOMIC_OR(gadget->Flags, GFLG_RELBOTTOM);
 	gadget->TopEdge = rect->MinY - lister->window->Height;
 	gadget->Width = lister_dual_rect_width(rect);
 	gadget->Height = lister_dual_rect_height(rect);
@@ -440,13 +440,13 @@ static BOOL lister_dual_gadget_rect(Lister *lister, struct Gadget *gadget, struc
 	width = gadget->Width;
 	height = gadget->Height;
 
-	if (gadget->Flags & GFLG_RELRIGHT)
+	if (DOPUS_ATOMIC_LOAD(gadget->Flags) & GFLG_RELRIGHT)
 		left += lister->window->Width;
-	if (gadget->Flags & GFLG_RELBOTTOM)
+	if (DOPUS_ATOMIC_LOAD(gadget->Flags) & GFLG_RELBOTTOM)
 		top += lister->window->Height;
-	if (gadget->Flags & GFLG_RELWIDTH)
+	if (DOPUS_ATOMIC_LOAD(gadget->Flags) & GFLG_RELWIDTH)
 		width += lister->window->Width;
-	if (gadget->Flags & GFLG_RELHEIGHT)
+	if (DOPUS_ATOMIC_LOAD(gadget->Flags) & GFLG_RELHEIGHT)
 		height += lister->window->Height;
 
 	if (width < 1 || height < 1)
@@ -477,7 +477,7 @@ static void lister_dual_clear_gadget_box(Lister *lister, struct Gadget *gadget)
 	if (!lister_dual_gadget_rect(lister, gadget, &rect))
 		return;
 
-	clear_pen = (gadget->Flags & GFLG_RELBOTTOM) ? FILLPEN : BACKGROUNDPEN;
+	clear_pen = (DOPUS_ATOMIC_LOAD(gadget->Flags) & GFLG_RELBOTTOM) ? FILLPEN : BACKGROUNDPEN;
 	SetAPen(lister->window->RPort, GUI->draw_info->dri_Pens[clear_pen]);
 	RectFill(lister->window->RPort,
 			 rect.MinX,
@@ -517,7 +517,7 @@ static BOOL lister_dual_add_pathfield(Lister *lister, ListerDualState *state)
 
 	lister->path_field->NextGadget = 0;
 	AddGList(lister->window, lister->path_field, -1, 1, 0);
-	lister->flags |= LISTERF_PATH_FIELD;
+	DOPUS_ATOMIC_OR(lister->flags, LISTERF_PATH_FIELD);
 	state->flags |= DUALF_PATHFIELD_OWNED;
 	return TRUE;
 }
@@ -537,7 +537,7 @@ static void lister_dual_restore_pathfield(Lister *lister, ListerDualState *state
 	}
 
 	if (state->path_rel_valid)
-		lister->path_field->Flags = (lister->path_field->Flags & ~DUAL_PATH_REL_FLAGS) | state->path_rel_flags;
+		DOPUS_ATOMIC_MERGE(lister->path_field->Flags, DUAL_PATH_REL_FLAGS, state->path_rel_flags);
 
 	resize.MethodID = GM_RESIZE;
 	resize.gpr_GInfo = 0;
@@ -579,7 +579,7 @@ static void lister_dual_close_pathfields(Lister *lister, ListerDualState *state)
 	if (lister->path_field)
 	{
 		if (state->path_rel_valid)
-			lister->path_field->Flags = (lister->path_field->Flags & ~DUAL_PATH_REL_FLAGS) | state->path_rel_flags;
+			DOPUS_ATOMIC_MERGE(lister->path_field->Flags, DUAL_PATH_REL_FLAGS, state->path_rel_flags);
 
 		if (state->flags & DUALF_PATHFIELD_OWNED)
 		{
@@ -601,7 +601,7 @@ static BOOL lister_dual_ensure_pathfields(Lister *lister, ListerDualState *state
 
 	if (!state->path_rel_valid)
 	{
-		state->path_rel_flags = lister->path_field->Flags & DUAL_PATH_REL_FLAGS;
+		state->path_rel_flags = DOPUS_ATOMIC_LOAD(lister->path_field->Flags) & DUAL_PATH_REL_FLAGS;
 		state->path_rel_valid = TRUE;
 	}
 	if (!(state->flags & DUALF_PATHFIELD_OWNED))
@@ -612,7 +612,7 @@ static BOOL lister_dual_ensure_pathfields(Lister *lister, ListerDualState *state
 		AddGList(lister->window, lister->path_field, -1, 1, 0);
 		state->flags |= DUALF_PATHFIELD_OWNED;
 	}
-	lister->path_field->Flags &= ~DUAL_PATH_REL_FLAGS;
+	DOPUS_ATOMIC_AND(lister->path_field->Flags, ~DUAL_PATH_REL_FLAGS);
 	lister_dual_resize_path_gadget(lister, state->path_field[LISTER_DUAL_LEFT], &state->path_border[LISTER_DUAL_LEFT]);
 
 	if (!state->path_field[LISTER_DUAL_RIGHT])
@@ -1240,7 +1240,7 @@ static void lister_dual_layout(Lister *lister, ListerDualState *state)
 		lister->toolbar_area.box.Top = lister->window->BorderTop + 1;
 		lister->toolbar_area.box.Width = lister->window->GZZWidth;
 		lister->toolbar_area.box.Height = lister->toolbar->height;
-		lister->flags |= LISTERF_TOOLBAR;
+		DOPUS_ATOMIC_OR(lister->flags, LISTERF_TOOLBAR);
 	}
 	else
 	{
@@ -1248,7 +1248,7 @@ static void lister_dual_layout(Lister *lister, ListerDualState *state)
 		lister->toolbar_area.box.Top = lister->window->BorderTop;
 		lister->toolbar_area.box.Width = lister->window->GZZWidth;
 		lister->toolbar_area.box.Height = 0;
-		lister->flags &= ~LISTERF_TOOLBAR;
+		DOPUS_ATOMIC_AND(lister->flags, ~LISTERF_TOOLBAR);
 	}
 	lister->toolbar_area.font = lister->window->WScreen->RastPort.Font;
 	display_gui_complete(&lister->toolbar_area, lister->window->RPort);
@@ -1748,7 +1748,7 @@ BOOL lister_dual_handle_path_gadget(Lister *lister, struct Gadget *gadget)
 		{
 			lister_do_function(lister, MENU_LISTER_SOURCE);
 			if (!(lister->flags & LISTERF_SOURCE))
-				lister->flags |= LISTERF_STORED_SOURCE;
+				DOPUS_ATOMIC_OR(lister->flags, LISTERF_STORED_SOURCE);
 		}
 
 		if (!(lister_check_ftp(lister, path)))
@@ -2409,7 +2409,7 @@ BOOL lister_dual_do_rescans(Lister *lister)
 
 	state->rescan_sides &= ~(1 << side);
 	if (state->rescan_sides)
-		lister->flags |= LISTERF_RESCAN;
+		DOPUS_ATOMIC_OR(lister->flags, LISTERF_RESCAN);
 
 	lister_dual_switch_view(lister, state, side);
 	read_directory(lister, lister->cur_buffer->buf_Path, GETDIRF_RESELECT);
@@ -2651,8 +2651,8 @@ void lister_dual_leave(Lister *lister)
 		lister_dual_free_state(lister);
 		lister_dual_release_buffer(lister, dropped, 0);
 
-		lister->flags |= LISTERF_SOURCE;
-		lister->flags &= ~(LISTERF_DEST | LISTERF_STORED_SOURCE | LISTERF_STORED_DEST | LISTERF_SOURCEDEST_LOCK);
+		DOPUS_ATOMIC_OR(lister->flags, LISTERF_SOURCE);
+		DOPUS_ATOMIC_AND(lister->flags, ~(LISTERF_DEST | LISTERF_STORED_SOURCE | LISTERF_STORED_DEST | LISTERF_SOURCEDEST_LOCK));
 		lister_check_source(lister);
 		if (lister_valid_window(lister))
 		{
