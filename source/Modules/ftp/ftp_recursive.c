@@ -314,7 +314,7 @@ static int rec_retry_get(struct hook_rec_data *hc,
 
 		actual = recursive_getput_file(hc->hc_source,
 									   FAVOUR_GET_FILE,
-									   xfer_update,
+									   (int (*)(void *, unsigned int, unsigned int))xfer_update,
 									   &hc->hc_ui,
 									   entry->ei_name,
 									   destname,
@@ -464,7 +464,7 @@ static int rec_retry_put(struct hook_rec_data *hc, struct entry_info *entry, cha
 
 		actual = recursive_getput_file(hc->hc_dest,
 									   FAVOUR_PUT_FILE,
-									   xfer_update,
+									   (int (*)(void *, unsigned int, unsigned int))xfer_update,
 									   &hc->hc_ui,
 									   destname,
 									   entry->ei_name,
@@ -581,7 +581,7 @@ static int rec_retry_getput(struct hook_rec_data *hc, struct entry_info *entry, 
 
 			actual = recursive_getput(hc->hc_source,
 									  hc->hc_dest,
-									  getput_update,
+									  (int (*)(void *, unsigned int, unsigned int))getput_update,
 									  &hc->hc_ui,
 									  entry->ei_name,
 									  destname,
@@ -880,7 +880,7 @@ static unsigned int recursive_getput_via_temp(struct hook_rec_data *hc,
 
 	actual = recursive_getput_file(hc->hc_source,
 								   FAVOUR_GET_FILE,
-								   xfer_update,
+								   (int (*)(void *, unsigned int, unsigned int))xfer_update,
 								   &hc->hc_ui,
 								   entry->ei_name,
 								   tempname,
@@ -913,7 +913,7 @@ static unsigned int recursive_getput_via_temp(struct hook_rec_data *hc,
 
 		actual = recursive_getput_file(hc->hc_dest,
 									   FAVOUR_PUT_FILE,
-									   xfer_update,
+									   (int (*)(void *, unsigned int, unsigned int))xfer_update,
 									   &hc->hc_ui,
 									   destname,
 									   tempname,
@@ -1431,7 +1431,7 @@ int recursive_copy(struct hook_rec_data *hc,
 		break;
 
 	default:  // This is not possible
-		D(bug("** (??) %s\n", entry->ei_name));
+		D(bug("** (?\?) %s\n", entry->ei_name));
 		retval = 0;
 		break;
 	}
@@ -2076,7 +2076,7 @@ int recursive_protect(struct hook_rec_data *hc, struct entry_info *entry, LONG s
 		break;
 
 	default:  // Shouldn't happen (Try to protect anyway)
-		D(bug("** (??) %s\n", entry->ei_name));
+		D(bug("** (?\?) %s\n", entry->ei_name));
 		retval = 0;
 		break;
 	}
@@ -2262,7 +2262,7 @@ int recursive_getsizes(struct hook_rec_data *hc, struct entry_info *entry)
 		break;
 
 	default:  // Shouldn't happen (and shouldn't matter)
-		D(bug("** (??) %s\n", entry->ei_name));
+		D(bug("** (?\?) %s\n", entry->ei_name));
 		hc->hc_misc_bytes += entry->ei_size;
 		// retval = 0;
 		break;
@@ -2561,7 +2561,7 @@ int recursive_findfile(struct hook_rec_data *hc, char *fulldirname, struct entry
 		break;
 
 	default:  // Shouldn't happen (and shouldn't matter)
-		D(bug("** (??) %s\n", entry->ei_name));
+		D(bug("** (?\?) %s\n", entry->ei_name));
 		hc->hc_misc_bytes += entry->ei_size;
 		// retval = 0;
 		break;
@@ -2669,8 +2669,9 @@ struct rec_updateinfo
 //	  1 success
 //	-10 out of memory
 //
-static int callback_func(struct rec_updateinfo *ui, char *line)
+static int callback_func(void *update_arg, const char *line)
 {
+	struct rec_updateinfo *ui = update_arg;
 	struct entry_info *entry;
 	int retval = 1;	 // <= 0 is an error
 
@@ -2804,7 +2805,7 @@ struct rec_entry_list *rec_ftp_list(endpoint *ep, char *dirname)
 			for (;;)
 			{
 				ui.ui_ls_to_entryinfo = ep->ep_ftpnode->fn_ls_to_entryinfo;
-				list_result = list(&ep->ep_ftpnode->fn_ftp, callback_func, &ui, ep->ep_ftpnode->fn_lscmd, send_dirname);
+				list_result = list(&ep->ep_ftpnode->fn_ftp, (int (*)(void *, const char *))callback_func, &ui, ep->ep_ftpnode->fn_lscmd, send_dirname);
 				if (list_result == -2 && lister_fallback_list_command(ep->ep_ftpnode))
 					rec_entry_list_clear(rel);
 				else
@@ -3473,8 +3474,7 @@ int rec_filesys_getreply(endpoint *ep, ULONG flags)
 //
 int rec_ftp_select(endpoint *ep)
 {
-	struct opusftp_globals *ogp = ep->ep_ftpnode->fn_og;
-	struct timeval t = {0};
+	struct timeval t = {.tv_sec = 0, .tv_usec = 500000};
 	fd_set rd, ex;
 	ULONG flags = SIGBREAKF_CTRL_D;
 	int nds;
@@ -3487,17 +3487,6 @@ int rec_ftp_select(endpoint *ep)
 		return rec_ask_lister_favour(FAVOUR_SELECT, ep, 0, 0);
 
 	D(bug("FTP select\n"));
-
-	/**********************************
-	* far too short a timeout
-
-	t.tv_secs = 0;
-	t.tv_micro = 20;
-
-	*******************************/
-
-	t.tv_secs = 0;
-	t.tv_micro = 500000;
 
 	FD_ZERO(&rd);
 	FD_ZERO(&ex);

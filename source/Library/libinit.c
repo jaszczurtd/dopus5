@@ -58,6 +58,7 @@ USED int _start(void)  // must be first for 68k library
 __stdargs void exit(int status)
 {
 	Exit(status);
+	__builtin_unreachable();  // Exit() is not declared noreturn by the NDK
 }
 #endif
 #endif
@@ -119,6 +120,7 @@ struct ExecBase *SysBase = NULL;
 
 #ifdef __AROS__
 	#include <aros/symbolsets.h>
+THIS_PROGRAM_HANDLES_SYMBOLSET(PROGRAM_ENTRIES)
 THIS_PROGRAM_HANDLES_SYMBOLSET(INIT)
 THIS_PROGRAM_HANDLES_SYMBOLSET(EXIT)
 THIS_PROGRAM_HANDLES_SYMBOLSET(LIBS)
@@ -853,7 +855,11 @@ static BPTR LIBFUNC LibExpunge(REG(a6, struct MyLibrary *base))
 		// unprotect
 		ReleaseSemaphore(&base->libSem);
 
-		rc = LibDelete(base);
+		// A patch of ours that another program chained onto must keep its code
+		if (wb_patches_installed())
+			rc = 0;
+		else
+			rc = LibDelete(base);
 	}
 
 	return rc;
@@ -970,8 +976,9 @@ static BPTR LIBFUNC LibClose(REG(a6, struct MyLibrary *base))
 		ReleaseSemaphore(&base->libSem);
 
 		// in case the late expunge flag is set we go and
-		// expunge the library base right now
-		if (base->libBase.lib_Flags & LIBF_DELEXP)
+		// expunge the library base right now, unless a patch of
+		// ours is still in a vector chain and needs its code
+		if ((base->libBase.lib_Flags & LIBF_DELEXP) && !wb_patches_installed())
 		{
 			rc = LibDelete(base);
 		}
@@ -1357,33 +1364,33 @@ int UserLibInit(REG(a6, struct MyLibrary *libbase))
 
 	// Initialise boopsi classes
 	if (!(image_class = init_class(
-			  data, "dopusiclass", "imageclass", (IPTR (*)())image_dispatch, sizeof(BoopsiImageData))) ||
+			  data, "dopusiclass", "imageclass", (IPTR (*)())BOOPSI_DISPATCHER_ENTRY(image_dispatch), sizeof(BoopsiImageData))) ||
 
 		!(button_class = init_class(
-			  data, "dopusbuttongclass", "gadgetclass", (IPTR (*)())button_dispatch, sizeof(ButtonData))) ||
+			  data, "dopusbuttongclass", "gadgetclass", (IPTR (*)())BOOPSI_DISPATCHER_ENTRY(button_dispatch), sizeof(ButtonData))) ||
 
 		!(string_class = init_class(
-			  data, "dopusstrgclass", "strgclass", (IPTR (*)())button_dispatch, sizeof(StringData))) ||
+			  data, "dopusstrgclass", "strgclass", (IPTR (*)())BOOPSI_DISPATCHER_ENTRY(button_dispatch), sizeof(StringData))) ||
 
 		!(check_class = init_class(
-			  data, "dopuscheckgclass", "gadgetclass", (IPTR (*)())button_dispatch, sizeof(CheckData))) ||
+			  data, "dopuscheckgclass", "gadgetclass", (IPTR (*)())BOOPSI_DISPATCHER_ENTRY(button_dispatch), sizeof(CheckData))) ||
 
 		!(view_class = init_class(
-			  data, "dopusviewgclass", "gadgetclass", (IPTR (*)())button_dispatch, sizeof(ButtonData))) ||
+			  data, "dopusviewgclass", "gadgetclass", (IPTR (*)())BOOPSI_DISPATCHER_ENTRY(button_dispatch), sizeof(ButtonData))) ||
 
 		!(palette_class = init_class(
-			  data, "dopuspalettegclass", "gadgetclass", (IPTR (*)())palette_dispatch, sizeof(PaletteData))) ||
+			  data, "dopuspalettegclass", "gadgetclass", (IPTR (*)())BOOPSI_DISPATCHER_ENTRY(palette_dispatch), sizeof(PaletteData))) ||
 
 		!(frame_class = init_class(
-			  data, "dopusframeclass", "gadgetclass", (IPTR (*)())button_dispatch, sizeof(ButtonData))) ||
+			  data, "dopusframeclass", "gadgetclass", (IPTR (*)())BOOPSI_DISPATCHER_ENTRY(button_dispatch), sizeof(ButtonData))) ||
 
 		!(gauge_class = init_class(
-			  data, "dopusgaugeclass", "gadgetclass", (IPTR (*)())button_dispatch, sizeof(GaugeData))) ||
+			  data, "dopusgaugeclass", "gadgetclass", (IPTR (*)())BOOPSI_DISPATCHER_ENTRY(button_dispatch), sizeof(GaugeData))) ||
 
 		!(listview_class = init_class(data,
 									  "dopuslistviewgclass",
 									  "gadgetclass",
-									  (IPTR (*)())listview_dispatch,
+									  (IPTR (*)())BOOPSI_DISPATCHER_ENTRY(listview_dispatch),
 									  sizeof(ListViewData))))
 		return 1;
 

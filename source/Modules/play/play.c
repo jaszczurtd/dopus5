@@ -34,7 +34,7 @@ int LIBFUNC L_Module_Entry(REG(a0, struct List *files),
 						   REG(a2, IPCData *ipc),
 						   REG(a3, IPCData *main_ipc),
 						   REG(d0, IPTR mod_id),
-						   REG(d1, ULONG mod_data))
+						   REG(d1, IPTR mod_data))
 {
 	play_data *data;
 	struct Node *node;
@@ -307,7 +307,7 @@ void play_cleanup(play_data *data)
 // Update length info field
 void play_update_length(play_data *data)
 {
-	unsigned long minutes, seconds;
+	ULONG minutes, seconds;	 // DivideU() stores a ULONG remainder
 	unsigned long length = 0;
 	unsigned long period = 0;
 	char length_buf[10];

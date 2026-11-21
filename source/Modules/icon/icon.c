@@ -61,7 +61,7 @@ int LIBFUNC L_Module_Entry(REG(a0, struct List *files),
 						   REG(a2, IPCData *ipc),
 						   REG(a3, IPCData *main_ipc),
 						   REG(d0, IPTR mod_id),
-						   REG(d1, ULONG mod_data))
+						   REG(d1, IPTR mod_data))
 {
 	icon_data *data;
 	struct Node *node;
@@ -386,16 +386,14 @@ void icon_build_tooltypes(icon_data *data)
 				if (!*data->author)
 				{
 					// Author string?
-					//				if	(*data->icon->do_ToolTypes[num]/*[0]*/=='�' ||
-					//					*data->icon->do_ToolTypes[num]/*[0]*/=='�')
-					if ('�' == (char)*data->icon->do_ToolTypes[num] /*[0]*/ ||
-						'�' == (char)*data->icon->do_ToolTypes[num] /*[0]*/)
+					if ((char)*data->icon->do_ToolTypes[num] == '\xab' || (char)*data->icon->do_ToolTypes[num] == '\xbb')
 					{
 						char *ptr;
+						size_t len;
 
 						// Skip through
 						ptr = data->icon->do_ToolTypes[num];
-						while (*ptr == '�' || *ptr == '�')
+						while (*ptr == '\xab' || *ptr == '\xbb')
 							++ptr;
 
 						// Find 'Icon by' string
@@ -403,18 +401,17 @@ void icon_build_tooltypes(icon_data *data)
 							++ptr;
 
 						// Found it?
-						if (ptr)
+						if (*ptr)
 						{
 							// Copy to buffer
 							strncpy(data->author, ptr + 8, 127);
 							data->author[127] = 0;
 
-							// Find end string
-							ptr = data->author + strlen(data->author) - 1;
-
 							// Strip trailing characters
-							while (*ptr == '�' || *ptr == '�' || *ptr == ' ')
-								*(ptr--) = 0;
+							len = strlen(data->author);
+							while (len > 0 && (data->author[len - 1] == '\xab' || data->author[len - 1] == '\xbb' ||
+											   data->author[len - 1] == ' '))
+								data->author[--len] = 0;
 
 							// Get next tooltype
 							// continue;
@@ -709,7 +706,10 @@ int openwindow(icon_data *data, int next)
 	// Bytes
 	if (lock)
 #ifdef USE_64BIT
-		ItoaU64(&GETFIBSIZE(&data->fib), buf, sizeof(buf), data->decimal_sep);
+	{
+		UQUAD size = GETFIBSIZE(&data->fib);
+		ItoaU64(&size, buf, sizeof(buf), data->decimal_sep);
+	}
 #else
 		Itoa(data->fib.fib_Size, buf, data->decimal_sep);
 #endif
@@ -1149,7 +1149,7 @@ BPTR open_temp_file(char *filename, IPCData *ipc)
 {
 	unsigned short a;
 	ULONG micros, secs;
-	int temp_key;
+	IPTR temp_key;
 	BPTR file = 0;
 
 	// Get temporary key
@@ -3313,20 +3313,20 @@ BOOL icon_save(icon_data *data, char *save_name, BOOL err)
 int tooltype_strcmp(char *name1, char *name2, ULONG flags)
 {
 	// Ignore euro quotes if both are authors
-	if ((name1[0] == '�' || name1[0] == '�') && (name2[0] == '�' || name2[0] == '�'))
+	if ((name1[0] == '\xab' || name1[0] == '\xbb') && (name2[0] == '\xab' || name2[0] == '\xbb'))
 	{
-		while (*name1 == '�' || *name1 == '�')
+		while (*name1 == '\xab' || *name1 == '\xbb')
 			++name1;
 
-		while (*name2 == '�' || *name2 == '�')
+		while (*name2 == '\xab' || *name2 == '\xbb')
 			++name2;
 	}
 
 	// Author comes before all else
-	else if (name1[0] == '�' || name1[0] == '�')
+	else if (name1[0] == '\xab' || name1[0] == '\xbb')
 		return -1;
 
-	else if (name2[0] == '�' || name2[0] == '�')
+	else if (name2[0] == '\xab' || name2[0] == '\xbb')
 		return 1;
 
 	// Enabled tooltypes at top when seperated

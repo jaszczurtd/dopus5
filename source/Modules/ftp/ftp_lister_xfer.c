@@ -488,8 +488,9 @@ static int transfer_aborted(struct update_info *ui)
 //	The return value is interpreted as an error code if non-zero (see ftp.h)
 //	Always called at start and end of file (start may be 0% or resuming somewhere)
 //
-int xfer_update(struct update_info *ui, unsigned int total, unsigned int bytes)
+int xfer_update(void *update_arg, unsigned int total, unsigned int bytes)
 {
+	struct update_info *ui = update_arg;
 	char info_bytes[256];
 	char info_time[256];
 #if defined(__AROS__) || defined(__amigaos3__)
@@ -617,8 +618,9 @@ int xfer_update(struct update_info *ui, unsigned int total, unsigned int bytes)
 //	The return value is interpreted as an error code if non-zero (see ftp.h)
 //	Always called at start and end of file (start may be 0% or resuming somewhere)
 //
-int getput_update(struct update_info *ui, unsigned int total, unsigned int bytes)
+int getput_update(void *update_arg, unsigned int total, unsigned int bytes)
 {
+	struct update_info *ui = update_arg;
 #if defined(__AROS__) || defined(__amigaos3__)
 	struct Device *TimerBase = (struct Device *)GetTimerBase();
 #else
@@ -1663,7 +1665,7 @@ void lister_doubleclick(struct ftp_node *node, IPCMessage *msg)
 						node->fn_ftp.fi_errno = 0;
 						node->fn_ftp.fi_ioerr = 0;
 						*node->fn_ftp.fi_serverr = 0;
-						actual = ftp_sftp_get(&node->fn_sftp, xfer_update, &ui, send_name, temp, FALSE);
+						actual = ftp_sftp_get(&node->fn_sftp, (ftp_sftp_xfer_callback)xfer_update, &ui, send_name, temp, FALSE);
 						if (ftp_sftp_session_error(&node->fn_sftp) != FTP_SFTP_ERROR_NONE)
 						{
 							if (ftp_sftp_session_error(&node->fn_sftp) == FTP_SFTP_ERROR_ABORTED)
@@ -1676,7 +1678,7 @@ void lister_doubleclick(struct ftp_node *node, IPCMessage *msg)
 						}
 					}
 					else
-						actual = get(&node->fn_ftp, xfer_update, &ui, send_name, temp, FALSE);
+						actual = get(&node->fn_ftp, (int (*)(void *, unsigned int, unsigned int))xfer_update, &ui, send_name, temp, FALSE);
 
 					if (utf8_name)
 						ftp_codesets_free(utf8_name);
@@ -1707,11 +1709,11 @@ void lister_doubleclick(struct ftp_node *node, IPCMessage *msg)
 				else if (node->fn_ftp.fi_errno)
 					DisplayBeep(node->fn_og->og_screen);
 
-					rexx_lst_label(node->fn_opus,
-								   handle,
-								   node->fn_protocol == FTP_PROTOCOL_SFTP ? "SFTP:" : "FTP:",
-								   node->fn_site.se_host,
-								   NULL);
+				rexx_lst_label(node->fn_opus,
+							   handle,
+							   node->fn_protocol == FTP_PROTOCOL_SFTP ? "SFTP:" : "FTP:",
+							   node->fn_site.se_host,
+							   NULL);
 				lister_prog_clear(node);
 				rexx_lst_unlock(node->fn_opus, handle);
 			}
@@ -1823,7 +1825,7 @@ void lister_traptemp(struct ftp_node *node, IPCMessage *msg)
 								node->fn_ftp.fi_errno = 0;
 								node->fn_ftp.fi_ioerr = 0;
 								*node->fn_ftp.fi_serverr = 0;
-								actual = ftp_sftp_get(&node->fn_sftp, xfer_update, &ui, send_name, temp, FALSE);
+								actual = ftp_sftp_get(&node->fn_sftp, (ftp_sftp_xfer_callback)xfer_update, &ui, send_name, temp, FALSE);
 								if (ftp_sftp_session_error(&node->fn_sftp) != FTP_SFTP_ERROR_NONE)
 								{
 									if (ftp_sftp_session_error(&node->fn_sftp) == FTP_SFTP_ERROR_ABORTED)
@@ -1836,7 +1838,7 @@ void lister_traptemp(struct ftp_node *node, IPCMessage *msg)
 								}
 							}
 							else
-								actual = get(&node->fn_ftp, xfer_update, &ui, send_name, temp, FALSE);
+								actual = get(&node->fn_ftp, (int (*)(void *, unsigned int, unsigned int))xfer_update, &ui, send_name, temp, FALSE);
 
 							if (utf8_name)
 								ftp_codesets_free(utf8_name);
@@ -1966,7 +1968,7 @@ BOOL lister_xferindex(struct ftp_node *ftpnode, char *localname, char *remotenam
 			ftpnode->fn_ftp.fi_errno = 0;
 			ftpnode->fn_ftp.fi_ioerr = 0;
 			*ftpnode->fn_ftp.fi_serverr = 0;
-			actual = ftp_sftp_get(&ftpnode->fn_sftp, xfer_update, &ui, send_name, localname, FALSE);
+			actual = ftp_sftp_get(&ftpnode->fn_sftp, (ftp_sftp_xfer_callback)xfer_update, &ui, send_name, localname, FALSE);
 			if (ftp_sftp_session_error(&ftpnode->fn_sftp) != FTP_SFTP_ERROR_NONE)
 			{
 				if (ftp_sftp_session_error(&ftpnode->fn_sftp) == FTP_SFTP_ERROR_ABORTED)
@@ -1979,7 +1981,7 @@ BOOL lister_xferindex(struct ftp_node *ftpnode, char *localname, char *remotenam
 			}
 		}
 		else
-			actual = get(&ftpnode->fn_ftp, xfer_update, &ui, send_name, localname, FALSE);
+			actual = get(&ftpnode->fn_ftp, (int (*)(void *, unsigned int, unsigned int))xfer_update, &ui, send_name, localname, FALSE);
 
 		if (utf8_name)
 			ftp_codesets_free(utf8_name);
@@ -2041,7 +2043,7 @@ void lister_getput(struct ftp_node *thisnode, IPCMessage *msg)
 	struct entry_info ei;			// Info on this entry
 	int confirm_commence;
 	int success;
-	struct hook_rec_data hc = {0};
+	struct hook_rec_data *hc = NULL;  // Too big for the lister stack
 	char startdirname[FILENAMELEN + 1] = {0};
 	char fulldirname[PATHLEN + 1];
 	TimerHandle *timer;
@@ -2068,6 +2070,9 @@ void lister_getput(struct ftp_node *thisnode, IPCMessage *msg)
 	if (thisnode != xm->xm_rm_src)
 		goto reply;
 
+	if (!(hc = AllocVec(sizeof(*hc), MEMF_CLEAR)))
+		goto reply;
+
 	// Drag and drop in a single FTP lister?
 	if (thisnode == xm->xm_rm_dest)
 	{
@@ -2084,8 +2089,6 @@ void lister_getput(struct ftp_node *thisnode, IPCMessage *msg)
 	if (thisnode->fn_ftp.fi_addr.sin_addr.s_addr == 0x7f000001 ||
 		xm->xm_rm_dest->fn_ftp.fi_addr.sin_addr.s_addr == 0x7f000001)
 	{
-		extern struct opusftp_globals og;
-
 		lister_request_tags(thisnode, FR_MsgNum, MSG_NO_LOCALHOST, TAG_DONE);
 
 		goto reply;
@@ -2096,7 +2099,7 @@ void lister_getput(struct ftp_node *thisnode, IPCMessage *msg)
 	rexx_lst_lock(thisnode->fn_opus, xm->xm_rm_dest->fn_handle);
 
 	// -ve flag 0=TRUE
-	hc.hc_ui.ui_info_type = thisnode->fn_site.se_env->e_transfer_details;
+	hc->hc_ui.ui_info_type = thisnode->fn_site.se_env->e_transfer_details;
 
 	// Set up nodes and handles
 	{
@@ -2145,14 +2148,14 @@ void lister_getput(struct ftp_node *thisnode, IPCMessage *msg)
 			{
 				strcpy(fulldirname, path);
 				final_path(path, startdirname);
-				final_path(path, hc.hc_fromdirname);
+				final_path(path, hc->hc_fromdirname);
 				DeleteArgstring(path);
 			}
 
 			// Get 'To' path for progress bar
 			if ((path = rexx_lst_query_path(thisnode->fn_opus, desthandle)))
 			{
-				final_path(path, hc.hc_todirname);
+				final_path(path, hc->hc_todirname);
 				DeleteArgstring(path);
 			}
 
@@ -2235,36 +2238,36 @@ void lister_getput(struct ftp_node *thisnode, IPCMessage *msg)
 									   PROGRESS_BAR_ON);
 
 				// Set up copy hook data
-				hc.hc_og = thisnode->fn_og;
-				hc.hc_source = source;
-				hc.hc_dest = dest;
-				hc.hc_pre = hook_copy_pre;
-				hc.hc_need_dest = 1;  // Do we need to LIST the destination?
-				hc.hc_opus = thisnode->fn_opus;
-				hc.hc_prognode = prognode;
-				hc.hc_proghandle = proghandle;
-				hc.hc_env = srcnode->fn_site.se_env;
-				hc.hc_basedirname = startdirname;
-				hc.hc_copy_flags = xm->xm_flags;
-				hc.hc_ored_ftp_flags = srcnode->fn_ftp.fi_flags | destnode->fn_ftp.fi_flags;
-				hc.hc_anded_ftp_flags = srcnode->fn_ftp.fi_flags & destnode->fn_ftp.fi_flags;
+				hc->hc_og = thisnode->fn_og;
+				hc->hc_source = source;
+				hc->hc_dest = dest;
+				hc->hc_pre = hook_copy_pre;
+				hc->hc_need_dest = 1;  // Do we need to LIST the destination?
+				hc->hc_opus = thisnode->fn_opus;
+				hc->hc_prognode = prognode;
+				hc->hc_proghandle = proghandle;
+				hc->hc_env = srcnode->fn_site.se_env;
+				hc->hc_basedirname = startdirname;
+				hc->hc_copy_flags = xm->xm_flags;
+				hc->hc_ored_ftp_flags = srcnode->fn_ftp.fi_flags | destnode->fn_ftp.fi_flags;
+				hc->hc_anded_ftp_flags = srcnode->fn_ftp.fi_flags & destnode->fn_ftp.fi_flags;
 
 				// (Previously toggled via DOpus/ftp_broken_list env var; now a per-site flag.)
 				if (srcnode->fn_site.se_env->e_recursive_special)
-					hc.hc_recur_flags |= RECURF_BROKEN_LS;
+					hc->hc_recur_flags |= RECURF_BROKEN_LS;
 
 				if (confirm_commence == 2)
-					hc.hc_recur_flags |= RECURF_NORECUR;
+					hc->hc_recur_flags |= RECURF_NORECUR;
 
 				if (srcnode->fn_site.se_env->e_copy_replace == COPY_REPLACE_ALWAYS)
 				{
-					hc.hc_recur_flags |= RECURF_REPLACEALL;
-					// hc.hc_need_dest = 0;
+					hc->hc_recur_flags |= RECURF_REPLACEALL;
+					// hc->hc_need_dest = 0;
 				}
 				else if (srcnode->fn_site.se_env->e_copy_replace == COPY_REPLACE_NEVER)
-					hc.hc_recur_flags |= RECURF_SKIPALL;
+					hc->hc_recur_flags |= RECURF_SKIPALL;
 
-				hc.hc_options = lister_options(srcnode, OPTION_COPY);
+				hc->hc_options = lister_options(srcnode, OPTION_COPY);
 
 				// Should use callbacks to get entries
 				// (except drag'n'drop coz they won't be highlit)
@@ -2286,7 +2289,7 @@ void lister_getput(struct ftp_node *thisnode, IPCMessage *msg)
 						if (xm->xm_newname && xm->xm_flags & XFER_OPT_NAME)
 						{
 							strcpy(newname, xm->xm_newname);
-							hc.hc_newname = newname;
+							hc->hc_newname = newname;
 						}
 						else
 						{
@@ -2298,7 +2301,7 @@ void lister_getput(struct ftp_node *thisnode, IPCMessage *msg)
 								break;
 							case 1:
 							case 65535:
-								hc.hc_newname = newname;
+								hc->hc_newname = newname;
 								break;
 							case 2:
 								*newname = 0;
@@ -2333,7 +2336,7 @@ void lister_getput(struct ftp_node *thisnode, IPCMessage *msg)
 						// if	(confirm_entry == ?)
 						{
 							// Transfer entry (and contents if it's a dir)
-							if ((success = recursive_copy(&hc, startdirname, fulldirname, &ei, 0)))
+							if ((success = recursive_copy(hc, startdirname, fulldirname, &ei, 0)))
 							{
 								// Set ARexx result
 								if (success == 3 && xm->xm_flags & XFER_MOVE)
@@ -2350,8 +2353,8 @@ void lister_getput(struct ftp_node *thisnode, IPCMessage *msg)
 												 *newname ? newname : ei.ei_name,
 												 ei.ei_size,
 												 ei.ei_type < 0 ? -1 : 1,
-												 hc.hc_options & COPY_DATE ? ei.ei_seconds : 0,
-												 hc.hc_options & COPY_PROT ? ei.ei_prot : 0,
+												 hc->hc_options & COPY_DATE ? ei.ei_seconds : 0,
+												 hc->hc_options & COPY_PROT ? ei.ei_prot : 0,
 												 "");
 
 								// Deselect or remove entry from source
@@ -2433,6 +2436,9 @@ void lister_getput(struct ftp_node *thisnode, IPCMessage *msg)
 		FreeTimer(timer);
 
 reply:
+
+	if (hc)
+		FreeVec(hc);
 
 	// Reply to forwarded ARexx message
 	if (xm->xm_rxmsg)

@@ -42,12 +42,16 @@ fetched by the AxRT build) and `versions.txt` (pinned commits, compiler,
 system). A local runtime patch is copied to `logs/axrt.patch` with its
 SHA-256 in `logs/axrt-patch.sha256`.
 
-For runtime use, the pinned AxRT needs the requester activation fix
-(`DoActivateGadget` must pass its requester to `GetGadgetLeft/Top`), the
-USERSYS helper fixes (quoted paths, failure propagation and a `Locale`
-directory) and the host filesystem date fix from mainline AROS (without it
-a date that Copy or Move sets can land one hour early). Keep these changes
-in your AxRuntime checkout and export them against the pinned base:
+DOpus5 does not build against the pinned AxRT as is: its exec.library
+skips `Procure()` and `Vacate()`, which DOpus uses to run one environment
+load at a time. The two `.skip` lines in `rom/exec/exec.conf` have to become
+the function entries that mainline AROS has. For runtime use, AxRT also
+needs the requester activation fix (`DoActivateGadget` must pass its
+requester to `GetGadgetLeft/Top`), the USERSYS helper fixes (quoted paths,
+failure propagation and a `Locale` directory) and the host filesystem date
+fix from mainline AROS (without it a date that Copy or Move sets can land
+one hour early). Keep these changes in your AxRuntime checkout and export
+them against the pinned base:
 
 ```sh
 git -C /path/to/AxRuntime diff --binary 02753ed87d22c5431a4c4e3bd12a9c7e62195449 > /tmp/axrt.patch
@@ -66,7 +70,7 @@ make x86_64-axrt all AXRT_SDK=<axrt build>/bin/runtimelinux-x86_64/AROS/Developm
 ```
 
 Results land in `source/bin.x86_64-axrt`: `DirectoryOpus`, `dopus5.library`,
-20 `*.module` files, `DOpusRT5`, `LoadDB` and `viewfont`.
+20 `*.module` files, `DOpusRT5`, `LoadDB`, `viewfont` and `LoadDOpusLib`.
 
 ## Run in an X11 session
 
@@ -100,9 +104,10 @@ through `HOME:` and `ROOT:`. For the main menu, activate an empty area of
 the DOpus backdrop and hold the right mouse button. Select **Opus > Execute
 Command** to run an internal command prefixed with `+`.
 
-For archives, select the archive in a source lister and execute `+XADOpen`.
-Browse directories and use Copy with a destination lister to extract selected
-entries. `+XADExtract` extracts the whole archive to the destination. These
+For archives, select the archive in a source lister and execute `+XADOpen`
+(a new lister) or `+XADOpenInLister` (the same lister). Browse directories
+and use Copy with a destination lister to extract selected entries.
+`+XADExtract` extracts the whole archive to the destination. These
 commands can also be assigned to buttons or filetypes. The default filetypes
 do not associate every archive format with xadopus. Entries whose names would
 land outside the destination (a volume or assign such as `ROOT:`, a leading or
@@ -118,6 +123,7 @@ doubled `/`, or a `..` component) are neither listed nor extracted.
 - Changes made by Linux applications do not notify DOpus listers. Reread
   the directory to see them. File comments are not supported by the host
   filesystem handler.
+- Archive listers show entry times in UTC, not in local time.
 - The runtime's task synchronization still needs work. Stress tests and
   use as a daily desktop remain outside the verified functionality.
 - Global shortcuts, desktop ownership beside Caja, and integration with

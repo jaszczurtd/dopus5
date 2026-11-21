@@ -229,7 +229,7 @@ IPC_EntryCode(backdrop_group_handler, static)
 	GroupData *group = 0;
 
 	// Do group
-	if ((ipc = IPC_ProcStartup((IPTR *)&group, &backdrop_group_init)))
+	if ((ipc = IPC_ProcStartup((IPTR *)&group, (ULONG (*)(IPCData *, APTR))&backdrop_group_init)))
 	{
 		// Read objects
 		SetBusyPointer(group->window);
@@ -702,9 +702,9 @@ BOOL backdrop_show_group(GroupData *group)
 		group->dimensions.Height = 80;
 
 // Initialise backfill pattern
-#if defined(__MORPHOS__)
+#if defined(__AROS__) || defined(__MORPHOS__)
 	group->pattern.hook.h_Entry = (HOOKFUNC)HookEntry;
-	group->pattern.hook.h_SubEntry = (ULONG(*)())PatternBackfill;
+	group->pattern.hook.h_SubEntry = (HOOKFUNC)PatternBackfill;
 #else
 	group->pattern.hook.h_Entry = (ULONG(*)())PatternBackfill;
 #endif

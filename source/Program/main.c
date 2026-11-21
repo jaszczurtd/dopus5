@@ -190,7 +190,7 @@ static struct Library *main_open_library(char *lib, short ver)
 
 /*************************** The startup functions ************************/
 
-#if !defined(__MORPHOS__)
+#if !defined(__MORPHOS__) && !defined(AFF_68060)
 	#define AFF_68060 (1L << 7)
 #endif
 
@@ -367,7 +367,11 @@ void startup_open_libraries()
 		!(UtilityBase = main_open_library("utility.library", 37)) ||
 #endif
 		!(GadToolsBase = main_open_library("gadtools.library", 37)) ||
+#if defined(__amigaos4__) || defined(__MORPHOS__)
 		!(RexxSysBase = main_open_library("rexxsyslib.library", 0)) ||
+#else
+		!(RexxSysBase = (struct RxsLib *)main_open_library("rexxsyslib.library", 0)) ||
+#endif
 		!(AslBase = main_open_library("asl.library", 37)))
 		quit(0);
 
@@ -390,7 +394,11 @@ void startup_open_libraries()
 	// Some other useful libraries
 	DataTypesBase = OpenLibrary("datatypes.library", 0);
 	AmigaGuideBase = OpenLibrary("amigaguide.library", 0);
+#ifdef __MORPHOS__
 	NewIconBase = (struct NewIconBase *)OpenLibrary("newicon.library", 0);
+#else
+	NewIconBase = OpenLibrary("newicon.library", 0);
+#endif
 #ifdef __amigaos4__
 	IDataTypes = (struct DataTypesIFace *)GetInterface(DataTypesBase, "main", 1, NULL);
 	IAmigaGuide = (struct AmigaGuideIFace *)GetInterface(AmigaGuideBase, "main", 1, NULL);
@@ -446,7 +454,11 @@ void startup_open_libraries()
 		InputBase = input_req.io_Device;
 		IInput = (struct InputIFace *)GetInterface((struct Library *)InputBase, "main", 1, NULL);
 #else
+#ifdef __MORPHOS__
 		InputBase = (struct Library *)input_req.io_Device;
+#else
+		InputBase = input_req.io_Device;
+#endif
 #endif
 	}
 
@@ -535,6 +547,10 @@ void startup_init_gui()
 	InitSemaphore(&GUI->scripts_lock);
 	InitSemaphore(&GUI->user_menu_lock);
 	InitSemaphore(&GUI->custom_pen_lock);
+	InitSemaphore(&GUI->iconify_icon_lock);
+	InitSemaphore(&GUI->eject_lock);
+	InitSemaphore(&GUI->pattern_lock);
+	InitSemaphore(&GUI->env_load_lock);
 
 	// Signal for getting screen close
 	GUI->screen_signal = AllocSignal(-1);
@@ -602,7 +618,7 @@ void startup_init_gui()
 		GUI->date_length = 9;
 
 	// See if SysIHack is running
-	if (FindTask("� sysihack �"))
+	if (FindTask("\xab sysihack \xbb"))
 		GUI->flags |= GUIF_SYSIHACK;
 
 	// Allocate a string for spaces, and the global undo buffer
@@ -617,9 +633,9 @@ void startup_init_gui()
 		quit(0);
 
 // Initialise requester pattern
-#if defined(__MORPHOS__)
+#if defined(__AROS__) || defined(__MORPHOS__)
 	GUI->req_pattern.hook.h_Entry = (HOOKFUNC)HookEntry;
-	GUI->req_pattern.hook.h_SubEntry = (ULONG(*)())PatternBackfill;
+	GUI->req_pattern.hook.h_SubEntry = (HOOKFUNC)PatternBackfill;
 #else
 	GUI->req_pattern.hook.h_Entry = (ULONG(*)())PatternBackfill;
 #endif
@@ -649,7 +665,7 @@ void startup_init_gui()
 		ptr = *ptr2;
 
 		ver = ptr >> 16;
-		rev = ptr & (((1 << 32) - (1 << 16)) - 1);
+		rev = ptr & 0xFFFF;
 #endif
 
 		lsprintf(GUI->ver_kickstart, "%ld.%ld", ver, rev);
@@ -679,28 +695,38 @@ void startup_init_gui()
 	#else
 	strcpy(GUI->ver_cpu, "PowerPC");
 	#endif
+#elif defined(__aarch64__)
+	strcpy(GUI->ver_cpu, "ARM64");
 #elif defined(__i386__)
 	strcpy(GUI->ver_cpu, "i386");
 #else
 	if (SysBase->AttnFlags & AFF_68010)
+	{
 		if (SysBase->AttnFlags & AFF_68020)
+		{
 			if (SysBase->AttnFlags & AFF_68030)
+			{
 				if (SysBase->AttnFlags & AFF_68040)
+				{
 					if (SysBase->AttnFlags & AFF_68060)
 						proc = 60;
 					else
 						proc = 40;
+				}
 				else
 					proc = 30;
+			}
 			else
 				proc = 20;
+		}
 		else
 			proc = 10;
+	}
 	lsprintf(GUI->ver_cpu, "680%02ld", proc);
 #endif
 
 	// Build co-processor string
-#if defined(__PPC__) || defined(__i386__)
+#if defined(__PPC__) || defined(__i386__) || defined(__aarch64__)
 	strcpy(GUI->ver_fpu, "FPU");
 #else
 	if (SysBase->AttnFlags & AFF_68040 && SysBase->AttnFlags & AFF_FPU40)
@@ -770,7 +796,7 @@ void startup_process_args(int argc, char **argv)
 
 		// If we got icon, get tooltype array
 		if (icon)
-			arg_array = icon->do_ToolTypes;
+			arg_array = (char **)icon->do_ToolTypes;
 	}
 
 	// Otherwise, from CLI
@@ -827,6 +853,10 @@ void startup_process_args(int argc, char **argv)
 			else
 				GUI->flags &= ~GUIF_DO_WBSTARTUP;
 		}
+
+		// Drawer to run instead of SYS:WBStartup?
+		if ((ptr = FindToolType(arg_array, "STARTUPDRAWER")))
+			stccpy(GUI->startup_drawer, ptr, sizeof(GUI->startup_drawer));
 
 		// Startup picture?
 		if ((ptr = FindToolType(arg_array, "STARTUPPIC")))
@@ -1189,8 +1219,8 @@ void startup_init_filetypes()
 	// Get default filetypes
 	filetype_default_list(GUI->filetype_memory, &GUI->filetypes);
 
-	// Read filetypes
-	filetype_read_list(GUI->filetype_memory, &GUI->filetypes);
+	// Read filetypes in the background
+	filetype_read_list_async(GUI->filetype_memory);
 }
 
 // Initialise file notifications
@@ -1276,12 +1306,6 @@ void startup_init_icons()
 
 	// Get arrow image for toolbars
 	GUI->toolbar_arrow_image = OpenImage("DOpus5:Images/ToolbarArrow.image", 0);
-
-	// Get icon for listers
-	GUI->lister_icon = GetCachedDiskObject("DOpus5:Icons/Lister", GCDOF_NOCACHE);
-
-	// Get icon for buttons
-	GUI->button_icon = GetCachedDiskObject("DOpus5:Icons/Buttons", GCDOF_NOCACHE);
 }
 
 // Run pre-startup script

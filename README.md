@@ -19,12 +19,16 @@ work.
 
 - [Supported platforms](#supported-platforms)
 - [Downloads](#downloads)
+  - [Installing](#installing)
 - [Building](#building)
+  - [Using your own toolchain](#using-your-own-toolchain)
   - [Per-platform make targets](#per-platform-make-targets)
   - [Release archives](#release-archives)
   - [SFTP support](#sftp-support)
-  - [xadopus.module on AROS](#xadopusmodule-on-aros)
+  - [xadopus.module](#xadopusmodule)
 - [Testing](#testing)
+  - [Filetype files](#filetype-files)
+  - [MagicWB icon set](#magicwb-icon-set)
 - [Project status](#project-status)
 - [License and trademarks](#license-and-trademarks)
 - [Credits](#credits)
@@ -37,7 +41,7 @@ work.
 | AmigaOS 3  | m68k 68020-60 (default) and plain m68k 68000 | Tested on OS 3.1, 3.1.4, 3.2 and 3.9               |
 | AmigaOS 4  | PPC                                        |                                                    |
 | MorphOS    | PPC                                        |                                                    |
-| AROS       | i386 (ABIv0), x86_64 (ABIv11)              | Both architectures have CI debug + release parity  |
+| AROS       | i386 (ABIv0), x86_64 / aarch64 (ABIv11)  | All three architectures have CI debug + release parity |
 
 The 68000 OS3 variant ships in its own archive (`DOpus5_<rev>_os3-68000.lha`)
 so users on stock 68000-based hardware (A500, A600, A1000, A2000, CDTV) can
@@ -50,21 +54,108 @@ Pre-built binaries for every supported platform are published under
 [Releases](https://github.com/BlitterStudio/dopus5/releases). Each tagged
 release ships one `DOpus5_<rev>_<platform>.lha` per target.
 
+### Installing
+
+Unpack the archive anywhere, for example to `RAM:`, and double-click
+`Install DOpus5`. The script needs the Installer program that comes with
+each supported system.
+
+- **New installation:** choose the drawer to install into; the script
+  creates a `DOpus5` drawer there.
+- **Upgrade:** when the `DOpus5:` assign points to an existing
+  installation, the script offers to upgrade it. Quit Directory Opus
+  first. The program, libraries, modules, commands, manuals, ARexx
+  scripts, images and stored items are replaced; configuration drawers
+  (`Buttons`, `Environment`, `Settings`, `Filetypes`, `Commands`,
+  `Desktop`, `Groups`, `Themes`, `Sounds`, `System`) only receive files
+  they do not have yet.
+- **Images and icons:** the standard set for RTG and other screens with
+  many colours, or the 8 colour MagicWB set (MWB_DOpus 8 by Trevor
+  Morris and Leo Davidson) for 8 and 16 colour screens, with borderless
+  lister toolbar and FTP bank buttons and "Remap icon images" off in new
+  installations. Suggested for AmigaOS 3 without RTG; remembered in
+  `ENVARC:DOpus5Icons`. An upgrade that changes the set offers to replace
+  `Buttons/Toolbar` and `Buttons/FTP_image` (keeping the old ones as
+  `.old`). The MagicWB files are also in `IconSets/MagicWB` of the
+  archive, laid out like the archive root.
+- **Start mode:** manually, from an `Opus5_Startup` icon in
+  `SYS:WBStartup` when Workbench starts, or (AmigaOS 3) instead of
+  Workbench. Workbench replacement makes `DOpus5:C/LoadDB` resident as
+  `LoadWB` in `S:User-Startup`, so the Startup-Sequence is not changed;
+  hold Shift during boot to get Workbench. The installer remembers the
+  choice in `ENVARC:DOpus5Startup`.
+- **Optional:** a `;BEGIN DOpus5` block in `S:User-Startup` with the
+  `DOpus5:` assign and `Path DOpus5:C ADD` (always written for
+  Workbench replacement). Declining it later empties the block.
+- **Load dopus5.library at boot (AmigaOS 3):** for the manual and
+  Workbench start modes, the block can also run `DOpus5:C/LoadDOpusLib`.
+  Opus then shows AppIcons that programs in `SYS:WBStartup` added before
+  it started; the library stays in memory until the next reboot.
+  Remembered in `ENVARC:DOpus5Preload`.
+
+Directory Opus assigns `DOpus5:` to its own drawer when it starts, so
+copying the `DOpus5` drawer by hand also works for a new installation.
+
 ## Building
 
-The project builds with GCC-based cross-compilation toolchains. The
-recommended way is via the prebuilt Docker images used by CI:
+The project builds with cross-compilation toolchains. The recommended way is
+via the prebuilt Docker images used by CI:
 
 | Target              | Docker image                                 |
 | ------------------- | -------------------------------------------- |
-| AmigaOS 3 (m68k)    | `sacredbanana/amiga-compiler:m68k-amigaos`   |
-| AmigaOS 4 (PPC)     | `sacredbanana/amiga-compiler:ppc-amigaos`    |
-| MorphOS (PPC)       | `sacredbanana/amiga-compiler:ppc-morphos`    |
+| AmigaOS 3 (m68k)    | `amigadev/crosstools:m68k-amigaos`           |
+| AmigaOS 4 (PPC)     | `amigadev/crosstools:ppc-amigaos`             |
+| MorphOS (PPC)       | `amigadev/crosstools:ppc-morphos`             |
 | AROS i386 (ABIv0)   | `midwan/aros-compiler:i386-aros`             |
 | AROS x86_64 (ABIv11)| `midwan/aros-compiler:x86_64-aros`           |
+| AROS aarch64 (ABIv11)| `midwan/aros-compiler:aarch64-aros`          |
+
+CI pins the tested Amiga images by digest in
+[the build workflow](.github/workflows/makefile.yml). Use those digest references
+instead of the mutable tags above to reproduce a CI build.
+
+The OS3 builds use GCC 16. Binutils 2.46.0.20260504 relocated the base load
+of library-call stubs against the code hunk in LTO links, so a program crashed
+on the first call through such a stub; OS3 stayed on GCC 6.5.0b until the
+binutils 2.47 build in `amigadev/crosstools:m68k-amigaos`. After an OS3 build,
+`make os3 verify-os3-stubs` (or `make os3-68000 verify-os3-stubs`) fails if a
+binary has such a stub. CI runs it for both OS3 targets.
+
+The images include the SDKs required by the FTP module: the AmiSSL 5 SDK,
+zlib and codesets on OS3; AmiSSL, zlib and codesets on OS4; and codesets on
+MorphOS, whose SDK provides OpenSSL and zlib.
+
+The AROS aarch64 image uses Clang 18 with the large, non-PIC code model and
+links through AROS `collect-aros`; the other AROS images use GCC. The makefiles
+select the correct compiler, keep Clang objects separate from older GCC
+objects, and keep project include directories ahead of the AROS SDK headers.
+`make verify-aarch64-aros` builds the program and library, checks that both
+contain the absolute relocation sequences required by the AROS aarch64 loader,
+and rejects GOT relocations that the loader cannot apply.
 
 Native builds on Amiga / MorphOS / AROS are also possible if you have a
-working GCC + libc + AmigaOS SDK installed.
+working compiler, libc, and the platform SDK installed.
+
+### Using your own toolchain
+
+Outside the images, the FTP module needs the same SDKs in your cross
+toolchain. For OS3 these are:
+
+- the AmiSSL 5 SDK (`AmiSSL-5.x-SDK.lha` from the
+  [AmiSSL releases](https://github.com/jens-maus/amissl/releases)): copy
+  `AmiSSL/Developer/include/*` into the compiler's include directory
+  (`<prefix>/m68k-amigaos/include`) and
+  `AmiSSL/Developer/lib/AmigaOS3/libamissl*.a` into
+  `<prefix>/m68k-amigaos/lib`;
+- the codesets SDK (`codesets-6.x.lha` from the
+  [libcodesets releases](https://github.com/jens-maus/libcodesets/releases)):
+  copy `codesets/Developer/include/*` into `<prefix>/m68k-amigaos/include`;
+- zlib (`zlib.h`, `zconf.h` and `libz.a`) built for m68k-amigaos.
+
+The [AmigaPorts toolchain](https://github.com/AmigaPorts/m68k-amigaos-gcc)
+installs all three with `make sdk-amissl sdk-codesets zlib`. Without the
+AmiSSL headers the build stops in the bundled libssh2 with
+`openssl/opensslconf.h: No such file or directory`.
 
 ### Per-platform make targets
 
@@ -79,6 +170,7 @@ make os4            # AmigaOS 4 (PPC)
 make mos            # MorphOS (PPC)
 make i386-aros      # AROS i386 (ABIv0)
 make x86_64-aros    # AROS x86_64 (ABIv11)
+make aarch64-aros   # AROS aarch64 (ABIv11, Raspberry Pi 3/4/5 64-bit)
 ```
 
 By default the build is a debug build. Add `debug=no` for the optimised
@@ -99,7 +191,17 @@ make os3 release debug=no
 
 The release archive ends up under `releases/` as
 `DOpus5_<rev>_<platform>.lha` (or `..._dev_<platform>.lha` for the debug
-variant).
+variant). It holds the `DOpus5` drawer, the `Install DOpus5` script, the
+`IconSets/MagicWB` drawer and `Catalogs/<language>` with the translated
+catalogs. `make <platform> release-package` packs an existing build
+without compiling again.
+
+The catalogs are compiled from `catalogs/<language>/*.ct` with
+[FlexCat](https://github.com/adtools/flexcat) into `catalogs/bin/`
+(`make <platform> catalogs`, also run by `release-package`). FlexCat is
+only needed when a catalog is missing or older than its `.ct` or `.cd`;
+the AROS images do not have it, so compile the catalogs in the os3, os4
+or mos image first, as CI does.
 
 ### SFTP support
 
@@ -108,14 +210,17 @@ The FTP module supports SFTP via [libssh2](https://libssh2.org/).
 - On **AmigaOS 3 / AmigaOS 4 / MorphOS** SFTP is **always built in**:
   the cross-build helper at `source/Modules/ftp/third_party/libssh2/`
   fetches and statically links libssh2 1.11.1 by default.
-- On **AROS** SFTP is opt-in (the AROS toolchain image already provides a
-  shared `libssh2`):
+- On **AROS i386 / x86_64** SFTP is opt-in (those toolchain images already
+  provide a shared `libssh2`):
 
   ```sh
   cd source
   make i386-aros sftp=yes
   make x86_64-aros sftp=yes
   ```
+
+  The current `aarch64-aros` SDK does not ship libssh2, so `sftp=yes` is not
+  yet available for that target.
 
 ### xadopus.module
 
@@ -146,6 +251,50 @@ make -C source/Modules/ftp -f makefile.tests test-libssh2
 ```
 
 CI runs both of these before kicking off the platform release builds.
+
+The checks for the base archive and the installer script need `lha` (or
+`7z`) on the path:
+
+```sh
+python3 archive/tests/test_basedata_default_drawers.py
+```
+
+### Filetype files
+
+`archive/tools/filetype_tool.py` reads the filetype files Directory Opus
+keeps in `DOpus5:Filetypes` and `DOpus5:Storage/Filetypes`:
+
+```sh
+python3 archive/tools/filetype_tool.py dump  FILE...  # recognition, icon and actions
+python3 archive/tools/filetype_tool.py lint  FILE...  # problems to fix before shipping
+python3 archive/tools/filetype_tool.py check FILE...  # decode/re-encode round trip
+```
+
+`lint` reports a file name that differs from the filetype name, damaged or
+partly ignored data, icon paths and commands that need assigns a stock
+system lacks, internal commands that neither Opus nor its modules provide
+(checked against `source/`, so run it from a checkout), recognition by file
+name alone, upper-case datatype IDs and drag'n'drop actions that replace the
+default `Copy MOVEWHENSAME` with a plain `Copy`. Use it to review
+contributed filetypes before adding them to `basedata.lha`.
+
+### MagicWB icon set
+
+`archive/tools/magicwb_iconset.py` builds `IconSets/MagicWB` of
+`basedata.lha` from
+[MWB_DOpus8c.lha](https://aminet.net/package/pix/mwb/MWB_DOpus8c) and the
+standard files in `basedata.lha`. Run it after changing a default button
+bank or an icon the set replaces; it needs LHa for UNIX, so run it in one of
+the build images:
+
+```sh
+docker run --rm -v "$PWD:/work" -v "$HOME/Downloads:/mwb" \
+  amigadev/crosstools:m68k-amigaos \
+  sh -c 'cd /work && python3 archive/tools/magicwb_iconset.py /mwb/MWB_DOpus8c.lha /tmp/out --update'
+```
+
+The basedata tests fail when the set's banks or environments no longer match
+the standard ones, or a default bank uses an image the set lacks.
 
 ## Project status
 

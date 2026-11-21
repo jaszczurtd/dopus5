@@ -208,6 +208,15 @@ IPTR LIBFUNC listview_dispatch(REG(a0, Class *cl), REG(a2, Object *obj), REG(a1,
 			// Scroller needed?
 			if (!(data->flags & LVF_NO_SCROLLER))
 			{
+				APTR knob;
+
+				// System knob imagery, if Intuition provides it
+				if ((knob = DOPUS_NEW_PROP_KNOB(TRUE)))
+				{
+					// Add to boopsi list
+					DoMethod((Object *)knob, OM_ADDTAIL, &data->boopsi_list);
+				}
+
 				// Create scroller
 				if ((data->scroller =
 						 (struct Gadget *)NewObject(0,
@@ -238,6 +247,8 @@ IPTR LIBFUNC listview_dispatch(REG(a0, Class *cl), REG(a2, Object *obj), REG(a1,
 													1,
 													PGA_Total,
 													1,
+													DOPUS_PROP_KNOB_TAG(knob),
+													(IPTR)knob,
 													ICA_TARGET,
 													gadget,
 													ICA_MAP,
@@ -1178,6 +1189,19 @@ IPTR LIBFUNC listview_dispatch(REG(a0, Class *cl), REG(a2, Object *obj), REG(a1,
 
 	return retval;
 }
+
+#ifdef __AROS__
+AROS_UFH3(IPTR,
+		  listview_dispatch_entry,
+		  AROS_UFHA(Class *, cl, A0),
+		  AROS_UFHA(Object *, obj, A2),
+		  AROS_UFHA(Msg, msg, A1))
+{
+	AROS_USERFUNC_INIT
+	return listview_dispatch(cl, obj, msg);
+	AROS_USERFUNC_EXIT
+}
+#endif
 
 // Render listview
 void listview_render(Class *cl, struct Gadget *gadget, ListViewData *data, struct gpRender *render)

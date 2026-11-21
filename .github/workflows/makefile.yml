@@ -56,23 +56,28 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # The sacredbanana/amiga-compiler tags are mutable and are rebuilt in
-        # place, so CI can break on commits that change nothing relevant. An
-        # upstream rebuild on 2026-07-04 shipped a ppc-morphos image whose amd64
-        # cc1 cannot be executed ("posix_spawn: Exec format error"), which broke
-        # every MorphOS build. Pin by digest instead; bump these deliberately
-        # after verifying a newer image builds.
-        #
-        # m68k-amigaos / ppc-amigaos: current images (2026-07-04), verified green.
-        # ppc-morphos: last known-good image (2025-08-31, GCC 15.1.0). The
-        #   2026-07-04 rebuild (GCC 15.2.0) is broken - see above.
+        # Pin tested Amiga toolchains by digest: tags are mutable, so an
+        # upstream rebuild must not silently change release compilers.
+        # Validate replacements with debug/release builds and LHA packaging.
+        # os3 / os3-68000: amigadev/crosstools:m68k-amigaos (GCC 16.2.1b,
+        #   AmigaDev 16.2-rc24-9, binutils 2.47.20260726). Binutils
+        #   2.46.0.20260504 relocated the base load of LTO library-call stubs
+        #   against the code hunk; the verify-os3-stubs step below fails such
+        #   a build.
+        # os3, os3-68000 and os4 are pinned to the amd64 child manifest digest
+        #   (runners are amd64): runners failed to resolve the multi-arch
+        #   manifest-list digest with "manifest unknown" even while the
+        #   registry served it.
+        # os4: amigadev/crosstools:ppc-amigaos (GCC 11.5.0, AmiSSL + codesets).
+        # mos: amigadev/crosstools:ppc-morphos (GCC 15.2.0, codesets)
         platform:
-          - { name: os3, image: "sacredbanana/amiga-compiler@sha256:7fa7056330ce0e7b31b5e497070b3380b4f672d7d6f169ac5b3003c1af483215" }
-          - { name: os3-68000, image: "sacredbanana/amiga-compiler@sha256:7fa7056330ce0e7b31b5e497070b3380b4f672d7d6f169ac5b3003c1af483215" }
-          - { name: os4, image: "sacredbanana/amiga-compiler@sha256:7cd544cdbd6bf58a552e93183cc58e6268800305c10d5913dac96f2433c33d24" }
-          - { name: mos, image: "sacredbanana/amiga-compiler@sha256:464de9e085367f16605c34cb8c544a3ab1dcb92f494e826a004a12a501a83829" }
+          - { name: os3, image: "amigadev/crosstools@sha256:550aef7dfe73d973acc24b02362dbe0ce1adaf09dd27ebfa0d2c368ef111978e" }
+          - { name: os3-68000, image: "amigadev/crosstools@sha256:550aef7dfe73d973acc24b02362dbe0ce1adaf09dd27ebfa0d2c368ef111978e" }
+          - { name: os4, image: "amigadev/crosstools@sha256:0a8e052ab1553c46e2acaa7839e5f1c5acf4b778f76da4d6685aa50692bd5314" }
+          - { name: mos, image: "amigadev/crosstools@sha256:c5f0078722ace9139cd44e56838df369d7ca465fe49768ecf15a8e8cefe703de" }
           - { name: i386-aros, image: "midwan/aros-compiler:i386-aros" }
           - { name: x86_64-aros, image: "midwan/aros-compiler:x86_64-aros" }
+          - { name: aarch64-aros, image: "midwan/aros-compiler:aarch64-aros" }
         variant:
           - { name: debug,   flags: "",          suffix: "_debug" }
           - { name: release, flags: "debug=no",  suffix: "" }
@@ -82,10 +87,28 @@ jobs:
     steps:
       - uses: actions/checkout@v6
 
+      # The AROS images have no FlexCat; compile the catalogs (the same files
+      # for every target) in the os3 image, so release-package finds them up
+      # to date.
+      - name: Build catalogs (${{ matrix.platform.name }})
+        if: endsWith(matrix.platform.name, '-aros')
+        run: |
+          docker run --rm -v ${{ github.workspace }}:/work amigadev/crosstools@sha256:550aef7dfe73d973acc24b02362dbe0ce1adaf09dd27ebfa0d2c368ef111978e sh -c "cd /work/source && make ${{ matrix.platform.name }} catalogs"
+
       - name: Build (${{ matrix.platform.name }} ${{ matrix.variant.name }})
         run: |
           docker run --rm -v ${{ github.workspace }}:/work ${{ matrix.platform.image }} sh -c "cd /work/source && make ${{ matrix.platform.name }} all ${{ matrix.variant.flags }}"
           docker run --rm -v ${{ github.workspace }}:/work ${{ matrix.platform.image }} sh -c "cd /work/source && make ${{ matrix.platform.name }} release-package ${{ matrix.variant.flags }}"
+
+      - name: Verify AROS aarch64 loader relocations (${{ matrix.variant.name }})
+        if: matrix.platform.name == 'aarch64-aros'
+        run: |
+          docker run --rm -v ${{ github.workspace }}:/work ${{ matrix.platform.image }} sh -c "cd /work/source && make verify-aarch64-aros ${{ matrix.variant.flags }}"
+
+      - name: Verify OS3 library-call stubs (${{ matrix.variant.name }})
+        if: startsWith(matrix.platform.name, 'os3')
+        run: |
+          docker run --rm -v ${{ github.workspace }}:/work ${{ matrix.platform.image }} sh -c "cd /work/source && make ${{ matrix.platform.name }} verify-os3-stubs ${{ matrix.variant.flags }}"
 
       - uses: actions/upload-artifact@v7
         with:
@@ -110,7 +133,7 @@ jobs:
       - name: Create release
         uses: ncipollo/release-action@v1
         with:
-          artifacts: "artifacts/DOpus5_*_os3.lha,artifacts/DOpus5_*_os3-68000.lha,artifacts/DOpus5_*_os4.lha,artifacts/DOpus5_*_mos.lha,artifacts/DOpus5_*_i386-aros.lha,artifacts/DOpus5_*_x86_64-aros.lha"
+          artifacts: "artifacts/DOpus5_*_os3.lha,artifacts/DOpus5_*_os3-68000.lha,artifacts/DOpus5_*_os4.lha,artifacts/DOpus5_*_mos.lha,artifacts/DOpus5_*_i386-aros.lha,artifacts/DOpus5_*_x86_64-aros.lha,artifacts/DOpus5_*_aarch64-aros.lha"
           generateReleaseNotes: true
           allowUpdates: true
         env:

@@ -42,7 +42,7 @@ typedef struct
 
 	short palette_colours;	  // Number of colours in the palette
 	short palette_count;	  // Total number of colours
-	short palette_array[16];  // Palette array
+	short palette_array[24];  // Palette array
 	short *palette_table;
 
 	short sel_colour;  // Colour selected in palette
@@ -62,9 +62,9 @@ typedef struct
 	GL_Object *example;
 	UBYTE *colour_selection;
 
-	short palette_edit_pens[16];
-	unsigned short palette_edit_penalloc;
-	unsigned short palette_edit_freepen;
+	short palette_edit_pens[24];
+	unsigned long palette_edit_penalloc;
+	unsigned long palette_edit_freepen;
 	short alloc_pen_count;
 
 	short output_dims[4];
@@ -81,7 +81,7 @@ typedef struct
 
 	unsigned long font_pens;
 	unsigned short font_pen_count;
-	unsigned char font_pen_table[16];
+	unsigned char font_pen_table[24];
 
 	Att_List *desktop_drives[2];
 
@@ -139,6 +139,8 @@ void _config_env_screenmode_set_mode(config_env_data *data, Att_Node *node);
 void _config_env_screenmode_check_values(config_env_data *data);
 void _config_env_palette_update_sliders(config_env_data *data);
 void _config_env_palette_change_colour(config_env_data *data, int gun, ULONG val);
+void _config_env_palette_redraw(config_env_data *data, short pen);
+void _config_env_palette_presets(config_env_data *data);
 void set_rgb32(config_env_data *data, short col, ULONG *palette);
 BOOL get_palette_file(config_env_data *data, char *name);
 void _config_env_update_example(config_env_data *data, UBYTE *ptr);
@@ -152,7 +154,7 @@ void _config_env_update_output_dims(config_env_data *data);
 IPCMessage *_config_env_output_window_set(config_env_data *data, UWORD);
 void _config_env_size_instructions(struct Window *window, UWORD);
 void _config_env_reset_palette(config_env_data *data);
-void _config_env_grabwb(config_env_data *data);
+void _config_env_load_palette(config_env_data *data);
 void _config_env_update_listersize(config_env_data *data);
 void _config_env_status_list(ObjectList *list, ULONG id, long, long);
 void _config_env_clock_format_list(ObjectList *list, ULONG id, long, long);

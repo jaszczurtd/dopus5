@@ -88,13 +88,6 @@ unsigned long LIBFUNC L_Config_Environment(REG(a0, Cfg_Environment *env),
 	// Store graphics library
 	// data->GfxBase=(struct Library *)GfxBase;
 
-	// Build sub-option list, open display
-	if (!(data->options = build_sub_options(_environment_options)) || !(_config_env_open(data, screen)))
-	{
-		_config_env_cleanup(data);
-		return 0;
-	}
-
 #ifndef FUNKOFF
 	// Allocate font requesters
 	data->font_req = AllocAslRequestTags(ASL_FontRequest,
@@ -191,6 +184,7 @@ unsigned long LIBFUNC L_Config_Environment(REG(a0, Cfg_Environment *env),
 		}
 		Att_NewNode(data->lister_items, GetString(locale, MSG_ENVIRONMENT_GAUGE_COLOUR), a, 0);
 		Att_NewNode(data->lister_items, GetString(locale, MSG_ENVIRONMENT_TOOLTIP_COLOUR), a + 1, 0);
+		Att_NewNode(data->lister_items, GetString(locale, MSG_ENVIRONMENT_STRIPE_COLOUR), a + 2, 0);
 	}
 
 	// Build icon settings list
@@ -220,10 +214,24 @@ unsigned long LIBFUNC L_Config_Environment(REG(a0, Cfg_Environment *env),
 		for (node = env->path_list.mlh_Head; node->mln_Succ; node = node->mln_Succ)
 			Att_NewNode(data->path_list, (char *)(node + 1), 0, 0);
 	}
+#endif
 
-	// Build sound list
+	// Build sub-option list, open display. The lists above must exist first:
+	// the window opens straight onto the first page of the sorted list, which
+	// in some languages is Screen Mode and needs mode_list
+	if (!(data->options = build_sub_options(_environment_options)) || !(_config_env_open(data, screen)))
+	{
+		_config_env_cleanup(data);
+		return 0;
+	}
+
+#ifndef FUNKOFF
+	// Build sound list (needs the window for its pens)
 	env_init_sounds(data);
 
+	// Opened on the Sounds page (it can sort first too)? Show the list now
+	if (data->option == ENVIRONMENT_SOUNDLIST && data->option_list)
+		_config_env_set(data, ENVIRONMENT_SOUNDLIST);
 #endif
 
 	// Event loop
@@ -554,8 +562,11 @@ unsigned long LIBFUNC L_Config_Environment(REG(a0, Cfg_Environment *env),
 								else
 									data->sel_colour = msg_copy.Code + 8;
 							}
-							else
+							// User pens 9-16, or any user pen on our own screen
+							else if (data->own_screen)
 								data->sel_colour = msg_copy.Code;
+							else
+								data->sel_colour = msg_copy.Code + 8;
 
 							// Store original selection number
 							data->orig_colour_sel = msg_copy.Code;
@@ -594,6 +605,8 @@ unsigned long LIBFUNC L_Config_Environment(REG(a0, Cfg_Environment *env),
 							ptr = data->config->gauge_col;
 						else if (a == ENVCOL_TOOLTIP)
 							ptr = data->config->tooltip_col;
+						else if (a == ENVCOL_STRIPE)
+							ptr = data->config->stripe_col;
 						else
 							break;
 
@@ -639,15 +652,18 @@ unsigned long LIBFUNC L_Config_Environment(REG(a0, Cfg_Environment *env),
 							data->palette_count - ((((struct Library *)IntuitionBase)->lib_Version >= 39) ? 8 : 4);
 						for (a = 0; a < 16; a++)
 							scrdata.pen_array[a] = data->palette_array[a];
+						for (; a < 24; a++)
+							scrdata.pen_array2[a - 16] = data->palette_array[a];
 
 						// Get current pens
 						fgpen = data->colour_selection[0];
 						bgpen = data->colour_selection[1];
 
-						// Using custom colours?
-						if (data->config->env_ColourFlag & (1 << data->colour_number))
+						// Using custom colours? (shown as the extra pen after the user pens)
+						if (data->config->env_ColourFlag & (1 << data->colour_number) && data->custom_pen[0] > -1)
 							fgpen = data->palette_count - 4;
-						if (data->config->env_ColourFlag & (1 << (data->colour_number + CUST_PENS)))
+						if (data->config->env_ColourFlag & (1 << (data->colour_number + CUST_PENS)) &&
+							data->custom_pen[1] > -1)
 							bgpen = data->palette_count - 4;
 
                         // Bring up palette box
@@ -660,20 +676,22 @@ unsigned long LIBFUNC L_Config_Environment(REG(a0, Cfg_Environment *env),
 								 (ColourSpec32 *)data->config->env_Colours[data->colour_number],
 								 data->custom_pen)) > -1)
 						{
-							// Save colour selection
-							data->colour_selection[0] = (UBYTE)fgpen;
-							data->colour_selection[1] = (UBYTE)bgpen;
-
-							// Using custom colours?
+							// Custom colours keep the stored pen, used if no custom pen can be allocated
 							if (flags & (1 << 0))
 								data->config->env_ColourFlag |= 1 << data->colour_number;
 							else
+							{
 								data->config->env_ColourFlag &= ~(1 << data->colour_number);
+								data->colour_selection[0] = (UBYTE)fgpen;
+							}
 
 							if (flags & (1 << 1))
 								data->config->env_ColourFlag |= 1 << (data->colour_number + CUST_PENS);
 							else
+							{
 								data->config->env_ColourFlag &= ~(1 << (data->colour_number + CUST_PENS));
+								data->colour_selection[1] = (UBYTE)bgpen;
+							}
 						}
 
 						// Update "Example" area
@@ -737,20 +755,43 @@ unsigned long LIBFUNC L_Config_Environment(REG(a0, Cfg_Environment *env),
 						// Copy original palette
 						CopyMem(
 							(char *)env->env->palette, (char *)data->config->palette, sizeof(data->config->palette));
+						CopyMem(
+							(char *)env->env->palette2, (char *)data->config->palette2, sizeof(data->config->palette2));
 
 						// Update sliders
 						_config_env_palette_update_sliders(data);
 
 						// Reset palette
 						_config_env_reset_palette(data);
+
+						// Show the restored colours
+						_config_env_palette_redraw(data, -1);
 					}
 					break;
 
-					// Grab Workbench palette
-					case GAD_ENVIRONMENT_PALETTE_GRABWB:
+					// Palette presets
+					case GAD_ENVIRONMENT_PALETTE_PRESETS:
+
+						// Only do this on gadget down
+						if (msg_copy.Class == IDCMP_GADGETDOWN)
+						{
+							// Do popup menu
+							_config_env_palette_presets(data);
+
+							// Make sure gadget is deselected
+							gadget->Flags &= ~GFLG_SELECTED;
+							RefreshGList(gadget, data->window, 0, 1);
+
+							// Update sliders
+							_config_env_palette_update_sliders(data);
+						}
+						break;
+
+					// Load palette file
+					case GAD_ENVIRONMENT_PALETTE_LOAD:
 
 						// Do it
-						_config_env_grabwb(data);
+						_config_env_load_palette(data);
 
 						// Update sliders
 						_config_env_palette_update_sliders(data);
@@ -1279,10 +1320,30 @@ unsigned long LIBFUNC L_Config_Environment(REG(a0, Cfg_Environment *env),
 					data->config->devices_col[a] != env->env->devices_col[a] ||
 					data->config->volumes_col[a] != env->env->volumes_col[a] ||
 					data->config->gauge_col[a] != env->env->gauge_col[a] ||
-					data->config->tooltip_col[a] != env->env->tooltip_col[a])
+					data->config->tooltip_col[a] != env->env->tooltip_col[a] ||
+					data->config->stripe_col[a] != env->env->stripe_col[a])
 				{
 					change_flags[0] |= CONFIG_CHANGE_LIST_DISPLAY;
 					break;
+				}
+			}
+
+			// Custom colours or striping changed?
+			if (data->config->env_ColourFlag != env->env->env_ColourFlag ||
+				(data->config->env_flags & ENVF_STRIPED_ROWS) != (env->env->env_flags & ENVF_STRIPED_ROWS))
+				change_flags[0] |= CONFIG_CHANGE_LIST_DISPLAY;
+			else
+			{
+				ULONG *new_col = &data->config->env_Colours[0][0][0];
+				ULONG *old_col = &env->env->env_Colours[0][0][0];
+
+				for (a = 0; a < CUST_PENS * 2 * 3; a++)
+				{
+					if (new_col[a] != old_col[a])
+					{
+						change_flags[0] |= CONFIG_CHANGE_LIST_DISPLAY;
+						break;
+					}
 				}
 			}
 		}
@@ -1518,7 +1579,7 @@ unsigned long LIBFUNC L_Config_Environment(REG(a0, Cfg_Environment *env),
 					}
 
 					// Need to create entry, but only if sound is set
-					else if (sound->dse_Sound)
+					else if (sound->dse_Sound[0])
 					{
 						// Create entry
 						if ((orig = AllocMemH(env->desktop_memory, sizeof(Cfg_SoundEntry))))
@@ -1593,15 +1654,9 @@ BOOL _config_env_open(config_env_data *data, struct Screen *screen)
 	if (!(data->window = OpenConfigWindow(&data->newwin)))
 		return 0;
 
-	/*
-		// Under 39?
-		if (GfxBase->LibNode.lib_Version>=39)
-		{
-			// See if we're on a cyber screen
-			if (!(GetBitMapAttr(data->window->WScreen->RastPort.BitMap,BMA_FLAGS)&BMF_STANDARD))
-				data->cyber_flag=1;
-		}
-	*/
+	// Pen changes don't show by themselves on a non-planar (RTG) screen
+	data->cyber_flag = ((struct Library *)GfxBase)->lib_Version >= 39 &&
+					   !(GetBitMapAttr(data->window->WScreen->RastPort.BitMap, BMA_FLAGS) & BMF_STANDARD);
 
 	// Add menus
 	AddWindowMenus(data->window, button_toolbar_menu);
@@ -1635,7 +1690,7 @@ BOOL _config_env_open(config_env_data *data, struct Screen *screen)
 		short base, a;
 
 		// Initialise table
-		for (base = 0; base < 16; base++)
+		for (base = 0; base < 24; base++)
 			data->palette_edit_pens[base] = -1;
 		base = 0;
 
@@ -1661,7 +1716,7 @@ BOOL _config_env_open(config_env_data *data, struct Screen *screen)
 		}
 
 		// Get pens we're given initially
-		for (a = 0; a < 8; a++)
+		for (a = 0; a < 16; a++)
 		{
 			// Pen allocated?
 			if (data->initial_pen_alloc & (1 << a))
@@ -1676,19 +1731,20 @@ BOOL _config_env_open(config_env_data *data, struct Screen *screen)
 		// Try and allocate our own pens to play with
 		if (((struct Library *)GfxBase)->lib_Version >= 39)
 		{
-			for (a = 0; a < 8; a++)
+			for (a = 0; a < 16; a++)
 			{
 				// Nothing already allocated?
 				if (data->palette_edit_pens[a + base] == -1)
 				{
 					short pen;
+					const ULONG *rgb = CFG_USER_PEN_RGB(data->config, a);
 
 					// Allocate a pen
 					if ((pen = ObtainPen(data->window->WScreen->ViewPort.ColorMap,
 										 -1,
-										 data->config->palette[25 + a * 3],
-										 data->config->palette[26 + a * 3],
-										 data->config->palette[27 + a * 3],
+										 rgb[0],
+										 rgb[1],
+										 rgb[2],
 										 PEN_EXCLUSIVE)) != -1)
 					{
 						// Got a pen!
@@ -1761,7 +1817,7 @@ void _config_env_close(config_env_data *data)
 		{
 			short a;
 
-			for (a = 0; a < 16; a++)
+			for (a = 0; a < 24; a++)
 			{
 				// Got a pen?
 				if (data->palette_edit_freepen & (1 << a))
@@ -1862,9 +1918,12 @@ void _config_env_set(config_env_data *data, short option)
 		// Number of allocated colours
 		SetGadgetValue(data->option_list, GAD_ENVIRONMENT_PALETTE_COUNT, data->palette_colours);
 
-		// If not on own screen, can't grab workbench
+		// OS colours can only be set on our own screen
 		if (!data->own_screen)
-			DisableObject(data->option_list, GAD_ENVIRONMENT_PALETTE_GRABWB, 1);
+		{
+			DisableObject(data->option_list, GAD_ENVIRONMENT_PALETTE_PRESETS, 1);
+			DisableObject(data->option_list, GAD_ENVIRONMENT_PALETTE_LOAD, 1);
+		}
 		break;
 
 	// Lister display
@@ -1888,6 +1947,10 @@ void _config_env_set(config_env_data *data, short option)
 		// Open new listers in dual mode
 		SetGadgetValue(
 			data->option_list, GAD_ENVIRONMENT_DUAL_DEFAULT, data->config->lister_options & LISTEROPTF_DUAL_DEFAULT);
+
+		// Striped rows
+		SetGadgetValue(
+			data->option_list, GAD_ENVIRONMENT_STRIPED_ROWS, data->config->env_flags & ENVF_STRIPED_ROWS);
 
 		// Live folder updates / DOS patches (dopus/DOSPatch ENVARC: var)
 		SetGadgetValue(data->option_list, GAD_ENVIRONMENT_DOS_PATCH, data->dos_patch_state);
@@ -2385,6 +2448,12 @@ void _config_env_store(config_env_data *data, short option)
 			data->config->lister_options |= LISTEROPTF_DUAL_DEFAULT;
 		else
 			data->config->lister_options &= ~LISTEROPTF_DUAL_DEFAULT;
+
+		// Striped rows
+		if (GetGadgetValue(data->option_list, GAD_ENVIRONMENT_STRIPED_ROWS))
+			data->config->env_flags |= ENVF_STRIPED_ROWS;
+		else
+			data->config->env_flags &= ~ENVF_STRIPED_ROWS;
 
 		// Live folder updates / DOS patches: track current state and only
 		// flag for write-back if the *net* change vs. the dialog-open

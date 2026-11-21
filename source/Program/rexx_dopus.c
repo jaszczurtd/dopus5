@@ -591,7 +591,9 @@ BOOL rexx_dopus_cmd(struct RexxMsg *msg, short command, char *args)
 				break;
 			}
 			args = strstri(args, "0x");
-			for (val = 1; val < 49 && args; args = strstri(args, "0x"))
+			// Up to 24 colours: the system pens, the top four OS pens and the
+			// sixteen user pens; the colours of user pens 9-16 go to palette2
+			for (val = 1; val < 73 && args; args = strstri(args, "0x"))
 			{
 				short a;
 				if (*(args + 2) == ' ')
@@ -600,13 +602,16 @@ BOOL rexx_dopus_cmd(struct RexxMsg *msg, short command, char *args)
 					++args;
 					continue;
 				}
-				for (a = 0; a < 3; a++, val++)
+				for (a = 0; a < 3 && val < 73; a++, val++)
 				{
 					ULONG col;
 					args += 2;
 					col = Atoh(args, 2);
 					col |= (col << 24) | (col << 16) | (col << 8);
-					environment->env->palette[val] = col;
+					if (val < 49)
+						environment->env->palette[val] = col;
+					else
+						environment->env->palette2[val - 49] = col;
 				}
 			}
 			lsprintf(result, "%ld", (val - 1) / 3);
@@ -635,56 +640,29 @@ BOOL rexx_dopus_cmd(struct RexxMsg *msg, short command, char *args)
 
 				// Files/dirs
 				else if (val == 1)
-				{
-					rexx_dopus_get_pen(&args, &environment->env->list_format.files_unsel[0]);
-					rexx_dopus_get_pen(&args, &environment->env->list_format.files_unsel[1]);
-				}
+					rexx_dopus_get_colour(&args, environment->env->list_format.files_unsel, ENVCOL_FILES_UNSEL);
 				else if (val == 2)
-				{
-					rexx_dopus_get_pen(&args, &environment->env->list_format.dirs_unsel[0]);
-					rexx_dopus_get_pen(&args, &environment->env->list_format.dirs_unsel[1]);
-				}
+					rexx_dopus_get_colour(&args, environment->env->list_format.dirs_unsel, ENVCOL_DIRS_UNSEL);
 				else if (val == 3)
-				{
-					rexx_dopus_get_pen(&args, &environment->env->list_format.files_sel[0]);
-					rexx_dopus_get_pen(&args, &environment->env->list_format.files_sel[1]);
-				}
+					rexx_dopus_get_colour(&args, environment->env->list_format.files_sel, ENVCOL_FILES_SEL);
 				else if (val == 4)
-				{
-					rexx_dopus_get_pen(&args, &environment->env->list_format.dirs_sel[0]);
-					rexx_dopus_get_pen(&args, &environment->env->list_format.dirs_sel[1]);
-				}
+					rexx_dopus_get_colour(&args, environment->env->list_format.dirs_sel, ENVCOL_DIRS_SEL);
 
 				// Devices/assigns
 				else if (val == 5)
-				{
-					rexx_dopus_get_pen(&args, &environment->env->devices_col[0]);
-					rexx_dopus_get_pen(&args, &environment->env->devices_col[1]);
-				}
+					rexx_dopus_get_colour(&args, environment->env->devices_col, ENVCOL_DEVICES);
 				else if (val == 6)
-				{
-					rexx_dopus_get_pen(&args, &environment->env->volumes_col[0]);
-					rexx_dopus_get_pen(&args, &environment->env->volumes_col[1]);
-				}
+					rexx_dopus_get_colour(&args, environment->env->volumes_col, ENVCOL_VOLUMES);
 
 				// Source/dest
 				else if (val == 7)
-				{
-					rexx_dopus_get_pen(&args, &environment->env->source_col[0]);
-					rexx_dopus_get_pen(&args, &environment->env->source_col[1]);
-				}
+					rexx_dopus_get_colour(&args, environment->env->source_col, ENVCOL_SOURCE);
 				else if (val == 8)
-				{
-					rexx_dopus_get_pen(&args, &environment->env->dest_col[0]);
-					rexx_dopus_get_pen(&args, &environment->env->dest_col[1]);
-				}
+					rexx_dopus_get_colour(&args, environment->env->dest_col, ENVCOL_DEST);
 
 				// Gauge
 				else if (val == 9)
-				{
-					rexx_dopus_get_pen(&args, &environment->env->gauge_col[0]);
-					rexx_dopus_get_pen(&args, &environment->env->gauge_col[1]);
-				}
+					rexx_dopus_get_colour(&args, environment->env->gauge_col, ENVCOL_GAUGE);
 
 				// User pens
 				else if (val == 10)
@@ -692,9 +670,15 @@ BOOL rexx_dopus_cmd(struct RexxMsg *msg, short command, char *args)
 					environment->env->palette_count = rexx_parse_number(&args, 0, environment->env->palette_count);
 					if (environment->env->palette_count < 0)
 						environment->env->palette_count = 0;
-					else if (environment->env->palette_count > 8)
-						environment->env->palette_count = 8;
+					else if (environment->env->palette_count > ENV_MAX_USER_PENS)
+						environment->env->palette_count = ENV_MAX_USER_PENS;
 				}
+
+				// Tooltips/alternate rows
+				else if (val == 11)
+					rexx_dopus_get_colour(&args, environment->env->tooltip_col, ENVCOL_TOOLTIP);
+				else if (val == 12)
+					rexx_dopus_get_colour(&args, environment->env->stripe_col, ENVCOL_STRIPE);
 
 				// Invalid
 				else
@@ -890,6 +874,18 @@ BOOL rexx_dopus_cmd(struct RexxMsg *msg, short command, char *args)
 				else if (val == 10)
 					lsprintf(buf, "%ld ", environment->env->palette_count);
 
+				// Tooltips/alternate rows
+				else if (val == 11)
+					lsprintf(buf,
+							 "%ld %ld ",
+							 rexx_dopus_map_pen(environment->env->tooltip_col[0]),
+							 rexx_dopus_map_pen(environment->env->tooltip_col[1]));
+				else if (val == 12)
+					lsprintf(buf,
+							 "%ld %ld ",
+							 rexx_dopus_map_pen(environment->env->stripe_col[0]),
+							 rexx_dopus_map_pen(environment->env->stripe_col[1]));
+
 				// Invalid
 				else
 				{
@@ -905,8 +901,9 @@ BOOL rexx_dopus_cmd(struct RexxMsg *msg, short command, char *args)
 		// Palette
 		case RXCMD_PALETTE: {
 			short num;
-			ULONG palette[50];
-			CopyMem((char *)environment->env->palette, (char *)palette, sizeof(palette));
+			ULONG palette[74];
+			CopyMem((char *)environment->env->palette, (char *)palette, sizeof(environment->env->palette));
+			CopyMem((char *)environment->env->palette2, (char *)(palette + 49), sizeof(environment->env->palette2));
 			if (GUI->screen_pointer)
 			{
 				GetPalette32(&GUI->screen_pointer->ViewPort, &palette[1], 4, 0);
@@ -916,7 +913,7 @@ BOOL rexx_dopus_cmd(struct RexxMsg *msg, short command, char *args)
 								 4,
 								 (1 << GUI->screen_pointer->RastPort.BitMap->Depth) - 4);
 			}
-			for (num = 1; num < 49; num += 3)
+			for (num = 1; num < 73; num += 3)
 			{
 				char buf[40];
 				lsprintf(buf,
@@ -1000,17 +997,28 @@ BOOL rexx_dopus_cmd(struct RexxMsg *msg, short command, char *args)
 }
 
 // Get a pen colour
-void rexx_dopus_get_pen(char **args, UBYTE *ptr)
+BOOL rexx_dopus_get_pen(char **args, UBYTE *ptr)
 {
 	// Get pen number
-	if (rexx_parse_number_byte(args, ptr))
-	{
-		// Map pen
-		if (*ptr >= 4 && *ptr < 8)
-			*ptr = 252 + (*ptr - 4);
-		else if (*ptr >= 8)
-			*ptr -= 4;
-	}
+	if (!rexx_parse_number_byte(args, ptr))
+		return FALSE;
+
+	// Map pen
+	if (*ptr >= 4 && *ptr < 8)
+		*ptr = 252 + (*ptr - 4);
+	else if (*ptr >= 8)
+		*ptr -= 4;
+	return TRUE;
+}
+
+// Get the two pens of a lister colour element; a pen given replaces its custom colour
+void rexx_dopus_get_colour(char **args, UBYTE *pens, short col)
+{
+	short num;
+
+	for (num = 0; num < 2; num++)
+		if (rexx_dopus_get_pen(args, &pens[num]))
+			environment->env->env_ColourFlag &= ~(1 << (col + num * CUST_PENS));
 }
 
 // Map pen colour back

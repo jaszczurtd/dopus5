@@ -29,7 +29,12 @@ For more information on Directory Opus for Windows please see:
 static ULONG default_palette[] = {0xefffffff, 0xafffffff, 0x4fffffff, 0x7fffffff, 0x00000000, 0x7fffffff,
 								  0xffffffff, 0xffffffff, 0x00000000, 0xcfffffff, 0x2fffffff, 0x00000000,
 								  0xffffffff, 0x8fffffff, 0x00000000, 0xffffffff, 0x00000000, 0xffffffff,
-								  0x9fffffff, 0x6fffffff, 0x3fffffff, 0x00000000, 0xffffffff, 0x9fffffff};
+								  0x9fffffff, 0x6fffffff, 0x3fffffff, 0x00000000, 0xffffffff, 0x9fffffff,
+								  // Pens 9-16, added with CONFIG_VERSION_19
+								  0x0fffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0x0fffffff, 0x0fffffff,
+								  0x0fffffff, 0xffffffff, 0x0fffffff, 0x0fffffff, 0x0fffffff, 0x0fffffff,
+								  0xffffffff, 0x6fffffff, 0x0fffffff, 0xafffffff, 0xafffffff, 0xafffffff,
+								  0x5fffffff, 0x5fffffff, 0x5fffffff, 0xffffffff, 0xdfffffff, 0xbfffffff};
 
 #define ARRAY_SIZE(x) (sizeof(x) / sizeof(x[0]))
 
@@ -37,6 +42,32 @@ static void set_default_tooltip_colours(CFG_ENVR *env)
 {
 	env->tooltip_col[0] = 1;
 	env->tooltip_col[1] = 0;
+}
+
+// Striping starts off. The stripe colour is a light grey custom colour;
+// white is used if no pen can be had for it. The foreground pen is not used.
+static void set_default_stripe_colours(CFG_ENVR *env)
+{
+	short a;
+
+	env->env_flags &= ~ENVF_STRIPED_ROWS;
+	env->stripe_col[0] = 1;
+	env->stripe_col[1] = 2;
+	for (a = 0; a < 3; a++)
+	{
+		env->env_Colours[ENVCOL_STRIPE][0][a] = 0;
+		env->env_Colours[ENVCOL_STRIPE][1][a] = 0xbbbbbbbb;
+	}
+	env->env_ColourFlag &= ~(1 << ENVCOL_STRIPE);
+	env->env_ColourFlag |= 1 << (ENVCOL_STRIPE + CUST_PENS);
+}
+
+// The colours of user pens 9-16 (palette2) were carved out of pad_big, which
+// configs saved before CONFIG_VERSION_19 leave zero (black); give them the
+// same defaults a new environment gets
+static void set_default_palette2_colours(CFG_ENVR *env)
+{
+	CopyMem((char *)(default_palette + 24), (char *)env->palette2, sizeof(env->palette2));
 }
 
 #ifdef __AROS__
@@ -215,7 +246,8 @@ void LIBFUNC L_DefaultEnvironment(REG(a0, CFG_ENVR *env))
 	}
 
 	// Copy default user colours
-	CopyMem((char *)default_palette, (char *)(env->palette + 25), sizeof(default_palette));
+	CopyMem((char *)default_palette, (char *)(env->palette + 25), sizeof(ULONG) * 24);
+	CopyMem((char *)(default_palette + 24), (char *)env->palette2, sizeof(env->palette2));
 
 	// Default window position
 	env->window_pos.Left = (WORD)-1;
@@ -323,6 +355,7 @@ void LIBFUNC L_DefaultEnvironment(REG(a0, CFG_ENVR *env))
 	env->desktop_popup_default = DESKTOP_POPUP_NONE;
 	env->desktop_flags = DESKTOPF_NO_BORDERS;
 	env->env_flags = ENVF_BACKDROP;
+	set_default_stripe_colours(env);
 
 	// NewIcons stuff
 	env->env_NewIconsFlags = ENVNIF_ENABLE;
@@ -341,7 +374,7 @@ void LIBFUNC L_DefaultEnvironment(REG(a0, CFG_ENVR *env))
 	env->clock_format[0] = 0;
 
 	// Set version
-	env->version = CONFIG_VERSION_17;
+	env->version = CONFIG_VERSION_19;
 
 	// Get default settings
 	L_DefaultSettings(&env->settings);
@@ -404,17 +437,30 @@ void LIBFUNC L_UpdateEnvironment(REG(a0, CFG_ENVR *env))
 			while (L_IFFNextChunk(iff, ID_FONT))
 			{
 				struct FontPrefs font;
-
-				// Read chunk
-				L_IFFReadChunkBytes(iff, &font, sizeof(font));
+				BOOL got_font = FALSE;
 
 #ifdef __AROS__
-				font.fp_Type = AROS_BE2WORD(font.fp_Type);
-				font.fp_TextAttr.ta_YSize = AROS_BE2WORD(font.fp_TextAttr.ta_YSize);
-#endif
+				// FONT chunks contain the 32-bit, 156-byte FontPrefs layout.
+				UBYTE font_data[156];
 
+				if (L_IFFChunkSize(iff) >= sizeof(font_data) &&
+					L_IFFReadChunkBytes(iff, font_data, sizeof(font_data)) == sizeof(font_data))
+				{
+					memset(&font, 0, sizeof(font));
+					font.fp_Type = ((UWORD)font_data[14] << 8) | font_data[15];
+					font.fp_FrontPen = font_data[16];
+					font.fp_BackPen = font_data[17];
+					font.fp_DrawMode = font_data[18];
+					font.fp_TextAttr.ta_YSize = ((UWORD)font_data[24] << 8) | font_data[25];
+					CopyMem(font_data + 28, font.fp_Name, sizeof(font.fp_Name));
+					got_font = TRUE;
+				}
+#else
+				if (L_IFFReadChunkBytes(iff, &font, sizeof(font)))
+					got_font = TRUE;
+#endif
 				// Workbench font?
-				if (font.fp_Type == FP_WBFONT)
+				if (got_font && font.fp_Type == FP_WBFONT)
 				{
 					// Get icon font
 					strcpy(env->font_name[FONT_ICONS], font.fp_Name);
@@ -423,7 +469,7 @@ void LIBFUNC L_UpdateEnvironment(REG(a0, CFG_ENVR *env))
 					// Get icon text colours
 					env->icon_fpen = font.fp_FrontPen;
 					env->icon_bpen = font.fp_BackPen;
-					env->icon_style = font.fp_DrawMode;
+					env->icon_style = DOPUS_FONTPREFS_ICON_STYLE(&font);
 					break;
 				}
 			}
@@ -648,11 +694,31 @@ void LIBFUNC L_UpdateEnvironment(REG(a0, CFG_ENVR *env))
 	if (env->version < CONFIG_VERSION_17)
 		env->clock_format[0] = 0;
 
+	// Pre-version 18
+	if (env->version < CONFIG_VERSION_18)
+		set_default_stripe_colours(env);
+
+	// Pre-version 19
+	if (env->version < CONFIG_VERSION_19)
+		set_default_palette2_colours(env);
+
+	// Since CONFIG_VERSION_19 the pens past eight are counted separately on
+	// disk; older environments have nothing there
+	if (env->version >= CONFIG_VERSION_19)
+		env->palette_count += env->palette_count_extra;
+	env->palette_count_extra = 0;
+
+	// The user palette has held up to sixteen pens since CONFIG_VERSION_19
+	if (env->palette_count < 0)
+		env->palette_count = 0;
+	else if (env->palette_count > ENV_MAX_USER_PENS)
+		env->palette_count = ENV_MAX_USER_PENS;
+
 	fix_list_format_display(&env->list_format);
 	fix_list_format_colours(&env->list_format, env->version < CONFIG_VERSION_12);
 
 	// Fix version
-	env->version = CONFIG_VERSION_17;
+	env->version = CONFIG_VERSION_19;
 
 	// Is themes path empty?
 	if (!env->themes_location[0])

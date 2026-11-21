@@ -42,7 +42,7 @@ PYTHON ?= python3
 ###########################################################
 # Read platform arguments from the "Make" command line:
 # Acceptable platform arguments are os3, os3-68000, os4, mos,
-# i386-aros, x86_64-aros or x86_64-axrt.
+# i386-aros, x86_64-aros, aarch64-aros or x86_64-axrt.
 #
 # Order matters: check os3-68000 BEFORE os3 because `os3` is a
 # substring of `os3-68000` and findstring would otherwise match both.
@@ -74,6 +74,11 @@ ifeq ($(findstring x86_64-aros, $(MAKECMDGOALS)),x86_64-aros)
 	arch:= x86_64
 	NAME:= $(arch)-$(PLATFORM) $(NAME)
 endif
+ifeq ($(findstring aarch64-aros, $(MAKECMDGOALS)),aarch64-aros)
+	PLATFORM:= aros
+override arch := aarch64
+	NAME:= $(arch)-$(PLATFORM) $(NAME)
+endif
 # AxRT: AROS libraries running natively on Linux (see axrt.mk).
 ifeq ($(findstring x86_64-axrt, $(MAKECMDGOALS)),x86_64-axrt)
 	PLATFORM:= axrt
@@ -84,12 +89,12 @@ NAME := $(strip $(NAME))
 
 # Generate error if no platform entered on "Make" command line.
 ifeq ($(PLATFORM), none)
-$(error Error: Enter a platform (os3, os3-68000, os4, mos, i386-aros, x86_64-aros or x86_64-axrt).)
+$(error Error: Enter a platform (os3, os3-68000, os4, mos, i386-aros, x86_64-aros, aarch64-aros or x86_64-axrt).)
 endif
 
 #Generate error if multiple platforms entered on "Make" command line.
 ifneq ($(words $(NAME)), 1)
-$(error Error: Enter only 1 platform (os3, os3-68000, os4, mos, i386-aros, x86_64-aros or x86_64-axrt).)
+$(error Error: Enter only 1 platform (os3, os3-68000, os4, mos, i386-aros, x86_64-aros, aarch64-aros or x86_64-axrt).)
 endif
 
 # Compile all if only a platform is entered on "Make" command line.
@@ -125,17 +130,22 @@ ifeq ($(HOST), Linux)
 	SYSTEM := linux
 endif
 ###########################################################
-# Sets destination directory and lha command for releases
+# Sets destination directory and lha command for releases.
+# LHA_RAW_NAMES keeps LHa for UNIX from converting file names (it takes
+# them as UTF-8 and fails on the ISO-8859-1 catalog drawer names).
 DEST := ../releases/
 ifeq ($(SYSTEM), amiga)
 ARCDEST := /releases/
 LHA := lha a -a -r -q
+LHA_RAW_NAMES :=
 else ifeq ($(SYSTEM), linux)
 ARCDEST := $(DEST)
 LHA := lha a -q
+LHA_RAW_NAMES := --system-kanji-code=utf8 --archive-kanji-code=utf8
 else
 ARCDEST := $(DEST)
 LHA := lha ao5q
+LHA_RAW_NAMES := --system-kanji-code=utf8 --archive-kanji-code=utf8
 endif
 ###########################################################
 # Sets base archive to use for releases
@@ -143,6 +153,11 @@ BASEARC := basedata.lha
 RELEASE_DIR := DOpus5.$(NAME)
 RELEASE_ROOT := $(RELEASE_DIR)/DOpus5
 RELEASE_ARCDEST := $(abspath $(ARCDEST))
+# Translated catalogs: compiled into CATALOG_BIN (needs FlexCat unless they
+# are up to date), staged with their ISO-8859-1 language names outside the
+# source tree, which can be a macOS volume that refuses such names.
+CATALOG_BIN := ../catalogs/bin
+CATALOG_STAGE := /tmp/dopus5-catalogs.$(NAME)
 ###########################################################
 # Commands
 REMOVE := rm -rf
@@ -218,6 +233,12 @@ clean-commands:
 
 ###########################################################
 
+.PHONY : catalogs
+catalogs:
+	@sh ../catalogs/catalogs.sh build $(CATALOG_BIN)
+
+###########################################################
+
 .PHONY : release
 release: all release-package
 
@@ -233,6 +254,7 @@ release-package:
 		exit 1; \
 	fi
 	@echo " "
+	@sh ../catalogs/catalogs.sh build $(CATALOG_BIN)
 	@echo ">>>>>Creating release archive: DOpus5$(VERSION)$(NAME)$(TYPE).lha"
 	@$(REMOVE) $(RELEASE_DIR)
 	@$(MAKEDIR) $(RELEASE_ROOT)/Libs
@@ -250,22 +272,41 @@ endif
 	@$(COPY) bin.$(NAME)/DirectoryOpus $(RELEASE_ROOT)
 	@$(COPY) bin.$(NAME)/DOpusRT5 $(RELEASE_ROOT)/C
 	@$(COPY) bin.$(NAME)/LoadDB $(RELEASE_ROOT)/C
+	@$(COPY) bin.$(NAME)/LoadDOpusLib $(RELEASE_ROOT)/C
 	@$(COPY) bin.$(NAME)/viewfont $(RELEASE_ROOT)/C
 	@$(COPY) ../documents/*.guide $(RELEASE_ROOT)/Help
 	@$(COPY) ../THIRD_PARTY_NOTICES.md $(RELEASE_ROOT)/Help
 ifeq ($(log), yes)
 	@$(COPY) ../ChangeLog $(RELEASE_ROOT)
 endif
+	@sed 's/@BUILD@/$(NAME)/' "../archive/installer/Install DOpus5" > "$(RELEASE_DIR)/Install DOpus5"
+	@$(COPY) "../archive/installer/Install DOpus5.info" $(RELEASE_DIR)
 ifeq ($(SYSTEM), linux)
 # Ensure Amiga executables carry the Unix +x bit so lha records it
 # (Amiga LHA maps it back to the Amiga `e` protection flag on extract).
 	@chmod +x $(RELEASE_ROOT)/DirectoryOpus $(RELEASE_ROOT)/Libs/dopus5.library $(RELEASE_ROOT)/Modules/*.module \
-		$(RELEASE_ROOT)/C/DOpusRT5 $(RELEASE_ROOT)/C/LoadDB $(RELEASE_ROOT)/C/viewfont
+		$(RELEASE_ROOT)/C/DOpusRT5 $(RELEASE_ROOT)/C/LoadDB $(RELEASE_ROOT)/C/LoadDOpusLib $(RELEASE_ROOT)/C/viewfont
 endif
 	@$(COPY) ../archive/$(BASEARC) $(DEST)DOpus5$(VERSION)$(NAME)$(TYPE).lha
-	@cd $(RELEASE_DIR) && $(LHA) $(RELEASE_ARCDEST)/DOpus5$(VERSION)$(NAME)$(TYPE).lha DOpus5
+	@cd $(RELEASE_DIR) && $(LHA) $(RELEASE_ARCDEST)/DOpus5$(VERSION)$(NAME)$(TYPE).lha DOpus5 "Install DOpus5" "Install DOpus5.info"
 	@$(REMOVE) $(RELEASE_DIR)
+	@$(REMOVE) $(CATALOG_STAGE)
+	@sh ../catalogs/catalogs.sh stage $(CATALOG_BIN) $(CATALOG_STAGE)
+	@cd $(CATALOG_STAGE) && $(LHA) $(LHA_RAW_NAMES) $(RELEASE_ARCDEST)/DOpus5$(VERSION)$(NAME)$(TYPE).lha Catalogs
+	@$(REMOVE) $(CATALOG_STAGE)
 	@echo ">>>>>Release date:" $(shell $(DATE) "+%m/%d/%Y")
+
+.PHONY : verify-aarch64-aros
+verify-aarch64-aros: program library
+	@sh check_aros_aarch64_relocations.sh \
+		bin.aarch64-aros/DirectoryOpus bin.aarch64-aros/dopus5.library
+
+# Library-call stubs must load their base from data or bss; binutils
+# 2.46.0.20260504 relocated them against the code hunk.  Run after
+# `make os3 all` (or os3-68000).
+.PHONY : verify-os3-stubs
+verify-os3-stubs:
+	@python3 check_os3_stubs.py bin.$(NAME)
 
 ###########################################################
 
@@ -275,6 +316,7 @@ clean-release: cleanall
 	@echo "++++++++++++++ clean release +++++++++++++++"
 	@$(REMOVE) $(DEST)
 	@$(REMOVE) bin.*
+	@$(REMOVE) $(CATALOG_BIN)
 
 ###########################################################
 
@@ -282,9 +324,10 @@ clean-release: cleanall
 # commands when entered as a goal for "make"
 # on the command line (like: make os3).
 
-.PHONY : os3 os3-68000 os4 mos aros i386-aros x86_64-aros x86_64-axrt
+.PHONY : os3 os3-68000 os4 mos aros i386-aros x86_64-aros aarch64-aros x86_64-axrt
 i386-aros: mos
 x86_64-aros: mos
+aarch64-aros: mos
 x86_64-axrt: mos
 os3: mos
 os3-68000: mos

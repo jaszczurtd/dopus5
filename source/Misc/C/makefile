@@ -31,7 +31,7 @@ export cpu
 ###########################################################
 # Read platform arguments from the "Make" command line:
 # Acceptable platform arguments are os3, os3-68000, os4, mos,
-# i386-aros, x86_64-aros or x86_64-axrt.
+# i386-aros, x86_64-aros, aarch64-aros or x86_64-axrt.
 #
 # Order matters: check os3-68000 BEFORE os3 because `os3` is a
 # substring of `os3-68000` and findstring would otherwise match both.
@@ -63,6 +63,11 @@ ifeq ($(findstring x86_64-aros, $(MAKECMDGOALS)),x86_64-aros)
 	arch:= x86_64
 	NAME:= $(arch)-$(PLATFORM) $(NAME)
 endif
+ifeq ($(findstring aarch64-aros, $(MAKECMDGOALS)),aarch64-aros)
+	PLATFORM:= aros
+	arch:= aarch64
+	NAME:= $(arch)-$(PLATFORM) $(NAME)
+endif
 # AxRT: AROS libraries running natively on Linux (see axrt.mk).
 ifeq ($(findstring x86_64-axrt, $(MAKECMDGOALS)),x86_64-axrt)
 	PLATFORM:= axrt
@@ -73,12 +78,12 @@ NAME := $(strip $(NAME))
 
 # Generate error if no platform entered on "Make" command line.
 ifeq ($(PLATFORM), none)
-$(error Error: Enter a platform (os3, os3-68000, os4, mos, i386-aros, x86_64-aros or x86_64-axrt).)
+$(error Error: Enter a platform (os3, os3-68000, os4, mos, i386-aros, x86_64-aros, aarch64-aros or x86_64-axrt).)
 endif
 
 #Generate error if multiple platforms entered on "Make" command line.
 ifneq ($(words $(NAME)), 1)
-$(error Error: Enter only 1 platform (os3, os3-68000, os4, mos, i386-aros, x86_64-aros or x86_64-axrt).)
+$(error Error: Enter only 1 platform (os3, os3-68000, os4, mos, i386-aros, x86_64-aros, aarch64-aros or x86_64-axrt).)
 endif
 
 # Compile all if only a platform is entered on "Make" command line.
@@ -89,7 +94,7 @@ endif
 
 
 .PHONY : all
-all: dopusrt loaddb viewfont
+all: dopusrt loaddb loaddopuslib viewfont
 	@echo " "
 
 .PHONY : dopusrt
@@ -104,6 +109,12 @@ loaddb:
 	@echo "================== loaddb =================="
 	@$(MAKE) --no-print-directory -C loadwb -f makefile.$(PLATFORM) arch=$(arch)
 
+.PHONY : loaddopuslib
+loaddopuslib:
+	@echo " "
+	@echo "=============== loaddopuslib ==============="
+	@$(MAKE) --no-print-directory -C loaddopuslib -f makefile.$(PLATFORM) arch=$(arch)
+
 .PHONY : viewfont
 viewfont:
 	@echo " "
@@ -114,7 +125,7 @@ viewfont:
 ###########################################################
 
 .PHONY : clean
-clean: clean-dopusrt clean-loaddb clean-viewfont
+clean: clean-dopusrt clean-loaddb clean-loaddopuslib clean-viewfont
 	@echo " "
 
 .PHONY : clean-dopusrt
@@ -129,6 +140,12 @@ clean-loaddb:
 	@echo "--------------- clean loaddb ---------------"
 	@$(MAKE) --no-print-directory -C loadwb -f makefile.$(PLATFORM) arch=$(arch) clean
 
+.PHONY : clean-loaddopuslib
+clean-loaddopuslib:
+	@echo " "
+	@echo "------------- clean loaddopuslib -----------"
+	@$(MAKE) --no-print-directory -C loaddopuslib -f makefile.$(PLATFORM) arch=$(arch) clean
+
 .PHONY : clean-viewfont
 clean-viewfont:
 	@echo " "
@@ -142,9 +159,10 @@ clean-viewfont:
 # commands when entered as a goal for "make"
 # on the command line (like: make os3).
 
-.PHONY : os3 os3-68000 os4 mos aros i386-aros x86_64-aros x86_64-axrt
+.PHONY : os3 os3-68000 os4 mos aros i386-aros x86_64-aros aarch64-aros x86_64-axrt
 i386-aros: mos
 x86_64-aros: mos
+aarch64-aros: mos
 x86_64-axrt: mos
 os3: mos
 os3-68000: mos

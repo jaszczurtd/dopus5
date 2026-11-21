@@ -33,6 +33,115 @@ static void aros_image_debug_log(char *);
 static Image_Data *aros_read_image_fallback(char *, OpenImageInfo *);
 #endif
 
+// Can image planes be drawn into this bitmap from any memory? Native bitmaps
+// are drawn by the blitter, which needs chip memory; RTG bitmaps are drawn by
+// the RTG driver. Only AmigaOS 3 keeps image data out of chip memory.
+static BOOL image_rtg_bitmap(struct BitMap *bm)
+{
+#ifdef __amigaos3__
+	return rtg_bitmap(bm);
+#else
+	return FALSE;
+#endif
+}
+
+// Move an image's own planes between chip and fast memory. A remap for an RTG
+// screen moves them to fast memory; a remap for a native screen moves back
+// what was moved. The old planes stay if memory runs out.
+static void image_move_planes(Image_Data *image, BOOL to_chip)
+{
+	unsigned short *moved[8];
+	short state, plane;
+	long size;
+
+	// Bytes per plane
+	size = RASSIZE(image->width, image->height);
+
+	for (state = 0; state < 2 && image->depth <= 8; state++)
+	{
+		unsigned short chip_flag = (state) ? IMAGEF_ALT_CHIP : IMAGEF_CHIP;
+		unsigned short fast_flag = (state) ? IMAGEF_ALT_FAST : IMAGEF_FAST;
+
+		// No planes, or already in the right memory?
+		if (!image->planes[state][0] || !(image->flags & ((to_chip) ? fast_flag : chip_flag)))
+			continue;
+
+		// Copy planes
+		for (plane = 0; plane < image->depth; plane++)
+		{
+			if (!(moved[plane] = AllocVec(size, (to_chip) ? MEMF_CHIP : MEMF_ANY)))
+				break;
+			CopyMem((char *)image->planes[state][plane], (char *)moved[plane], size);
+		}
+
+		// Failed?
+		if (plane < image->depth)
+		{
+			while (--plane >= 0)
+				FreeVec(moved[plane]);
+			continue;
+		}
+
+		// Replace old planes
+		for (plane = 0; plane < image->depth; plane++)
+		{
+			FreeVec(image->planes[state][plane]);
+			image->planes[state][plane] = moved[plane];
+
+			// Primary ILBM planes belong to the ILBM handle, which frees them
+			if (state == 0 && image->flags & IMAGEF_ILBM)
+				image->ilbm->image.planes.planes[plane] = moved[plane];
+		}
+
+		// Update flags
+		if (to_chip)
+			image->flags = (image->flags | chip_flag) & ~fast_flag;
+		else
+			image->flags = (image->flags | fast_flag) & ~chip_flag;
+	}
+}
+
+// Read a row of planar pixels with the CPU (planes may be in any memory)
+static void planar_read_row(struct BitMap *bm, short y, short width, UBYTE *pens)
+{
+	long offset = (long)y * bm->BytesPerRow;
+	short x, plane;
+
+	for (x = 0; x < width; x++)
+	{
+		UBYTE bit = 0x80 >> (x & 7), pen = 0;
+
+		for (plane = 0; plane < bm->Depth; plane++)
+		{
+			if (bm->Planes[plane] && (bm->Planes[plane][offset + (x >> 3)] & bit))
+				pen |= 1 << plane;
+		}
+		pens[x] = pen;
+	}
+}
+
+// Write a row of pens into planar pixels with the CPU (planes may be in any memory)
+static void planar_write_row(struct BitMap *bm, short y, short width, UBYTE *pens)
+{
+	long offset = (long)y * bm->BytesPerRow;
+	short x, plane;
+
+	for (x = 0; x < width; x++)
+	{
+		UBYTE bit = 0x80 >> (x & 7);
+
+		for (plane = 0; plane < bm->Depth; plane++)
+		{
+			if (!bm->Planes[plane])
+				continue;
+			if (pens[x] & (1 << plane))
+				bm->Planes[plane][offset + (x >> 3)] |= bit;
+			else
+				bm->Planes[plane][offset + (x >> 3)] &= ~bit;
+		}
+	}
+}
+
 // Open an image
 APTR LIBFUNC L_OpenImage(REG(a0, char *name), REG(a1, OpenImageInfo *info))
 {
@@ -198,7 +307,8 @@ short LIBFUNC L_RenderImage(REG(a0, struct RastPort *rp),
 	short clip_bound, erase = -1, backfill;
 	Image_Data *image = (Image_Data *)imptr;
 	struct BitMap bitmap, *scale_bm = 0;
-	BOOL in_chip = 0, plane_ok = 0, no_remap = 0, scale = 0;
+	BOOL in_chip = 0, plane_ok = 0, no_remap = 0, scale = 0, rtg, direct;
+	PLANEPTR fake_plane = 0, chip_copy = 0;
 	short width = 0, height = 0, mask_depth;
 	short ret = 1;
 
@@ -223,10 +333,6 @@ short LIBFUNC L_RenderImage(REG(a0, struct RastPort *rp),
 				state = 0;
 				ret = 0;
 			}
-
-			// Otherwise, is it in chip memory?
-			else if (image->flags & IMAGEF_ALT_CHIP)
-				in_chip = 1;
 		}
 	}
 
@@ -260,10 +366,6 @@ short LIBFUNC L_RenderImage(REG(a0, struct RastPort *rp),
 	if (GetTagData(IM_Scale, 0, tags))
 		scale = 1;
 
-	// Image in chip memory?
-	if (state == 0 && image->flags & IMAGEF_CHIP)
-		in_chip = 1;
-
 	// Initialise bitmap
 	InitBitMap(&bitmap, rp->BitMap->Depth, image->width, image->height);
 	if (bitmap.Depth > 8)
@@ -281,6 +383,10 @@ short LIBFUNC L_RenderImage(REG(a0, struct RastPort *rp),
 
 	// Get image lock
 	L_GetSemaphore(&image->lock, SEMF_SHARED, 0);
+
+	// Image in chip memory? (a remap moves planes under the exclusive lock)
+	if (image->flags & ((state) ? IMAGEF_ALT_CHIP : IMAGEF_CHIP))
+		in_chip = 1;
 
 	// Got remap planes?
 	if (image->remap_count)
@@ -323,21 +429,10 @@ short LIBFUNC L_RenderImage(REG(a0, struct RastPort *rp),
 			planeptrs = image->remap_planes[state];
 		}
 
-		// Set flags so we won't try to copy to chip memory
-		in_chip = 1;
+		// Remapped icon images are in chip memory, remapped planes unless
+		// they were remapped for an RTG screen
+		in_chip = (image->remap_image[state] || !(image->flags & IMAGEF_REMAP_FAST)) ? 1 : 0;
 		plane_ok = 1;
-	}
-
-	// Is image not in chip memory?
-	else if (!in_chip)
-	{
-		// Allocate fake plane
-		if ((bitmap.Planes[0] = AllocVec(planesize << 1, MEMF_CHIP)))
-		{
-			// Set fake plane pointers
-			for (plane = 1; plane < bitmap.Depth; plane++)
-				bitmap.Planes[plane] = bitmap.Planes[0];
-		}
 	}
 
 	// Otherwise
@@ -348,6 +443,42 @@ short LIBFUNC L_RenderImage(REG(a0, struct RastPort *rp),
 			bitmap.Planes[plane] = (PLANEPTR)image->planes[state][plane];
 		for (; plane < bitmap.Depth; plane++)
 			bitmap.Planes[plane] = 0;
+	}
+
+	// Scaling needs the blitter, so give it the planes in chip memory
+	if (scale && rect && !in_chip && (chip_copy = AllocVec((planesize << 1) * bitmap.Depth, MEMF_CHIP)))
+	{
+		for (plane = 0; plane < bitmap.Depth; plane++)
+		{
+			if (bitmap.Planes[plane])
+			{
+				CopyMem((char *)bitmap.Planes[plane], (char *)chip_copy + (planesize << 1) * plane, planesize << 1);
+				bitmap.Planes[plane] = chip_copy + (planesize << 1) * plane;
+			}
+		}
+		in_chip = 1;
+	}
+
+	// Draw straight from the planes if they're in chip memory, or if an RTG
+	// driver (not the blitter) draws into the destination
+	rtg = image_rtg_bitmap(rp->BitMap);
+	direct = (in_chip || rtg) ? 1 : 0;
+
+	// Otherwise copy them plane by plane through a chip plane
+	if (!direct)
+	{
+		// Allocate fake plane
+		if ((fake_plane = AllocVec(planesize << 1, MEMF_CHIP)))
+		{
+			// Set fake plane pointers
+			for (plane = 0; plane < bitmap.Depth; plane++)
+				bitmap.Planes[plane] = fake_plane;
+		}
+		else
+		{
+			bitmap.Planes[0] = 0;
+			plane_ok = 0;
+		}
 	}
 
 	// Got a valid plane?
@@ -473,13 +604,13 @@ short LIBFUNC L_RenderImage(REG(a0, struct RastPort *rp),
 				// Does source exceed this size?
 				if (s_w > width - clip_bound)
 				{
-					s_x = (s_w - width - clip_bound) >> 1;
+					s_x = (s_w - (width - clip_bound)) >> 1;
 					s_w = width - clip_bound;
 					left = rect->MinX + (clip_bound >> 1);
 				}
 				if (s_h > height - clip_bound)
 				{
-					s_y = (s_h - height - clip_bound) >> 1;
+					s_y = (s_h - (height - clip_bound)) >> 1;
 					s_h = height - clip_bound;
 					top = rect->MinY + (clip_bound >> 1);
 				}
@@ -487,7 +618,7 @@ short LIBFUNC L_RenderImage(REG(a0, struct RastPort *rp),
 		}
 
 		// Need a mask?
-		if (mask && (mask_plane = AllocVec(planesize << 1, MEMF_CHIP | MEMF_CLEAR)))
+		if (mask && (mask_plane = AllocVec(planesize << 1, ((rtg) ? MEMF_ANY : MEMF_CHIP) | MEMF_CLEAR)))
 		{
 			register long word;
 			register short plane;
@@ -548,8 +679,8 @@ short LIBFUNC L_RenderImage(REG(a0, struct RastPort *rp),
 			}
 		}
 
-		// Was image in chip memory?
-		if (in_chip)
+		// Can the image be drawn straight from its planes?
+		if (direct)
 		{
 			// Got a mask?
 			if (mask_plane)
@@ -586,9 +717,11 @@ short LIBFUNC L_RenderImage(REG(a0, struct RastPort *rp),
 					else
 						ptr = planeptrs[plane];
 
-					// Copy plane data to bitmap
+					// Copy plane data to bitmap (remapped images can have empty planes)
 					if (ptr)
 						CopyMem((char *)ptr, (char *)bitmap.Planes[0], planesize << 1);
+					else
+						BltClear(bitmap.Planes[0], planesize << 1, 1);
 				}
 
 				// Otherwise, clear plane
@@ -622,10 +755,12 @@ short LIBFUNC L_RenderImage(REG(a0, struct RastPort *rp),
 		// Free mask
 		if (mask_plane)
 			FreeVec(mask_plane);
-		if (!in_chip)
-			FreeVec(bitmap.Planes[0]);
 		L_DisposeBitMap(scale_bm);
 	}
+
+	// Free temporary chip planes
+	FreeVec(fake_plane);
+	FreeVec(chip_copy);
 
 	// Unlock image
 	L_FreeSemaphore(&image->lock);
@@ -737,7 +872,13 @@ Image_Data *read_image(char *name, OpenImageInfo *info)
 							// Alternate image?
 							if (obj->do_Gadget.SelectRender)
 								data->flags |= IMAGEF_SEL_IMAGE;
+
+							// The default public screen is only borrowed for loading;
+							// RemapImage() lays the icon out on the screen it is shown on
+							LayoutIcon(obj, NULL, TAG_DONE);
 						}
+						else
+							FreeDiskObject(obj);
 					}
 					UnlockPubScreen(0, screen);
 				}
@@ -970,7 +1111,7 @@ Image_Data *read_image(char *name, OpenImageInfo *info)
 						// Or RIFF option 5
 						else if (frame->header.operation == 5)
 						{
-							unsigned long *dptr;
+							ULONG *dptr;  // 32-bit offsets in the ANIM delta
 							unsigned char *ddata;
 							unsigned short sourcewidth;
 
@@ -978,7 +1119,7 @@ Image_Data *read_image(char *name, OpenImageInfo *info)
 							sourcewidth = ((ilbm->header.w + 15) >> 4) << 1;
 
 							// Get long pointer to deltas
-							if ((dptr = (unsigned long *)frame->delta))
+							if ((dptr = (ULONG *)frame->delta))
 							{
 								// Go through planes
 								for (plane = 0; plane < ilbm->header.nPlanes; plane++)
@@ -1325,6 +1466,89 @@ ULONG *LIBFUNC L_GetImagePalette(REG(a0, APTR ptr))
 	return 0;
 }
 
+// The pen array is private to the library: a (pen, count) pair for each pen the
+// remap holds, followed by a cache of the colours it has already resolved.
+// ObtainBestPen() searches the whole 256-entry colour map on every call, also on
+// RTG true-colour screens, and the default toolbar images use 64-250 colours
+// each, so remapping the toolbar used to take seconds. Colours that agree in the
+// top five bits of each gun share a cache entry and thus a pen; the remapped
+// images are limited to 256 pens anyway, and the difference does not show.
+#define REMAP_MAX_PENS 256
+#define REMAP_CACHE_SIZE 1024  // Power of two
+#define REMAP_CACHE_LIMIT 768  // Keep free slots so probes stay short
+#define REMAP_CACHE_USED 0x8000
+
+typedef struct
+{
+	struct Screen *screen;			// Screen and precision the cached pens were obtained for
+	long precision;
+	short count;					// Cached colours
+	UWORD key[REMAP_CACHE_SIZE];	// REMAP_CACHE_USED | RGB 5:5:5
+	UBYTE pen[REMAP_CACHE_SIZE];	// Pen obtained for that colour
+} RemapCache;
+
+#define REMAP_CACHE(remap) ((RemapCache *)((remap)->ir_PenArray + (REMAP_MAX_PENS << 1)))
+
+static UWORD remap_cache_key(ULONG *palette, short pen)
+{
+	return (UWORD)(REMAP_CACHE_USED | ((palette[1 + (pen * 3)] >> 17) & 0x7c00) |
+				   ((palette[2 + (pen * 3)] >> 22) & 0x03e0) | (palette[3 + (pen * 3)] >> 27));
+}
+
+static short remap_cache_slot(UWORD key)
+{
+	return (short)((((ULONG)key * 40503UL) >> 6) & (REMAP_CACHE_SIZE - 1));
+}
+
+// Pen this remap already obtained for a colour, or -1
+static short remap_cache_find(ImageRemap *remap, UWORD key, struct Screen *screen, long precision)
+{
+	RemapCache *cache;
+	short slot;
+
+	if (!remap->ir_PenArray || precision == PRECISION_EXACT)
+		return -1;
+	cache = REMAP_CACHE(remap);
+	if (cache->screen != screen || cache->precision != precision)
+		return -1;
+
+	for (slot = remap_cache_slot(key); cache->key[slot]; slot = (slot + 1) & (REMAP_CACHE_SIZE - 1))
+	{
+		if (cache->key[slot] == key)
+			return cache->pen[slot];
+	}
+
+	return -1;
+}
+
+static void remap_cache_add(ImageRemap *remap, UWORD key, struct Screen *screen, long precision, short pen)
+{
+	RemapCache *cache;
+	short slot;
+
+	if (!remap->ir_PenArray || precision == PRECISION_EXACT)
+		return;
+	cache = REMAP_CACHE(remap);
+
+	// Pens from another screen or precision do not apply
+	if (cache->screen != screen || cache->precision != precision)
+	{
+		memset(cache->key, 0, sizeof(cache->key));
+		cache->count = 0;
+		cache->screen = screen;
+		cache->precision = precision;
+	}
+
+	if (cache->count >= REMAP_CACHE_LIMIT)
+		return;
+
+	for (slot = remap_cache_slot(key); cache->key[slot]; slot = (slot + 1) & (REMAP_CACHE_SIZE - 1))
+		;
+	cache->key[slot] = key;
+	cache->pen[slot] = pen;
+	++cache->count;
+}
+
 // Add a pen to pen array
 BOOL add_remap_pen(struct Screen *screen, ImageRemap *remap, unsigned short pen)
 {
@@ -1333,17 +1557,9 @@ BOOL add_remap_pen(struct Screen *screen, ImageRemap *remap, unsigned short pen)
 	// Don't have pen array?
 	if (!remap->ir_PenArray)
 	{
-		short depth;
-
 		// The remap code stores planar pen values and only supports up to
-		// 8 destination planes. True-colour screens can report 24/32-bit
-		// depths, so cap the bookkeeping array to the same range.
-		depth = screen->RastPort.BitMap->Depth;
-		if (depth > 8)
-			depth = 8;
-
-		// Allocate two UWORDs for every possible remapped pen.
-		if (!(remap->ir_PenArray = AllocVec((sizeof(UWORD) * 2) << depth, MEMF_CLEAR)))
+		// 8 destination planes, so 256 pens is the most a remap can hold.
+		if (!(remap->ir_PenArray = AllocVec((sizeof(UWORD) * 2 * REMAP_MAX_PENS) + sizeof(RemapCache), MEMF_CLEAR)))
 			return 0;
 	}
 
@@ -1402,13 +1618,14 @@ void LIBFUNC L_FreeImageRemap(REG(a0, ImageRemap *remap))
 // Remap an image to a screen
 BOOL LIBFUNC L_RemapImage(REG(a0, Image_Data *image), REG(a1, struct Screen *screen), REG(a2, ImageRemap *remap))
 {
-	struct BitMap source, dest, *readbm, *writebm = 0;
+	struct BitMap source, dest, *readbm = 0, *writebm = 0;
 	struct RastPort srp, drp, readrp, writerp;
 	short plane, loop, colours, start;
 	long wordcount;
 	register short *pen_lookup;
 	ULONG *palette;
 	UBYTE *buffer = 0;
+	BOOL rtg;
 	long precision = PRECISION_IMAGE;
 
 	// Only works under OS39
@@ -1523,6 +1740,11 @@ BOOL LIBFUNC L_RemapImage(REG(a0, Image_Data *image), REG(a1, struct Screen *scr
 		return 1;
 	}
 
+	// Only the blitter needs image planes in chip memory, and it does not
+	// draw on an RTG screen
+	rtg = image_rtg_bitmap(screen->RastPort.BitMap);
+	image_move_planes(image, (BOOL)!rtg);
+
 	// Remapping colour 0?
 	start = (remap->ir_Flags & IRF_REMAP_COL0) ? 0 : 1;
 
@@ -1560,19 +1782,24 @@ BOOL LIBFUNC L_RemapImage(REG(a0, Image_Data *image), REG(a1, struct Screen *scr
 	if (dest.Depth > 8)
 		dest.Depth = 8;
 
-	// Temporary bitmaps
-	if ((readbm = AllocBitMap(image->width, 1, image->depth, 0, 0)) &&
-		(writebm = AllocBitMap(image->width, 1, dest.Depth, 0, 0)))
-	{
-		// Allocate buffer
-		buffer = AllocVec(((image->width + 15) >> 4) << 4, 0);
+	// Temporary bitmaps for the blitter (native screens only)
+	if (!rtg && (readbm = AllocBitMap(image->width, 1, image->depth, 0, 0)))
+		writebm = AllocBitMap(image->width, 1, dest.Depth, 0, 0);
 
-		// Initialise rastports
-		InitRastPort(&readrp);
-		InitRastPort(&writerp);
-		readrp.BitMap = readbm;
-		writerp.BitMap = writebm;
-	}
+	// Allocate line buffer
+	buffer = AllocVec(((image->width + 15) >> 4) << 4, 0);
+
+	// Initialise rastports
+	InitRastPort(&readrp);
+	InitRastPort(&writerp);
+	readrp.BitMap = readbm;
+	writerp.BitMap = writebm;
+
+	// Remapped planes go in fast memory for an RTG screen
+	if (rtg)
+		image->flags |= IMAGEF_REMAP_FAST;
+	else
+		image->flags &= ~IMAGEF_REMAP_FAST;
 
 	// Get words per plane
 	wordcount = (((image->width + 15) >> 4) * image->height) << 1;
@@ -1601,7 +1828,7 @@ BOOL LIBFUNC L_RemapImage(REG(a0, Image_Data *image), REG(a1, struct Screen *scr
 		for (plane = 0; plane < dest.Depth; plane++)
 		{
 			// Allocate plane
-			if ((dest.Planes[plane] = AllocVec(wordcount, MEMF_CHIP | MEMF_CLEAR)))
+			if ((dest.Planes[plane] = AllocVec(wordcount, ((rtg) ? MEMF_ANY : MEMF_CHIP) | MEMF_CLEAR)))
 			{
 				// Save pointer
 				image->remap_planes[loop][plane] = (unsigned short *)dest.Planes[plane];
@@ -1623,8 +1850,11 @@ BOOL LIBFUNC L_RemapImage(REG(a0, Image_Data *image), REG(a1, struct Screen *scr
 			// Got buffer?
 			if (buffer)
 			{
-				// Read pixel line
-				ReadPixelLine8(&srp, 0, y, image->width, buffer, &readrp);
+				// Read pixel line (the blitter can only read chip memory)
+				if (readbm && writebm && image->flags & ((loop) ? IMAGEF_ALT_CHIP : IMAGEF_CHIP))
+					ReadPixelLine8(&srp, 0, y, image->width, buffer, &readrp);
+				else
+					planar_read_row(&source, y, image->width, buffer);
 			}
 
 			// Go through columns
@@ -1638,22 +1868,28 @@ BOOL LIBFUNC L_RemapImage(REG(a0, Image_Data *image), REG(a1, struct Screen *scr
 				// Has this pen not been mapped yet?
 				if (pen_lookup[pen] == -1)
 				{
+					UWORD key = remap_cache_key(palette, pen);
 					long alloc;
 
+					// Already holding a pen for this colour?
+					if ((alloc = remap_cache_find(remap, key, screen, precision)) != -1)
+						pen_lookup[pen] = alloc;
+
 					// Try for pen
-					if ((alloc = ObtainBestPen(screen->ViewPort.ColorMap,
-											   palette[1 + (pen * 3)],
-											   palette[2 + (pen * 3)],
-											   palette[3 + (pen * 3)],
-											   OBP_Precision,
-											   precision,
-											   TAG_END)) != -1)
+					else if ((alloc = ObtainBestPen(screen->ViewPort.ColorMap,
+													palette[1 + (pen * 3)],
+													palette[2 + (pen * 3)],
+													palette[3 + (pen * 3)],
+													OBP_Precision,
+													precision,
+													TAG_END)) != -1)
 					{
 						// Save pen
 						pen_lookup[pen] = alloc;
 
 						// Add to pen array
-						add_remap_pen(screen, remap, alloc);
+						if (add_remap_pen(screen, remap, alloc))
+							remap_cache_add(remap, key, screen, precision, alloc);
 					}
 
 					// Couldn't allocate one, just grab nearest
@@ -1685,7 +1921,10 @@ BOOL LIBFUNC L_RemapImage(REG(a0, Image_Data *image), REG(a1, struct Screen *scr
 			if (buffer)
 			{
 				// Write data
-				WritePixelLine8(&drp, 0, y, image->width, buffer, &writerp);
+				if (readbm && writebm)
+					WritePixelLine8(&drp, 0, y, image->width, buffer, &writerp);
+				else
+					planar_write_row(&dest, y, image->width, buffer);
 			}
 		}
 
@@ -1745,12 +1984,15 @@ void LIBFUNC L_FreeRemapImage(REG(a0, Image_Data *image), REG(a1, ImageRemap *re
 
 	if (IconBase->lib_Version >= 44 && image->new_diskobj)
 	{
-		// if 3.5 and is an icon then don't do this since plane data
-		//  is private to new V44 diskobject stuff
-		// just keep nesting count in sync
-
+		// The plane data is private to the V44 icon; LayoutIcon() owns it
 		if ((--image->remap_count) == 0)
-		{  // Store depth ? Needed?
+		{
+			// Undo the layout now, while the screen still exists. Left laid
+			// out, the icon keeps pens on a screen that may close before
+			// FreeDiskObject() or the next LayoutIcon() releases them
+			LayoutIcon((struct DiskObject *)image->new_diskobj, NULL, TAG_DONE);
+			image->remap_image[0] = 0;
+			image->remap_image[1] = 0;
 			image->remap_depth = 0;
 		}
 	}
@@ -1774,6 +2016,7 @@ void LIBFUNC L_FreeRemapImage(REG(a0, Image_Data *image), REG(a1, ImageRemap *re
 				if (!(image->flags & IMAGEF_SEL_IMAGE))
 					break;
 			}
+			image->flags &= ~IMAGEF_REMAP_FAST;
 
 			// Free Images
 			for (loop = 0; loop < 2; loop++)

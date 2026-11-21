@@ -11,12 +11,11 @@
 # Header dependency files written by the x86_64-axrt build (-MMD).
 **/.objects/**/*.d
 .omg
+*/bin.aarch64-aros/*
 .DS_Store
 releases
 local-notes/
 notes/
 source/Modules/ftp/third_party/libssh2/build/
-docs/superpowers
-.omo
-docs/plans
 __pycache__/
+catalogs/bin/

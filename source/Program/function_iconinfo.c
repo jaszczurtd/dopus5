@@ -66,7 +66,7 @@ DOPUS_FUNC(function_iconinfo)
 		function_build_source(handle, entry, handle->work_buffer);
 
 		// Add entry to list
-		Att_NewNode(list, handle->work_buffer, (ULONG)entry, 0);
+		Att_NewNode(list, handle->work_buffer, (IPTR)entry, 0);
 
 		// Get next entry
 		function_end_entry(handle, entry, 1);
@@ -74,7 +74,7 @@ DOPUS_FUNC(function_iconinfo)
 
 	// Do IconInfo
 	{
-		ULONG flags = (environment->env->desktop_flags & DESKTOPF_NO_REMAP) ? 1 : 0;
+		ULONG flags = remap_icon_images() ? 0 : 1;
 		if (environment->env->display_options & DISPOPTF_USE_WBINFO)
 			flags |= ICON_USE_WBINFO_FLAG;
 		ret = Module_Entry((struct List *)list, GUI->screen_pointer, handle->ipc, &main_ipc, 0, flags);

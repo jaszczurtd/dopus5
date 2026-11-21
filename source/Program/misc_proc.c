@@ -603,7 +603,7 @@ IPC_EntryCode(misc_proc)
 				AddTail(&list, &node);
 
 				// Icon, not remapping
-				if (startup->command == MENU_ICON_INFO && environment->env->desktop_flags & DESKTOPF_NO_REMAP)
+				if (startup->command == MENU_ICON_INFO && !remap_icon_images())
 					flags = 1;
 
 				// Pass UseWBInfo preference to icon.module (ignored by diskinfo.module)
@@ -622,6 +622,12 @@ IPC_EntryCode(misc_proc)
 				CloseLibrary(ModuleBase);  // In case library opens & interface doesn't
 		}
 		break;
+
+		// Eject a disk
+		case MENU_ICON_EJECT:
+			disk_eject(startup->window, (char *)startup->data);
+			FreeVec(startup->data);
+			break;
 
 		// Rename objects
 		case MENU_ICON_RENAME: {
@@ -994,7 +1000,7 @@ IPC_EntryCode(misc_proc)
 				// Or flags for icon module
 				else if (startup->command == FUNC_ICONINFO)
 				{
-					flags = (environment->env->desktop_flags & DESKTOPF_NO_REMAP) ? 1 : 0;
+					flags = remap_icon_images() ? 0 : 1;
 					if (environment->env->display_options & DISPOPTF_USE_WBINFO)
 						flags |= ICON_USE_WBINFO_FLAG;
 				}
@@ -1105,7 +1111,7 @@ IPC_EntryCode(misc_proc)
 		case MAIN_CLOSEWB:
 
 			// Send command back to main program with result
-			IPC_Command(&main_ipc, MAIN_CLOSEWB, check_closescreen(startup->window->WScreen), 0, 0, 0);
+			IPC_Command(&main_ipc, MAIN_CLOSEWB, check_closescreen((struct Screen *)startup->data), 0, 0, 0);
 			break;
 
 		// Icon positioning

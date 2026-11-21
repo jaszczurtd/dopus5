@@ -35,7 +35,21 @@ else
 	OS3_SUFFIX :=
 endif
 
-OPTIONS  := $(CPUFLAGS) -flto -fshort-enums -D__amigaos3__ -D__USE_SYSBASE -D__NO_NET_API -DUSE_64BIT -DCOMPDATE=$(NEWDATE)
+# GCC 16+ m68k backend workaround: "unable to find a register to spill in
+# class 'DATA_REGS'" when compiling Modules/show/show.c with -Os (also -O2/-O3
+# under -flto). Reported upstream against berniecodewiz/m68k-amigaos-gcc
+# gcc-v16.2-20260827. Per upstream advice we build with -mlra (LRA register
+# allocator), which bypasses the buggy old reload pass entirely; the
+# alternatives (-fno-tree-ter, or -O2 per module) only dodge the pattern.
+# GCC <= 6 does not know -mlra at all, hence the version gate.
+# Drop this block once a fixed GCC is verified.
+GCC_MAJOR := $(shell $(CC) -dumpversion 2>/dev/null | cut -d. -f1)
+ifeq ($(shell test "$(GCC_MAJOR)" -ge 16 2>/dev/null && echo yes),yes)
+	OPTIMIZE += -mlra
+endif
+
+# -fno-strict-aliasing: the code base casts between Exec list/node structures all over the place
+OPTIONS  := $(CPUFLAGS) -flto -fshort-enums -fno-strict-aliasing -D__amigaos3__ -D__USE_SYSBASE -D__NO_NET_API -DUSE_64BIT -DCOMPDATE=$(NEWDATE)
 INCLUDES := -I./../ -Iinit/../ -I$(SOURCE_TOP) -I$(SOURCE_TOP)/Include $(OS3_INCLUDE)
 LDFLAGS  := $(OPTIONS) $(DEBUGSYM) -noixemul
 #
@@ -45,6 +59,15 @@ ifneq ($(filter -flto%,$(OPTIONS)),)
 endif
 
 WARNINGS := -Wall -Wno-pointer-sign -Wno-attributes -Wno-int-conversion -Wno-int-to-pointer-cast -Wno-pointer-to-int-cast
+
+# LTO runs code generation at link time, so the warning flags must be given to the linker, too
+LDFLAGS += $(WARNINGS)
+
+# Flag stack frames larger than half a process stack (STACK_DEFAULT is 8 KB on
+# OS3). With -flto, frames are only laid out at link time.
+FRAME_WARNING := -Wframe-larger-than=4096
+WARNINGS += $(FRAME_WARNING)
+LDFLAGS  += $(FRAME_WARNING)
 
 CFLAGS   := $(OPTIONS) $(DEBUG) $(DEBUGSYM) $(OPTIMIZE) -noixemul
 LIBS  += -lamiga

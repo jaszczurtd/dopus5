@@ -24,11 +24,8 @@ static void _palette_slider_callback_entry(struct TagItem *tag, struct Window *w
 static void ASM _palette_slider_callback(REG(a1, struct TagItem *tag), REG(a2, struct Window *window))
 #endif
 {
-	config_env_data *data;
 	// struct Library *GfxBase;
 
-	// Get data pointer
-	data = (config_env_data *)CFGDATA(window);
 	// GfxBase=data->GfxBase;
 
 	// Change tag to max pixel length
@@ -120,7 +117,7 @@ const static struct TagItem
 											{TAG_MORE, (IPTR)_environment_relative_taglist}},
 
 	// Colour count slider
-	_environment_colour_count_taglist[] = {{GTSL_Max, 8}, {TAG_MORE, (IPTR)_environment_colour_slider_taglist}},
+	_environment_colour_count_taglist[] = {{GTSL_Max, 16}, {TAG_MORE, (IPTR)_environment_colour_slider_taglist}},
 
 	// Lister colour items
 	_environment_lister_colour_taglist[] = {{DLV_ShowSelected, 0}, {TAG_MORE, (IPTR)_environment_relative_taglist}},
@@ -503,21 +500,31 @@ const ObjectDef _config_environment_objects[] =
 						// Restore
 						{OD_GADGET,
 						 BUTTON_KIND,
-						 {11, 11, 15, 1},
-						 {6, 38, 6, 6},
+						 {11, 11, 10, 1},
+						 {6, 38, 4, 6},
 						 MSG_ENVIRONMENT_PALETTE_RESET,
 						 0,
 						 GAD_ENVIRONMENT_PALETTE_RESET,
 						 _environment_relative_taglist},
 
-						// Workbench
+						// Presets
 						{OD_GADGET,
 						 BUTTON_KIND,
-						 {27, 11, 15, 1},
-						 {12, 38, 6, 6},
+						 {21, 11, 11, 1},
+						 {10, 38, 4, 6},
+						 MSG_ENVIRONMENT_PALETTE_PRESETS,
+						 BUTTONFLAG_IMMEDIATE,
+						 GAD_ENVIRONMENT_PALETTE_PRESETS,
+						 _environment_relative_taglist},
+
+						// Load
+						{OD_GADGET,
+						 BUTTON_KIND,
+						 {32, 11, 10, 1},
+						 {14, 38, 4, 6},
 						 MSG_ENVIRONMENT_PALETTE_LOAD,
 						 0,
-						 GAD_ENVIRONMENT_PALETTE_GRABWB,
+						 GAD_ENVIRONMENT_PALETTE_LOAD,
 						 _environment_relative_taglist},
 
 						{OD_END}},
@@ -528,7 +535,7 @@ const ObjectDef _config_environment_objects[] =
 						// Heading
 						{OD_TEXT,
 						 TEXTPEN,
-						 {4, 5, 0, 1},
+						 {4, 4, 0, 1},
 						 {0, 0, 0, 0},
 						 MSG_ENVIRONMENT_LISTER_SETTINGS,
 						 0,
@@ -538,7 +545,7 @@ const ObjectDef _config_environment_objects[] =
 						// Font popup
 						{OD_GADGET,
 						 FONT_BUTTON_KIND,
-						 {14, 6, 0, 1},
+						 {14, 5, 0, 1},
 						 {5, 4, 28, 6},
 						 MSG_ENVIRONMENT_SCREENMODE_FONT,
 						 PLACETEXT_LEFT,
@@ -548,7 +555,7 @@ const ObjectDef _config_environment_objects[] =
 						// Font name
 						{OD_GADGET,
 						 STRING_KIND,
-						 {14, 6, SIZE_MAX_LESS - 2, 1},
+						 {14, 5, SIZE_MAX_LESS - 2, 1},
 						 {33, 4, -36, 6},
 						 0,
 						 0,
@@ -558,7 +565,7 @@ const ObjectDef _config_environment_objects[] =
 						// Font size
 						{OD_GADGET,
 						 INTEGER_KIND,
-						 {POS_RIGHT_JUSTIFY - 2, 6, 0, 1},
+						 {POS_RIGHT_JUSTIFY - 2, 5, 0, 1},
 						 {-8, 4, 28, 6},
 						 0,
 						 0,
@@ -568,7 +575,7 @@ const ObjectDef _config_environment_objects[] =
 						// Status text
 						{OD_GADGET,
 						 STRING_KIND,
-						 {14, 7, SIZE_MAX_LESS - 2, 1},
+						 {14, 6, SIZE_MAX_LESS - 2, 1},
 						 {5, 12, -36, 6},
 						 MSG_ENVIRONMENT_LISTER_STATUS,
 						 0,
@@ -578,7 +585,7 @@ const ObjectDef _config_environment_objects[] =
 						// Status text popup
 						{OD_GADGET,
 						 FILE_BUTTON_KIND,
-						 {POS_RIGHT_JUSTIFY - 2, 7, 0, 1},
+						 {POS_RIGHT_JUSTIFY - 2, 6, 0, 1},
 						 {-8, 12, 28, 6},
 						 0,
 						 0,
@@ -588,7 +595,7 @@ const ObjectDef _config_environment_objects[] =
 						// Field titles
 						{OD_GADGET,
 						 CHECKBOX_KIND,
-						 {14, 8, 0, 1},
+						 {14, 7, 0, 1},
 						 {5, 20, 26, 6},
 						 MSG_ENVIRONMENT_FIELD_TITLES,
 						 PLACETEXT_RIGHT,
@@ -598,7 +605,7 @@ const ObjectDef _config_environment_objects[] =
 						// Hide padlock gadget
 						{OD_GADGET,
 						 CHECKBOX_KIND,
-						 {14, 9, 0, 1},
+						 {14, 8, 0, 1},
 						 {5, 28, 26, 6},
 						 MSG_ENVIRONMENT_HIDE_PADLOCK,
 						 PLACETEXT_RIGHT,
@@ -611,7 +618,7 @@ const ObjectDef _config_environment_objects[] =
 						// to the other lister-display flags rather than Misc).
 						{OD_GADGET,
 						 CHECKBOX_KIND,
-						 {14, 10, 0, 1},
+						 {14, 9, 0, 1},
 						 {5, 36, 26, 6},
 						 MSG_ENVIRONMENT_DOS_PATCH,
 						 PLACETEXT_RIGHT,
@@ -621,11 +628,21 @@ const ObjectDef _config_environment_objects[] =
 						// Open new listers in dual mode
 						{OD_GADGET,
 						 CHECKBOX_KIND,
-						 {14, 11, 0, 1},
+						 {14, 10, 0, 1},
 						 {5, 44, 26, 6},
 						 MSG_ENVIRONMENT_DUAL_DEFAULT,
 						 PLACETEXT_RIGHT,
 						 GAD_ENVIRONMENT_DUAL_DEFAULT,
+						 _environment_relative_taglist},
+
+						// Striped rows
+						{OD_GADGET,
+						 CHECKBOX_KIND,
+						 {14, 11, 0, 1},
+						 {5, 52, 26, 6},
+						 MSG_ENVIRONMENT_STRIPED_ROWS,
+						 PLACETEXT_RIGHT,
+						 GAD_ENVIRONMENT_STRIPED_ROWS,
 						 _environment_relative_taglist},
 
 						{OD_END}},

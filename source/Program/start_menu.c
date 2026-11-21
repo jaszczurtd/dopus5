@@ -147,7 +147,7 @@ IPC_EntryCode(start_proc, static)
 	short quit_flag = 0;
 
 	// Do startup
-	if (!(IPC_ProcStartup((IPTR *)&menu, &start_init)))
+	if (!(IPC_ProcStartup((IPTR *)&menu, (ULONG (*)(IPCData *, APTR))&start_init)))
 	{
 		// Failed
 		start_cleanup(menu);
@@ -575,9 +575,9 @@ void start_show(StartMenu *menu, struct Screen *screen)
 		GetPattern(&menu->pattern_data, screen, 0);
 
 // Initialise backfill hook
-#if defined(__MORPHOS__)
+#if defined(__AROS__) || defined(__MORPHOS__)
 		menu->pattern.hook.h_Entry = (HOOKFUNC)HookEntry;
-		menu->pattern.hook.h_SubEntry = (ULONG(*)())PatternBackfill;
+		menu->pattern.hook.h_SubEntry = (HOOKFUNC)PatternBackfill;
 #else
 		menu->pattern.hook.h_Entry = (ULONG(*)())PatternBackfill;
 #endif
@@ -1623,7 +1623,7 @@ void start_change_font(StartMenu *menu, short id)
 	short size;
 	char name[256];
 	unsigned short font_pen_count;
-	unsigned char font_pen_table[16];
+	unsigned char font_pen_table[24];
 	short a, pen, fpen;
 
 	// Hide the start menu

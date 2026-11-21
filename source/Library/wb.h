@@ -245,6 +245,58 @@ For more information on Directory Opus for Windows please see:
 
 #else
 
+	#if defined(__AROS__)
+
+	// AROS_CALLn puts the library base where the CPU's AROS ABI expects it: the last
+	// C argument on i386 and aarch64, register r12 on x86_64. Passing it as a plain
+	// trailing argument leaves r12 holding whatever the caller had in it, and the
+	// called function then uses that as its library base.
+	#define LIBCALL_0(ret, func, callbase, dummy) AROS_CALL0(ret, func, APTR, callbase)
+
+	#define LIBCALL_1(ret, func, callbase, dummy, r1, n1) \
+		AROS_CALL1(ret, func, AROS_LCA(IPTR, (IPTR)(n1), r1), APTR, callbase)
+
+	#define LIBCALL_1NR(func, callbase, dummy, r1, n1) \
+		AROS_CALL1NR(void, func, AROS_LCA(IPTR, (IPTR)(n1), r1), APTR, callbase)
+
+	#define LIBCALL_2(ret, func, callbase, dummy, r1, n1, r2, n2) \
+		AROS_CALL2(ret, func, AROS_LCA(IPTR, (IPTR)(n1), r1), AROS_LCA(IPTR, (IPTR)(n2), r2), APTR, callbase)
+
+	#define LIBCALL_3(ret, func, callbase, dummy, r1, n1, r2, n2, r3, n3) \
+		AROS_CALL3(ret,                                                    \
+				   func,                                                   \
+				   AROS_LCA(IPTR, (IPTR)(n1), r1),                         \
+				   AROS_LCA(IPTR, (IPTR)(n2), r2),                         \
+				   AROS_LCA(IPTR, (IPTR)(n3), r3),                         \
+				   APTR,                                                   \
+				   callbase)
+
+	#define LIBCALL_5(ret, func, callbase, dummy, r1, n1, r2, n2, r3, n3, r4, n4, r5, n5) \
+		AROS_CALL5(ret,                                                                    \
+				   func,                                                                   \
+				   AROS_LCA(IPTR, (IPTR)(n1), r1),                                         \
+				   AROS_LCA(IPTR, (IPTR)(n2), r2),                                         \
+				   AROS_LCA(IPTR, (IPTR)(n3), r3),                                         \
+				   AROS_LCA(IPTR, (IPTR)(n4), r4),                                         \
+				   AROS_LCA(IPTR, (IPTR)(n5), r5),                                         \
+				   APTR,                                                                   \
+				   callbase)
+
+	#define LIBCALL_7(ret, func, callbase, dummy, r1, n1, r2, n2, r3, n3, r4, n4, r5, n5, r6, n6, r7, n7) \
+		AROS_CALL7(ret,                                                                                    \
+				   func,                                                                                   \
+				   AROS_LCA(IPTR, (IPTR)(n1), r1),                                                         \
+				   AROS_LCA(IPTR, (IPTR)(n2), r2),                                                         \
+				   AROS_LCA(IPTR, (IPTR)(n3), r3),                                                         \
+				   AROS_LCA(IPTR, (IPTR)(n4), r4),                                                         \
+				   AROS_LCA(IPTR, (IPTR)(n5), r5),                                                         \
+				   AROS_LCA(IPTR, (IPTR)(n6), r6),                                                         \
+				   AROS_LCA(IPTR, (IPTR)(n7), r7),                                                         \
+				   APTR,                                                                                   \
+				   callbase)
+
+	#else
+
 	#define LIBCALL_0(ret, func, callbase, dummy) ((ret ASM(*)(REG(a6, APTR)))func)((APTR)callbase)
 
 	#define LIBCALL_1(ret, func, callbase, dummy, r1, n1) \
@@ -272,6 +324,8 @@ For more information on Directory Opus for Windows please see:
 					 REG(r7, IPTR),                                                                       \
 					 REG(a6, APTR)))func)(                                                                \
 			(IPTR)n1, (IPTR)n2, (IPTR)n3, (IPTR)n4, (IPTR)n5, (IPTR)n6, (IPTR)n7, (APTR)callbase)
+
+	#endif
 
 	#define PATCH(offset, iface_dummy, func, type) \
 		{                                          \
@@ -307,6 +361,10 @@ For more information on Directory Opus for Windows please see:
 		{
 #endif
 
+#ifndef LIBCALL_1NR
+	#define LIBCALL_1NR(func, callbase, callface, r1, n1) LIBCALL_1(void, func, callbase, callface, r1, n1)
+#endif
+
 #define PATCH_END }
 
 #ifndef LIB_VECTSIZE
@@ -338,8 +396,8 @@ enum {
 	WB_PATCH_OPENWORKBENCHOBJECT,
 	WB_PATCH_OPENWORKBENCHOBJECTA,
 	WB_PATCH_WORKBENCHCONTROL,
-	WB_PATCH_WORKBENCHCONTROLA,
 #endif
+	WB_PATCH_WORKBENCHCONTROLA,
 	WB_PATCH_PUTDISKOBJECT,
 	WB_PATCH_DELETEDISKOBJECT,
 	WB_PATCH_ADDPORT,
@@ -374,6 +432,93 @@ enum {
 	WB_PATCH_DOSFUNC,
 	WB_PATCH_DATATYPES,
 };
+
+// Patch state. It lives outside LibData: when another program patches one of
+// our vectors after us, our function has to stay in that chain after the
+// library data is freed, and it then passes every call straight on.
+#define WBPF_INSTALLED (1 << 0)	 // our function is in the vector chain
+#define WBPF_ACTIVE (1 << 1)	 // Opus handles the calls; otherwise they go straight to wb_old_function
+
+extern ULONG usecount[WB_PATCH_COUNT];
+extern APTR wb_old_function[WB_PATCH_COUNT];
+extern APTR wb_patch_base[WB_PATCH_COUNT];
+extern volatile UBYTE wb_patch_flags[WB_PATCH_COUNT];
+
+#define WB_PATCH_ACTIVE(patch) (wb_patch_flags[patch] & WBPF_ACTIVE)
+
+BOOL wb_patches_installed(void);
+
+// Call the next function in the chain, with the library (OS4: interface) the patch is in
+#define WB_CALL_OLD_0(ret, patch) LIBCALL_0(ret, wb_old_function[patch], wb_patch_base[patch], wb_patch_base[patch])
+#define WB_CALL_OLD_1(ret, patch, r1, n1) \
+	LIBCALL_1(ret, wb_old_function[patch], wb_patch_base[patch], wb_patch_base[patch], r1, n1)
+#define WB_CALL_OLD_1NR(patch, r1, n1) \
+	LIBCALL_1NR(wb_old_function[patch], wb_patch_base[patch], wb_patch_base[patch], r1, n1)
+#define WB_CALL_OLD_2(ret, patch, r1, n1, r2, n2) \
+	LIBCALL_2(ret, wb_old_function[patch], wb_patch_base[patch], wb_patch_base[patch], r1, n1, r2, n2)
+#define WB_CALL_OLD_3(ret, patch, r1, n1, r2, n2, r3, n3) \
+	LIBCALL_3(ret, wb_old_function[patch], wb_patch_base[patch], wb_patch_base[patch], r1, n1, r2, n2, r3, n3)
+#define WB_CALL_OLD_5(ret, patch, r1, n1, r2, n2, r3, n3, r4, n4, r5, n5) \
+	LIBCALL_5(ret,                                                       \
+			  wb_old_function[patch],                                    \
+			  wb_patch_base[patch],                                      \
+			  wb_patch_base[patch],                                      \
+			  r1,                                                        \
+			  n1,                                                        \
+			  r2,                                                        \
+			  n2,                                                        \
+			  r3,                                                        \
+			  n3,                                                        \
+			  r4,                                                        \
+			  n4,                                                        \
+			  r5,                                                        \
+			  n5)
+
+// The use count goes up before a patch reads its state; the barrier keeps
+// the compiler from reading wb_patch_flags first
+#ifdef __amigaos3__
+static inline void atomic_inc(ULONG *counter)
+{
+	asm volatile("addql #1,%0" : "+m"(*counter) : : "memory");
+}
+
+static inline void atomic_dec(ULONG *counter)
+{
+	asm volatile("subql #1,%0" : "+m"(*counter) : : "memory");
+}
+#elif defined(__AROS__) && defined(__arm__)
+	#include <aros/atomic.h>
+static inline void atomic_inc(ULONG *counter)
+{
+	__AROS_ATOMIC_INC_L(*counter);
+}
+
+static inline void atomic_dec(ULONG *counter)
+{
+	__AROS_ATOMIC_DEC_L(*counter);
+}
+#elif defined(__MORPHOS__)
+	#include <hardware/atomic.h>
+static inline void atomic_inc(ULONG *counter)
+{
+	ATOMIC_ADD((LONG *)counter, 1);
+}
+
+static inline void atomic_dec(ULONG *counter)
+{
+	ATOMIC_SUB((LONG *)counter, 1);
+}
+#else
+static inline void atomic_inc(ULONG *counter)
+{
+	__sync_add_and_fetch(counter, 1);
+}
+
+static inline void atomic_dec(ULONG *counter)
+{
+	__sync_sub_and_fetch(counter, 1);
+}
+#endif
 
 AppEntry *
 new_app_entry(ULONG type, IPTR id, IPTR userdata, APTR object, char *text, struct MsgPort *port, WB_Data *wb_data);

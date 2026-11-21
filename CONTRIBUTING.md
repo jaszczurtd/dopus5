@@ -23,28 +23,30 @@ flag up front than to chase down in code review.
 ## Building
 
 The build system is GCC + GNU make, cross-compiled from a Unix-like host.
-The recommended path is the prebuilt Docker images that CI uses — they
-match exactly what runs on the build server, so "works on my machine" maps
-1:1 to "works in CI".
+The recommended path is the prebuilt Docker toolchains used by CI. The tags
+below identify each toolchain; for reproducible builds, use the tested digest
+references in [the build workflow](.github/workflows/makefile.yml).
 
 | Target              | Docker image                                 |
 | ------------------- | -------------------------------------------- |
-| AmigaOS 3 (m68k)    | `sacredbanana/amiga-compiler:m68k-amigaos`   |
-| AmigaOS 4 (PPC)     | `sacredbanana/amiga-compiler:ppc-amigaos`    |
-| MorphOS (PPC)       | `sacredbanana/amiga-compiler:ppc-morphos`    |
+| AmigaOS 3 (m68k)    | `amigadev/crosstools:m68k-amigaos`           |
+| AmigaOS 4 (PPC)     | `amigadev/crosstools:ppc-amigaos`             |
+| MorphOS (PPC)       | `amigadev/crosstools:ppc-morphos`             |
 | AROS i386 (ABIv0)   | `midwan/aros-compiler:i386-aros`             |
 | AROS x86_64 (ABIv11)| `midwan/aros-compiler:x86_64-aros`           |
+| AROS aarch64 (ABIv11)| `midwan/aros-compiler:aarch64-aros`          |
 
 A typical build looks like:
 
 ```sh
-docker run --rm -v "$PWD":/work sacredbanana/amiga-compiler:m68k-amigaos \
+docker run --rm -v "$PWD":/work amigadev/crosstools:m68k-amigaos \
     sh -c "cd /work/source && make os3 clean && make os3 all"
 ```
 
 Available platform targets are `os3`, `os3-68000`, `os4`, `mos`,
-`i386-aros`, `x86_64-aros`. Add `debug=no` for an optimised release build,
-or `release` to also produce the `.lha` archive in `releases/`.
+`i386-aros`, `x86_64-aros`, and `aarch64-aros`. Add `debug=no` for an
+optimised release build, or `release` to also produce the `.lha` archive in
+`releases/`.
 
 The full reference (including `release-package`, the SFTP build flow and
 native-Amiga builds) is in [`README.md`](README.md).
@@ -67,6 +69,21 @@ make -C source/Modules/ftp -f makefile.tests test-libssh2
 CI runs both of these before the platform builds, so a green CI run is
 a good sanity check, but iterating locally is much faster.
 
+If you touched the base archive (`archive/basedata.lha`) or the
+installer script, run the checks for both; they need `lha` (or `7z`) on
+the path:
+
+```sh
+python3 archive/tests/test_basedata_default_drawers.py
+```
+
+New or changed filetypes should pass
+`python3 archive/tools/filetype_tool.py lint FILE...` before they go into
+`basedata.lha`. After changing a default button bank or an icon that the
+MagicWB set replaces, rebuild `IconSets/MagicWB` with
+`archive/tools/magicwb_iconset.py`. [`README.md`](README.md#testing) has
+the details for both tools.
+
 For program / library / module changes, do at minimum a clean OS3 build
 and check that no new warnings appeared in the area you touched. CI
 covers the full matrix on PR.
@@ -82,6 +99,12 @@ covers the full matrix on PR.
 - Don't add new compiler warnings. If GCC starts complaining about your
   changes on any platform, the warning needs to go away before the PR
   can land.
+- Keep large buffers off the stack. Opus starts most of its processes,
+  listers included, with `STACK_DEFAULT` from `source/Include/dopus/stack.h`
+  (8 KB on OS3), and the OS3 build warns about any function whose stack
+  frame is larger than 4 KB (`-Wframe-larger-than=4096`, passed to the
+  linker too because LTO lays out frames at link time). Allocate such
+  buffers instead.
 - Avoid dragging in new third-party dependencies casually. Open an issue
   first to discuss the trade-off (especially given the OS3 binary size
   budget and the AROS-x86_64 cross-compiler quirks).
@@ -95,20 +118,23 @@ covers the full matrix on PR.
 
   ```
   [dopus5 next] <short headline>
-  <one-line version-status sentence; "ships in <upcoming version>"
-  if no module/library version bump, otherwise mention the bump>
+  <which binaries or archives change>; version bump deferred.
 
-  <category>:
   - bullet describing what changed and (briefly) why
   ```
 
-  See the existing `[dopus5 5.101]` entries for examples.
+  The second line names what changes ("Program change", "configopus.module
+  change", "Release archive change", "Build-system change; no existing
+  program, library, module or command version changes", ...). The release
+  process does the version bumps, renames the `next` entries to the
+  release version and adds a `[dopus5 <version>] Release summary` above
+  them; see the `[dopus5 5.103]` entries for an example.
 - Update `documents/DOpus5.guide` if your change affects user-facing
   behaviour and bump its `@$VER` line.
 - Bump the relevant `*_REVISION` constant in
   `source/Include/dopus/version.h` if your change affects the program,
   library / modules, or the small command binaries (DOpusRT5 / LoadDB /
-  ViewFont). The release process consolidates revision numbers, so
+  LoadDOpusLib / ViewFont). The release process consolidates revision numbers, so
   individual PRs only need to bump them when they actually touch
   versioned binary surfaces.
 - CI (GitHub Actions) must be green before merge. The matrix builds all

@@ -68,7 +68,7 @@ int LIBFUNC L_Module_Entry(REG(a0, struct List *files),
 						   REG(a2, IPCData *ipc),
 						   REG(a3, IPCData *main_ipc),
 						   REG(d0, IPTR mod_id),
-						   REG(d1, ULONG mod_data))
+						   REG(d1, IPTR mod_data))
 {
 	read_data *data;
 	struct Node *node, *next;
@@ -3621,11 +3621,12 @@ BOOL read_search_line(read_data *data, read_line *line, short start)
 					match = 0;
 
 					// Character before match string must be valid (or start of line)
-					if (matchstart == 0 || isspace(textptr[matchstart - 1]) || ispunct(textptr[matchstart - 1]))
+					if (matchstart == 0 || isspace((unsigned char)textptr[matchstart - 1]) ||
+						ispunct((unsigned char)textptr[matchstart - 1]))
 					{
 						// Character after match string must be likewise
-						if (matchstart + matchpos > length || isspace(textptr[matchstart + matchpos]) ||
-							ispunct(textptr[matchstart + matchpos]))
+						if (matchstart + matchpos > length || isspace((unsigned char)textptr[matchstart + matchpos]) ||
+							ispunct((unsigned char)textptr[matchstart + matchpos]))
 							match = 1;
 					}
 				}

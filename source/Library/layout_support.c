@@ -172,7 +172,13 @@ void LIBFUNC L_UpdateGadgetValue(REG(a0, ObjectList *list),
 
 		// Store current value
 		if (msg)
+		{
 			object->gl_info.gl_gadget.data = msg->Code;
+
+			// Show slider level
+			if (object->object_kind == SLIDER_KIND)
+				_layout_slider_level(list->window, object, (WORD)msg->Code);
+		}
 		break;
 
 	// Checkbox
@@ -326,8 +332,9 @@ void LIBFUNC L_UpdateGadgetValue(REG(a0, ObjectList *list),
 			if ((fontname_gad = L_GetObject(list, object->control_id)) &&
 				(fontsize_gad = L_GetObject(list, object->control_id + 1)))
 			{
-				unsigned long *pen_storage = 0;
-				unsigned long pen_table = 0, pen_count = 0;
+				ULONG *pen_storage = 0;
+				IPTR pen_table = 0;
+				ULONG pen_count = 0;
 				BOOL fixed_only = 0;
 				char *mode_list[4];
 
@@ -339,7 +346,7 @@ void LIBFUNC L_UpdateGadgetValue(REG(a0, ObjectList *list),
 				if (object->tags)
 				{
 					// Get storage
-					pen_storage = (unsigned long *)(IPTR)GetTagData(GTCustom_FontPens, 0, object->tags);
+					pen_storage = (ULONG *)(IPTR)GetTagData(GTCustom_FontPens, 0, object->tags);
 
 					// Pen count and table
 					pen_count = GetTagData(GTCustom_FontPenCount, 8, object->tags);
@@ -645,6 +652,9 @@ void LIBFUNC L_SetGadgetValue(REG(a0, ObjectList *list), REG(d0, UWORD id), REG(
 
 		// Set number
 		GT_SetGadgetAttrs(gadget, list->window, 0, GTSL_Level, value, TAG_END);
+
+		// Show level
+		_layout_slider_level(list->window, object, (WORD)value);
 		break;
 
 	// Scroller
@@ -1476,6 +1486,10 @@ struct IntuiMessage *LIBFUNC L_GetWindowMsg(REG(a0, struct MsgPort *port), REG(a
 				// Update gadget values
 				L_StoreGadgetValue(OBJLIST(msg->IDCMPWindow), msg, lib);
 			}
+
+			// A slider being dragged?
+			else if (msg->Class == IDCMP_MOUSEMOVE)
+				_layout_slider_message(msg);
 		}
 
 		// Break out; we only loop if we swallow a message
@@ -1561,6 +1575,9 @@ void LIBFUNC L_SetGadgetChoices(REG(a0, ObjectList *list), REG(d0, ULONG id), RE
 
 		// Change gadget settings
 		GT_SetGadgetAttrs(gadget, list->window, 0, GTSL_Min, min, GTSL_Max, max, TAG_END);
+
+		// Show level
+		_layout_slider_level(list->window, object, (WORD)object->gl_info.gl_gadget.data);
 	}
 	break;
 
@@ -1666,7 +1683,7 @@ void LIBFUNC L_SetWindowID(REG(a0, struct Window *window),
 ULONG LIBFUNC L_GetWindowID(REG(a0, struct Window *window))
 {
 	WindowID *id;
-	STRPTR name = NULL;
+	STRPTR name UNUSED = NULL;  // Only used on AmigaOS 4
 
 	// Valid window?
 	if (!window)
@@ -1702,7 +1719,7 @@ ULONG LIBFUNC L_GetWindowID(REG(a0, struct Window *window))
 struct MsgPort *LIBFUNC L_GetWindowAppPort(REG(a0, struct Window *window))
 {
 	WindowID *id;
-	STRPTR name = NULL;
+	STRPTR name UNUSED = NULL;  // Only used on AmigaOS 4
 
 	// Valid window?
 	if (!window)

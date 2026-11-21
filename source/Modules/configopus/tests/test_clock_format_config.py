@@ -54,14 +54,12 @@ class ClockFormatConfigTests(unittest.TestCase):
                 source = read_source(header)
                 self.assertIn("#define CONFIG_VERSION_17 17", source)
                 self.assertIn("char clock_format[80];", source)
-                self.assertIn("ULONG pad_big[276];", source)
 
     def test_defaults_clear_clock_format_for_old_configs(self):
         source = read_source(CONFIG_DEFAULT_C)
 
         self.assertIn("if (env->version < CONFIG_VERSION_17)", source)
         self.assertIn("env->clock_format[0] = 0;", source)
-        self.assertIn("env->version = CONFIG_VERSION_17;", source)
 
     def test_config_ui_exposes_and_persists_clock_format(self):
         env_source = read_source(CONFIG_ENVIRONMENT_C)

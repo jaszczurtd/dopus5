@@ -1,0 +1,8 @@
+# AxRT build of this component; shared rules and variables in axrt.mk.
+NAME          := LoadDOpusLib
+COMMON_OBJS   := loaddopuslib.o
+AXRT_TOP      := ../../..
+AXRT_KIND     := program
+AXRT_INCLUDES := -I../../../Include
+
+include $(AXRT_TOP)/axrt.mk

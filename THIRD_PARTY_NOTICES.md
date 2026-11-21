@@ -71,8 +71,8 @@ OF SUCH DAMAGE.
 
 Source: https://zlib.net/
 
-The sacredbanana Amiga cross-build image currently provides zlib 1.3.1.1-motley
-for the m68k-amigaos target. Other target toolchains may provide a different
+The amigadev/crosstools m68k-amigaos image currently provides zlib 1.4 for the
+m68k-amigaos target. Other target toolchains may provide a different
 compatible zlib build.
 
 License notice from the zlib headers shipped in the cross-build toolchain:
@@ -80,7 +80,7 @@ License notice from the zlib headers shipped in the cross-build toolchain:
 ```text
 Copyright notice:
 
- (C) 1995-2024 Jean-loup Gailly and Mark Adler
+ (C) 1995-2026 Jean-loup Gailly and Mark Adler
 
   This software is provided 'as-is', without any express or implied
   warranty.  In no event will the authors be held liable for any damages
@@ -101,3 +101,16 @@ Copyright notice:
   Jean-loup Gailly        Mark Adler
   jloup@gzip.org          madler@alumni.caltech.edu
 ```
+
+## MWB_DOpus 8
+
+Source: https://aminet.net/package/pix/mwb/MWB_DOpus8c
+
+The MagicWB images and icons in `IconSets/MagicWB` of the release archives
+come from MWB_DOpus 8.0, MagicWorkbench toolbar icons for Directory Opus 5.5
+by Trevor Morris and Leo Davidson (1996), which was also on the Directory
+Opus 5.5 Extras disk. `archive/tools/magicwb_iconset.py` builds the set from
+`MWB_DOpus8c.lha`: the toolbar images and their icons are copied unchanged;
+the program icons use MWB_DOpus 8 images with the tool types and settings of
+the standard icons, and the Command, FTP and print icons and `Toggle.small`
+are made from MWB_DOpus 8 images.

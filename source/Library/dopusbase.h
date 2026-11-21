@@ -794,7 +794,7 @@ typedef struct _ConfigWindow
 typedef struct _NewConfigWindow
 {
 	void *parent;				 // Parent to open on
-	ConfigWindow *dims;			 // Window dimensions
+	const ConfigWindow *dims;	 // Window dimensions
 	char *title;				 // Window title
 	struct DOpusLocale *locale;	 // Locale to use
 	struct MsgPort *port;		 // Message port to use
@@ -1159,6 +1159,8 @@ typedef struct
 
 	unsigned short data;
 	long menu_id_base;	// Base ID for menu
+
+	struct Hook *render_hook;  // WBAPPICONA_RenderHook from AddAppIconA()
 } AppEntry;
 
 struct AppSnapshotMsg
@@ -1351,7 +1353,7 @@ void StoreWindowDims(struct Window *, WindowDimensions *);
 BOOL CheckWindowDims(struct Window *, WindowDimensions *);
 
 Att_List *Att_NewList(ULONG);
-Att_Node *Att_NewNode(Att_List *list, char *name, IPTR data, ULONG flags);
+Att_Node *Att_NewNode(Att_List *list, const char *name, IPTR data, ULONG flags);
 void Att_RemNode(Att_Node *node);
 void Att_PosNode(Att_List *, Att_Node *, Att_Node *);
 void Att_RemList(Att_List *list, long);
@@ -1501,7 +1503,7 @@ struct Window *OpenConfigWindow(NewConfigWindow *);
 void CloseConfigWindow(struct Window *);
 struct IntuiMessage *GetWindowMsg(struct MsgPort *);
 void ReplyWindowMsg(struct IntuiMessage *);
-ObjectList *AddObjectList(struct Window *, ObjectDef *);
+ObjectList *AddObjectList(struct Window *, const ObjectDef *);
 void FreeObject(ObjectList *, GL_Object *);
 void FreeObjectList(ObjectList *);
 GL_Object *GetObject(ObjectList *, int);
@@ -1516,7 +1518,7 @@ void DisplayObject(struct Window *, GL_Object *, int fg, int bg, char *txt);
 void StripIntuiMessagesDopus(struct Window *);
 void StripWindowMessages(struct MsgPort *, struct IntuiMessage *);
 void CloseWindowSafely(struct Window *);
-void AddWindowMenus(struct Window *, MenuData *);
+void AddWindowMenus(struct Window *, const MenuData *);
 void FreeWindowMenus(struct Window *);
 void SetWindowBusy(struct Window *);
 void ClearWindowBusy(struct Window *);
@@ -1527,7 +1529,7 @@ void SetObjectKind(ObjectList *, ULONG, UWORD);
 void DisableObject(ObjectList *, ULONG, BOOL);
 int BoundsCheckGadget(ObjectList *, ULONG, int, int);
 void RefreshObjectList(struct Window *, ObjectList *);
-struct Menu *BuildMenuStrip(MenuData *, struct DOpusLocale *);
+struct Menu *BuildMenuStrip(const MenuData *, struct DOpusLocale *);
 struct MenuItem *FindMenuItem(struct Menu *, UWORD);
 
 void SetWindowID(struct Window *, WindowID *, ULONG, struct MsgPort *);
@@ -1535,7 +1537,7 @@ ULONG GetWindowID(struct Window *);
 struct MsgPort *GetWindowAppPort(struct Window *);
 BOOL GetObjectRect(ObjectList *, ULONG, struct Rectangle *);
 void LayoutResize(struct Window *);
-void SetConfigWindowLimits(struct Window *, ConfigWindow *, ConfigWindow *);
+void SetConfigWindowLimits(struct Window *, const ConfigWindow *, const ConfigWindow *);
 
 void StartRefreshConfigWindow(struct Window *, long);
 void EndRefreshConfigWindow(struct Window *);
@@ -1636,14 +1638,14 @@ BOOL WriteClipString(struct ClipHandle *, char *, long);
 long ReadClipString(struct ClipHandle *, char *, long);
 
 // palette
-void LoadPalette32(struct ViewPort *, unsigned long *);
-void GetPalette32(struct ViewPort *, unsigned long *, unsigned short, short);
+void LoadPalette32(struct ViewPort *, ULONG *);
+void GetPalette32(struct ViewPort *, ULONG *, unsigned short, short);
 
 // buffered_io
 APTR OpenBuf(char *name, long mode, long buffer_size);
 long CloseBuf(APTR file);
 long ReadBuf(APTR file, char *data, long size);
-long WriteBuf(APTR file, char *data, long size);
+long WriteBuf(APTR file, const char *data, long size);
 long FlushBuf(APTR file);
 long SeekBuf(APTR file, long offset, long mode);
 long ExamineBuf(APTR file, struct FileInfoBlock *fib);
@@ -1658,7 +1660,7 @@ struct Gadget *CreateTitleGadget(struct Screen *, struct List *, BOOL, short, sh
 struct Gadget *FindGadgetType(struct Gadget *, UWORD);
 void FixTitleGadgets(struct Window *);
 
-ULONG DivideU(unsigned long, unsigned long, unsigned long *, struct Library *);
+ULONG DivideU(ULONG, ULONG, ULONG *, struct Library *);
 BOOL SerialValid(serial_data *);
 BOOL SerialCheck(char *, ULONG *);
 ULONG ChecksumFile(char *, ULONG);

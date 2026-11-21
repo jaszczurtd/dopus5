@@ -1,6 +1,6 @@
 @database dopus5
 @master dopus5.guide
-@$VER: Dopus5Guide 58.3 (14.5.2026)
+@$VER: Dopus5Guide 58.26 (15.11.2026)
 @author "Mark Anderson, Andrew Dunbar, Dr Greg Perry, Leo Davidson and Dave Clarke"
 @(c) "Directory Opus 5 Help Guide (c) GPSoftware 1999"
 @(c) "Directory Opus 5 Help Guide (c) DOPUS5 Open Source Team 2012-2026"
@@ -32,6 +32,8 @@
                 to support DOS\7 / LNFS.
 @remark v58.3 - ViewFont now documents the optional extended-character
                 preview and how Save Settings persists it.
+@remark v58.4 - Toolbar Arrow: the arrow no longer sets a minimum toolbar
+                height; it is fitted to the toolbar buttons.
 
 @node "Main" "dopus5.guide"
 Help Introduction for Directory Opus 5
@@ -64,7 +66,135 @@ For help on any lister gadget, button, or requester, simply press the help
 key over the item of interest.  For help on a menu item you must highlight
 that item and then press the help key before selecting it.
 
-  @{" Index " link "Index"}  @{" Commands " link "Commands"}  @{" Manual Index " link "Manual"}  @{" Revision " link "Revision"}  @{" Variables " link "Variables"}
+  @{" Index " link "Index"}  @{" Commands " link "Commands"}  @{" Manual Index " link "Manual"}  @{" Revision " link "Revision"}  @{" Variables " link "Variables"}  @{" Installation " link "Installation"}
+
+@endnode
+
+@node "Installation" "Installation"
+Installation
+
+Unpack the Directory Opus 5 archive anywhere, for example to RAM:, and
+double-click the "Install DOpus5" icon.
+
+New installation:
+  Choose the drawer to install into.  The installer creates a drawer
+  called DOpus5 there and copies Directory Opus 5 into it.
+
+Upgrade:
+  When the DOpus5: assign points to an existing installation, the
+  installer offers to upgrade it.  Quit Directory Opus first.  The
+  program, Libs, Modules, C, Help, ARexx, Icons, Images, Storage and
+  WBStartup drawers are replaced.  The Buttons, Environment, Settings,
+  Filetypes, Commands, Desktop, Groups, Themes, Sounds and System drawers
+  hold your configuration; they only receive files they do not have yet.
+  The installer also offers to remove the outdated stored filetypes that
+  older releases left in DOpus5:Storage/Filetypes, including the stored
+  copies of filetypes that are installed now.  Archives_over_XAD is
+  called Archive, XAD now, and some installations have a second copy of
+  All, Directories called All,_Directories; when an upgrade finds both
+  names of one of them, the installer asks which one to keep.
+
+Images and icons:
+  The installer asks which toolbar images and icons to use, and offers
+  the answer you gave last time.  The standard set is made for RTG and
+  other screens with many colours.  The MagicWB set (MWB_DOpus 8 by
+  Trevor Morris and Leo Davidson) has 8 colour images and icons for 8 and
+  16 colour screens with the MagicWB palette.  Its lister toolbar and FTP
+  button bank have borderless buttons, because the MagicWB images draw
+  their own border.  Without an earlier answer the installer suggests
+  MagicWB on AmigaOS 3 when neither Picasso96 nor CyberGraphX is
+  installed.
+
+  The MagicWB icons use colours 0 to 7 of the screen, and on the
+  Workbench screen colours 4 to 7 hold the MagicWB colours.  With 'Remap
+  icon images' (Icon Settings) on, Directory Opus draws those colours in
+  the last four pens instead, which are other colours on a screen with
+  more than 8, so a new MagicWB installation has the option off.  On
+  AmigaOS 3 with "Set MagicWB Colors" on in the Workbench preferences,
+  Directory Opus never remaps icons on the Workbench screen.
+
+  An upgrade keeps your environment and the images of the DirectoryOpus,
+  Help and DOpus5 drawer icons, because they hold your settings, tool
+  types and window positions.  When an upgrade changes the set, the
+  installer offers to replace Buttons/Toolbar and Buttons/FTP_image, and
+  keeps your banks as Toolbar.old and FTP_image.old; after a change to
+  MagicWB, turn off 'Remap icon images' yourself.  The archive has the
+  MagicWB files in IconSets/MagicWB, laid out like the archive itself,
+  for installing by hand.
+
+Translations:
+  The installer asks which translations to install: deutsch, español,
+  français, greek, italiano, magyar, nederlands, norsk, polski,
+  português and svenska.  It preselects the language the installer runs
+  in and the languages whose Directory Opus catalogs are installed
+  already, and copies the catalogs of each chosen language to
+  LOCALE:Catalogs/<language>.  Directory Opus uses the first language of
+  the Locale preferences it has a translation for; texts a translation
+  lacks are shown in English.  The archive has the catalogs in Catalogs,
+  one drawer per language, for installing by hand.
+
+How Directory Opus starts:
+  The installer asks how Directory Opus should start, and offers the
+  answer you gave last time:
+
+  Manually
+    Double-click DirectoryOpus in its drawer.
+
+  When Workbench starts
+    The Opus5_Startup icon in SYS:WBStartup starts Directory Opus after
+    Workbench.  Its tool types set the startup options, for example the
+    environment to load.
+
+  Instead of Workbench (AmigaOS 3)
+    Directory Opus replaces Workbench and runs the programs in
+    SYS:WBStartup itself.  The installer makes DOpus5:C/LoadDB resident
+    as LoadWB in S:User-Startup, so the LoadWB line of the
+    Startup-Sequence starts Directory Opus; the Startup-Sequence itself
+    is not changed.  Hold Shift while the Amiga boots to start Workbench
+    instead, or Ctrl to skip SYS:WBStartup.  If Directory Opus cannot
+    start, Workbench starts.  In this mode Directory Opus loads the
+    environment saved as "workbench", not "default"; when you switch to
+    this mode, the installer offers to copy your default environment.
+
+  Load dopus5.library at boot (AmigaOS 3, Manually and When Workbench
+  starts)
+    Directory Opus shows the AppIcons that programs add while
+    dopus5.library is loaded.  Started after Workbench, it does not see
+    AppIcons added before, for example by programs in SYS:WBStartup such
+    as NewMeter; they stay on the Workbench desktop behind the Opus
+    desktop.  With this option the DOpus5 block in S:User-Startup runs
+    DOpus5:C/LoadDOpusLib, which loads the library before Workbench
+    starts, and Directory Opus shows those AppIcons when you start it.
+    The library and its Workbench patches stay in memory until the next
+    reboot, also while Directory Opus is not running.
+
+  Programs started with Directory Opus
+    With the tool type WBSTARTUP=YES, Directory Opus runs the programs in
+    SYS:WBStartup when it starts.  It does that on its own when it
+    replaces Workbench, and when it is started from a Shell while
+    Workbench is not running; WBSTARTUP=NO turns it off.  The tool type
+    STARTUPDRAWER names another drawer to run instead, for example
+    STARTUPDRAWER=SYS:DOStartup, so Directory Opus can start other
+    programs than Workbench does.  Give the full path.  If the drawer
+    does not exist, no programs are started.  Both also work as Shell
+    arguments; for a drawer name with spaces, quote the whole argument:
+    "STARTUPDRAWER=Work:My Drawer".  LoadDB passes STARTUPDRAWER on to
+    Directory Opus, so when Opus replaces Workbench, add it to the
+    LoadWB line of the Startup-Sequence: LoadWB STARTUPDRAWER=SYS:DOStartup.
+
+S:User-Startup:
+  The installer can add a ;BEGIN DOpus5 block with the DOpus5: assign and
+  "Path DOpus5:C ADD", plus the Resident line for Workbench replacement
+  and the LoadDOpusLib line for loading dopus5.library at boot.
+  Directory Opus assigns DOpus5: to its own drawer when it starts, so the
+  assign is only needed by ARexx scripts and the commands in DOpus5:C
+  started from a Shell, by Workbench replacement and LoadDOpusLib, and by
+  other programs that look for DOpus5:.  Running the installer again
+  replaces the block; answering No to the assign empties a block written
+  earlier.
+
+The AmigaOS 3 archive for 68020 and newer processors does not install on
+a 68000 or 68010; use the os3-68000 archive there.
 
 @endnode
 
@@ -127,6 +257,7 @@ that item and then press the help key before selecting it.
   @{" Icons, Arrange Icons           " link "Icons - Arrange Icons"}  @{" Icons, Cleanup                 " link "Icons - CleanUp"}
   @{" Icons, Copy                    " link "Icons - Copy"}  @{" Icons, Delete                  " link "Icons - Delete"}
   @{" Icons, Disk Information        " link "Icons - Disk Information"}  @{" Icons, Edit Command            " link "Icons - Edit Command"}
+  @{" Icons, Eject                   " link "Icons - Eject"}
   @{" Icons, Format                  " link "Icons - Format"}  @{" Icons, Information             " link "Icons - Information"}
   @{" Icons, Leave Out               " link "Icons - Leave Out"}  @{" Icons, New Command             " link "Icons - New Command"}
   @{" Icons, New Drawer              " link "Icons - New Drawer"}  @{" Icons, New Group               " link "Icons - New Group"}
@@ -189,6 +320,8 @@ that item and then press the help key before selecting it.
   @{" User1                          " link "User1"}  @{" User2                          " link "User2"}
   @{" User3                          " link "User3"}  @{" User4                          " link "User4"}
   @{" UserMenu                       " link "UserMenu"}  @{" ViewFont                       " link "ViewFont"}
+  @{" XADExtract                     " link "XADExtract"}  @{" XADOpen                        " link "XADOpen"}
+  @{" XADOpenInLister                " link "XADOpenInLister"}
 @endnode
 
 @node "Commands" "Commands"
@@ -218,7 +351,8 @@ Opus 5 supports the following internal commands:
 @{" ScanDir         " link "ScanDir"} @{" Search          " link "Search"} @{" Select          " link "Select"} @{" Set             " link "Set"}
 @{" SetAsBackground " link "SetAsBackground"} @{" Show            " link "Show"} @{" SmartRead       " link "SmartRead"} @{" Split           " link "Split"}
 @{" StopSniffer     " link "StopSniffer"} @{" Toggle          " link "Toggle"} @{" User            " link "User"} @{" User1           " link "User1"}
-@{" User2           " link "User2"} @{" User3           " link "User3"} @{" User4           " link "User4"}
+@{" User2           " link "User2"} @{" User3           " link "User3"} @{" User4           " link "User4"} @{" XADExtract      " link "XADExtract"}
+@{" XADOpen         " link "XADOpen"} @{" XADOpenInLister " link "XADOpenInLister"}
 
 @endnode
 
@@ -1177,6 +1311,10 @@ LoadFonts             NAME/F
 
 This command takes a System fonts preferences file and loads the specified
 fonts as Opus settings.
+
+The Workbench icon text font sets the label font, colours and draw mode of
+icons on the desktop and in windows.  On AmigaOS 3.2 and AmigaOS 4 that
+includes the Text+Outline and Text+Shadow modes chosen in Font prefs.
 @endnode
 
 @node "LoadEnvironment" "LoadEnvironment"
@@ -1870,6 +2008,65 @@ actions.
 
 @endnode
 
+@node "XADOpen" "XADOpen"
+XADOpen
+
+XADOpen is a command of xadopus.module and needs xadmaster.library.  It
+opens the selected archive or disk image in a new lister and shows its
+contents like a directory.  The Archive, XAD filetype (7z, LZX, LhA, RAR,
+ZIP and xz; Archives_over_XAD in older releases) runs it when you
+double-click an archive.
+
+In the archive lister:
+
+  - Double-click a directory to enter it, and use @{" Parent " link "Parent"} and @{" Root " link "Root"} to
+    go back up.  Typing a path inside the archive into the path field goes
+    there; any other path reads that directory and leaves the archive.
+  - Double-click a file to extract it to T: and run its double-click
+    action.  Read, AnsiRead, HexRead, Show, Play and IconInfo also work on
+    a copy in T:.  The copies are deleted when the archive lister closes.
+  - Copy, CopyAs, Move and MoveAs, or dragging entries to another lister,
+    extract them to that lister's directory.  The archive itself is never
+    changed, so Move does the same as Copy.
+
+Encrypted archives ask for the password.  To open archives in the lister
+they are in instead of a new one, use @{" XADOpenInLister " link "XADOpenInLister"}.
+
+@endnode
+
+@node "XADOpenInLister" "XADOpenInLister"
+XADOpenInLister
+
+XADOpenInLister works like @{" XADOpen " link "XADOpen"}, but shows the archive in the lister
+it was opened from instead of a new one.  Parent at the root of the
+archive leaves it and reads the directory that holds the archive.
+
+A new lister is opened as with XADOpen when there is no source lister, for
+example when the archive is double-clicked on the desktop, or when the
+lister already shows another archive or an FTP site.  If the archive
+cannot be read, the lister stays as it was.
+
+The default filetypes do not use XADOpenInLister.  To make double-clicking
+an archive open it in place, edit the Archive, XAD filetype in the
+@{" Filetype Editor " link "File Type Editor"} and change the command of its Double-click action
+from XADOpen to XADOpenInLister.  It can also be bound to the Ctrl or Alt
+double-click action, a button or a hotkey.
+
+@endnode
+
+@node "XADExtract" "XADExtract"
+XADExtract
+
+XADExtract is a command of xadopus.module.  It extracts the selected
+archives in the source lister into the directory of the destination
+lister, which is read again afterwards.  The Archive, XAD filetype runs
+it when you drag an archive to another lister.
+
+For a disk archive, such as a DMS file, XADExtract asks whether to extract
+the files on it or write it to a drive you pick.
+
+@endnode
+
 @node "Diskcopy Requester" "Diskcopy Requester"
 Diskcopy Requester
 
@@ -2090,8 +2287,8 @@ Configuration...
 This is a user-editable button.  It currently has either no function set or
 has a custom function calling external programs.
 
-To edit this button, select @{" Edit " link "Button Bank Editor"} from the Buttons menu and double-click on
-the button.
+To edit this button, select @{" Edit " link "Button Bank Editor"} from the
+Settings menu's Buttons submenu and double-click on the button.
 
 @endnode
 
@@ -2107,6 +2304,10 @@ press right-amiga 1, or hold the alt key down and click on the button.
 @node "Toolbar Arrow" "Toolbar Arrow"
 The Toolbar Arrow allows you to scroll through the buttons on the toolbar
 when the lister is not large enough to display them all at once.
+
+The arrow does not affect the height of the toolbar: the toolbar is as tall
+as its buttons, and an arrow image taller than the buttons is cropped
+around its centre to fit.
 @endnode
 
 @node "ListerMenu" "ListerMenu"
@@ -2315,18 +2516,32 @@ Lister mode, one lister window is split into two independent panels.  Each
 panel keeps its own path, scroll position and file display, while sharing
 the same window, toolbar and lister menu.
 
-Click inside a panel to make it active.  The active panel is treated as the
-source and the other panel is treated as the destination, so commands such
-as Copy can use the opposite panel as their default target.  The small
-menu button in each panel opens the lister menu for that panel; the close
-button closes that panel and returns the remaining panel to normal lister
-mode.
+Click inside a panel to make it active, or press Tab to switch panels.  The
+active panel is treated as the source and the other panel is treated as
+the destination, so commands such as Copy can use the opposite panel as
+their default target.  Scrolling a panel does not make it active.  The
+small menu button in each panel opens the lister menu for that panel; the
+close button closes that panel and returns the remaining panel to normal
+lister mode.
+
+Files dragged from one panel to the other are copied or moved there, as
+between two listers.  Files dropped on a panel from another lister or from
+Workbench go to the directory of that panel, whether it is active or not;
+with Shift, or with sub-directory drops enabled, a directory in the panel
+can take the drop.
 
 Dual Lister mode can also be controlled from buttons, hotkeys or scripts
 with the @{" Set " link "Set"} command, for example "Set Dual Toggle",
-"Set Dual On" or "Set Dual Off".
+"Set Dual On" or "Set Dual Off".  From ARexx, name the lister with
+"command source <handle> Set Dual On".
 
-Icon-mode and icon-action listers remain single-panel listers.
+Commands that need a source and are not started from a lister (a button
+bank, a hotkey, ARexx "command" without a lister) use the active panel of
+a dual lister when no other lister is a source, and its other panel as
+the destination.
+
+Icon-mode and icon-action listers remain single-panel listers, and a dual
+lister always zooms normally, even with title-bar zooming selected.
 
 @endnode
 
@@ -2433,6 +2648,12 @@ allows use of the toolbar and all associated functions.  With the Show All
 option, which is only available in Icon Mode and Icon Action Mode, Opus 5
 will display all the files and directories using pseudo-icons for those
 which do not have real icons, using filetype icons wherever possible.
+
+The modes are in the Lister menu, and also in the View sub-menu of the
+pop-up menus inside the Lister: click the @{" status display " link "Lister Status PopUp"} (SRCE, DEST,
+OFF), or press the right mouse button on the window's title bar, on its
+border or, in icon mode, on the background.  You don't need to move the
+pointer outside a large window to reach them.
 
 @endnode
 
@@ -2601,6 +2822,10 @@ This command attempts to adjust the positions of all the icons in the Opus
 Main Window and Icon windows to their optimal positions within the confines
 of their window's dimensions.
 
+The icons are laid out in rows from left to right.  Each column is as
+wide as its widest icon and each row as tall as its tallest icon, and the
+icons of a row stand on one line so that their labels line up.
+
 @endnode
 
 @node "Icons - Reset" "Icons - Reset"
@@ -2640,6 +2865,28 @@ This brings up the Opus @{" Format Requester " link "Format Requester"} and allo
 Displays some information about the disk the active directory resides on,
 including space used and free, @{" DateStamp " link "DateStamp"} and number of errors on the disk,
 if any.
+
+@endnode
+
+@node "Icons - Eject" "Icons - Eject"
+ Icons - Eject
+
+Ejects the medium from the selected disk icons.  The pop-up menu of a disk
+icon has the same item, Eject Disk.
+
+Opus first inhibits the disk, and any other partitions on the same medium, so
+that their filesystems write back pending data and let go of the medium, and
+then tells the drive to eject it.  This works with CD and DVD drives, other
+removable SCSI, ATAPI and USB media, and drives whose device driver supports
+the TD_EJECT command, such as disk images in trackfile.device units
+(DAControl) on AmigaOS 3.2.
+
+The item is ghosted for RAM:, assigns and other volumes that are not on a
+device.  A disk the drive reports as fixed is left alone, and a drive without
+an eject command, such as the Amiga floppy drive, does nothing; in both cases
+Opus tells you that the disk cannot be ejected.
+
+Close any files that are open on the disk before you eject it.
 
 @endnode
 
@@ -2721,7 +2968,10 @@ To edit this button you must use the @{" Filetype Editor " link "File Type Edito
 @endnode
 
 @node "Buttons - New Gfx Buttons" "Buttons - New Gfx Buttons"
- Buttons - New Gfx Buttons
+ Settings - Buttons - New Graphic Buttons
+
+The button-bank commands are in the Settings menu's Buttons submenu.  Save,
+Save As and Close are enabled when the active window is a button bank.
 
 Creates a new Button bank of Graphic buttons.  When first opened, the
 button bank will have only one button.  The size of the button bank and
@@ -2731,7 +2981,7 @@ the definitions for each button may be changed by calling the
 @endnode
 
 @node "Buttons - New Text Buttons" "Buttons - New Text Buttons"
- Buttons - New Text Buttons
+ Settings - Buttons - New Text Buttons
 
 Creates a new Button bank of Text buttons.  When first opened, the
 button bank will have only one button.  The size of the button bank and
@@ -2741,7 +2991,7 @@ the definitions for each button may be changed by calling the
 @endnode
 
 @node "Buttons - New Start Menu" "Buttons - New Start Menu"
- Buttons - New Start Menu
+ Settings - Buttons - New Start Menu
 
 Creates a new Start Menu button. After defining the entries you
 want using the @{" Menu Editor " LINK "Menu Editor"} and saving to a file, you can edit how the
@@ -2751,7 +3001,7 @@ button.
 @endnode
 
 @node "Buttons - Open" "Buttons - Load"
- Buttons - Load
+ Settings - Buttons - Load
 
 Loads an old Button Bank from disk.  The loaded bank will appear on the
 screen in the position last saved with the button bank, or in the position
@@ -2760,7 +3010,7 @@ it was in when you saved the environment settings.
 @endnode
 
 @node "Buttons - Open Start Menu" "Buttons - Load Start Menu"
- Buttons - Load Start Menu
+ Settings - Buttons - Load Start Menu
 
 Loads an old Start Menu from disk.  The loaded Start Menu will appear on
 the screen in the position it was last saved in, or in the position
@@ -2769,7 +3019,7 @@ it was in when you saved the environment settings.
 @endnode
 
 @node "Buttons - Save" "Buttons - Save"
- Buttons - Save
+ Settings - Buttons - Save
 
 Saves the selected Button Bank to disk using the name under which it was
 loaded.
@@ -2777,21 +3027,21 @@ loaded.
 @endnode
 
 @node "Buttons - Save As" "Buttons - Save As"
- Buttons - Save As
+ Settings - Buttons - Save As
 
 This command saves the selected Button Bank to disk under the name you
 specify.
 @endnode
 
 @node "Buttons - Close" "Buttons - Close"
- Buttons - Close
+ Settings - Buttons - Close
 
 This command closes an open Button Bank.
 
 @endnode
 
 @node "Buttons - Edit" "Buttons - Edit"
- Buttons - Edit
+ Settings - Buttons - Edit
 
 This command brings up the @{" Button Editor " link "Button Bank Editor"} and allows you to edit the
 definitions of all buttons in all Button Banks currently open.  You can
@@ -3495,6 +3745,14 @@ This section allows you to configure how icons are displayed within Opus.
     for icons on the desktop and in windows, respectively. You can change
     which font is used and how it is coloured.
 
+    The draw mode can be Text, Text with a Field behind it, Shadow or
+    Outline.  Shadow draws the text over a copy in the Field colour,
+    one pixel down and right.  Outline surrounds every pixel of the
+    text with the Field colour, so thin fonts get a closed outline too.
+    On AmigaOS 3.2 and AmigaOS 4 the font requester offers these as
+    Text, Text+Field (or Text+Background), Text+Outline and Text+Shadow
+    and its sample shows the label as it will look.
+
 @endnode
 
 @node "Environment - Icon Layout" "Environment - Icon Layout"
@@ -3545,6 +3803,9 @@ This section controls various aspects of Opus's icon display routines.
     Makes Opus render its borderless icons with colour 0 transparent over
     the whole icon, rather than just colour 0 around the edge. This
     results in quite a large speed increase when loading borderless icons.
+    On screens of up to 256 colours, OS 3.5 (palette) icons use their own
+    transparent colour instead of colour 0, as Workbench does, so colours
+    of the icon that are drawn in the screen's colour 0 stay visible.
 
   Cache icon images:
     Icon caching improves the speed of displaying icon mode and icon action
@@ -3578,9 +3839,15 @@ This section controls various aspects of Opus's icon display routines.
      scrollable.
 
   Remap icon images:
-    Directory Opus will, by default, remap 8 colour icons to the top and
-    bottom 4 colours in the palette. This option allows you to override
-    this behaviour.
+    Directory Opus will, by default, draw colours 4 to 7 of 8 colour icons
+    in the last four pens of the screen, which hold the system colours on
+    its own screen.  Turn this off to draw them in pens 4 to 7, as
+    Workbench does.  On its own screen with more than eight colours, Opus
+    gives pens 4 to 7 the same colours as the last four pens, so both
+    settings look the same there.  On AmigaOS 3 with "Set MagicWB
+    Colors" on in the Workbench preferences, icons on the Workbench
+    screen are never remapped, because pens 4 to 7 hold the MagicWB
+    colours there.
 
   Remove Opus icon positions:
     Setting this option along with the Use Workbench Icon Positions flag
@@ -3633,14 +3900,21 @@ This section controls various aspects of Opus's icon display routines.
 @node "Environment - Lister Colours" "Environment - Lister Colours"
  Lister Colours
 
-This section lets you adjust lister colour settings. Each elements has an
-additional custom pen which is completely separate from the standard
-user/system pens. It can be configured individually for each element,
-providing there are free pens available.
+This section lets you adjust lister colour settings. Select an element and
+press Modify to choose its foreground and background colours.
 
-At the moment, the custom pen is only implemented by the free space
-gauge and lister toolbar tooltips, but the other elements will be using it
-in the next version.
+Besides the system and user pens, each element can have a custom colour
+of its own. In the Select Colours requester it is the square after the
+user pens: select it and set its colour with the red, green and blue
+sliders below the palette. Custom colours apply to every element: file
+and directory entries, selected entries, the source and destination
+title bars, devices, assigns, the free space gauge, tooltips and
+alternate rows.
+
+Each custom colour takes a free pen on the screen. If no pen is free when
+a lister opens, the closest existing colour is used. If no pen is free
+when the requester opens, the custom square and the sliders are not
+shown.
 
 When setting the colours for the free space gauge, the foreground colour
 is used when the bar shows less than 90% full, and the background colour
@@ -3649,6 +3923,13 @@ colour when the disk is getting full.
 
 The 'Tooltips' item controls the foreground and background colours used by
 lister toolbar tooltips.
+
+The 'Alternate Rows' item sets the background colour of every second
+row when Striped Rows is turned on in
+@{" Lister Display " LINK "Environment - Lister Display"}.  Only its
+background colour is used; the text keeps the file or directory colour.
+It starts as a light grey custom colour, and white is used on screens
+that have no free pen for it.
 
 @endnode
 
@@ -3710,6 +3991,15 @@ lister toolbar tooltips.
     one lister window into two panels with separate paths and scroll
     positions.  Icon-mode and icon-action listers still open as normal
     single-panel listers.
+
+  Striped Rows:
+    Draws every second row of a name mode lister with the 'Alternate
+    Rows' background colour from
+    @{" Lister Colours " LINK "Environment - Lister Colours"}, which makes
+    long lists easier to follow across the columns.  Only unselected
+    files and directories are striped; selected entries, devices and
+    assigns keep their own colours.  The stripes stay with their entries
+    when the list scrolls.
 
 @endnode
 
@@ -3895,7 +4185,15 @@ layer.
 
   Display AppIcons:
     Tells Opus to display all application icons in the Opus main
-    window, just as Workbench would.
+    window, just as Workbench would.  AppIcons that draw their own
+    contents through a Workbench render hook, such as the gauges of
+    NewMeter, are drawn by their program on the Opus desktop too.
+    Opus only knows about AppIcons added while dopus5.library is loaded.
+    If Opus is started by hand while Workbench is running, AppIcons that
+    were already there (for example from programs in SYS:WBStartup) stay
+    on the Workbench desktop behind the Opus desktop, unless the
+    installer was told to load dopus5.library at boot (see
+    LoadDOpusLib in the installation notes).
 
   Display 'Tools' Menu:
     Tells Opus to add any Workbench application menu items to a global
@@ -3947,10 +4245,29 @@ layer.
  Palette
 
 This displays the current colours used on screen plus any user colours
-available.  The number of pens is limited by the display mode.  You can then
-modify the colours of the pens by using the sliders.  You can also reset the
-palette or load a standard palette preferences file as used by the Workbench
-'Palette' program.
+available.  There can be up to sixteen user pens; the number of pens is
+limited by the display mode.  You can then modify the colours of the pens by
+using the sliders.
+
+Reset returns the colours to the settings in use when you opened the
+Environment editor.
+
+When Opus has its own screen, the Presets button sets its eight system
+colours.  'Workbench Screen' copies them from the Workbench screen;
+'Workbench 3.1' and 'MagicWB' use those standard palettes.  MagicWB icons
+need the MagicWB palette.  On a screen with more than eight colours, Opus
+locks pens 4 to 7 to the same colours as the last four pens, so the icons
+are right with 'Remap icon images' on or off, and also when icon.library
+remaps them.  Those four pens are then not available as user pens.  Load
+reads the colours from a palette preferences file as used by the Workbench
+'Palette' program, or from the colour map of an IFF picture.  On the Workbench screen only the user pens
+can be edited, so these two buttons are disabled there.
+
+This is also the case when Opus replaces Workbench: the Workbench screen
+takes its colours from the 'Palette' preferences.  For MagicWB icons there,
+turn on "Set MagicWB Colors" in the Workbench preferences (AmigaOS 3.1.4 and
+later), or set pens 4 to 7 to the MagicWB colours in 'Palette' and turn off
+'Remap icon images'.
 @endnode
 
 @node "Environment - Path List" "Environment - Path List"
@@ -4061,6 +4378,22 @@ This function allows you to alter the filetypes recognised and handled by
 Opus 5.  You may add, remove, rename, duplicate or @{" Edit " link "File Type Editor"} a selected
 filetype at this level.
 
+Installed filetypes are kept in the DOpus5:Filetypes drawer, one file per
+filetype, named after the filetype.  Store moves the selected filetype to
+the DOpus5:Storage/Filetypes drawer, where Opus 5 ignores it until you
+install it again, either from the @{" Filetype Finder " link "Filetype Finder"} or by double-clicking
+the stored file and saving it in the Filetype Manager.  Opus 5 creates
+either drawer when it saves a filetype there and the drawer is missing.
+
+A new installation has filetypes installed for plain text (ASCII, shown
+with SmartRead), AmigaGuide documents and pictures (shown with
+MultiView), sounds, archives (through XAD), fonts, ARexx and shell
+scripts, icons, themes, disk types and other common Amiga files, so
+double-clicking such files does not start the Filetype Finder.  Their
+names follow the "Category, Format" scheme, for example Graphics,
+Pic-GIF.  Filetypes that need other programs, such as the Prefs editors,
+disk image tools, LhA or LZX, are waiting in DOpus5:Storage/Filetypes.
+
 @endnode
 
 @node "File Type Editor" "File Type Editor"
@@ -4073,8 +4406,13 @@ when one of these actions occur or when a popup menu item is selected, just
 click on the action and the @{" Function Editor " link "Function Editor"} will be brought up.  A default
 icon can be established for this filetype by simply either dragging and
 dropping the icon into the icon box or selecting the icon file using select
-icon.  The manner in which Opus 5 identifies a file to be of this filetype
-can be edited with the @{" Edit Class " link "File Class Editor"} button.
+icon.  An icon chosen through an assign, such as ENVARC:Sys, keeps that
+assign in its path.  An icon inside DOpus5:, ENVARC: or SYS: that is
+chosen by its volume or device name, or dropped from Workbench, is stored
+relative to that assign (the deepest one holding it).  Filetypes therefore
+keep their icons on systems whose boot volume has a different name.  The
+manner in which Opus 5 identifies a file to be of this filetype can be
+edited with the @{" Edit Class " link "File Class Editor"} button.
 
   Reordering icon menu entries:
     The Up and Down buttons next to the icon menu list move the

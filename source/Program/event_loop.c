@@ -429,9 +429,11 @@ void event_loop()
 					// Install appropriate hook
 					InstallLayerHook(GUI->window->WLayer, (ipc_msg->flags) ? &GUI->main_pattern.hook : LAYERS_BACKFILL);
 
-					// Refresh window
-					backdrop_show_objects(GUI->backdrop, BDSF_CLEAR);
+					// Refresh window, unless display_open already painted it with this picture
+					if (!(ipc_msg->flags && GUI->flags2 & GUIF2_PATTERN_SHOWN))
+						backdrop_show_objects(GUI->backdrop, BDSF_CLEAR);
 				}
+				GUI->flags2 &= ~GUIF2_PATTERN_SHOWN;
 				break;
 
 			// Save position list
@@ -530,8 +532,8 @@ void event_loop()
 			// Free a custom pen
 			case MAINCMD_RELEASE_PEN:
 
-				// Free the pen
-				FreeCustomPen((ipc_msg->flags >> 16) & 0xffff, ipc_msg->flags & 0xffff);
+				// Free the pen; the editor may have changed its colour
+				FreeCustomPen((ipc_msg->flags >> 16) & 0xffff, ipc_msg->flags & 0xffff, TRUE);
 				break;
 
 			// Get an icon
@@ -618,8 +620,11 @@ void event_loop()
 						// Set flag
 						GUI->flags |= GUIF_CLOSE_PENDING;
 
-						// Launch process to shut Opus down
-						misc_startup("dopus_closewb", MAIN_CLOSEWB, GUI->window, 0, TRUE);
+						// Launch process to shut Opus down; it gets the screen, not the
+						// window, which a reset can close while the process is running.
+						// If it fails to start no reply comes, so clear the flag now.
+						if (!misc_startup("dopus_closewb", MAIN_CLOSEWB, 0, GUI->window->WScreen, TRUE))
+							GUI->flags &= ~GUIF_CLOSE_PENDING;
 					}
 				}
 
@@ -1465,6 +1470,11 @@ BOOL menu_process_event(IPTR id, struct MenuItem *item, struct Window *window)
 	// Format disks
 	case MENU_ICON_FORMAT:
 		backdrop_format(GUI->backdrop, 0);
+		break;
+
+	// Eject disks
+	case MENU_ICON_EJECT:
+		backdrop_eject(GUI->backdrop, 0);
 		break;
 
 	// Rename/delete icons

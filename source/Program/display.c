@@ -25,14 +25,114 @@ For more information on Directory Opus for Windows please see:
 
 #include "dopus.h"
 
+// CYBRMATTR_ISCYBERGFX for the RTG probe (the OS3 SDK keeps it under cybergraphics/)
+#ifdef __amigaos3__
+	#include <cybergraphics/cybergraphics.h>
+#else
+	#include <cybergraphx/cybergraphics.h>
+#endif
+
+// Is this an RTG bitmap? Probe P96/CGX directly, BMF_STANDARD is not
+// reliable before graphics.library V45. Native bitmaps answer no.
+BOOL display_rtg_bitmap(struct BitMap *bm)
+{
+#if !defined(__AROS__)
+	if (P96Base && p96GetBitMapAttr(bm, P96BMA_ISP96))
+		return TRUE;
+#endif
+	if (CyberGfxBase && GetCyberMapAttr(bm, CYBRMATTR_ISCYBERGFX))
+		return TRUE;
+	return FALSE;
+}
+
+// Does this bitmap draw in the pens of a colour map (8 bits or fewer)? RTG
+// bitmaps can claim 8 in BMA_DEPTH whatever their real depth, so ask P96/CGX
+BOOL display_clut_bitmap(struct BitMap *bm)
+{
+	if (!display_rtg_bitmap(bm))
+		return TRUE;
+#if !defined(__AROS__)
+	if (P96Base && p96GetBitMapAttr(bm, P96BMA_ISP96))
+		return (BOOL)(p96GetBitMapAttr(bm, P96BMA_DEPTH) <= 8);
+#endif
+	return (BOOL)(GetCyberMapAttr(bm, CYBRMATTR_DEPTH) <= 8);
+}
+
+// How long display_open() holds the first icon paint for the backdrop picture (ticks)
+#define PATTERN_WAIT_TICKS 100
+
+// Give the pattern process a bounded chance to load the main backdrop picture.
+// Returns TRUE if the picture is ready, so the first paint of the window shows it.
+static BOOL display_wait_pattern(void)
+{
+	short ticks;
+
+	// display_get_pattern() clears pattern_main_pending once the main backdrop is settled,
+	// before it waits on listers or groups
+	for (ticks = 0; GUI->pattern_main_pending && !GUI->pattern[PATTERN_MAIN].valid && ticks < PATTERN_WAIT_TICKS;
+		 ticks++)
+	{
+		// Pattern process gone without getting that far?
+		if (!IPC_FindProc(&GUI->process_list, NAME_PATTERNS, FALSE, 0))
+			break;
+		Delay(1);
+	}
+
+	return GUI->pattern[PATTERN_MAIN].valid;
+}
+
+// Start the pattern process for this display, unless one is still working for it.
+// One that gave up while the screen was closed (display_get_pattern()) may not
+// have left the process list yet, so it does not count. Under pattern_lock, as the
+// process records giving up under it.
+static BOOL display_start_pattern(void)
+{
+	BOOL start;
+
+	ObtainSemaphore(&GUI->pattern_lock);
+	start = (!GUI->pattern[PATTERN_MAIN].valid &&
+			 (GUI->pattern_gave_up || !IPC_FindProc(&GUI->process_list, NAME_PATTERNS, FALSE, 0)));
+	if (start)
+	{
+		GUI->pattern_gave_up = FALSE;
+		GUI->pattern_main_pending = TRUE;
+	}
+	ReleaseSemaphore(&GUI->pattern_lock);
+
+	if (start && !misc_startup(NAME_PATTERNS, CMD_REMAP_PATTERNS, 0, 0, FALSE))
+	{
+		GUI->pattern_main_pending = FALSE;
+		start = FALSE;
+	}
+	return start;
+}
+
+// Icon for iconified listers or button banks. Loaded the first time one is iconified:
+// reading the shipped OS 3.5 colour icons was a noticeable part of startup.
+struct DiskObject *get_iconify_icon(BOOL buttons)
+{
+	struct DiskObject **icon = (buttons) ? &GUI->button_icon : &GUI->lister_icon;
+
+	ObtainSemaphore(&GUI->iconify_icon_lock);
+	if (!*icon &&
+		(*icon = GetCachedDiskObject((buttons) ? "DOpus5:Icons/Buttons" : "DOpus5:Icons/Lister", GCDOF_NOCACHE)) &&
+		GUI->iconify_icon_screen)
+		RemapIcon(*icon, GUI->iconify_icon_screen, FALSE);
+	ReleaseSemaphore(&GUI->iconify_icon_lock);
+
+	return *icon;
+}
+
 // Open the display
 BOOL display_open(long flags)
 {
 	struct Gadget *gadget = 0;
 	struct TextFont *font = 0;
+	BOOL pattern_started = FALSE;
 
-	// Clear "display-closed" flag
-	GUI->flags &= ~GUIF_CLOSED;
+	// Clear "display-closed" flag (and any pending Workbench close, which this open supersedes)
+	GUI->flags &= ~(GUIF_CLOSED | GUIF_CLOSE_PENDING);
+	GUI->flags2 &= ~GUIF2_PATTERN_SHOWN;
 
 	// Kill "hidden" clock if it's open
 	IPC_QuitName(&GUI->process_list, NAME_HIDDEN_CLOCK, 0);
@@ -281,9 +381,9 @@ BOOL display_open(long flags)
 		GetSemaphore(&GUI->backdrop->window_lock, SEMF_EXCLUSIVE, 0);
 
 // Initialise backfill hook
-#if defined(__MORPHOS__)
+#if defined(__AROS__) || defined(__MORPHOS__)
 		GUI->main_pattern.hook.h_Entry = (HOOKFUNC)HookEntry;
-		GUI->main_pattern.hook.h_SubEntry = (ULONG(*)())PatternBackfill;
+		GUI->main_pattern.hook.h_SubEntry = (HOOKFUNC)PatternBackfill;
 #else
 		GUI->main_pattern.hook.h_Entry = (ULONG(*)())PatternBackfill;
 #endif
@@ -423,6 +523,25 @@ BOOL display_open(long flags)
 			// Turn on appicon notification
 			SetNotifyRequest(GUI->notify_req, DN_APP_ICON_LIST, DN_APP_ICON_LIST);
 
+#ifdef __amigaos3__
+			// Once Opus has used IconLib (icon.library 51) on an RTG screen, IconLib
+			// lays out colour icons for a native screen as two-colour images, until the
+			// library is opened again while that screen is open. Open it once more
+			// before any icon is laid out on a native screen of an RTG system.
+			if (IconBase->lib_Version >= 44 && (P96Base || CyberGfxBase) &&
+				!display_rtg_bitmap(GUI->screen_pointer->RastPort.BitMap))
+			{
+				struct Library *lib;
+
+				if ((lib = OpenLibrary("icon.library", 44)))
+					CloseLibrary(lib);
+			}
+#endif
+
+			// Get palette before any icon remapping can take its pens. Reopening on
+			// another screen remaps the existing desktop icons right below.
+			get_colour_table();
+
 			// Initialise backdrop
 			backdrop_init_info(GUI->backdrop, GUI->window, 0);
 
@@ -435,11 +554,23 @@ BOOL display_open(long flags)
 			// Remap rexx icons
 			rexx_remap_icons(FALSE);
 
-			// Get palette
-			get_colour_table();
+			// Start loading the backdrop pictures now, so decoding overlaps the icon scan below.
+			// A pattern process that is already running may be past the main backdrop and
+			// waiting on us; it starts again for this display (display_get_pattern()).
+			pattern_started = display_start_pattern();
 
 			// Get all icons
-			backdrop_get_objects(GUI->backdrop, BGOF_ALL | BGOF_SHOW | BGOF_FIRST | (flags & BGOF_DESKTOP));
+			backdrop_get_objects(GUI->backdrop, BGOF_ALL | (flags & BGOF_DESKTOP));
+
+			// Paint the icons over the backdrop picture if it arrives in time; the event loop
+			// then skips the refresh the pattern process asks for
+			if (pattern_started && display_wait_pattern())
+				GUI->flags2 |= GUIF2_PATTERN_SHOWN;
+
+			// Show icons; the window was opened before the picture was ready, so clear it to
+			// the picture first if we have it
+			backdrop_get_objects(GUI->backdrop, BGOF_SHOW | ((GUI->flags2 & GUIF2_PATTERN_SHOWN) ? 0 : BGOF_FIRST));
+			backdrop_check_groups(GUI->backdrop);
 		}
 
 		// Unlock the screen if we'd locked it
@@ -475,8 +606,11 @@ BOOL display_open(long flags)
 	}
 
 	// Remap lister and button icons
-	RemapIcon(GUI->lister_icon, GUI->window->WScreen, FALSE);
-	RemapIcon(GUI->button_icon, GUI->window->WScreen, FALSE);
+	ObtainSemaphore(&GUI->iconify_icon_lock);
+	GUI->iconify_icon_screen = GUI->window->WScreen;
+	RemapIcon(GUI->lister_icon, GUI->iconify_icon_screen, FALSE);
+	RemapIcon(GUI->button_icon, GUI->iconify_icon_screen, FALSE);
+	ReleaseSemaphore(&GUI->iconify_icon_lock);
 
 	// Open buttons
 	IPC_ListCommand(&GUI->buttons_list, BUTTONS_OPEN, 0, (IPTR)GUI->screen_pointer, 0);
@@ -508,12 +642,9 @@ BOOL display_open(long flags)
 	// Check source/destination
 	lister_smart_source(0);
 
-	// Get backdrop patterns
-	if (!GUI->pattern[PATTERN_MAIN].valid)
-	{
-		// Launch process to read pattern
-		misc_startup(NAME_PATTERNS, CMD_REMAP_PATTERNS, 0, 0, TRUE);
-	}
+	// Get backdrop patterns (window was already open, or the early launch failed)
+	if (!pattern_started)
+		display_start_pattern();
 
 	// Clear busy pointer
 	ClearPointer(GUI->window);
@@ -585,6 +716,14 @@ void close_display(int close_flags, BOOL quit_all)
 		SendNotifyMsg(DN_OPUS_HIDE, 0, 0, 0, 0, 0);
 	}
 
+	// The pattern process loads backdrop pictures for this screen under this
+	// lock; wait for it, and keep it out until the patterns are freed and the
+	// screen is closed. A pattern process that let go of the lock while this
+	// display was up starts again for the next one (display_get_pattern())
+	ObtainSemaphore(&GUI->pattern_lock);
+	if (close_flags & CLOSE_SCREEN || (close_flags & CLOSE_WINDOW && !(close_flags & CLOSE_KEEP_PATTERN)))
+		++GUI->pattern_generation;
+
 	// Close main window?
 	if (close_flags & CLOSE_WINDOW)
 	{
@@ -623,8 +762,11 @@ void close_display(int close_flags, BOOL quit_all)
 			backdrop_free_remap(GUI->backdrop, GUI->window);
 
 			// Free lister and button remapping
+			ObtainSemaphore(&GUI->iconify_icon_lock);
 			RemapIcon(GUI->lister_icon, GUI->window->WScreen, TRUE);
 			RemapIcon(GUI->button_icon, GUI->window->WScreen, TRUE);
+			GUI->iconify_icon_screen = 0;
+			ReleaseSemaphore(&GUI->iconify_icon_lock);
 
 			// Free rexx icon remapping
 			rexx_remap_icons(TRUE);
@@ -758,6 +900,8 @@ void close_display(int close_flags, BOOL quit_all)
 		GUI->screen = 0;
 		GUI->screen_pointer = 0;
 	}
+
+	ReleaseSemaphore(&GUI->pattern_lock);
 }
 
 void display_box_to_rect(struct IBox *box, struct Rectangle *rect)

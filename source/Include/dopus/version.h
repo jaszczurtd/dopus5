@@ -16,18 +16,18 @@
 
 // set the program version/revision
 #define PROG_VERSION    5
-#define PROG_REVISION   102
+#define PROG_REVISION   105
 
 // set the library & modules version/revision
 #define LIB_VERSION    73
-#define LIB_REVISION   6
+#define LIB_REVISION   9
 
-// set the commands version/revision (viewfont, dopusrt5, loadwb)
+// set the commands version/revision (viewfont, dopusrt5, loadwb, loaddopuslib)
 #define CMD_VERSION    65
-#define CMD_REVISION   4
+#define CMD_REVISION   6
 
 // set platform identification
-#ifdef DEBUG
+#if defined(DEBUG) && DEBUG
 	#if defined(__amigaos3__)
 		#define PLATFORM [OS3dev]
 	#elif defined(__amigaos4__)
@@ -35,7 +35,9 @@
 	#elif defined(__MORPHOS__)
 		#define PLATFORM [MOSdev]
 	#elif defined(__AROS__)
-		#if ARCH == 386
+		#if defined(__aarch64__)
+			#define PLATFORM [AROSdev-aarch64]
+		#elif ARCH == 386
 			#undef i386
 			#define PLATFORM [AROSdev-i386]
 		#elif ARCH == 64
@@ -56,7 +58,10 @@
 	#elif defined(__MORPHOS__)
 		#define PLATFORM [MOS]
 	#elif defined(__AROS__)
-		#if ARCH == 386
+		#undef AROS
+		#if defined(__aarch64__)
+			#define PLATFORM [AROS-aarch64]
+		#elif ARCH == 386
 			#undef i386
 			#define PLATFORM [AROS-i386]
 		#elif ARCH == 64

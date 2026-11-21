@@ -1452,12 +1452,17 @@ BOOL LIBFUNC L_OpenEnvironment(REG(a0, char *name), REG(a1, struct OpenEnvironme
 				for (i = 0; i < 50; i++)
 					data->env.palette[i] = AROS_BE2LONG(data->env.palette[i]);
 
+				// User pen colours 9-16 (CONFIG_VERSION_19)
+				for (i = 0; i < 24; i++)
+					data->env.palette2[i] = AROS_BE2LONG(data->env.palette2[i]);
+
 				data->env.window_pos.Left = AROS_BE2WORD(data->env.window_pos.Left);
 				data->env.window_pos.Top = AROS_BE2WORD(data->env.window_pos.Top);
 				data->env.window_pos.Width = AROS_BE2WORD(data->env.window_pos.Width);
 				data->env.window_pos.Height = AROS_BE2WORD(data->env.window_pos.Height);
 				data->env.general_screen_flags = AROS_BE2LONG(data->env.general_screen_flags);
 				data->env.palette_count = AROS_BE2WORD(data->env.palette_count);
+				data->env.palette_count_extra = AROS_BE2WORD(data->env.palette_count_extra);
 
 				for (i = 0; i < CUST_PENS; i++)
 				{

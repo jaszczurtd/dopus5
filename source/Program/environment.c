@@ -515,6 +515,7 @@ BOOL environment_open(Cfg_Environment *env, char *name, BOOL first, APTR prog)
 		main_bump_progress(prog, progress++, 0);
 
 		// Free lister menu, get new one
+		GetSemaphore(&GUI->lister_menu_lock, SEMF_EXCLUSIVE, 0);
 		CloseButtonBank(GUI->lister_menu);
 		if ((GUI->lister_menu = OpenButtonBank(env->menu_path)))
 		{
@@ -526,20 +527,25 @@ BOOL environment_open(Cfg_Environment *env, char *name, BOOL first, APTR prog)
 				GUI->lister_menu->window.flags |= BTNWF_FIX_MENU;
 			}
 		}
+		FreeSemaphore(&GUI->lister_menu_lock);
 
 		// Bump progress
 		main_bump_progress(prog, progress++, 0);
 
 		// Free user menu, get new one
+		GetSemaphore(&GUI->user_menu_lock, SEMF_EXCLUSIVE, 0);
 		CloseButtonBank(GUI->user_menu);
 		GUI->user_menu = OpenButtonBank(env->user_menu_path);
+		FreeSemaphore(&GUI->user_menu_lock);
 
 		// Bump progress
 		main_bump_progress(prog, progress++, 0);
 
 		// Free scripts, get new set
+		GetSemaphore(&GUI->scripts_lock, SEMF_EXCLUSIVE, 0);
 		CloseButtonBank(GUI->scripts);
 		GUI->scripts = OpenButtonBank(env->scripts_path);
+		FreeSemaphore(&GUI->scripts_lock);
 
 		// Bump progress
 		main_bump_progress(prog, progress++, 0);
@@ -766,7 +772,7 @@ BOOL environment_open(Cfg_Environment *env, char *name, BOOL first, APTR prog)
 // point of this function is to drain the list environment_open just
 // populated. env_drop_banks, on the other hand, is cleared up-front
 // so a previous load whose follow-up save failed cannot bleed its
-// removals into a different env file (Codex review).
+// removals into a different env file.
 void environment_resolve_missing_banks(Cfg_Environment *env, struct Window *parent)
 {
 	struct EnvBankPathNode *node;
@@ -815,9 +821,7 @@ int environment_save(Cfg_Environment *env, char *name, short snapshot, CFG_ENVR 
 	long success = 0;
 	struct OpenEnvironmentData *opendata = 0;
 	BOOL old_env_valid = FALSE;
-#ifdef __AROS__
 	CFG_ENVR *env_be;
-#endif
 
 	// Invalid name?
 	if (!name || !*name)
@@ -827,10 +831,9 @@ int environment_save(Cfg_Environment *env, char *name, short snapshot, CFG_ENVR 
 	if (!data)
 		data = env->env;
 
-#ifdef __AROS__
+	// The copy that goes to disk (big-endian, eight pens or fewer in palette_count)
 	if (!(env_be = AllocVec(sizeof(CFG_ENVR), MEMF_CLEAR)))
-		return 0;
-#endif
+		return ERROR_NO_FREE_STORE;
 
 	// Update main window position
 	if (snapshot & ENVSAVE_WINDOW)
@@ -863,9 +866,18 @@ int environment_save(Cfg_Environment *env, char *name, short snapshot, CFG_ENVR 
 		Cfg_SoundEntry *sound;
 
 		// Write environment settings
-#ifdef __AROS__
 		CopyMem(data, env_be, sizeof(CFG_ENVR));
 
+		// Older versions have room for eight user pens; count the rest apart
+		if (env_be->palette_count > 8)
+		{
+			env_be->palette_count_extra = env_be->palette_count - 8;
+			env_be->palette_count = 8;
+		}
+		else
+			env_be->palette_count_extra = 0;
+
+#ifdef __AROS__
 		{
 			int i;
 
@@ -878,12 +890,17 @@ int environment_save(Cfg_Environment *env, char *name, short snapshot, CFG_ENVR 
 			for (i = 0; i < 50; i++)
 				env_be->palette[i] = AROS_LONG2BE(env_be->palette[i]);
 
+			// User pen colours 9-16 (CONFIG_VERSION_19)
+			for (i = 0; i < 24; i++)
+				env_be->palette2[i] = AROS_LONG2BE(env_be->palette2[i]);
+
 			env_be->window_pos.Left = AROS_WORD2BE(env_be->window_pos.Left);
 			env_be->window_pos.Top = AROS_WORD2BE(env_be->window_pos.Top);
 			env_be->window_pos.Width = AROS_WORD2BE(env_be->window_pos.Width);
 			env_be->window_pos.Height = AROS_WORD2BE(env_be->window_pos.Height);
 			env_be->general_screen_flags = AROS_LONG2BE(env_be->general_screen_flags);
 			env_be->palette_count = AROS_WORD2BE(env_be->palette_count);
+			env_be->palette_count_extra = AROS_WORD2BE(env_be->palette_count_extra);
 
 			for (i = 0; i < CUST_PENS; i++)
 			{
@@ -956,11 +973,9 @@ int environment_save(Cfg_Environment *env, char *name, short snapshot, CFG_ENVR 
 			for (i = 0; i < 4; i++)
 				env_be->env_BackgroundBorderColour[i] = AROS_LONG2BE(env_be->env_BackgroundBorderColour[i]);
 		}
+#endif
 
 		if (!(IFFWriteChunk(iff, env_be, ID_ENVR, sizeof(CFG_ENVR))))
-#else
-		if (!(IFFWriteChunk(iff, data, ID_ENVR, sizeof(CFG_ENVR))))
-#endif
 		{
 			success = IoErr();
 			break;
@@ -1362,9 +1377,7 @@ int environment_save(Cfg_Environment *env, char *name, short snapshot, CFG_ENVR 
 	else
 		IFFClose(iff);
 
-#ifdef __AROS__
 	FreeVec(env_be);
-#endif
 
 	// Write icon if successful (and enabled)
 	if ((!success) && (GUI->flags & GUIF_SAVE_ICONS))
@@ -1386,6 +1399,31 @@ static int write_env_string(APTR iff, char *str, ULONG id)
 	return 0;
 }
 
+// One environment process at a time, until the display it closed is open again:
+// two loads would read into the same environment and free the same button banks
+// (an ARexx LoadEnvironment replies before the load is done, so scripts can start
+// the next one straight away). Procure() serves waiters in order. FALSE if Opus
+// quits while we wait: close_display() waits in IPC_ListQuit() for this process.
+// The request and its reply port stay valid until the Vacate() that releases it
+static BOOL environment_lock_load(struct SemaphoreMessage *request, struct MsgPort *port)
+{
+	memset(request, 0, sizeof(*request));
+	request->ssm_Message.mn_ReplyPort = port;
+	request->ssm_Message.mn_Length = sizeof(*request);
+
+	Procure(&GUI->env_load_lock, request);
+	while (!GetMsg(port))
+	{
+		if (Wait((1 << port->mp_SigBit) | IPCSIG_QUIT) & IPCSIG_QUIT)
+		{
+			// Withdraw the request, or give the lock back if it came meanwhile
+			Vacate(&GUI->env_load_lock, request);
+			return FALSE;
+		}
+	}
+	return TRUE;
+}
+
 // Environment handler
 IPC_EntryCode(environment_proc)
 {
@@ -1400,13 +1438,16 @@ IPC_EntryCode(environment_proc)
 	char *path;
 	struct Window *status = 0;
 	ULONG change, change_flags[2] = {0, 0};
-	BOOL reopen = 0, old = 0, need_reset = 0;
+	BOOL reopen = 0, old = 0, need_reset = 0, locked = 0;
+	struct SemaphoreMessage load_request;
+	struct MsgPort *load_port = 0;
 	short save_layout = 0;
 	BPTR file;
 	APTR progress = 0;
 
 	// Do startup
-	if ((ipc = IPC_ProcStartup((IPTR *)&packet, 0)) && (path = AllocVec(256, 0)))
+	if ((ipc = IPC_ProcStartup((IPTR *)&packet, 0)) && (load_port = CreateMsgPort()) &&
+		(locked = environment_lock_load(&load_request, load_port)) && (path = AllocVec(256, 0)))
 	{
 		// Get name, either from packet or current env name
 		strcpy(path, (packet->type == -1) ? packet->name : environment->path);
@@ -1510,7 +1551,7 @@ IPC_EntryCode(environment_proc)
 												 GUI->pens,
 												 ipc,
 												 &main_ipc,
-												 (UWORD)(GUI->pen_alloc & 0xff),
+												 (UWORD)(GUI->pen_alloc & 0xffff),
 												 change_flags,
 												 edit_path,
 												 script_list)))
@@ -1651,10 +1692,20 @@ IPC_EntryCode(environment_proc)
 	// another environment_open while the main task still has this
 	// load's missing-bank list to drain in
 	// environment_resolve_missing_banks.
-	if (reopen)
+	if (reopen && !(SetSignal(0, 0) & IPCSIG_QUIT))
 		IPC_Command(&main_ipc, MAINCMD_OPEN_DISPLAY, DSPOPENF_DESKTOP, 0, 0, (struct MsgPort *)-1);
 	else if (change_flags[0] || change_flags[1])
 		send_main_reset_cmd(change_flags[0], change_flags[1], 0);
+
+	// Let the next environment process run
+	if (locked)
+		Vacate(&GUI->env_load_lock, &load_request);
+	if (load_port)
+	{
+		while (GetMsg(load_port))
+			;
+		DeleteMsgPort(load_port);
+	}
 
 	// Free startup packet
 	FreeVec(packet);

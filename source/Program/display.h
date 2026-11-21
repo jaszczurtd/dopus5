@@ -59,8 +59,13 @@ typedef struct
 	APTR visual_info;			  // VisualInfo for the screen
 	struct AppWindow *appwindow;  // AppWindow pointer
 
-	UWORD pens[16];	  // Pen table
-	UWORD pen_alloc;  // Allocation flags
+	// Pen table: indexes 0-15 are the user pens, 16-19 the top four OS
+	// screen pens on our own screen.  pen_alloc bit n is set when pens[n]
+	// was allocated (bits 0-15 user pens, 16-19 the OS pens).
+	UWORD pens[20];	   // Pen table
+	ULONG pen_alloc;  // Allocation flags
+
+	UWORD magicwb_pen_alloc;  // Pens 4-7 we locked for 8 colour icons (MagicWB)
 
 	struct Menu *menus;					// Menu strip
 	struct DOpusRemember *menu_memory;	// Memory for the menus
@@ -214,8 +219,16 @@ typedef struct
 
 	short startup_pic_delay;
 
+	char startup_drawer[256];  // STARTUPDRAWER: run instead of SYS:WBStartup
+
+	// Icons for iconified listers and button banks, loaded by get_iconify_icon()
 	struct DiskObject *lister_icon;
 	struct DiskObject *button_icon;
+	struct Screen *iconify_icon_screen;	 // Screen they are remapped for
+	struct SignalSemaphore iconify_icon_lock;
+
+	struct SignalSemaphore eject_lock;	// One disk eject at a time
+	struct SignalSemaphore env_load_lock;  // One environment process at a time
 
 	struct ListLock function_traps;	 // Function trap list
 
@@ -255,6 +268,9 @@ typedef struct
 	ImageRemap remap;  // Remap data
 
 	struct SignalSemaphore pattern_lock;
+	ULONG pattern_generation;			 // Bumped under pattern_lock when the patterns or screen go
+	BOOL pattern_gave_up;				 // Pattern process stopped because the screen had gone
+	volatile BOOL pattern_main_pending;	 // Pattern process has not settled the main backdrop yet
 
 	Att_List *icon_sel_list;  // List of selected icons
 
@@ -343,6 +359,8 @@ typedef struct
 #define GUIF2_NO_SCREENFRONT (1 << 5)  // Don't bring screen to front
 #define GUIF2_BACKFILL_SET (1 << 7)	   // Set backfill
 #define GUIF2_KEY_FINDER (1 << 9)	   // Key Finder active
+#define GUIF2_PATTERN_SHOWN (1 << 11)  // display_open drew the backdrop picture already
+#define GUIF2_MAGICWB_PENS (1 << 12)   // Workbench screen has the MagicWB colours in pens 4-7
 
 // The following GUIF2 bits were retired in #49 - all four moved into the
 // CFG_ENVR struct so they can be persisted as part of the user's prefs:
@@ -370,6 +388,9 @@ extern GUI_Glue *GUI;
 
 // Prototypes
 BOOL display_open(long);
+BOOL display_rtg_bitmap(struct BitMap *bm);
+BOOL display_clut_bitmap(struct BitMap *bm);
+struct DiskObject *get_iconify_icon(BOOL buttons);
 void close_display(int, BOOL);
 void display_box_to_rect(struct IBox *, struct Rectangle *);
 void display_gui_complete(GUI_Element *, struct RastPort *);

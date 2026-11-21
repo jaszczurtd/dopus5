@@ -160,11 +160,12 @@ void LIBFUNC L_LayoutResize(REG(a0, struct Window *window))
 						gadget->Width = box.Width - 8;
 						gadget->Height = box.Height - 4;
 
-						// Get border gadget
-						gadget = gadget->NextGadget;
-
-						// This becomes the full size of the gadget
-						*((struct IBox *)&gadget->LeftEdge) = box;
+						// Get border gadget (AROS GadTools makes none)
+						if ((gadget = gadget->NextGadget))
+						{
+							// This becomes the full size of the gadget
+							*((struct IBox *)&gadget->LeftEdge) = box;
+						}
 						break;
 					}
 
@@ -208,8 +209,8 @@ void LIBFUNC L_LayoutResize(REG(a0, struct Window *window))
 
 // Set window limits
 void LIBFUNC L_SetConfigWindowLimits(REG(a0, struct Window *window),
-									 REG(a1, ConfigWindow *mindims),
-									 REG(a2, ConfigWindow *maxdims))
+									 REG(a1, const ConfigWindow *mindims),
+									 REG(a2, const ConfigWindow *maxdims))
 {
 	short minwidth = 0, minheight = 0, maxwidth = 0, maxheight = 0;
 

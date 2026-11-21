@@ -49,7 +49,6 @@ short select_select_files(Lister *lister, UWORD qual, short mouse_x, short mouse
 	unsigned long oldidcmp;
 	BOOL edit_active = 0;
 	short retval = 0;
-	ListFormat *def_format;
 	Lister *over_lister = 0;
 	DirEntry *over_entry = 0;
 
@@ -72,9 +71,6 @@ short select_select_files(Lister *lister, UWORD qual, short mouse_x, short mouse
 
 	// Get buffer pointer
 	buffer = lister->cur_buffer;
-
-	// Get default format
-	def_format = &environment->env->list_format;
 
 	// Update selection information
 	select_show_info(lister, 1);
@@ -713,14 +709,11 @@ short select_select_files(Lister *lister, UWORD qual, short mouse_x, short mouse
 									// Set pen for background
 									if (name_ptr)
 									{
-										short fg;
-
 										// Get background of drag image
-										fg =
-											(type <= ENTRY_DEVICE) ? def_format->files_sel[1] : def_format->dirs_sel[1];
-										if (fg >= 4 && fg < 252)
-											fg = GUI->pens[fg - 4];
-										SetAPen(&drag_info->drag_rp, fg);
+										SetAPen(&drag_info->drag_rp,
+												lister_colour_pen(lister,
+																  (type <= ENTRY_DEVICE) ? ENVCOL_FILES_SEL : ENVCOL_DIRS_SEL,
+																  1));
 									}
 
 									// No name, clear area
@@ -737,14 +730,11 @@ short select_select_files(Lister *lister, UWORD qual, short mouse_x, short mouse
 									// Draw text
 									if (name_ptr)
 									{
-										short fg;
-
 										// Get pen to display file with
-										fg =
-											(type <= ENTRY_DEVICE) ? def_format->files_sel[0] : def_format->dirs_sel[0];
-										if (fg >= 4 && fg < 252)
-											fg = GUI->pens[fg - 4];
-										SetAPen(&drag_info->drag_rp, fg);
+										SetAPen(&drag_info->drag_rp,
+												lister_colour_pen(lister,
+																  (type <= ENTRY_DEVICE) ? ENVCOL_FILES_SEL : ENVCOL_DIRS_SEL,
+																  0));
 
 										// Display text
 										Move(&drag_info->drag_rp, 1, y);
@@ -1015,8 +1005,12 @@ short select_select_files(Lister *lister, UWORD qual, short mouse_x, short mouse
 						over_parent = DROPF_PARENT;
 					}
 
-					// Check it's not ours, unless we dropped onto a directory
-					if (window != lister->window || over_entry || over_parent)
+					// Check it's not ours, unless we dropped onto a directory or
+					// onto the other panel of a dual lister
+					if (window != lister->window || over_entry || over_parent ||
+						(lister_dual_one_window(lister) &&
+						 lister_dual_side_at(lister, mouse_x - window->LeftEdge, mouse_y - window->TopEdge) ==
+							 lister_dual_dest_index(lister)))
 					{
 						// See if window is in list of AppWindows
 						if (!(app_window = WB_FindAppWindow(window)))
@@ -1070,15 +1064,25 @@ short select_select_files(Lister *lister, UWORD qual, short mouse_x, short mouse
 								// Get destination lister's handle
 								if ((dest = (Lister *)IPCDATA(((IPCData *)GetWindowAppPort(window)))))
 								{
+									DirBuffer *dest_buffer;
+									short dest_side;
+
+									// A dual lister takes the drop in the panel under the pointer
+									if ((dest_side = lister_dual_side_at(
+											 dest, msg->da_Msg.am_MouseX, msg->da_Msg.am_MouseY)) >= 0)
+										dest_buffer = lister_dual_side_buffer(dest, dest_side);
+									else
+										dest_buffer = dest->cur_buffer;
+
 									// If destination lister also has a custom handler
-									if (dest->cur_buffer->buf_CustomHandler[0])
+									if (dest_buffer->buf_CustomHandler[0])
 									{
 										// Send message to destination
 										put = 1;
 									}
 
 									// Get path
-									strcpy(pathname, dest->cur_buffer->buf_Path);
+									strcpy(pathname, dest_buffer->buf_Path);
 									dest_path = pathname;
 
 									// Add on sub-directory, or do parent
@@ -2487,11 +2491,11 @@ void select_global_wild(Lister *lister, SelectData *data, PathList *dest_list)
 						// Valid lister?
 						if (!node->lister || node->flags & LISTNF_INVALID)
 							continue;
-						// See if lister contains an entry by this name
-						if ((dest_entry = find_entry(&node->lister->cur_buffer->entry_list,
+						// See if the lister (or its captured dual panel) contains an entry by this name
+						if ((dest_entry = find_entry(&function_path_buffer(node)->entry_list,
 													 entry->de_Node.dn_Name,
 													 0,
-													 node->lister->cur_buffer->more_flags & DWF_CASE)) &&
+													 function_path_buffer(node)->more_flags & DWF_CASE)) &&
 							dest_entry->de_Node.dn_Type == entry->de_Node.dn_Type)
 						{
 							if (data->compare == SELECT_COMPARE_NEWER)
@@ -2626,7 +2630,6 @@ short select_key_select(Lister *lister, BOOL doubleclick)
 void file_run_function(Lister *lister, DirEntry *entry, Cfg_Function *func, char *dest, ULONG flags)
 {
 	lister = lister_dual_active_side(lister);
-	lister_dual_suppress_popup_front(lister);
 
 	// Build filename
 	strcpy(lister->work_buffer, lister->cur_buffer->buf_Path);

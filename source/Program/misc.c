@@ -66,7 +66,7 @@ char *get_our_pubscreen()
 }
 
 // Case-insensitive strstr() function
-const char *strstri(const char *string, const char *substring)
+char *strstri(const char *string, const char *substring)
 {
 	int a, len, sublen;
 
@@ -80,7 +80,7 @@ const char *strstri(const char *string, const char *substring)
 	{
 		// See if substring matches at this point
 		if (strnicmp(&string[a], substring, sublen) == 0)
-			return string + a;
+			return (char *)string + a;
 	}
 
 	// No match
@@ -265,7 +265,7 @@ void get_screen_data(DOpusScreenData *data)
 		data->screen = GUI->screen_pointer;
 		data->draw_info = GUI->draw_info;
 		data->depth = GUI->screen_pointer->RastPort.BitMap->Depth;
-		data->pen_alloc = GUI->pen_alloc;
+		data->pen_alloc = (unsigned short)(GUI->pen_alloc & 0xffff);
 		memcpy((char *)data->pen_array, (char *)GUI->pens, sizeof(data->pen_array));
 		data->pen_count = environment->env->palette_count;
 	}
@@ -274,10 +274,11 @@ void get_screen_data(DOpusScreenData *data)
 }
 
 // Locale print-f
-static unsigned long ASM printf_hook(REG(a0, struct Hook *hook), REG(a2, ULONG dummy), REG(d0, char ch))
+static IPTR ASM printf_hook(REG(a0, struct Hook *hook), REG(a2, APTR dummy), REG(a1, IPTR ch))
 {
 	char *ptr = (char *)hook->h_Data;
-	*ptr++ = ch;
+	(void)dummy;
+	*ptr++ = (char)ch;
 	hook->h_Data = (APTR)ptr;
 	return 0;
 }
@@ -289,11 +290,11 @@ void STDARGS SAVEDS v_loc_printf(char *buffer, char *string, APTR data)
 	struct Hook hook;
 
 // Fill out hook
-#if defined(__MORPHOS__)
+#if defined(__AROS__) || defined(__MORPHOS__)
 	hook.h_Entry = (HOOKFUNC)HookEntry;
-	hook.h_SubEntry = (unsigned long (*)())printf_hook;
+	hook.h_SubEntry = (HOOKFUNC)printf_hook;
 #else
-	hook.h_Entry = (unsigned long (*)())printf_hook;
+	hook.h_Entry = (ULONG(*)())printf_hook;
 #endif
 	hook.h_Data = (APTR)buffer;
 	FormatString(locale.li_Locale, string, data, &hook);
@@ -441,6 +442,7 @@ BOOL check_closescreen(struct Screen *screen)
 {
 	ULONG lock;
 	struct Window *window = 0;
+	struct Screen *scr = 0;
 	TimerHandle *timer = 0;
 	short a;
 
@@ -449,6 +451,15 @@ BOOL check_closescreen(struct Screen *screen)
 	{
 		// Lock IntuitionBase
 		lock = LockIBase(0);
+
+		// Screen gone? It may have closed and been freed since the check started
+		for (scr = IntuitionBase->FirstScreen; scr && scr != screen; scr = scr->NextScreen)
+			;
+		if (!scr)
+		{
+			UnlockIBase(lock);
+			break;
+		}
 
 		// Go through window list
 		for (window = screen->FirstWindow; window; window = window->NextWindow)
@@ -470,7 +481,7 @@ BOOL check_closescreen(struct Screen *screen)
 					if (task && task->tc_Node.ln_Name)
 					{
 						// Owned by IPrefs?
-						if (strcmp(task->tc_Node.ln_Name, "� IPrefs �") == 0)
+						if (strcmp(task->tc_Node.ln_Name, "\xab IPrefs \xbb") == 0)
 							ok = 1;
 					}
 
@@ -501,8 +512,8 @@ BOOL check_closescreen(struct Screen *screen)
 	// Free timer
 	FreeTimer(timer);
 
-	// If window==NULL we can shut
-	return (BOOL)(!window);
+	// If the screen is still there and window==NULL we can shut
+	return (BOOL)(scr && !window);
 }
 
 // See if qualifier matches

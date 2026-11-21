@@ -23,6 +23,19 @@ char *viewcmds = "Read Play Show HexRead AnsiRead IconInfo";
 
 LIBFUNC ULONG ASM SAVEDS L_ProgressHook(REG(a0, struct Hook *), REG(a2, int skip), REG(a1, struct xadProgressInfo *));
 
+// xadmaster calls the progress hook through CallHookPkt(), which needs
+// the HookEntry gate for AROS and MorphOS native callbacks
+static void xad_init_progress_hook(struct Hook *hook, struct xoData *data)
+{
+#if defined(__AROS__) || defined(__MORPHOS__)
+	hook->h_Entry = (HOOKFUNC)HookEntry;
+	hook->h_SubEntry = (HOOKFUNC)L_ProgressHook;
+#else
+	hook->h_Entry = (ULONG(*)())L_ProgressHook;
+#endif
+	hook->h_Data = data;
+}
+
 static IPTR xad_parse_handle(const char *text)
 {
 	UQUAD value = 0;
@@ -123,7 +136,7 @@ void ChangeDir(struct xoData *data, struct Tree *cur)
 	UWORD dc = 0, fc = 0;
 	DOpusCallbackInfo *infoptr = &data->hook;
 
-	DC_CALL2(infoptr, dc_LockFileList, DC_REGA0, data->listh, DC_REGD0, TRUE);
+	DC_CALL2(infoptr, dc_LockFileList, DC_REGA0, (APTR)data->listh, DC_REGD0, TRUE);
 	// data->hook.dc_LockFileList(data->listh,TRUE);
 
 	if (data->cur)
@@ -131,7 +144,7 @@ void ChangeDir(struct xoData *data, struct Tree *cur)
 		tmp = data->cur->Child;
 		while (tmp)
 		{
-			DC_CALL2(infoptr, dc_RemoveFileEntry, DC_REGA0, data->listh, DC_REGA1, tmp->entry);
+			DC_CALL2(infoptr, dc_RemoveFileEntry, DC_REGA0, (APTR)data->listh, DC_REGA1, tmp->entry);
 			// data->hook.dc_RemoveFileEntry(data->listh,tmp->entry);
 			tmp = tmp->Next;
 		}
@@ -145,7 +158,7 @@ void ChangeDir(struct xoData *data, struct Tree *cur)
 	while (cur)
 	{
 		cur->entry = (APTR)DC_CALL3(
-			infoptr, dc_CreateFileEntry, DC_REGA0, data->listh, DC_REGA1, &cur->fib, DC_REGD0, (IPTR)NULL);
+			infoptr, dc_CreateFileEntry, DC_REGA0, (APTR)data->listh, DC_REGA1, &cur->fib, DC_REGD0, (BPTR)NULL);
 		// cur->entry=data->hook.dc_CreateFileEntry(data->listh, &cur->fib, NULL);
 		AddTail(&list, cur->entry);
 
@@ -157,9 +170,9 @@ void ChangeDir(struct xoData *data, struct Tree *cur)
 		cur = cur->Next;
 	}
 
-	DC_CALL4(infoptr, dc_SortFileList, DC_REGA0, data->listh, DC_REGA1, &list, DC_REGD0, fc, DC_REGD1, dc);
-	DC_CALL1(infoptr, dc_UnlockFileList, DC_REGA0, data->listh);
-	DC_CALL2(infoptr, dc_RefreshLister, DC_REGA0, data->listh, DC_REGD0, HOOKREFRESH_DATE | HOOKREFRESH_FULL);
+	DC_CALL4(infoptr, dc_SortFileList, DC_REGA0, (APTR)data->listh, DC_REGA1, &list, DC_REGD0, fc, DC_REGD1, dc);
+	DC_CALL1(infoptr, dc_UnlockFileList, DC_REGA0, (APTR)data->listh);
+	DC_CALL2(infoptr, dc_RefreshLister, DC_REGA0, (APTR)data->listh, DC_REGD0, HOOKREFRESH_DATE | HOOKREFRESH_FULL);
 	/*data->hook.dc_SortFileList(data->listh, &list, fc, dc);
 	data->hook.dc_UnlockFileList(data->listh);
 	data->hook.dc_RefreshLister(data->listh, HOOKREFRESH_DATE|HOOKREFRESH_FULL);*/
@@ -388,10 +401,6 @@ BOOL AllocPort(struct xoData *data)
 		AddPort(data->mp);
 #endif
 
-		sprintf(data->buf, "lister set %s handler %s quotes", data->lists, data->mp_name);
-		DC_CALL4(
-			infoptr, dc_SendCommand, DC_REGA0, IPCDATA(data->ipc), DC_REGA1, data->buf, DC_REGA2, NULL, DC_REGD0, 0);
-		// data->hook.dc_SendCommand(IPCDATA(data->ipc),data->buf,NULL,NULL);
 		sprintf(data->buf, "dopus addtrap * %s", data->mp_name);
 		DC_CALL4(
 			infoptr, dc_SendCommand, DC_REGA0, IPCDATA(data->ipc), DC_REGA1, data->buf, DC_REGA2, NULL, DC_REGD0, 0);
@@ -587,6 +596,19 @@ void _parent(struct xoData *data)
 		*((char *)PathPart(path)) = 0;
 		_cd(data, tmp);
 	}
+
+	// At the archive root of a lister we took over: leave the archive
+	// and read the real directory that contains it.  The read resets
+	// the buffer, clears our handler and delivers the "inactive" trap
+	// that ends our event loop
+	else if (data->same_lister)
+	{
+		DOpusCallbackInfo *infoptr = &data->hook;
+
+		sprintf(data->buf, "lister read %s \"%s\"", data->lists, data->origpath);
+		DC_CALL4(
+			infoptr, dc_SendCommand, DC_REGA0, IPCDATA(data->ipc), DC_REGA1, data->buf, DC_REGA2, NULL, DC_REGD0, 0);
+	}
 }
 
 void _root(struct xoData *data)
@@ -665,7 +687,7 @@ void _viewcommand(struct xoData *data, char *com, char *name)
 						 NULL,
 						 DC_REGD0,
 						 0);
-				DC_CALL2(infoptr, dc_RefreshLister, DC_REGA0, data->listh, DC_REGD0, 0);
+				DC_CALL2(infoptr, dc_RefreshLister, DC_REGA0, (APTR)data->listh, DC_REGD0, 0);
 				/*data->hook.dc_SendCommand(IPCDATA(data->ipc),data->buf,NULL,NULL);
 				data->hook.dc_RefreshLister(data->listh, NULL);*/
 				LaunchCommand(data, com, tf->FileName, "");
@@ -702,8 +724,7 @@ void _copy(struct xoData *data, char *name, char *Dest, BOOL CopyAs)
 	TreeName = AllocVec(1024, 0);
 	Drawer = AllocVec(1024, 0);
 
-	prhk.h_Entry = (ULONG(*)())L_ProgressHook;
-	prhk.h_Data = data;
+	xad_init_progress_hook(&prhk, data);
 
 	total = countchar(name) / 2;
 
@@ -924,7 +945,7 @@ void _copy(struct xoData *data, char *name, char *Dest, BOOL CopyAs)
 						 NULL,
 						 DC_REGD0,
 						 0);
-				DC_CALL2(infoptr, dc_RefreshLister, DC_REGA0, data->listh, DC_REGD0, 0);
+				DC_CALL2(infoptr, dc_RefreshLister, DC_REGA0, (APTR)data->listh, DC_REGD0, 0);
 				/*data->hook.dc_SendCommand(IPCDATA(data->ipc),data->buf,NULL,NULL);
 				data->hook.dc_RefreshLister(data->listh, NULL);*/
 			}
@@ -1019,8 +1040,7 @@ BOOL ExtractD(struct xoData *data)
 	WORD sel;
 	Att_List *list;
 
-	prhk.h_Entry = (ULONG(*)())L_ProgressHook;
-	prhk.h_Data = data;
+	xad_init_progress_hook(&prhk, data);
 
 	if ((list = Att_NewList(0)))
 	{
@@ -1091,8 +1111,7 @@ BOOL ExtractF(struct xoData *data)
 	xadERROR err;
 	BOOL retry;
 
-	prhk.h_Entry = (ULONG(*)())L_ProgressHook;
-	prhk.h_Data = data;
+	xad_init_progress_hook(&prhk, data);
 
 	data->All = 5;
 
@@ -1188,7 +1207,6 @@ BOOL ExtractF(struct xoData *data)
 
 	return (over);
 }
-///
 
 /// Main
 int LIBFUNC L_Module_Entry(REG(a0, char *args),
@@ -1199,7 +1217,7 @@ int LIBFUNC L_Module_Entry(REG(a0, char *args),
 						   REG(d1, EXT_FUNC(func_callback)))
 {
 	char arcname[512];
-	char buf[512];
+	char buf[1088];
 	STRPTR result;
 	struct xoData data;
 	struct Tree root;
@@ -1221,6 +1239,7 @@ int LIBFUNC L_Module_Entry(REG(a0, char *args),
 	data.buf = buf;
 	data.listw = NULL;
 	data.cur = NULL;
+	data.same_lister = FALSE;
 	data.locale = locale;
 	/*data.DOpusBase = DOpusBase;
 	data.DOSBase = (APTR)DOSBase;
@@ -1261,6 +1280,11 @@ int LIBFUNC L_Module_Entry(REG(a0, char *args),
 	// note: this one was commented out by the author
 	//	if( (!(data.listp2 = data.hook.dc_GetSource(IPCDATA(ipc), arcname))) ||
 	//(!(Entry=data.hook.dc_GetEntry(IPCDATA(ipc)))) )
+
+	// Remember the real directory the archive lives in (before the
+	// filename is appended); XADOpenInLister needs it to leave the
+	// archive again from the root
+	strcpy(data.origpath, arcname);
 
 	AddPart(arcname, filename, 512);
 
@@ -1381,10 +1405,15 @@ int LIBFUNC L_Module_Entry(REG(a0, char *args),
 					AddPart(arcname, Entry->name, 512);
 				}
 			}
-			xad_format_handle(data.lists, (IPTR)data.destp->lister);
-			sprintf(buf, "command source %s ScanDir %s", data.lists, data.destp->path);
-			DC_CALL4(infoptr, dc_SendCommand, DC_REGA0, IPCDATA(ipc), DC_REGA1, buf, DC_REGA2, NULL, DC_REGD0, 0);
-			// data.hook.dc_SendCommand(IPCDATA(ipc),buf,NULL,NULL);
+			// No explicit destination refresh here.  This code runs inside the
+			// function process that holds the destination lister's busy lock, so
+			// a "command source <lister> ScanDir <path>" round-trip launches a
+			// second function process which cannot re-lock the busy lister
+			// (LISTER_BUSY answers IPC_ABORT), drops the lister handle and ends
+			// up opening a duplicate lister for the destination instead of
+			// refreshing it (issue #174).  The XADExtract filetype function
+			// carries the "rescan destination" flag, which now refreshes the
+			// destination lister when the function unwinds.
 
 			xadFreeObject(data.ArcInf, (IPTR)NULL);
 		}
@@ -1404,44 +1433,152 @@ int LIBFUNC L_Module_Entry(REG(a0, char *args),
 	//		data.listh = (IPTR)data.listp2->lister;
 	//		sprintf(data.lists, "%d", data.listh);
 
-	if (!DC_CALL4(infoptr,
-				  dc_SendCommand,
-				  DC_REGA0,
-				  IPCDATA(ipc),
-				  DC_REGA1,
-				  "lister new",
-				  DC_REGA2,
-				  (APTR)&result,
-				  DC_REGD0,
-				  COMMANDF_RESULT))
-	// if(!data.hook.dc_SendCommand(IPCDATA(ipc), "lister new", &result, COMMANDF_RESULT))
+	// XADOpenInLister: take over the source lister instead of opening
+	// a fresh one.  Fall back to a new lister when there is no source
+	// lister (desktop and AppMessage double-clicks pass none) or its
+	// buffer already belongs to another custom handler (another
+	// archive, an FTP session, ...)
+	if (mod_id == 2 && data.listp2->lister)
 	{
-		if (!result)
-		{
-			FreeMemHandle(data.rhand);
-			RemoveTemp(&data);
-			return 0;
-		}
-
-		data.listh = xad_parse_handle(result);
-		FreeVec(result);
-
-		if (!data.listh)
-		{
-			FreeMemHandle(data.rhand);
-			RemoveTemp(&data);
-			return 0;
-		}
-
+		data.listh = (IPTR)data.listp2->lister;
 		xad_format_handle(data.lists, data.listh);
 
-		//		ErrorReq(&data, data.lists); // *********************
+		sprintf(buf, "lister query %s handler", data.lists);
+		if (!DC_CALL4(
+				infoptr, dc_SendCommand, DC_REGA0, IPCDATA(ipc), DC_REGA1, buf, DC_REGA2, (APTR)&result, DC_REGD0, COMMANDF_RESULT))
+		{
+			if (result)
+			{
+				data.same_lister = (result[0] == 0);
+				FreeVec(result);
+			}
+		}
 
-		if (AllocPort(&data))
+		if (!data.same_lister)
+			data.listh = 0;
+	}
+
+	if (!data.same_lister)
+	{
+		if (!DC_CALL4(infoptr,
+					  dc_SendCommand,
+					  DC_REGA0,
+					  IPCDATA(ipc),
+					  DC_REGA1,
+					  "lister new",
+					  DC_REGA2,
+					  (APTR)&result,
+					  DC_REGD0,
+					  COMMANDF_RESULT))
+		// if(!data.hook.dc_SendCommand(IPCDATA(ipc), "lister new", &result, COMMANDF_RESULT))
+		{
+			if (!result)
+			{
+				FreeMemHandle(data.rhand);
+				RemoveTemp(&data);
+				return 0;
+			}
+
+			data.listh = xad_parse_handle(result);
+			FreeVec(result);
+
+			if (!data.listh)
+			{
+				FreeMemHandle(data.rhand);
+				RemoveTemp(&data);
+				return 0;
+			}
+
+			xad_format_handle(data.lists, data.listh);
+		}
+
+		// Could not get a lister at all
+		else
+		{
+			FreeMemHandle(data.rhand);
+			RemoveTemp(&data);
+			return 0;
+		}
+	}
+
+	// Validate the archive before touching the lister: the takeover
+	// below empties the buffer and installs the handler, so on failure
+	// the source lister must still be untouched (and no fresh lister
+	// should have been opened either)
+	if (!(data.ArcInf = xadAllocObject(XADOBJ_ARCHIVEINFO, (IPTR)NULL)))
+	{
+		FreeMemHandle(data.rhand);
+		RemoveTemp(&data);
+		return 0;
+	}
+
+	err = xadGetInfo(data.ArcInf, XAD_INFILENAME, (IPTR)arcname, TAG_DONE);
+	if (!err)
+	{
+		data.ArcMode = data.ArcInf->xai_Client->xc_Flags & XADCF_DISKARCHIVER;
+	}
+	else if (err == XADERR_FILETYPE)
+	{
+		if (!(err = xadGetDiskInfo(data.ArcInf, XAD_INFILENAME, (IPTR)arcname, TAG_DONE)))
+		{
+			data.ArcMode = XADCF_DISKARCHIVER;
+		}
+	}
+	else if ((!err) && data.ArcMode)
+	{
+		struct TagItem ti[2];
+
+		xadFreeInfo(data.ArcInf);
+		ti[0].ti_Tag = XAD_INFILENAME;
+		ti[0].ti_Data = (IPTR)arcname;
+		ti[1].ti_Tag = TAG_DONE;
+		err = xadGetDiskInfo(data.ArcInf, XAD_INDISKARCHIVE, (IPTR)ti, TAG_DONE);
+	}
+
+	if (err)
+	{
+		ErrorReq(&data, xadGetErrorText(err));
+		xadFreeObject(data.ArcInf, (IPTR)NULL);
+		FreeMemHandle(data.rhand);
+		RemoveTemp(&data);
+		return 0;
+	}
+	if (AllocPort(&data))
+	{
+		if (data.same_lister)
+		{
+			// The filetype function that invoked us holds this lister
+			// busy for the whole module call; clear the visual busy
+			// state so the lister stays usable while browsing
+			sprintf(buf, "lister set %s busy off", data.lists);
+			DC_CALL4(
+				infoptr, dc_SendCommand, DC_REGA0, IPCDATA(ipc), DC_REGA1, buf, DC_REGA2, NULL, DC_REGD0, 0);
+
+			// The taken-over lister still shows the real directory it was
+			// reading; swap it to a fresh buffer so those entries don't
+			// linger beneath the archive contents.  Deferred until the
+			// port exists so an AllocPort failure leaves the lister
+			// untouched; no handler is installed yet, so the swap's
+			// cleanup of the old buffer stays quiet.  The old buffer
+			// goes to the cache
+			sprintf(buf, "lister empty %s", data.lists);
+			DC_CALL4(
+				infoptr, dc_SendCommand, DC_REGA0, IPCDATA(ipc), DC_REGA1, buf, DC_REGA2, NULL, DC_REGD0, 0);
+		}
+		else
 		{
 			sprintf(buf, "lister wait %s quick", data.lists);
-			DC_CALL4(infoptr, dc_SendCommand, DC_REGA0, IPCDATA(ipc), DC_REGA1, buf, DC_REGA2, NULL, DC_REGD0, 0);
+			DC_CALL4(
+				infoptr, dc_SendCommand, DC_REGA0, IPCDATA(ipc), DC_REGA1, buf, DC_REGA2, NULL, DC_REGD0, 0);
 			// data.hook.dc_SendCommand(IPCDATA(ipc), buf, NULL, NULL);
+		}
+
+		// Install the handler after the buffer swap: swapping with the
+		// handler already installed makes RXCMD_EMPTY's cleanup of the
+		// old buffer queue an "inactive" trap, which the event loop
+		// would consume as its first message and end the browse at once
+		sprintf(buf, "lister set %s handler %s quotes", data.lists, data.mp_name);
+		DC_CALL4(infoptr, dc_SendCommand, DC_REGA0, IPCDATA(ipc), DC_REGA1, buf, DC_REGA2, NULL, DC_REGD0, 0);
 
 			strcpy(data.listpath, data.rootpath);
 			sprintf(buf, "lister set %s path %s", data.lists, data.listpath);
@@ -1454,13 +1591,20 @@ int LIBFUNC L_Module_Entry(REG(a0, char *args),
 
 			sprintf(buf, "lister set %s title %s", data.lists, DOpusGetString(locale, MSG_READING_ARCHIVE));
 			DC_CALL4(infoptr, dc_SendCommand, DC_REGA0, IPCDATA(ipc), DC_REGA1, buf, DC_REGA2, NULL, DC_REGD0, 0);
-			DC_CALL2(infoptr, dc_RefreshLister, DC_REGA0, data.listh, DC_REGD0, HOOKREFRESH_FULL);
+			DC_CALL2(infoptr, dc_RefreshLister, DC_REGA0, (APTR)data.listh, DC_REGD0, HOOKREFRESH_FULL);
 			/*data.hook.dc_SendCommand(IPCDATA(ipc),buf,NULL,NULL);
 			data.hook.dc_RefreshLister(data.listh, HOOKREFRESH_FULL);*/
 
-			sprintf(buf, "lister wait %s quick", data.lists);
-			DC_CALL4(infoptr, dc_SendCommand, DC_REGA0, IPCDATA(ipc), DC_REGA1, buf, DC_REGA2, NULL, DC_REGD0, 0);
-			// data.hook.dc_SendCommand(IPCDATA(ipc), buf, NULL, NULL);
+			// The taken-over lister stays function-locked until we return;
+			// a "lister wait" on it would never come back
+			if (!data.same_lister)
+			{
+				sprintf(buf, "lister wait %s quick", data.lists);
+				DC_CALL4(
+					infoptr, dc_SendCommand, DC_REGA0, IPCDATA(ipc), DC_REGA1, buf, DC_REGA2, NULL, DC_REGD0, 0);
+				// data.hook.dc_SendCommand(IPCDATA(ipc), buf, NULL, NULL);
+			}
+
 
 			data.listp.lister = (APTR)data.listh;
 			*data.listp.buffer = data.listp.flags = 0;
@@ -1468,40 +1612,13 @@ int LIBFUNC L_Module_Entry(REG(a0, char *args),
 			data.listw = (APTR)DC_CALL1(infoptr, dc_GetWindow, DC_REGA0, &data.listp);
 			// data.listw = data.hook.dc_GetWindow(&data.listp);
 
-			if ((data.ArcInf = xadAllocObject(XADOBJ_ARCHIVEINFO, (IPTR)NULL)))
-			{
-				err = xadGetInfo(data.ArcInf, XAD_INFILENAME, (IPTR)arcname, TAG_DONE);
-				if (!err)
-				{
-					data.ArcMode = data.ArcInf->xai_Client->xc_Flags & XADCF_DISKARCHIVER;
-				}
-				else if (err == XADERR_FILETYPE)
-				{
-					if (!(err = xadGetDiskInfo(data.ArcInf, XAD_INFILENAME, (IPTR)arcname, TAG_DONE)))
-					{
-						data.ArcMode = XADCF_DISKARCHIVER;
-					}
-				}
-				else if ((!err) && data.ArcMode)
-				{
-					struct TagItem ti[2];
-
-					xadFreeInfo(data.ArcInf);
-					ti[0].ti_Tag = XAD_INFILENAME;
-					ti[0].ti_Data = (IPTR)arcname;
-					ti[1].ti_Tag = TAG_DONE;
-					err = xadGetDiskInfo(data.ArcInf, XAD_INDISKARCHIVE, (IPTR)ti, TAG_DONE);
-				}
-
-				if (!err)
-				{
 					BuildTree(&data);
 					ChangeDir(&data, &root);
 
 					sprintf(buf, "lister set %s title XADopus: %s", data.lists, FilePart(arcname));
 					DC_CALL4(
 						infoptr, dc_SendCommand, DC_REGA0, IPCDATA(ipc), DC_REGA1, buf, DC_REGA2, NULL, DC_REGD0, 0);
-					DC_CALL2(infoptr, dc_RefreshLister, DC_REGA0, data.listh, DC_REGD0, HOOKREFRESH_FULL);
+					DC_CALL2(infoptr, dc_RefreshLister, DC_REGA0, (APTR)data.listh, DC_REGD0, HOOKREFRESH_FULL);
 					/*data.hook.dc_SendCommand(IPCDATA(ipc), buf, NULL, NULL);
 					data.hook.dc_RefreshLister(data.listh, HOOKREFRESH_FULL);*/
 
@@ -1574,20 +1691,10 @@ int LIBFUNC L_Module_Entry(REG(a0, char *args),
 						}
 					}
 					xadFreeInfo(data.ArcInf);
-				}
-				else
-				{
-					sprintf(buf, "dopus remtrap * %s", data.mp_name);
-					DC_CALL4(
-						infoptr, dc_SendCommand, DC_REGA0, IPCDATA(ipc), DC_REGA1, buf, DC_REGA2, NULL, DC_REGD0, 0);
-					// data.hook.dc_SendCommand(IPCDATA(ipc), buf, NULL, NULL);
-					ErrorReq(&data, xadGetErrorText(err));
-				}
-				xadFreeObject(data.ArcInf, (IPTR)NULL);
-			}
 			FreePort(&data);
-		}
 	}
+
+	xadFreeObject(data.ArcInf, (IPTR)NULL);
 
 	FreeMemHandle(data.rhand);
 	RemoveTemp(&data);

@@ -733,7 +733,7 @@ int LIBFUNC L_CalcObjectDims(REG(a0, void *parent),
  ****************************************************************************/
 
 int LIBFUNC L_CalcWindowDims(REG(a0, struct Screen *screen),
-							 REG(a1, ConfigWindow *win_pos),
+							 REG(a1, const ConfigWindow *win_pos),
 							 REG(a2, struct IBox *dest_pos),
 							 REG(a3, struct TextFont *font),
 							 REG(d0, ULONG flags))
@@ -801,7 +801,7 @@ int LIBFUNC L_CalcWindowDims(REG(a0, struct Screen *screen),
  ****************************************************************************/
 
 ObjectList *LIBFUNC L_AddObjectList(REG(a0, struct Window *window),
-									REG(a1, ObjectDef *objects),
+									REG(a1, const ObjectDef *objects),
 									REG(a6, struct MyLibrary *libbase))
 {
 	ObjectList *list;
@@ -945,6 +945,7 @@ ObjectList *LIBFUNC L_AddObjectList(REG(a0, struct Window *window),
 			struct Gadget *firstgad;
 			HookData *hook = 0;
 			short place;
+			BOOL slider_level = FALSE;
 
 			// Set gadget text and font
 			newgad.ng_GadgetText = new_object->text;
@@ -966,19 +967,26 @@ ObjectList *LIBFUNC L_AddObjectList(REG(a0, struct Window *window),
 			lasttag = 0;
 			while ((tag = FindTagItem(GTCustom_CallBack, taglist)))
 			{
-				struct Hook hook;
-
 				// Check that this tag hasn't been found before
 				if (lasttag == tag)
 					break;
 
-				// Fill out a hook
-				hook.h_Entry = (ULONG(*)())tag->ti_Data;
-				hook.h_SubEntry = 0;
-				hook.h_Data = 0;
+#ifdef __AROS__
+				// Call the call-back with its real arguments
+				((void (*)(struct TagItem *, struct Window *))(IPTR)tag->ti_Data)(tag, window);
+#else
+				{
+					struct Hook hook;
 
-				// Call the hook
-				CallHookPkt(&hook, (void *)window, (void *)tag);
+					// Fill out a hook
+					hook.h_Entry = (ULONG(*)())tag->ti_Data;
+					hook.h_SubEntry = 0;
+					hook.h_Data = 0;
+
+					// Call the hook
+					CallHookPkt(&hook, (void *)window, (void *)tag);
+				}
+#endif
 
 				// Remember this tag
 				lasttag = tag;
@@ -1046,6 +1054,14 @@ ObjectList *LIBFUNC L_AddObjectList(REG(a0, struct Window *window),
 					new_object->gl_info.gl_gadget.choice_min = tag->ti_Data;
 				if ((tag = FindTagItem(GTSL_Max, taglist)))
 					new_object->gl_info.gl_gadget.choice_max = tag->ti_Data + 1;
+
+				// GadTools draws the level with JAM2 in BACKGROUNDPEN, which
+				// paints boxes over a window backfill. We draw it ourselves.
+				if (_layout_slider_has_level(taglist))
+				{
+					slider_level = TRUE;
+					new_object->gl_info.gl_gadget.data = GetTagData(GTSL_Level, 0, taglist);
+				}
 			}
 
 			/*
@@ -1084,7 +1100,7 @@ ObjectList *LIBFUNC L_AddObjectList(REG(a0, struct Window *window),
 					struct TagItem *tag;
 
 // Fill out hook
-#if defined(__MORPHOS__)
+#if defined(__AROS__) || defined(__MORPHOS__)
 					hook->hook.h_Entry = (HOOKFUNC)HookEntry;
 					hook->hook.h_SubEntry = (HOOKFUNC)string_edit_hook;
 #else
@@ -1466,6 +1482,26 @@ ObjectList *LIBFUNC L_AddObjectList(REG(a0, struct Window *window),
 				// Create gadget context
 				if (CreateContext(&new_object->gl_info.gl_gadget.context))
 				{
+					static Tag level_ids[] = {GTSL_LevelFormat, GTSL_MaxLevelLen, GTSL_MaxPixelLen, TAG_DONE};
+					struct TagItem *gt_tags = taglist;
+
+					// Hide every level tag from GadTools. Some GadTools (AROS)
+					// take the last of repeated tags and add the level for any
+					// of these, so they have to go, not just be overridden.
+					// GadTools gets its own copy; we keep ours for drawing.
+					if (slider_level)
+					{
+						if ((gt_tags = CloneTagItems(taglist)))
+							FilterTagItems(gt_tags, level_ids, TAGFILTER_NOT);
+
+						// No memory: leave the level to GadTools
+						else
+						{
+							gt_tags = taglist;
+							slider_level = FALSE;
+						}
+					}
+
 					new_object->gl_info.gl_gadget.gadget = CreateGadget(new_object->object_kind,
 																		new_object->gl_info.gl_gadget.context,
 																		&newgad,
@@ -1480,14 +1516,24 @@ ObjectList *LIBFUNC L_AddObjectList(REG(a0, struct Window *window),
 																		(hook) ? STRINGA_EditHook : TAG_IGNORE,
 																		hook,
 																		TAG_MORE,
-																		(IPTR)taglist);
+																		(IPTR)gt_tags);
+
+					// Free the GadTools copy
+					if (gt_tags != taglist)
+						FreeTagItems(gt_tags);
+
+					// GadTools draws this level after all; a kept taglist
+					// (GTCustom_CopyTags) must not make us draw it again
+					else if (!slider_level && (tag = FindTagItem(GTSL_LevelFormat, taglist)) &&
+							 _layout_slider_has_level(taglist))
+						tag->ti_Tag = TAG_IGNORE;
 				}
 			}
 			break;
 			}
 
-			// Want to keep the taglist?
-			if (FindTagItem(GTCustom_CopyTags, taglist))
+			// Want to keep the taglist? (the slider level drawing needs it)
+			if (slider_level || FindTagItem(GTCustom_CopyTags, taglist))
 			{
 				// Store taglist pointer
 				new_object->tags = taglist;
@@ -1831,6 +1877,118 @@ GL_Object *LIBFUNC L_GetObject(REG(a0, ObjectList *list), REG(d0, int id))
 }
 
 /****************************************************************************
+						Show the level of a slider
+ ****************************************************************************/
+
+// Is this a level format we can print safely: up to 32 characters with a
+// single plain %ld (no width or other conversions; %% is allowed)?
+static BOOL _layout_slider_format_ok(const char *format)
+{
+	short pos, conversions = 0;
+
+	for (pos = 0; format[pos]; pos++)
+	{
+		if (pos >= 32)
+			return FALSE;
+		if (format[pos] != '%')
+			continue;
+		if (format[pos + 1] == '%')
+			pos++;
+		else if (format[pos + 1] == 'l' && format[pos + 2] == 'd')
+		{
+			pos += 2;
+			conversions++;
+		}
+		else
+			return FALSE;
+	}
+	return (BOOL)(conversions == 1);
+}
+
+// Does the library draw the level of this slider? Only for the level
+// beside the right edge without a display function; anything else is left
+// to GadTools as before.
+BOOL _layout_slider_has_level(struct TagItem *tags)
+{
+	char *format;
+
+	return (BOOL)((format = (char *)GetTagData(GTSL_LevelFormat, 0, tags)) && _layout_slider_format_ok(format) &&
+				  GetTagData(GTSL_LevelPlace, PLACETEXT_LEFT, tags) == PLACETEXT_RIGHT &&
+				  !FindTagItem(GTSL_DispFunc, tags));
+}
+
+// Draw the level of a slider created with GTSL_LevelFormat. The text goes
+// down in JAM1 after an EraseRect(), so a window backfill shows through
+// instead of the BACKGROUNDPEN box GadTools would draw.
+void _layout_slider_level(struct Window *window, GL_Object *object, long level)
+{
+	struct RastPort rp;
+	struct TextExtent extent;
+	char buf[80];
+	short x, y, width, len;
+
+	// Only sliders whose level we draw
+	if (!window || !object || object->type != OD_GADGET || object->object_kind != SLIDER_KIND || !object->tags ||
+		!_layout_slider_has_level(object->tags))
+		return;
+
+	// GadTools keeps the level inside the range
+	if (object->gl_info.gl_gadget.choice_max > object->gl_info.gl_gadget.choice_min)
+	{
+		if (level < object->gl_info.gl_gadget.choice_min)
+			level = object->gl_info.gl_gadget.choice_min;
+		else if (level >= object->gl_info.gl_gadget.choice_max)
+			level = object->gl_info.gl_gadget.choice_max - 1;
+	}
+
+	// Get rastport copy
+	rp = *window->RPort;
+
+	// Space reserved for the level
+	if (!(width = GetTagData(GTSL_MaxPixelLen, 0, object->tags)))
+		width = GetTagData(GTSL_MaxLevelLen, 2, object->tags) * rp.Font->tf_XSize;
+
+	// Build the text and clip it to the reserved space
+	lsprintf(buf, (char *)GetTagData(GTSL_LevelFormat, 0, object->tags), level);
+	len = TextFit(&rp, buf, strlen(buf), &extent, 0, 1, width, rp.TxHeight);
+
+	// Position it beside the gadget, as GadTools does
+	x = object->dims.Left + object->dims.Width + 8;
+	y = object->dims.Top + ((object->dims.Height - rp.TxHeight + 1) >> 1);
+
+	// Clear the old level through the window backfill
+	EraseRect(&rp, x, y, x + width - 1, y + rp.TxHeight - 1);
+
+	// Draw the new one
+	SetAPen(&rp, DATA(window)->drawinfo->dri_Pens[TEXTPEN]);
+	SetDrMd(&rp, JAM1);
+	Move(&rp, x, y + rp.TxBaseline);
+	Text(&rp, buf, len);
+}
+
+// A slider sends IDCMP_MOUSEMOVE while it is dragged; show the new level
+void _layout_slider_message(struct IntuiMessage *msg)
+{
+	ObjectList *list;
+	GL_Object *object;
+
+	// Find the slider the message came from. IAddress need not be a gadget,
+	// so compare pointers only.
+	for (list = OBJLIST(msg->IDCMPWindow); list->node.mln_Succ; list = (ObjectList *)list->node.mln_Succ)
+	{
+		for (object = list->firstobject; object; object = object->next)
+		{
+			if (object->type == OD_GADGET && object->object_kind == SLIDER_KIND &&
+				(APTR)GADGET(object) == msg->IAddress)
+			{
+				_layout_slider_level(msg->IDCMPWindow, object, (WORD)msg->Code);
+				return;
+			}
+		}
+	}
+}
+
+/****************************************************************************
 							  Display an object
  ****************************************************************************/
 
@@ -1851,9 +2009,12 @@ void LIBFUNC L_DisplayObject(REG(a0, struct Window *window),
 	if (!window || !object)
 		return;
 
-	// Don't do anything for gadgets (yet)
+	// Gadgets draw themselves, apart from slider levels
 	if (object->type == OD_GADGET)
+	{
+		_layout_slider_level(window, object, (WORD)object->gl_info.gl_gadget.data);
 		return;
+	}
 
 	// Get window data
 	data = (WindowData *)window->UserData;
@@ -2281,7 +2442,7 @@ void LIBFUNC L_DisplayObject(REG(a0, struct Window *window),
 						  Attach a menu to a window
  ****************************************************************************/
 
-void LIBFUNC L_AddWindowMenus(REG(a0, struct Window *window), REG(a1, MenuData *menudata))
+void LIBFUNC L_AddWindowMenus(REG(a0, struct Window *window), REG(a1, const MenuData *menudata))
 {
 	struct TagItem tags[2];
 

@@ -54,6 +54,228 @@ struct OwnDiskObject
 	#define ISOWN(x) (((struct OwnDiskObject *)x)->ownmagic == OWN_MAGIC && ((struct OwnDiskObject *)x)->ownptr == x)
 #endif
 
+// Can this mask be used to draw into this bitmap?
+static BOOL backdrop_mask_blittable(struct BitMap *bm, APTR mask)
+{
+	return (BOOL)(display_rtg_bitmap(bm) || (TypeOfMem(mask) & MEMF_CHIP));
+}
+
+#ifndef USE_DRAWICONSTATE
+// Memory type for icon masks on the current screen
+static ULONG backdrop_mask_memory(void)
+{
+	// No screen yet; stay with chip, backdrop_init_info() checks again
+	if (!GUI->screen_pointer)
+		return MEMF_CHIP;
+	return display_rtg_bitmap(GUI->screen_pointer->RastPort.BitMap) ? MEMF_ANY : MEMF_CHIP;
+}
+
+// Draw an icon image through its mask. Returns FALSE if the mask could not
+// be used, so the caller draws the image without it.
+static BOOL backdrop_blit_icon_mask(struct BitMap *bitmap,
+									struct RastPort *rp,
+									short left,
+									short top,
+									struct Image *image,
+									UWORD *mask)
+{
+	UWORD *chip_mask = 0;
+	long size;
+
+	// Mask is in fast memory (RTG screen) but the blitter draws into this
+	// native bitmap (eg a BOB drag image); give it a chip copy
+	if (!backdrop_mask_blittable(rp->BitMap, mask))
+	{
+		size = RASSIZE(image->Width, image->Height);
+		if (!(chip_mask = AllocVec(size, MEMF_CHIP)))
+			return FALSE;
+		CopyMem((char *)mask, (char *)chip_mask, size);
+		mask = chip_mask;
+	}
+
+	// Draw using the mask
+	BltMaskBitMapRastPort(bitmap, 0, 0, rp, left, top, image->Width, image->Height, 0xe0, (PLANEPTR)mask);
+
+	// Free temporary copy once the blitter is done with it
+	if (chip_mask)
+	{
+		WaitBlit();
+		FreeVec(chip_mask);
+	}
+	return TRUE;
+}
+#endif
+
+#define DRAWIN_ALL 0
+#define DRAWIN_BELOW 1
+#define DRAWIN_ABOVE 2
+
+// Get the window rectangle of an object's image, with its border if it has one,
+// when it is drawn at left/top
+static void backdrop_image_rect(BackdropInfo *info,
+								BackdropObject *object,
+								short left,
+								short top,
+								struct Rectangle *rect)
+{
+	short border_x = 0, border_y_top = 0, border_y_bottom = 0;
+
+	// Border?
+	if (backdrop_icon_border(object))
+	{
+		// Use default border
+		border_x = ICON_BORDER_X;
+		border_y_top = ICON_BORDER_Y_TOP;
+		border_y_bottom = ICON_BORDER_Y_BOTTOM;
+	}
+
+	rect->MinX = left - border_x + info->size.MinX - info->offset_x;
+	rect->MinY = top - border_y_top + info->size.MinY - info->offset_y;
+	rect->MaxX = left + object->pos.Width + border_x - 1 + info->size.MinX - info->offset_x;
+	rect->MaxY = top + object->pos.Height + border_y_bottom - 1 + info->size.MinY - info->offset_y;
+}
+
+// Get the rectangle of an object's label as last drawn; FALSE if it has none
+static BOOL backdrop_label_rect(BackdropObject *object, struct Rectangle *rect)
+{
+	if (object->show_rect.MaxY <= object->image_rect.MaxY)
+		return FALSE;
+	rect->MinX = object->show_rect.MinX;
+	rect->MinY = object->image_rect.MaxY + 1;
+	rect->MaxX = object->show_rect.MaxX;
+	rect->MaxY = object->show_rect.MaxY;
+	return TRUE;
+}
+
+// Is this a positioned object with its image or label in part of a rectangle?
+static BOOL backdrop_object_in_rect(BackdropInfo *info, BackdropObject *object, struct Rectangle *rect)
+{
+	struct Rectangle part;
+
+	if (!object->icon || object->flags & (BDOF_NO_POSITION | BDOF_SHOW_PENDING))
+		return FALSE;
+
+	// Image where it is now, or label as last drawn
+	backdrop_image_rect(info, object, object->pos.Left, object->pos.Top, &part);
+	if (geo_box_intersect(&part, rect))
+		return TRUE;
+	return (BOOL)(backdrop_label_rect(object, &part) && geo_box_intersect(&part, rect));
+}
+
+// Does this object blend its image with what is under it? Icon images can (the soft
+// alpha edges with IconLib on RTG, PNG icons on MorphOS; a border only frames the image),
+// so drawing one over itself doubles those edges and the area under it is cleared
+// first. AppIcons with a render hook paint their own area
+static BOOL backdrop_blends(BackdropObject *object)
+{
+	return (BOOL)(object->icon && !(object->type == BDO_APP_ICON && ((AppEntry *)object->misc_data)->render_hook));
+}
+
+// Make a region of a rectangle within the window's current clip region; 0 without memory
+static struct Region *backdrop_rect_region(BackdropInfo *info, struct Rectangle *rect)
+{
+	struct Layer *layer = info->window->WLayer;
+	struct Region *region;
+
+	if ((region = NewRegion()))
+	{
+		if (!OrRectRegion(region, rect) || (layer->ClipRegion && !AndRegionRegion(layer->ClipRegion, region)))
+		{
+			DisposeRegion(region);
+			region = 0;
+		}
+	}
+	return region;
+}
+
+// Draw the objects that cover part of a cleared rectangle, clipped to it (region, from
+// backdrop_rect_region()), bottom first as in backdrop_show_objects(). skip is left out;
+// DRAWIN_BELOW or DRAWIN_ABOVE only draws the objects under or over it. Called with the
+// window locked
+static void backdrop_draw_in_rect(BackdropInfo *info,
+								  struct Rectangle *rect,
+								  struct Region *region,
+								  BackdropObject *skip,
+								  short which)
+{
+	struct Layer *layer = info->window->WLayer;
+	struct Region *old;
+	BackdropObject *object;
+	BOOL above = 0;
+
+	// Clip to the rectangle
+	old = InstallClipRegion(layer, region);
+
+	// Go through backdrop list (backwards)
+	for (object = (BackdropObject *)info->objects.list.lh_TailPred; object->node.ln_Pred;
+		 object = (BackdropObject *)object->node.ln_Pred)
+	{
+		// Objects after this one in the walk are over it
+		if (object == skip)
+		{
+			above = 1;
+			continue;
+		}
+		if ((which == DRAWIN_BELOW && above) || (which == DRAWIN_ABOVE && !above))
+			continue;
+
+		if (backdrop_object_in_rect(info, object, rect))
+			backdrop_draw_object(info,
+								 object,
+								 BRENDERF_REAL | BRENDERF_ERASED,
+								 &info->rp,
+								 object->pos.Left,
+								 object->pos.Top);
+	}
+
+	InstallClipRegion(layer, old);
+}
+
+// Draw a blending object over what is on the display: clear its image area, then draw
+// it and the objects overlapping that area in their stacking order. Called with the
+// window locked
+static void backdrop_draw_over(BackdropInfo *info, BackdropObject *object, UWORD flags)
+{
+	struct Rectangle rect;
+	struct Region *region = 0;
+	BackdropObject *test;
+	BOOL above = 1, over = 0, under = 0;
+
+	backdrop_image_rect(info, object, object->pos.Left, object->pos.Top, &rect);
+
+	// Find overlapping objects; the ones before it in the list are over it
+	for (test = (BackdropObject *)info->objects.list.lh_Head; test->node.ln_Succ;
+		 test = (BackdropObject *)test->node.ln_Succ)
+	{
+		if (test == object)
+			above = 0;
+		else if (backdrop_object_in_rect(info, test, &rect))
+		{
+			if (above)
+				over = 1;
+			else
+				under = 1;
+		}
+	}
+
+	// Overlapping objects are redrawn clipped to the area. Without memory for that,
+	// draw over what is there rather than leave a hole
+	if ((under || over) && !(region = backdrop_rect_region(info, &rect)))
+	{
+		backdrop_draw_object(info, object, flags | BRENDERF_REAL, &info->rp, object->pos.Left, object->pos.Top);
+		return;
+	}
+
+	EraseRect(&info->rp, rect.MinX, rect.MinY, rect.MaxX, rect.MaxY);
+	if (under)
+		backdrop_draw_in_rect(info, &rect, region, object, DRAWIN_BELOW);
+	backdrop_draw_object(info, object, flags | BRENDERF_REAL | BRENDERF_ERASED, &info->rp, object->pos.Left, object->pos.Top);
+	if (over)
+		backdrop_draw_in_rect(info, &rect, region, object, DRAWIN_ABOVE);
+	if (region)
+		DisposeRegion(region);
+}
+
 // Scroll the icons
 void backdrop_scroll_objects(BackdropInfo *info, short off_x, short off_y)
 {
@@ -136,41 +358,56 @@ void backdrop_scroll_objects(BackdropInfo *info, short off_x, short off_y)
 		// Got temporary region?
 		if (info->temp_region)
 		{
-			struct Rectangle rect;
+			struct Rectangle rect[2];
+			short count = 0, a;
 
-			// Get refresh region
-			rect.MinX = (off_x == 0) ? info->size.MinX : ((off_x > 0) ? info->size.MaxX - off_x : info->size.MinX);
-			rect.MaxX = (off_x == 0) ? info->size.MaxX : ((off_x > 0) ? info->size.MaxX : info->size.MinX - off_x);
-			rect.MinY = (off_y == 0) ? info->size.MinY : ((off_y > 0) ? info->size.MaxY - off_y : info->size.MinY);
-			rect.MaxY = (off_y == 0) ? info->size.MaxY : ((off_y > 0) ? info->size.MaxY : info->size.MinY - off_y);
-
-			// Bounds check region
-			if (rect.MinX < info->size.MinX)
-				rect.MinX = info->size.MinX;
-			if (rect.MinY < info->size.MinY)
-				rect.MinY = info->size.MinY;
-			if (rect.MaxX > info->size.MaxX)
-				rect.MaxX = info->size.MaxX;
-			if (rect.MaxY > info->size.MaxY)
-				rect.MaxY = info->size.MaxY;
-
-			// Add to damage list?
-			if (damage)
+			// Columns scrolled in. Only these need drawing: redrawing pixels that were
+			// already there changes them when icon edges are blended over the background
+			if (off_x)
 			{
-				// Or rectangle in
-				OrRectRegion(info->window->WLayer->DamageList, &rect);
+				rect[count].MinX = (off_x > 0) ? info->size.MaxX - off_x + 1 : info->size.MinX;
+				rect[count].MaxX = (off_x > 0) ? info->size.MaxX : info->size.MinX - off_x - 1;
+				rect[count].MinY = info->size.MinY;
+				rect[count].MaxY = info->size.MaxY;
+				++count;
 			}
 
-			// Manually refresh
-			else
+			// Rows scrolled in
+			if (off_y)
 			{
-				// Set refresh region
+				rect[count].MinX = info->size.MinX;
+				rect[count].MaxX = info->size.MaxX;
+				rect[count].MinY = (off_y > 0) ? info->size.MaxY - off_y + 1 : info->size.MinY;
+				rect[count].MaxY = (off_y > 0) ? info->size.MaxY : info->size.MinY - off_y - 1;
+				++count;
+			}
+
+			// No movement, refresh everything
+			if (!count)
+				rect[count++] = info->size;
+
+			// Set refresh region
+			if (!damage)
 				ClearRegion(info->temp_region);
-				OrRectRegion(info->temp_region, &rect);
+			for (a = 0; a < count; a++)
+			{
+				// Bounds check region
+				if (rect[a].MinX < info->size.MinX)
+					rect[a].MinX = info->size.MinX;
+				if (rect[a].MinY < info->size.MinY)
+					rect[a].MinY = info->size.MinY;
+				if (rect[a].MaxX > info->size.MaxX)
+					rect[a].MaxX = info->size.MaxX;
+				if (rect[a].MaxY > info->size.MaxY)
+					rect[a].MaxY = info->size.MaxY;
 
-				// Install region
-				InstallClipRegion(info->window->WLayer, info->temp_region);
+				// Add to damage list, or to the region we refresh manually
+				OrRectRegion((damage) ? info->window->WLayer->DamageList : info->temp_region, &rect[a]);
 			}
+
+			// Manual refresh? Install region
+			if (!damage)
+				InstallClipRegion(info->window->WLayer, info->temp_region);
 		}
 
 		// Manual refresh?
@@ -285,6 +522,23 @@ void backdrop_show_objects(BackdropInfo *info, UWORD flags)
 		// Not just clearing?
 		if ((flags & BDSF_CLEAR_ONLY) != BDSF_CLEAR_ONLY)
 		{
+			// Drawing over the display? Clear under the blending images first. Every
+			// object is drawn below, in order, so overlapping ones come back too
+			if (!(flags & BDSF_CLEAR))
+			{
+				for (object = (BackdropObject *)info->objects.list.lh_Head; object->node.ln_Succ;
+					 object = (BackdropObject *)object->node.ln_Succ)
+				{
+					struct Rectangle rect;
+
+					if (!(object->flags & (BDOF_NO_POSITION | BDOF_SHOW_PENDING)) && backdrop_blends(object))
+					{
+						backdrop_image_rect(info, object, object->pos.Left, object->pos.Top, &rect);
+						EraseRect(&info->rp, rect.MinX, rect.MinY, rect.MaxX, rect.MaxY);
+					}
+				}
+			}
+
 			// Go through backdrop list (backwards)
 			for (object = (BackdropObject *)info->objects.list.lh_TailPred; object->node.ln_Pred;
 				 object = (BackdropObject *)object->node.ln_Pred)
@@ -300,11 +554,12 @@ void backdrop_show_objects(BackdropInfo *info, UWORD flags)
 					}
 				}
 
-				// Valid position?
-				if (!(object->flags & BDOF_NO_POSITION))
+				// Valid position, and not waiting to be shown?
+				if (!(object->flags & (BDOF_NO_POSITION | BDOF_SHOW_PENDING)))
 				{
 					// Render this object
-					backdrop_draw_object(info, object, BRENDERF_REAL, &info->rp, object->pos.Left, object->pos.Top);
+					backdrop_draw_object(
+						info, object, BRENDERF_REAL | BRENDERF_ERASED, &info->rp, object->pos.Left, object->pos.Top);
 				}
 			}
 		}
@@ -366,18 +621,31 @@ void backdrop_show_objects(BackdropInfo *info, UWORD flags)
 // Render an object to the main window
 void backdrop_render_object(BackdropInfo *info, BackdropObject *object, UWORD flags)
 {
+	// Lock backdrop list (overlapping objects may be redrawn too)
+	lock_listlock(&info->objects, 0);
+
 	// Lock window
 	GetSemaphore(&info->window_lock, SEMF_EXCLUSIVE, 0);
 
-	// Window open?
-	if (info->window)
+	// First draw of an icon from LISTER_SHOW_ICON? Other redraws may draw it from now on;
+	// changed under the window lock, so none of them draws it before this does
+	if (flags & BRENDERF_NEW)
+		object->flags &= ~BDOF_SHOW_PENDING;
+
+	// Window open, and not an icon its LISTER_SHOW_ICON will draw?
+	if (info->window && (flags & BRENDERF_CLEAR || !(object->flags & BDOF_SHOW_PENDING)))
 	{
 		// Install clip?
 		if (flags & BRENDERF_CLIP && info->clip_region)
 			InstallClipRegion(info->window->WLayer, info->clip_region);
 
+		// Blending image drawn over itself on the display?
+		if (!(flags & (BRENDERF_CLEAR | BRENDERF_NEW)) && !(object->flags & BDOF_NO_POSITION) && backdrop_blends(object))
+			backdrop_draw_over(info, object, flags);
+
 		// Draw object
-		backdrop_draw_object(info, object, flags | BRENDERF_REAL, &info->rp, object->pos.Left, object->pos.Top);
+		else
+			backdrop_draw_object(info, object, flags | BRENDERF_REAL, &info->rp, object->pos.Left, object->pos.Top);
 
 		// Remove clip region
 		if (flags & BRENDERF_CLIP && info->clip_region)
@@ -386,7 +654,59 @@ void backdrop_render_object(BackdropInfo *info, BackdropObject *object, UWORD fl
 
 	// Unlock window
 	FreeSemaphore(&info->window_lock);
+
+	// Unlock backdrop list
+	unlock_listlock(&info->objects);
 }
+
+// Call an AppIcon's Workbench render hook (WBAPPICONA_RenderHook).
+// Returns TRUE if the hook wants the regular image drawn as well.
+static BOOL backdrop_call_render_hook(struct Hook *hook,
+									  BackdropObject *object,
+									  struct RastPort *rp,
+									  short left,
+									  short top)
+{
+	struct AppIconRenderMsg msg;
+	struct RastPort hook_rp;
+
+	// The hook may change pens, draw mode or font; give it a copy
+	hook_rp = *rp;
+
+	msg.arm_RastPort = &hook_rp;
+	msg.arm_Icon = object->icon;
+	msg.arm_Label = object->name;
+	msg.arm_Tags = NULL;
+	msg.arm_Left = left;
+	msg.arm_Top = top;
+	msg.arm_Width = object->pos.Width;
+	msg.arm_Height = object->pos.Height;
+	msg.arm_State = (object->state) ? IDS_SELECTED : IDS_NORMAL;
+
+	return (BOOL)(CallHookPkt(hook, NULL, &msg) != 0);
+}
+
+#ifdef USE_DRAWICONSTATE
+// Fill the inside of an icon border except the image area, with the pen already set
+static void backdrop_fill_frame(struct RastPort *rp,
+								struct Rectangle *rect,
+								short left,
+								short top,
+								short width,
+								short height)
+{
+	short right = left + width - 1, bottom = top + height - 1;
+
+	if (top > rect->MinY + 1)
+		RectFill(rp, rect->MinX + 1, rect->MinY + 1, rect->MaxX - 1, top - 1);
+	if (bottom < rect->MaxY - 1)
+		RectFill(rp, rect->MinX + 1, bottom + 1, rect->MaxX - 1, rect->MaxY - 1);
+	if (left > rect->MinX + 1)
+		RectFill(rp, rect->MinX + 1, top, left - 1, bottom);
+	if (right < rect->MaxX - 1)
+		RectFill(rp, right + 1, top, rect->MaxX - 1, bottom);
+}
+#endif
 
 // Draw an object
 void backdrop_draw_object(BackdropInfo *info,
@@ -401,8 +721,9 @@ void backdrop_draw_object(BackdropInfo *info,
 	struct Image *image = 0;
 	struct Rectangle rect;
 	short len;
-	BOOL comp = 0, draw = 1, state = 0;
+	BOOL comp = 0, draw = 1, state = 0, draw_image = 1, draw_label = 1;
 	short has_border;
+	struct Hook *render_hook = NULL;
 
 	// No icon?
 	if (!object->icon)
@@ -410,6 +731,10 @@ void backdrop_draw_object(BackdropInfo *info,
 
 	// See if icon has no border
 	has_border = backdrop_icon_border(object);
+
+	// AppIcon that renders itself? Drag images always use the plain image
+	if (flags & BRENDERF_REAL && object->type == BDO_APP_ICON)
+		render_hook = ((AppEntry *)object->misc_data)->render_hook;
 
 	// Not just clearing image?
 	if (!(flags & BRENDERF_CLEAR))
@@ -451,28 +776,14 @@ void backdrop_draw_object(BackdropInfo *info,
 	// Get object position
 	if (flags & BRENDERF_REAL)
 	{
-		short border_x = 0, border_y_top = 0, border_y_bottom = 0;
-
-		// Border?
-		if (has_border)
-		{
-			// Use default border
-			border_x = ICON_BORDER_X;
-			border_y_top = ICON_BORDER_Y_TOP;
-			border_y_bottom = ICON_BORDER_Y_BOTTOM;
-		}
+		// Get image rectangle
+		backdrop_image_rect(info, object, left, top, &rect);
 
 		// Calculate full size
-		object->full_size.MinX = left - border_x;
-		object->full_size.MinY = top - border_y_top;
-		object->full_size.MaxX = left + object->pos.Width + border_x - 1;
-		object->full_size.MaxY = top + object->pos.Height + border_y_bottom - 1;
-
-		// Get image rectangle
-		rect.MinX = object->full_size.MinX + (info->size.MinX - info->offset_x);
-		rect.MinY = object->full_size.MinY + (info->size.MinY - info->offset_y);
-		rect.MaxX = object->full_size.MaxX + (info->size.MinX - info->offset_x);
-		rect.MaxY = object->full_size.MaxY + (info->size.MinY - info->offset_y);
+		object->full_size.MinX = rect.MinX - (info->size.MinX - info->offset_x);
+		object->full_size.MinY = rect.MinY - (info->size.MinY - info->offset_y);
+		object->full_size.MaxX = rect.MaxX - (info->size.MinX - info->offset_x);
+		object->full_size.MaxY = rect.MaxY - (info->size.MinY - info->offset_y);
 
 		// Store position
 		object->show_rect = rect;
@@ -513,13 +824,15 @@ void backdrop_draw_object(BackdropInfo *info,
 			flags &= ~BRENDERF_CLEAR;
 	}
 
-	// Object state changed?
+	// Object state changed? A borderless image is blended with what is under it, so
+	// clear that first, unless the caller just did
 	else if (object->flags & BDOF_STATE_CHANGE)
 	{
 #ifndef USE_DRAWICONSTATE
-	// Need to clear if transparent
 	#if !defined(__MORPHOS__)
-		if (!has_border)
+		if (!has_border && !(flags & BRENDERF_ERASED))
+	#else
+		if (!(flags & BRENDERF_ERASED))
 	#endif
 			EraseRect(rp, rect.MinX, rect.MinY, rect.MaxX, rect.MaxY);
 #endif
@@ -530,7 +843,7 @@ void backdrop_draw_object(BackdropInfo *info,
 	if (!(flags & BRENDERF_CLEAR))
 	{
 		// Not drawing if no image
-		if (!imagedata)
+		if (!imagedata && !render_hook)
 			draw = 0;
 
 		// Ok to draw?
@@ -559,7 +872,12 @@ void backdrop_draw_object(BackdropInfo *info,
 
 					// Clear boundary around image
 #ifdef USE_DRAWICONSTATE
-					RectFill(rp, rect.MinX + 1, rect.MinY + 1, rect.MaxX - 1, rect.MaxY - 1);
+					// A render hook paints its own image area; filling it first would
+					// flash on every redraw, so only fill the frame around it
+					if (render_hook)
+						backdrop_fill_frame(rp, &rect, left, top, object->pos.Width, object->pos.Height);
+					else
+						RectFill(rp, rect.MinX + 1, rect.MinY + 1, rect.MaxX - 1, rect.MaxY - 1);
 #else
 					RectFill(rp, rect.MinX + 1, rect.MinY + 1, rect.MaxX - 1, rect.MinY + 2);
 					RectFill(rp, rect.MinX + 1, rect.MinY + 1, rect.MinX + 3, rect.MaxY - 1);
@@ -567,121 +885,130 @@ void backdrop_draw_object(BackdropInfo *info,
 					RectFill(rp, rect.MaxX - 3, rect.MinY + 3, rect.MaxX - 1, rect.MaxY - 4);
 #endif
 				}
-#ifdef USE_DRAWICONSTATE
-				else
-				{
-					EraseRect(rp, rect.MinX, rect.MinY, rect.MaxX, rect.MaxY);
-				}
-#endif
 			}
 
+			// Let the AppIcon draw itself. If the hook says it drew everything, Workbench
+			// draws neither the image nor the label, so we don't either
+			if (render_hook)
+			{
+				if (backdrop_call_render_hook(render_hook, object, rp, left, top))
+					draw_image = (imagedata != 0);
+				else
+				{
+					draw_image = 0;
+					draw_label = 0;
+				}
+			}
+
+			if (draw_image)
+			{
 #ifdef USE_DRAWICONSTATE
-			DrawIconState(rp,
-						  object->icon,
-						  NULL,
-						  left,
-						  top,
-						  object->state ? IDS_SELECTED : IDS_NORMAL,
-						  ICONDRAWA_Frameless,
-						  TRUE,
-						  ICONDRAWA_Borderless,
-						  TRUE,
-						  ICONDRAWA_EraseBackground,
-						  FALSE,
-						  TAG_DONE);
+				DrawIconState(rp,
+							  object->icon,
+							  NULL,
+							  left,
+							  top,
+							  object->state ? IDS_SELECTED : IDS_NORMAL,
+							  ICONDRAWA_Frameless,
+							  TRUE,
+							  ICONDRAWA_Borderless,
+							  TRUE,
+							  ICONDRAWA_EraseBackground,
+							  FALSE,
+							  TAG_DONE);
 #else
 	#if defined(__MORPHOS__)
-			if (ISOWN(object->icon))
-			{
-				IPTR tags[] = {BLTBMA_USESOURCEALPHA, TRUE, TAG_DONE};
-				struct OwnDiskObject *o = (APTR)object->icon;
-				BltBitMapRastPortAlpha(
-					o->pngimage, 0, 0, rp, left, top, o->pngimage_width, o->pngimage_height, (struct TagItem *)&tags);
-
-				if (object->state)
+				if (ISOWN(object->icon))
 				{
-					ProcessPixelArray(rp, left, top, o->pngimage_width, o->pngimage_height, POP_TINT, 0x5082ff, NULL);
-				}
-			}
-			else
-			{
-	#endif
-				// Get image as a bitmap
-				backdrop_image_bitmap(info, image, imagedata, &bitmap);
+					IPTR tags[] = {BLTBMA_USESOURCEALPHA, TRUE, TAG_DONE};
+					struct OwnDiskObject *o = (APTR)object->icon;
+					BltBitMapRastPortAlpha(o->pngimage,
+										   0,
+										   0,
+										   rp,
+										   left,
+										   top,
+										   o->pngimage_width,
+										   o->pngimage_height,
+										   (struct TagItem *)&tags);
 
-				// Using a mask (no border)?
-				if (!has_border && object->image_mask[state])
-				{
-					// Draw using a mask
-					BltMaskBitMapRastPort(&bitmap,
-										  0,
-										  0,
-										  rp,
-										  left,
-										  top,
-										  image->Width,
-										  image->Height,
-										  0xe0,
-										  (PLANEPTR)object->image_mask[state]);
-					use_mask = 1;
+					if (object->state)
+					{
+						ProcessPixelArray(
+							rp, left, top, o->pngimage_width, o->pngimage_height, POP_TINT, 0x5082ff, NULL);
+					}
 				}
-
-				// Draw normally
 				else
 				{
-					// Draw image
-					BltBitMapRastPort(&bitmap, 0, 0, rp, left, top, image->Width, image->Height, 0xc0);
-				}
+	#endif
+					// Get image as a bitmap
+					backdrop_image_bitmap(info, image, imagedata, &bitmap);
 
-				// Complement?
-				if (comp)
-				{
-					DragInfo *drag_info;
-					UBYTE mask;
-
-					// Only complement to image depth
-					mask = rp->Mask;
-					SetWrMsk(rp, image->PlanePick);
-
-					// Need backfill?
-					if ((object->icon->do_Gadget.Flags & GFLG_GADGBACKFILL) &&
-						(drag_info = GetDragInfo(info->window, 0, -object->pos.Width, -object->pos.Height, 0)))
+					// Using a mask (no border)?
+					if (!has_border && object->image_mask[state] &&
+						backdrop_blit_icon_mask(&bitmap, rp, left, top, image, object->image_mask[state]))
 					{
-						// Draw icon into drag buffer
-						BltBitMapRastPort(&bitmap, 0, 0, &drag_info->drag_rp, 0, 0, image->Width, image->Height, 0xc0);
-
-						// Build mask
-						GetDragMask(drag_info);
-
-						// Complement area with mask
-						BltMaskBitMapRastPort(&drag_info->drag_bm,
-											  0,
-											  0,
-											  rp,
-											  left,
-											  top,
-											  image->Width,
-											  image->Height,
-											  0x20,
-											  (PLANEPTR)drag_info->bob.ImageShadow);
-
-						// Free temporary drag info
-						FreeDragInfo(drag_info);
+						use_mask = 1;
 					}
 
-					// Just complement image
+					// Draw normally
 					else
 					{
-						ClipBlit(rp, left, top, rp, left, top, image->Width, image->Height, 0x50);
+						// Draw image
+						BltBitMapRastPort(&bitmap, 0, 0, rp, left, top, image->Width, image->Height, 0xc0);
 					}
 
-					// Restore mask
-					SetWrMsk(rp, mask);
-				}
+					// Complement?
+					if (comp)
+					{
+						DragInfo *drag_info;
+						UBYTE mask;
+
+						// Only complement to image depth
+						mask = rp->Mask;
+						SetWrMsk(rp, image->PlanePick);
+
+						// Need backfill?
+						if ((object->icon->do_Gadget.Flags & GFLG_GADGBACKFILL) &&
+							(drag_info = GetDragInfo(info->window, 0, -object->pos.Width, -object->pos.Height, 0)))
+						{
+							// Draw icon into drag buffer
+							BltBitMapRastPort(
+								&bitmap, 0, 0, &drag_info->drag_rp, 0, 0, image->Width, image->Height, 0xc0);
+
+							// Build mask
+							GetDragMask(drag_info);
+
+							// Complement area with mask
+							BltMaskBitMapRastPort(&drag_info->drag_bm,
+												  0,
+												  0,
+												  rp,
+												  left,
+												  top,
+												  image->Width,
+												  image->Height,
+												  0x20,
+												  (PLANEPTR)drag_info->bob.ImageShadow);
+
+							// Free temporary drag info
+							FreeDragInfo(drag_info);
+						}
+
+						// Just complement image
+						else
+						{
+							ClipBlit(rp, left, top, rp, left, top, image->Width, image->Height, 0x50);
+						}
+
+						// Restore mask
+						SetWrMsk(rp, mask);
+					}
 	#if defined(__MORPHOS__)
-			}
+				}
 	#endif
 #endif
+			}
 
 			// Left out (on desktop), or a link?
 			if (!(environment->env->desktop_flags & DESKTOPF_NO_ARROW) &&
@@ -750,7 +1077,7 @@ void backdrop_draw_object(BackdropInfo *info,
 	}
 
 	// Full icon?
-	if (flags & BRENDERF_REAL && !(object->flags & BDOF_NO_LABEL))
+	if (flags & BRENDERF_REAL && draw_label && !(object->flags & BDOF_NO_LABEL))
 	{
 		char *name, namebuf[40];
 
@@ -869,42 +1196,21 @@ void backdrop_draw_object(BackdropInfo *info,
 				// Outline
 				else
 				{
-					Move(rp, textx + 1, texty + 1);
-					for (loop = 0; loop < 5; loop++)
+					static const BYTE outline_offset[8][2] = {
+						{-1, -1}, {0, -1}, {1, -1}, {-1, 0}, {1, 0}, {-1, 1}, {0, 1}, {1, 1}};
+
+					// Draw the outline at all eight neighbouring positions; diagonals alone
+					// leave gaps around thin (1 pixel) strokes
+					for (loop = 0; loop < 8; loop++)
 					{
-						// Render text
+						Move(rp, textx + outline_offset[loop][0], texty + outline_offset[loop][1]);
 						TextMultiLine(rp, name, len, max_width, TMLF_CENTER, 0);
-
-						// Doing shadow?
-						if (loop < 4)
-						{
-							short s_x = 0, s_y = 0;
-
-							// Switch to other pen?
-							if (loop == 3)
-								SetAPen(rp, bpen);
-
-							// Get the new offsets
-							else if (loop == 0)
-							{
-								s_x = -1;
-								s_y = 1;
-							}
-							else if (loop == 1)
-							{
-								s_x = -1;
-								s_y = -1;
-							}
-							else if (loop == 2)
-							{
-								s_x = 1;
-								s_y = -1;
-							}
-
-							// Position for text
-							Move(rp, textx + s_x, texty + s_y);
-						}
 					}
+
+					// Draw text on top
+					SetAPen(rp, bpen);
+					Move(rp, textx, texty);
+					TextMultiLine(rp, name, len, max_width, TMLF_CENTER, 0);
 				}
 
 				// Reset draw mode if necessary
@@ -940,8 +1246,7 @@ void backdrop_image_bitmap(BackdropInfo *info, struct Image *image, UWORD *image
 		bitmap->Planes[plane++] = (PLANEPTR)(imagedata + planesize);
 
 		// If it's 3 planes, under 39, we can remap it
-		if (image->Depth == 3 && ((struct Library *)GfxBase)->lib_Version >= 39 &&
-			!(environment->env->desktop_flags & DESKTOPF_NO_REMAP))
+		if (image->Depth == 3 && ((struct Library *)GfxBase)->lib_Version >= 39 && remap_icon_images())
 		{
 			for (plane = 2; plane < depth; plane++)
 				bitmap->Planes[plane] = (PLANEPTR)(imagedata + (planesize << 1));
@@ -960,11 +1265,105 @@ void backdrop_image_bitmap(BackdropInfo *info, struct Image *image, UWORD *image
 		bitmap->Planes[plane] = 0;
 }
 
+// Are the icon's masks in the wrong memory type for the current screen?
+BOOL backdrop_masks_misplaced(BackdropObject *object)
+{
+#ifdef USE_DRAWICONSTATE
+	// No masks are built
+	return FALSE;
+#else
+	BOOL in_chip, want_chip;
+
+	if (!object->image_mask[0])
+		return FALSE;
+	in_chip = (TypeOfMem(object->image_mask[0]) & MEMF_CHIP) ? TRUE : FALSE;
+	want_chip = (backdrop_mask_memory() & MEMF_CHIP) ? TRUE : FALSE;
+	return (BOOL)(in_chip != want_chip);
+#endif
+}
+
+#ifndef USE_DRAWICONSTATE
+// Build the mask of an OS 3.5 palette icon image from its own transparent
+// colour. Remapped to the screen, any colour close to the background colour
+// is drawn in pen 0, so the remapped planes can't tell those pixels from the
+// background. Returns FALSE if the icon has no palette image for it.
+static BOOL backdrop_palette_mask(BackdropObject *object, short which, struct Image *image, UWORD *mask)
+{
+	LONG palette = FALSE, width = 0, height = 0, trans = -1;
+	UBYTE *data = 0;
+	short row, col, columns;
+
+	if (IconBase->lib_Version < 44)
+		return FALSE;
+
+	// Only on screens with a colour map. On hi/truecolor screens the icon's
+	// colours get pens of their own, and IconLib draws palette icons for Opus
+	// itself in true colour; asked for the image data it draws them through
+	// remapped pens instead
+	if (!GUI->screen_pointer || !display_clut_bitmap(GUI->screen_pointer->RastPort.BitMap))
+		return FALSE;
+#if defined(__MORPHOS__)
+	// Drawn from its PNG bitmap, not through the mask
+	if (ISOWN(object->icon))
+		return FALSE;
+#endif
+
+	// Palette-mapped icon of the same size as the image we draw?
+	IconControl(object->icon,
+				ICONCTRLA_IsPaletteMapped,
+				(IPTR)&palette,
+				ICONCTRLA_GetWidth,
+				(IPTR)&width,
+				ICONCTRLA_GetHeight,
+				(IPTR)&height,
+				TAG_DONE);
+	if (!palette || width != image->Width || height != image->Height)
+		return FALSE;
+
+	// Second image; icon.library makes the selected image from the first
+	// one if the icon has only one, so that one has the first one's shape
+	if (which)
+		IconControl(object->icon,
+					ICONCTRLA_GetImageData2,
+					(IPTR)&data,
+					ICONCTRLA_GetTransparentColor2,
+					(IPTR)&trans,
+					TAG_DONE);
+	if (!data)
+	{
+		trans = -1;
+		IconControl(object->icon,
+					ICONCTRLA_GetImageData1,
+					(IPTR)&data,
+					ICONCTRLA_GetTransparentColor1,
+					(IPTR)&trans,
+					TAG_DONE);
+	}
+	if (!data)
+		return FALSE;
+
+	// Every pixel not in the transparent colour is opaque (all of them if the
+	// icon has no transparent colour, as Workbench draws it)
+	columns = (width + 15) >> 4;
+	for (row = 0; row < height; row++, mask += columns)
+	{
+		for (col = 0; col < width; col++, data++)
+		{
+			if (trans < 0 || *data != trans)
+				mask[col >> 4] |= 0x8000 >> (col & 15);
+		}
+	}
+	return TRUE;
+}
+#endif
+
 // Get image mask for an icon
 void backdrop_get_masks(BackdropObject *object)
 {
 	short a;
+#ifndef USE_DRAWICONSTATE
 	struct Image *image;
+#endif
 
 	// Free existing masks
 	for (a = 0; a < 2; a++)
@@ -973,6 +1372,9 @@ void backdrop_get_masks(BackdropObject *object)
 		object->image_mask[a] = 0;
 	}
 
+	// DrawIconState() draws the icons and does its own transparency, and
+	// nothing else reads the masks, so don't build them
+#ifndef USE_DRAWICONSTATE
 	// See if icon has border - no mask if so
 	if (!backdrop_icon_border(object))
 	{
@@ -982,30 +1384,36 @@ void backdrop_get_masks(BackdropObject *object)
 		// Do two images
 		for (a = 0; a < 2; a++)
 		{
-			// Allocate mask
-			if (!(object->image_mask[a] =
-					  AllocVec(((image->Width + 15) >> 4) * image->Height * sizeof(UWORD), MEMF_CHIP | MEMF_CLEAR)))
+			// Allocate mask (chip only if the blitter will read it)
+			if (!(object->image_mask[a] = AllocVec(((image->Width + 15) >> 4) * image->Height * sizeof(UWORD),
+												   backdrop_mask_memory() | MEMF_CLEAR)))
 				break;
 
-			// Full transparency? (quicker)
-			if (environment->env->desktop_flags & DESKTOPF_TRANSPARENCY)
+			// Palette icon? Its own transparent colour says what is background
+			if (backdrop_palette_mask(object, a, image, object->image_mask[a]))
 			{
-				short plane, row, col, word, width, off;
+				// Only transparent around the edge
+				if (!(environment->env->desktop_flags & DESKTOPF_TRANSPARENCY))
+					BuildTransDragMask(object->image_mask[a],
+									   image->ImageData,
+									   image->Width,
+									   image->Height,
+									   image->Depth,
+									   DRAGF_CUSTOM);
+			}
 
-				// Get width in words
-				width = (image->Width + 15) >> 4;
+			// Full transparency? (quicker)
+			else if (environment->env->desktop_flags & DESKTOPF_TRANSPARENCY)
+			{
+				UWORD *data = image->ImageData, *mask;
+				long planesize = ((image->Width + 15) >> 4) * image->Height, word;
+				short plane;
 
-				// Build shadow mask
-				for (plane = 0, off = 0; plane < image->Depth; plane++)
+				// Build shadow mask: OR of all planes
+				for (plane = 0; plane < image->Depth; plane++)
 				{
-					for (row = 0, word = 0; row < image->Height; row++)
-					{
-						for (col = 0; col < width; col++, word++, off++)
-						{
-							// Build mask
-							object->image_mask[a][word] |= image->ImageData[off];
-						}
-					}
+					for (word = 0, mask = object->image_mask[a]; word < planesize; word++)
+						*mask++ |= *data++;
 				}
 			}
 
@@ -1022,6 +1430,7 @@ void backdrop_get_masks(BackdropObject *object)
 				break;
 		}
 	}
+#endif
 }
 
 // Install clip region
@@ -1062,8 +1471,6 @@ void backdrop_region_bounds(BackdropInfo *info)
 // Erase an icon
 void backdrop_erase_icon(BackdropInfo *info, BackdropObject *object, UWORD flags)
 {
-	BackdropObject *icon;
-
 	// Lock icon list
 	lock_listlock(&info->objects, FALSE);
 
@@ -1073,33 +1480,28 @@ void backdrop_erase_icon(BackdropInfo *info, BackdropObject *object, UWORD flags
 	// Window open?
 	if (info->window)
 	{
+		struct Region *region;
+
 		// Install clip?
 		if (info->clip_region)
 			InstallClipRegion(info->window->WLayer, info->clip_region);
+
+		// Region to redraw the icons it covered in
+		region = backdrop_rect_region(info, &object->show_rect);
 
 		// Erase icon area
 		EraseRect(
 			&info->rp, object->show_rect.MinX, object->show_rect.MinY, object->show_rect.MaxX, object->show_rect.MaxY);
 
-		// Got through icons
-		for (icon = (BackdropObject *)info->objects.list.lh_Head; icon->node.ln_Succ;
-			 icon = (BackdropObject *)icon->node.ln_Succ)
-		{
-			// Valid position?
-			if (icon->flags & BDOF_NO_POSITION)
-				continue;
-
-			// Not the one we just removed?
-			if (icon == object)
-				continue;
-
-			// Did its box intersect the one we removed?
-			if (geo_box_intersect(&object->show_rect, &icon->show_rect))
-			{
-				// ReDraw object
-				backdrop_draw_object(info, icon, BRENDERF_REAL, &info->rp, icon->pos.Left, icon->pos.Top);
-			}
-		}
+		// Redraw the icons it covered, in their stacking order and only in that area, so
+		// their blended edges are not drawn twice. Without memory, redraw them in full
+		backdrop_draw_in_rect(info,
+							  &object->show_rect,
+							  (region) ? region : (struct Region *)info->window->WLayer->ClipRegion,
+							  object,
+							  DRAWIN_ALL);
+		if (region)
+			DisposeRegion(region);
 
 		// Remove clip region
 		InstallClipRegion(info->window->WLayer, 0);
@@ -1121,8 +1523,54 @@ void backdrop_draw_icon_ghost(struct RastPort *rp, struct Rectangle *rect, PLANE
 {
 	struct BitMap *ghost_bm;
 	struct RastPort ghost_rp;
-	UWORD *new_mask;
+	UWORD *new_mask = 0;
 	unsigned short width, height, words;
+
+	// Get image size
+	width = RECTWIDTH(rect);
+	height = RECTHEIGHT(rect);
+
+	// Get image size in words
+	words = ((width + 15) >> 4) * height;
+
+	// Got a mask?
+	if (mask)
+	{
+		// Allocate a copy of the mask (the blitter needs chip memory for a native bitmap)
+		if ((new_mask = AllocVec(words * sizeof(UWORD), display_rtg_bitmap(rp->BitMap) ? MEMF_ANY : MEMF_CHIP)))
+		{
+			short word, line, count;
+			unsigned short mask_word = 0xaaaa;
+
+			// Copy mask
+			CopyMem((char *)mask, (char *)new_mask, words * sizeof(UWORD));
+
+			// Words per line
+			line = (width + 15) >> 4;
+
+			// Stipple mask
+			for (word = 0, count = 0; word < words; word++)
+			{
+				// Mask off
+				new_mask[word] &= ~mask_word;
+
+				// New line?
+				if (++count == line)
+				{
+					// Switch mask value to create alternating dotted lines
+					mask_word = (mask_word == 0xaaaa) ? 0x5555 : 0xaaaa;
+					count = 0;
+				}
+			}
+
+			// Use new mask as mask
+			mask = (PLANEPTR)new_mask;
+		}
+
+		// Original mask is in fast memory and the blitter would read it
+		else if (!backdrop_mask_blittable(rp->BitMap, mask))
+			mask = 0;
+	}
 
 	// No mask?
 	if (!mask)
@@ -1144,46 +1592,11 @@ void backdrop_draw_icon_ghost(struct RastPort *rp, struct Rectangle *rect, PLANE
 		return;
 	}
 
-	// Get image size
-	width = RECTWIDTH(rect);
-	height = RECTHEIGHT(rect);
-
 	// Create ghost bitmap
 	if (!(ghost_bm = NewBitMap(width, height, 1, 0, rp->BitMap)))
-		return;
-
-	// Get image size in words
-	words = ((width + 15) >> 4) * height;
-
-	// Allocate a copy of the mask
-	if ((new_mask = AllocVec(words * sizeof(UWORD), MEMF_CHIP)))
 	{
-		short word, line, count;
-		unsigned short mask_word = 0xaaaa;
-
-		// Copy mask
-		CopyMem((char *)mask, (char *)new_mask, words * sizeof(UWORD));
-
-		// Words per line
-		line = (width + 15) >> 4;
-
-		// Stipple mask
-		for (word = 0, count = 0; word < words; word++)
-		{
-			// Mask off
-			new_mask[word] &= ~mask_word;
-
-			// New line?
-			if (++count == line)
-			{
-				// Switch mask value to create alternating dotted lines
-				mask_word = (mask_word == 0xaaaa) ? 0x5555 : 0xaaaa;
-				count = 0;
-			}
-		}
-
-		// Use new mask as mask
-		mask = (PLANEPTR)new_mask;
+		FreeVec(new_mask);
+		return;
 	}
 
 	// Initialise ghost rastport

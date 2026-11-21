@@ -173,6 +173,7 @@ enum {
 #define BDOF_DESKTOP_FOLDER (1 << 20)  // In desktop folder
 #define BDOF_GHOSTED (1 << 21)		   // Icon to be rendered ghosted
 #define BDOF_REMAPPED (1 << 22)		   // Icon has been remapped at least once
+#define BDOF_SHOW_PENDING (1 << 23)   // LISTER_SHOW_ICON will draw it first
 
 #define BDOF_TEMP_FLAG (1 << 26)	 // A temporary flag
 #define BDOF_REFRESH (1 << 27)		 // Icon needs to be refreshed
@@ -301,6 +302,7 @@ void backdrop_check_change(BackdropInfo *, BackdropObject *);
 void backdrop_get_leftouts(BackdropInfo *, BackdropObject *);
 BackdropObject *backdrop_leftout_new(BackdropInfo *, char *, char *, ULONG);
 void backdrop_get_icon(BackdropInfo *, BackdropObject *, short);
+void backdrop_free_icon(BackdropInfo *, struct DiskObject *);
 void backdrop_leave_icons_out(BackdropInfo *info, BackdropObject *, BOOL);
 void backdrop_save_leftouts(BackdropInfo *);
 BackdropObject *find_backdrop_object(BackdropInfo *, BackdropObject *);
@@ -312,6 +314,7 @@ void backdrop_pos_slider(BackdropInfo *, short);
 BackdropObject *backdrop_find_disk(BackdropInfo *, char *);
 void backdrop_update_leftouts(BackdropInfo *);
 void backdrop_format(BackdropInfo *, BackdropObject *);
+void backdrop_eject(BackdropInfo *, BackdropObject *);
 void backdrop_drop_object(BackdropInfo *, BackdropObject *);
 
 BOOL backdrop_idcmp(BackdropInfo *, struct IntuiMessage *, unsigned short flags);
@@ -367,6 +370,7 @@ void backdrop_appicon_message(BackdropObject *object, unsigned short flags);
 
 ULONG backdrop_image_checksum(BackdropObject *object, short which);
 void backdrop_get_masks(BackdropObject *object);
+BOOL backdrop_masks_misplaced(BackdropObject *object);
 
 short backdrop_get_devices(BackdropInfo *info);
 void backdrop_do_leftouts(BackdropInfo *info, BackdropObject *onlyone);
@@ -448,6 +452,8 @@ void backdrop_get_font(BackdropInfo *info);
 #define BRENDERF_CLIP (1 << 1)
 #define BRENDERF_LABEL (1 << 2)
 #define BRENDERF_REAL (1 << 3)
+#define BRENDERF_ERASED (1 << 4)  // Display under the object was just cleared
+#define BRENDERF_NEW (1 << 5)	  // Object is not on display yet; draw it on top
 
 unsigned short *backdrop_space_array(BackdropInfo *info, Point *size);
 void backdrop_space_add_icon(BackdropInfo *, unsigned short *array, BackdropObject *icon, Point *size);
@@ -498,6 +504,7 @@ enum {
 #define WBSHOWFLAG_ACTION (1 << 28)
 
 void popup_default_menu(BackdropInfo *, PopUpHandle *, short *);
+BOOL popup_lister_view_menu(Lister *, PopUpHandle *);
 MatchHandle *popup_build_icon_menu(BackdropInfo *, char *, BackdropObject *, ULONG, short *, PopUpHandle *);
 
 void backdrop_bad_disk_name(BackdropObject *, char *);

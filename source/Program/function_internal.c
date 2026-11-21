@@ -55,18 +55,20 @@ int function_internal_command(CommandList *command, char *args, FunctionHandle *
 		// Get current source lister
 		if ((lister = function_lister_current(&handle->source_paths)))
 		{
+			DirBuffer *buffer = function_path_buffer(handle->source_paths.current);
+
 			// Custom handler installed?
-			if (lister->cur_buffer->buf_CustomHandler[0])
+			if (buffer->buf_CustomHandler[0])
 			{
 				// If there's a NEW flag, we won't be using this lister
 				if (instruction && !instruction->new_arg)
 				{
 					// Look for trap handler
-					if (FindFunctionTrap(command->name, lister->cur_buffer->buf_CustomHandler, custom_port))
+					if (FindFunctionTrap(command->name, buffer->buf_CustomHandler, custom_port))
 					{
 						source_lister = lister;
 						dest_lister = function_lister_current(&handle->dest_paths);
-						cust_buffer = lister->cur_buffer;
+						cust_buffer = buffer;
 					}
 				}
 			}
@@ -76,15 +78,17 @@ int function_internal_command(CommandList *command, char *args, FunctionHandle *
 		if (!cust_buffer && (command->flags & FUNCF_NEED_DEST) &&
 			(lister = function_lister_current(&handle->dest_paths)))
 		{
+			DirBuffer *buffer = function_path_buffer(handle->dest_paths.current);
+
 			// Custom handler installed?
-			if (lister->cur_buffer->buf_CustomHandler[0])
+			if (buffer->buf_CustomHandler[0])
 			{
 				// Look for trap handler
-				if (FindFunctionTrap(command->name, lister->cur_buffer->buf_CustomHandler, custom_port))
+				if (FindFunctionTrap(command->name, buffer->buf_CustomHandler, custom_port))
 				{
 					source_lister = function_lister_current(&handle->source_paths);
 					dest_lister = lister;
-					cust_buffer = lister->cur_buffer;
+					cust_buffer = buffer;
 				}
 			}
 		}
@@ -202,6 +206,20 @@ int function_internal_command(CommandList *command, char *args, FunctionHandle *
 			// Add a newline
 			if (*buffer)
 				strcat(buffer, "\n");
+
+			// Rescan the destination when the function finishes?  Function
+			// scripts get this in function_close_script(); inline module
+			// commands change the destination outside DOpus's knowledge
+			// (e.g. XADOpus extracting a dropped archive), so flag the
+			// destination here, before the module's dc_EndDest advances the
+			// current path (issue #174).  A module command that requires a
+			// destination wrote into it, so rescan regardless of the calling
+			// function's flags - buttons and hotkeys invoke XADExtract
+			// without FUNCF_RESCAN_DEST set
+			if (handle && dest_n &&
+				((command->flags & FUNCF_NEED_DEST) ||
+				 handle->func_parameters.flags & FUNCF_RESCAN_DEST))
+				dest_n->flags |= LISTNF_RESCAN;
 
 			// Call module
 			ret = Module_Entry((command->flags & FUNCF_NO_ARGS) ? 0 : (struct List *)buffer,
