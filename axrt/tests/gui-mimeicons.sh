@@ -1,0 +1,66 @@
+#!/usr/bin/env bash
+# After gui-scenario.sh: a new lister shows files without icons of several
+# MIME types in icon mode with Show All. DOpus must take their icons
+# from the icon theme by MIME type: run-tests.sh starts it with the theme
+# fixture of theme.py as the only icon theme (XDG_DATA_DIRS) and its own
+# HOME. Checks the copies of the theme icons in the cache and counts the
+# pixels of each icon's colour on the screen; then scrolls and closes the
+# lister.
+# shellcheck source=lib.sh
+. "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+T=$(dirname "${BASH_SOURCE[0]}")
+M=$TEST_WORK/mime
+THEME=${XDG_DATA_DIRS%%:*}/icons/hicolor
+CACHE=$HOME/.cache/dopus5/mime-icons
+
+rm -rf "$M"; mkdir -p "$M/drawer"
+echo "plain text" > "$M/note.txt"; echo "more text" > "$M/readme.txt"
+python3 "$T/theme.py" png "$M/picture.png"
+printf '#!/bin/sh\necho hi\n' > "$M/script.sh"; chmod +x "$M/script.sh"
+cp /bin/true "$M/program"
+head -c 3000 /dev/urandom > "$M/blob.bin"
+
+# a new lister in icon mode with Show All; the two listers of the other
+# tests stay as they are
+before=$(xd search --onlyvisible --name "" 2>/dev/null | sort)
+dopus_cmd "+ScanDir $(aros_path "$M")/ NEW MODE=ICON SHOWALL"
+# DOpus reads the icons in the background
+wait_stable 240 5 ls "$CACHE"
+pause 2
+win=""
+for w in $(xd search --onlyvisible --name "" 2>/dev/null | sort); do
+    grep -qx "$w" <<< "$before" && continue
+    eval "$(xd getwindowgeometry --shell "$w" 2>/dev/null)"
+    [[ ${WIDTH:-0} -gt 200 && ${HEIGHT:-0} -gt 200 ]] && { win=$w; wx=$X; wy=$Y; ww=$WIDTH; wh=$HEIGHT; break; }
+done
+step "icon mode lister opened" "$([[ -n $win ]] && echo 0 || echo 1)"
+
+n=0 strange=0
+for f in "$CACHE"/*.info; do
+    [[ -e $f ]] || continue
+    n=$((n + 1))
+    hit=1
+    for t in "$THEME"/48x48/*/*.png; do cmp -s "$f" "$t" && hit=0 && break; done
+    strange=$((strange + hit))
+done
+step "theme icons copied for DOpus ($n)" "$([[ $n -ge 6 && $strange == 0 ]] && echo 0 || echo 1)" "($strange not from the theme)"
+
+shot=$TEST_WORK/mimeicons.xwd
+xwd -root -silent > "$shot"
+missing=$(python3 "$T/theme.py" count "$shot" | awk '$2 < 600 { printf " %s:%s", $1, $2 }')
+step "theme icons on the screen" "$([[ -z $missing ]] && echo 0 || echo 1)" "(too few pixels:$missing)"
+
+if [[ -n $win ]]; then
+    xd mousemove $((wx + ww / 2)) $((wy + wh / 2))
+    for _ in $(seq 1 8); do xd click --repeat 10 --delay 20 5; done
+    for _ in $(seq 1 8); do xd click --repeat 10 --delay 20 4; done
+    pause 1
+    alive; step "scroll the icons" $?
+    # close gadget in the top left corner
+    xd mousemove $((wx + 16)) $((wy + 16)) click 1; pause 2
+fi
+xwd -root -silent > "$shot"
+left=$(python3 "$T/theme.py" count "$shot" | awk '$2 > 0 { printf " %s:%s", $1, $2 }')
+step "icon lister closed" "$([[ -z $left ]] && alive && echo 0 || echo 1)" "(theme icons still shown:$left)"
+
+finish gui-mimeicons

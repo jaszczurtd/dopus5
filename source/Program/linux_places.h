@@ -18,8 +18,9 @@ void places_init(void);
 // Make assigns for the XDG user directories and mounted media, remove stale ones
 void places_sync(void);
 
-// Assign shown in the device list (name without the colon)?
-BOOL places_is_place(const char *name);
+// Is this entry of the DOS list (type LDF_DEVICES, LDF_VOLUMES or
+// LDF_ASSIGNS; name without the colon) shown in the device list?
+BOOL places_shown(ULONG type, struct DosList *entry, const char *name);
 #endif
 
 #endif

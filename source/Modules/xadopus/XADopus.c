@@ -1260,12 +1260,18 @@ int LIBFUNC L_Module_Entry(REG(a0, char *args),
 		return (0);
 
 	if (!(data.listp2 = (APTR)DC_CALL2(infoptr, dc_GetSource, DC_REGA0, IPCDATA(ipc), DC_REGA1, arcname)))
+	{
+		FreeMemHandle(data.rhand);
 		return 0;
+	}
 
 	DC_CALL1(infoptr, dc_FirstEntry, DC_REGA0, IPCDATA(ipc));
 
 	if (!(Entry = (APTR)DC_CALL1(infoptr, dc_GetEntry, DC_REGA0, IPCDATA(ipc))))
+	{
+		FreeMemHandle(data.rhand);
 		return 0;
+	}
 
 	filename = (STRPTR)DC_CALL2(infoptr, dc_ExamineEntry, DC_REGA0, Entry, DC_REGD0, EE_NAME);
 
@@ -1295,7 +1301,10 @@ int LIBFUNC L_Module_Entry(REG(a0, char *args),
 	if (mod_id == 1)
 	{
 		if (!(data.destp = (APTR)DC_CALL2(infoptr, dc_GetDest, DC_REGA0, IPCDATA(ipc), DC_REGA1, data.listpath)))
+		{
+			FreeMemHandle(data.rhand);
 			return 0;
+		}
 
 		DC_CALL2(infoptr, dc_EndDest, DC_REGA0, IPCDATA(ipc), DC_REGD0, 0);
 		/*if(!(data.destp = data.hook.dc_GetDest(IPCDATA(ipc), data.listpath))) return(0);
@@ -1420,6 +1429,7 @@ int LIBFUNC L_Module_Entry(REG(a0, char *args),
 
 		if (data.ptr)
 			CloseProgressWindow(data.ptr);
+		FreeMemHandle(data.rhand);
 		return (1);
 	}
 

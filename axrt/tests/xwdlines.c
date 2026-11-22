@@ -1,0 +1,151 @@
+/* xwdlines <file.xwd> <x> <y> <w> <h>: prints the number of text lines in a
+   rectangle of an X window dump with 32 bits per pixel. A pixel row holds
+   text when one of its pixels differs from white and from the most common
+   colour of the rectangle (the lister background); a line is a run of such
+   rows. Built and run on the host by run-tests.sh. */
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define INK_DIFF 60
+
+static uint32_t be32(const unsigned char *p)
+{
+	return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | p[3];
+}
+
+static int shift_of(uint32_t mask)
+{
+	int s = 0;
+
+	while (mask && !(mask & 1))
+	{
+		mask >>= 1;
+		s++;
+	}
+	return s;
+}
+
+static int cmp_u32(const void *a, const void *b)
+{
+	uint32_t x = *(const uint32_t *)a, y = *(const uint32_t *)b;
+	return (x > y) - (x < y);
+}
+
+static int channel_diff(uint32_t a, uint32_t b)
+{
+	int max = 0, i;
+
+	for (i = 0; i < 3; i++)
+	{
+		int d = (int)((a >> (8 * i)) & 0xff) - (int)((b >> (8 * i)) & 0xff);
+		if (d < 0)
+			d = -d;
+		if (d > max)
+			max = d;
+	}
+	return max;
+}
+
+int main(int argc, char **argv)
+{
+	unsigned char *data;
+	uint32_t *rgb, *sorted, header_size, width, height, order, bpp, bpl, rmask, gmask, bmask, ncolors;
+	uint32_t common = 0;
+	long size, x0, y0, w, h, x, y, best = 0, run = 0, lines = 0, i;
+	int rs, gs, bs, in_line = 0;
+	FILE *file;
+
+	if (argc != 6)
+	{
+		fprintf(stderr, "usage: xwdlines <file.xwd> <x> <y> <w> <h>\n");
+		return 2;
+	}
+	if (!(file = fopen(argv[1], "rb")) || fseek(file, 0, SEEK_END) || (size = ftell(file)) < 100 ||
+		fseek(file, 0, SEEK_SET) || !(data = malloc(size)) || fread(data, 1, size, file) != (size_t)size)
+	{
+		fprintf(stderr, "xwdlines: cannot read %s\n", argv[1]);
+		return 2;
+	}
+	fclose(file);
+
+	header_size = be32(data);
+	width = be32(data + 16);
+	height = be32(data + 20);
+	order = be32(data + 28);
+	bpp = be32(data + 44);
+	bpl = be32(data + 48);
+	rmask = be32(data + 56);
+	gmask = be32(data + 60);
+	bmask = be32(data + 64);
+	ncolors = be32(data + 76);
+	if (bpp != 32 || (long)header_size + (long)ncolors * 12 + (long)bpl * height > size)
+	{
+		fprintf(stderr, "xwdlines: %u bits per pixel or short file, only 32 is handled\n", bpp);
+		return 2;
+	}
+
+	x0 = atol(argv[2]);
+	y0 = atol(argv[3]);
+	w = atol(argv[4]);
+	h = atol(argv[5]);
+	if (x0 < 0 || y0 < 0 || w <= 0 || h <= 0 || x0 + w > (long)width || y0 + h > (long)height)
+	{
+		fprintf(stderr, "xwdlines: rectangle outside the %ux%u image\n", width, height);
+		return 2;
+	}
+
+	// The rectangle as 0xRRGGBB values
+	rs = shift_of(rmask);
+	gs = shift_of(gmask);
+	bs = shift_of(bmask);
+	if (!(rgb = malloc(w * h * sizeof(*rgb))) || !(sorted = malloc(w * h * sizeof(*sorted))))
+		return 2;
+	for (y = 0; y < h; y++)
+	{
+		const unsigned char *row = data + header_size + ncolors * 12 + (y0 + y) * bpl;
+
+		for (x = 0; x < w; x++)
+		{
+			const unsigned char *p = row + (x0 + x) * 4;
+			uint32_t v = order ? be32(p) : ((uint32_t)p[3] << 24) | ((uint32_t)p[2] << 16) | ((uint32_t)p[1] << 8) | p[0];
+
+			rgb[y * w + x] = (((v & rmask) >> rs) & 0xff) << 16 | (((v & gmask) >> gs) & 0xff) << 8 | (((v & bmask) >> bs) & 0xff);
+		}
+	}
+
+	// Most common colour
+	memcpy(sorted, rgb, w * h * sizeof(*rgb));
+	qsort(sorted, w * h, sizeof(*sorted), cmp_u32);
+	for (i = 0; i < w * h; i++)
+	{
+		run = (i && sorted[i] == sorted[i - 1]) ? run + 1 : 1;
+		if (run > best)
+		{
+			best = run;
+			common = sorted[i];
+		}
+	}
+
+	// Runs of rows with text
+	for (y = 0; y < h; y++)
+	{
+		int ink = 0;
+
+		for (x = 0; x < w && !ink; x++)
+		{
+			uint32_t v = rgb[y * w + x];
+			ink = channel_diff(v, 0xffffff) > INK_DIFF && channel_diff(v, common) > INK_DIFF;
+		}
+		if (ink && !in_line)
+			lines++;
+		in_line = ink;
+	}
+
+	printf("%ld\n", lines);
+	free(sorted);
+	free(rgb);
+	free(data);
+	return 0;
+}

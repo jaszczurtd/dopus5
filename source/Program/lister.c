@@ -55,6 +55,7 @@ Lister *lister_new(Cfg_Lister *cfg_lister)
 	// Initialise stuff
 	NewList((struct List *)&lister->wait_list);
 	InitListLock(&lister->user_data_list, 0);
+	InitSemaphore(&lister->edit_copy_lock);
 
 	// If no lister configuration supplied, create one
 	if (!cfg_lister)

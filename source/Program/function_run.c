@@ -519,7 +519,7 @@ short function_check_single(FunctionHandle *handle, long type, long usetype, sho
 
 			// Is this lister the right type and not busy, or an icon view?
 			if ((!usetype || lister->flags & usetype) && lister->cur_buffer->buf_Path[0] &&
-				!(lister->flags & LISTERF_BUSY) &&
+				!lister_busy_for_function(lister, LISTERF_BUSY) &&
 				(!(lister->flags & LISTERF_VIEW_ICONS) || lister->flags & LISTERF_ICON_ACTION))
 				ok = 1;
 

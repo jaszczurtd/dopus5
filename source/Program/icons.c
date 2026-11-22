@@ -23,6 +23,9 @@ For more information on Directory Opus for Windows please see:
 
 #include "dopus.h"
 #include <proto/newicon.h>
+#ifdef DOPUS_AXRT
+	#include "linux_mime.h"
+#endif
 
 // Write an icon for a file
 int icon_write(short type, char *filename, BOOL replace_image, ULONG iflags, ULONG imask, short *err)
@@ -319,10 +322,17 @@ struct DiskObject *GetProperIcon(char *name, short *fake, ULONG flags)
 			*ptr = 0;
 
 		// Get icon
-		if ((icon = GetCachedDiskObject(path, flags)))
-			return icon;
+		icon = GetCachedDiskObject(path, flags);
 	}
 
 	// Get default icon
-	return GetCachedDiskObjectNew(name, flags);
+	if (!icon)
+		icon = GetCachedDiskObjectNew(name, flags);
+
+#ifdef DOPUS_AXRT
+	// Without an icon of its own the file shows the Linux icon theme's image
+	// for its MIME type; the icon keeps its type and tool
+	icon = mime_icon_apply(name, icon);
+#endif
+	return icon;
 }

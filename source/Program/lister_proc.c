@@ -1000,10 +1000,11 @@ IPC_EntryCode(lister_code)
 						if (lister->flags & LISTERF_BUSY)
 						{
 #ifdef DOPUS_AXRT
-							// Busy only with a reread it started for a file system
-							// notification: a function waiting for the lister gets it
-							// as soon as that ends (the request comes back through the
-							// waiters), instead of losing it to the reread
+							// Busy only with a reread it started itself (for a file
+							// system notification or a queued rescan): a function
+							// waiting for the lister gets it as soon as that ends (the
+							// request comes back through the waiters), instead of
+							// losing it to the reread
 							if (lmsg && lmsg->msg.mn_ReplyPort && lister->host_notify_reading &&
 								lister_new_waiter(lister, lmsg, 0, LISTERWAIT_AUTO_CMD))
 								lmsg = 0;
@@ -1056,6 +1057,12 @@ IPC_EntryCode(lister_code)
 							)
 							{
 								DOPUS_ATOMIC_AND(lister->flags, ~LISTERF_RESCAN);
+#ifdef DOPUS_AXRT
+								// An automatic reread like the one for a notification:
+								// a function that asks for the lister while it runs
+								// waits for it instead of being refused
+								lister->host_notify_reading = 1;
+#endif
 								if (!lister_dual_do_rescans(lister))
 									read_directory(lister, lister->cur_buffer->buf_Path, GETDIRF_RESELECT);
 							}

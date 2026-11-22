@@ -1,0 +1,164 @@
+# Memcheck suppressions for DOpus on AxRT (run-tests.sh). Every rule covers
+# a place inside the runtime; none matches DOpus code. A minimal AxRT
+# program that only opens and closes one window gets the same reports, so
+# none of them comes from DOpus.
+#
+# Most rules cover objects that runtime tasks hold for the whole run (the
+# boot shell, the Workbench handler, the emul-handler, the X11 driver, the
+# font cache). When the process exits those tasks are gone with their
+# stacks, memcheck finds no pointer to the objects any more and calls them
+# definitely lost.
+
+# The boot shell opens its input and output streams and keeps them.
+{
+   axrt-boot-shell-streams
+   Memcheck:Leak
+   match-leak-kinds: definite
+   ...
+   fun:Dos_5_Open
+   ...
+   fun:__dos_Boot
+}
+
+# Locks the emul-handler allocated. The ones lost at exit are taken during
+# the runtime's start-up: the system directories and assigns of the boot
+# process, the current directories of start-up commands (If, Run). A trace
+# of every Lock()/DupLock() and UnLock() in the emul-handler showed no lock
+# of a DOpus process left over except the assigns DOpus makes (DOPUS5:, its
+# themes, the XDG user directories), which stay reachable, and the lock on
+# Fonts that diskfont keeps. The emul-handler allocates the lock
+# with its own stack, so this rule would also hide a lock DOpus forgot; such
+# a lock needs the same trace.
+{
+   axrt-emul-handler-start-up-locks
+   Memcheck:Leak
+   match-leak-kinds: definite
+   ...
+   fun:handlePacket
+   fun:EmulHandler_work
+}
+
+# The Workbench handler's message for Intuition, kept in its own task.
+{
+   axrt-workbench-handler-message
+   Memcheck:Leak
+   match-leak-kinds: definite
+   ...
+   fun:__AllocMessage_WB
+   fun:__CreateIWBHM_WB
+   fun:__HandleIntuition_WB
+   fun:WorkbenchHandler
+}
+
+# Fonts stay loaded after CloseFont() (diskfont keeps them until an
+# expunge), outline fonts with their segments.
+{
+   axrt-diskfont-loaded-fonts
+   Memcheck:Leak
+   match-leak-kinds: definite
+   ...
+   fun:AllocSegment
+   ...
+   fun:Diskfont_5_OpenDiskFont
+}
+
+# The FreeType engine of the outline fonts above.
+{
+   axrt-freetype-engine
+   Memcheck:Leak
+   match-leak-kinds: definite
+   ...
+   fun:FT_New_Memory
+   fun:FT_Init_FreeType
+   fun:AllocGE
+}
+
+# libXcursor's display data and cursor cache, from the X11 driver's start.
+{
+   axrt-x11-driver-cursor
+   Memcheck:Leak
+   match-leak-kinds: definite
+   ...
+   fun:XCreateFontCursor
+   fun:X11Cl__Root__New
+}
+
+# The name of the X11 driver object, which lives for the whole run.
+{
+   axrt-x11-driver-name
+   Memcheck:Leak
+   match-leak-kinds: definite
+   ...
+   fun:StrDup
+   fun:HIDDCl__Root__New
+}
+
+# The emul-handler's UnixIO object, created at its start.
+{
+   axrt-emul-handler-unixio
+   Memcheck:Leak
+   match-leak-kinds: definite
+   ...
+   fun:root_new
+   fun:basemeta_dosupermethod
+   fun:UXIO__Root__New
+}
+
+# The mouse and keyboard driver objects (input HIDD), created at start-up.
+{
+   axrt-input-driver-objects
+   Memcheck:Leak
+   match-leak-kinds: definite
+   ...
+   fun:root_new
+   ...
+   fun:Input__Root__New
+}
+
+# Environment strings libaxrt sets up before main().
+{
+   axrt-runtime-environment
+   Memcheck:Leak
+   match-leak-kinds: definite
+   ...
+   fun:__set_runtime_env
+   fun:__runtimestartup
+}
+
+# ClipSync (the runtime's host clipboard sync, started with every program)
+# parses the clipboard unit at start-up, and iffparse decides on chunk
+# header words that were never read in. Not investigated further; a runtime
+# fault outside DOpus. Two forms: ClipSync with and without debug
+# information Valgrind can read.
+{
+   axrt-clipsync-chunk-header
+   Memcheck:Cond
+   fun:GetChunkHeader
+   fun:IFFParse_6_OpenIFF
+   ...
+   fun:arosclipboardchanged
+}
+{
+   axrt-clipsync-chunk-header-nodebug
+   Memcheck:Cond
+   fun:GetChunkHeader
+   fun:IFFParse_6_OpenIFF
+   obj:*/C/ClipSync
+}
+{
+   axrt-clipsync-context-node
+   Memcheck:Cond
+   fun:PushContextNode
+   fun:GetChunkHeader
+   fun:IFFParse_6_OpenIFF
+   ...
+   fun:arosclipboardchanged
+}
+{
+   axrt-clipsync-context-node-nodebug
+   Memcheck:Cond
+   fun:PushContextNode
+   fun:GetChunkHeader
+   fun:IFFParse_6_OpenIFF
+   obj:*/C/ClipSync
+}

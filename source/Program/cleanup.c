@@ -24,6 +24,10 @@ For more information on Directory Opus for Windows please see:
 */
 
 #include "dopus.h"
+#ifdef DOPUS_AXRT
+	#include "linux_mime.h"
+	#include "linux_session.h"
+#endif
 #include "scripts.h"
 
 #include <proto/newicon.h>
@@ -212,6 +216,14 @@ void quit(BOOL script)
 
 	// Free scripts
 	FreeScripts();
+
+#ifdef DOPUS_AXRT
+	// Theme images of icons for files without one (no icon shows them now)
+	mime_icons_cleanup();
+
+	// The task waiting for session signals
+	session_cleanup();
+#endif
 
 	// Free environment
 	environment_free(environment);

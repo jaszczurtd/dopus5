@@ -81,6 +81,19 @@ static void devlist_append_column(char *buffer, LONG position)
 	strcat(buffer, "\b");
 }
 
+// Full name of an assign target for the FULL list
+static void devlist_lock_name(BPTR lock, char *buffer, long len)
+{
+#ifdef DOPUS_AXRT
+	// By the volume of the Linux file system (ROOT:), not by the runtime's
+	// internal device name (EMU:)
+	if (!NameFromLock(lock, buffer, len))
+		*buffer = 0;
+#else
+	DevNameFromLockDopus(lock, buffer, len);
+#endif
+}
+
 // DEVICELIST internal function
 DOPUS_FUNC(function_devicelist)
 {
@@ -252,7 +265,7 @@ DOPUS_FUNC(function_devicelist)
 
 	// Device list
 #ifdef DOPUS_AXRT
-	// Places of the Linux desktop instead of the runtime's internal assigns
+	// The Linux file system and places instead of the runtime's devices and assigns
 	else if ((places_sync(), doslist = LockDosList(LDF_DEVICES | LDF_VOLUMES | LDF_ASSIGNS | LDF_READ)))
 #else
 	else if ((doslist = LockDosList(LDF_DEVICES | LDF_VOLUMES | LDF_ASSIGNS | LDF_READ)))
@@ -309,14 +322,14 @@ DOPUS_FUNC(function_devicelist)
 					// Convert name
 					BtoCStr(list_entry->dol_Name, device_name, 32);
 #ifdef DOPUS_AXRT
-					if (type_order[type] == LDF_ASSIGNS && !places_is_place(device_name))
+					if (!places_shown(type_order[type], list_entry, device_name))
 						continue;
 #endif
 					strcat(device_name, ":");
 
 					// Get pathname
 					if (full)
-						DevNameFromLockDopus(list_entry->dol_Lock, handle->work_buffer, 256);
+						devlist_lock_name(list_entry->dol_Lock, handle->work_buffer, 256);
 					else
 						handle->work_buffer[0] = 0;
 
@@ -339,7 +352,7 @@ DOPUS_FUNC(function_devicelist)
 						for (assign = list_entry->dol_misc.dol_assign.dol_List; assign; assign = assign->al_Next)
 						{
 							// Get pathname
-							DevNameFromLockDopus(assign->al_Lock, handle->work_buffer, 256);
+							devlist_lock_name(assign->al_Lock, handle->work_buffer, 256);
 
 							// Create entry
 							if ((node = AllocMemH(handle->entry_memory,

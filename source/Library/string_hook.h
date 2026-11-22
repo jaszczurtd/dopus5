@@ -35,6 +35,9 @@ typedef struct
 	ULONG flags;
 	struct Task *change_task;
 	short change_bit;
+	char *change_copy;					  // GTCustom_ChangeCopy
+	ULONG change_copy_size;
+	struct SignalSemaphore *change_lock;
 } HookData;
 
 #ifndef __amigaos3__

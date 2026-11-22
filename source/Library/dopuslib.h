@@ -155,8 +155,10 @@ struct LibData
 	// Held shared by every running IPC process, see ipc.c
 	struct SignalSemaphore live_lock;
 
-	// Replies to AppIcon removal notifications, read by the launcher
+	// Replies to AppIcon removal notifications, read by the launcher, and
+	// the number of them still to come
 	struct MsgPort *app_ack_port;
+	long app_acks_out;
 #endif
 
 	// struct Library		*int_base;

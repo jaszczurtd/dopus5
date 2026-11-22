@@ -44,8 +44,10 @@ void lister_show_name(Lister *lister)
 	if (!lister)
 		return;
 
-	// Get buffer
+	// Get buffer; a function process may be changing it (buffer_freedir()
+	// and the directory read run under its lock)
 	buffer = (DirBuffer *)lister->cur_buffer;
+	buffer_lock(buffer, FALSE);
 
 	// Custom title?
 	if (buffer->buf_CustomTitle[0])
@@ -77,7 +79,7 @@ void lister_show_name(Lister *lister)
 		short count, pos;
 
 		// Clear save status flag
-		buffer->flags &= ~DWF_SAVE_STATUS;
+		DOPUS_ATOMIC_AND(buffer->flags, ~DWF_SAVE_STATUS);
 
 		// Full path in title?
 		if (environment->env->lister_options & LISTEROPTF_FULL_PATH)
@@ -243,6 +245,8 @@ void lister_show_name(Lister *lister)
 			}
 		}
 	}
+
+	buffer_unlock(buffer);
 
 	// Set window title
 	lister_set_title(lister);

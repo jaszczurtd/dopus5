@@ -46,6 +46,9 @@ HookData *LIBFUNC L_GetEditHook(REG(d0, ULONG type), REG(d1, ULONG flags), REG(a
 		hook->history = (Att_List *)GetTagData(GTCustom_History, 0, tags);
 		hook->change_task = (struct Task *)GetTagData(GTCustom_ChangeSigTask, 0, tags);
 		hook->change_bit = GetTagData(GTCustom_ChangeSigBit, 0, tags);
+		hook->change_copy = (char *)GetTagData(GTCustom_ChangeCopy, 0, tags);
+		hook->change_copy_size = GetTagData(GTCustom_ChangeCopySize, 0, tags);
+		hook->change_lock = (struct SignalSemaphore *)GetTagData(GTCustom_ChangeLock, 0, tags);
 	}
 
 	return hook;
@@ -756,6 +759,15 @@ ULONG ASM string_edit_hook(REG(a0, HookData *hook), REG(a2, struct SGWork *work)
 	// Unknown?
 	if (*msg != SGH_CLICK)
 		ret = 0;
+
+	// Copy of the new text for the task: Intuition writes the gadget's own
+	// buffer from the input task while the task may be reading it
+	if (signal && hook->change_copy && hook->change_copy_size && hook->change_lock)
+	{
+		ObtainSemaphore(hook->change_lock);
+		stccpy(hook->change_copy, (char *)work->WorkBuffer, hook->change_copy_size);
+		ReleaseSemaphore(hook->change_lock);
+	}
 
 	// Task to signal?
 	if (signal && hook->change_task)

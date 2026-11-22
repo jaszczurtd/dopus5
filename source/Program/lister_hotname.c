@@ -41,6 +41,14 @@ void lister_add_hotname(Lister *lister, char key)
 	if (!(lister->hot_name_req = AllocVec(sizeof(struct Requester), MEMF_CLEAR)))
 		return;
 
+	// Initialise buffer and the copy this task reads (the gadget's buffer is
+	// written by Intuition in the input task, the hook copies each change)
+	lister->hot_name[0] = key;
+	lister->hot_name[1] = 0;
+	ObtainSemaphore(&lister->edit_copy_lock);
+	stccpy(lister->hot_name_copy, lister->hot_name, sizeof(lister->hot_name_copy));
+	ReleaseSemaphore(&lister->edit_copy_lock);
+
 	// Get edit hook
 	if (!(hook = GetEditHookTags(0,
 								 OBJECTF_NO_SELECT_NEXT | OBJECTF_PATH_FILTER,
@@ -48,16 +56,18 @@ void lister_add_hotname(Lister *lister, char key)
 								 (IPTR)FindTask(0),
 								 GTCustom_ChangeSigBit,
 								 lister->hot_name_bit,
+								 GTCustom_ChangeCopy,
+								 (IPTR)lister->hot_name_copy,
+								 GTCustom_ChangeCopySize,
+								 sizeof(lister->hot_name_copy),
+								 GTCustom_ChangeLock,
+								 (IPTR)&lister->edit_copy_lock,
 								 TAG_END)))
 	{
 		FreeVec(lister->hot_name_req);
 		lister->hot_name_req = 0;
 		return;
 	}
-
-	// Initialise buffer
-	lister->hot_name[0] = key;
-	lister->hot_name[1] = 0;
 
 	// Create gadget
 	if (!(gadget = NewObject(0,
@@ -144,10 +154,17 @@ void lister_rem_hotname(Lister *lister)
 // Handle 'hot name' input
 void lister_handle_hotname(Lister *lister)
 {
+	char name[sizeof(lister->hot_name_copy)];
+
+	// The text as the edit hook last copied it
+	ObtainSemaphore(&lister->edit_copy_lock);
+	stccpy(name, lister->hot_name_copy, sizeof(name));
+	ReleaseSemaphore(&lister->edit_copy_lock);
+
 	// Valid name?
-	if (lister->hot_name[0])
+	if (name[0])
 	{
 		// Show entry
-		lister_show_char(lister, lister->hot_name);
+		lister_show_char(lister, name);
 	}
 }

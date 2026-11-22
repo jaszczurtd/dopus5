@@ -9,12 +9,13 @@ modify it under the terms of the AROS Public License version 1.1.
 */
 
 /*
- * On AxRT the assigns of the runtime (C:, LIBS:, DEVS: ...) are internal
- * paths that mean nothing to a Linux user. The device list shows instead what
- * a Linux file manager shows: the volumes, the home directory, the XDG user
- * directories (Desktop, Documents ... under their localised names) and the
- * mounted removable media. The last two are made assigns here, so that the
- * rest of DOpus can use them like any other device.
+ * On AxRT the devices (EMU:, RAM:) and assigns (C:, LIBS:, DEVS: ...) of the
+ * runtime are internal names that mean nothing to a Linux user, and RAM Disk:
+ * is memory of this process that no Linux program sees. The device list shows
+ * instead what a Linux file manager shows: the Linux file system (ROOT:), the
+ * home directory, the XDG user directories (Desktop, Documents ... under their
+ * localised names) and the mounted removable media. The last two are made
+ * assigns here, so that the rest of DOpus can use them like any other device.
  */
 
 #include "dopus.h"
@@ -37,6 +38,7 @@ static struct SignalSemaphore places_lock, places_sync_lock;
 static BOOL places_ready;
 static char places_ours[MAX_PLACES][PLACE_NAME_LEN];
 static short places_count;
+static struct MsgPort *places_host_port; // Handler of the Linux file system (ROOT:)
 
 void places_init(void)
 {
@@ -187,12 +189,21 @@ void places_sync(void)
 	Place list[MAX_PLACES];
 	char made[MAX_PLACES][PLACE_NAME_LEN];
 	short count = 0, num, done = 0;
+	struct MsgPort *host_port = NULL;
+	struct DevProc *proc;
 
 	if (!places_ready)
 		return;
 
 	places_read_xdg(list, &count);
 	places_read_mounts(list, &count);
+
+	// The volumes of this handler are the ones on the Linux file system
+	if ((proc = GetDeviceProc("ROOT:", NULL)))
+	{
+		host_port = proc->dvp_Port;
+		FreeDeviceProc(proc);
+	}
 
 	ObtainSemaphore(&places_sync_lock);
 
@@ -229,12 +240,13 @@ void places_sync(void)
 	for (num = 0; num < done; num++)
 		strcpy(places_ours[num], made[num]);
 	places_count = done;
+	places_host_port = host_port;
 	ReleaseSemaphore(&places_lock);
 
 	ReleaseSemaphore(&places_sync_lock);
 }
 
-BOOL places_is_place(const char *name)
+static BOOL places_is_place(const char *name)
 {
 	BOOL ok;
 
@@ -245,6 +257,26 @@ BOOL places_is_place(const char *name)
 
 	ObtainSemaphoreShared(&places_lock);
 	ok = places_is_ours(name);
+	ReleaseSemaphore(&places_lock);
+	return ok;
+}
+
+BOOL places_shown(ULONG type, struct DosList *entry, const char *name)
+{
+	BOOL ok;
+
+	// The devices are the handlers of the runtime
+	if (type == LDF_DEVICES)
+		return FALSE;
+	if (type == LDF_ASSIGNS)
+		return places_is_place(name);
+
+	// Volumes on the Linux file system only; all of them while that handler
+	// is unknown, so that ROOT: never goes missing
+	if (!places_ready)
+		return TRUE;
+	ObtainSemaphoreShared(&places_lock);
+	ok = !places_host_port || entry->dol_Task == places_host_port;
 	ReleaseSemaphore(&places_lock);
 	return ok;
 }

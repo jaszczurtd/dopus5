@@ -22,6 +22,7 @@ For more information on Directory Opus for Windows please see:
 */
 
 #include "dopus.h"
+#include "linux_places.h"
 
 // Get devices for backdrop (list must be locked)
 short backdrop_get_devices(BackdropInfo *info)
@@ -55,6 +56,12 @@ short backdrop_get_devices(BackdropInfo *info)
 		// Invalid task (means it's PAR, SER, etc)?
 		if (!dos_entry->dle_DosList.dol_Task)
 			continue;
+#ifdef DOPUS_AXRT
+		// Only the Linux file system, as in the device list (linux_places.c)
+		if (!places_shown((dos_entry->dle_Node.ln_Type == DLT_DEVICE) ? LDF_DEVICES : LDF_VOLUMES,
+						  &dos_entry->dle_DosList, dos_entry->dle_Node.ln_Name))
+			continue;
+#endif
 
 		// Is this a device?
 		if (dos_entry->dle_Node.ln_Type == DLT_DEVICE)

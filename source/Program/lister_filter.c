@@ -50,13 +50,20 @@ void lister_add_filter(Lister *lister)
 	if (!(lister->filter_name_req = AllocVec(sizeof(struct Requester), MEMF_CLEAR)))
 		return;
 
-	// Get edit hook that signals this task on every keystroke
+	// Get edit hook that signals this task on every keystroke and copies the
+	// text for it (Intuition writes the gadget's buffer from the input task)
 	if (!(hook = GetEditHookTags(0,
 								 OBJECTF_NO_SELECT_NEXT,
 								 GTCustom_ChangeSigTask,
 								 (IPTR)FindTask(0),
 								 GTCustom_ChangeSigBit,
 								 lister->filter_name_bit,
+								 GTCustom_ChangeCopy,
+								 (IPTR)lister->filter_name_copy,
+								 GTCustom_ChangeCopySize,
+								 sizeof(lister->filter_name_copy),
+								 GTCustom_ChangeLock,
+								 (IPTR)&lister->edit_copy_lock,
 								 TAG_END)))
 	{
 		FreeVec(lister->filter_name_req);
@@ -67,6 +74,9 @@ void lister_add_filter(Lister *lister)
 	// Pre-fill buffer with the current show pattern
 	format = &lister->format;
 	stccpy(lister->filter_name, format->show_pattern, sizeof(lister->filter_name));
+	ObtainSemaphore(&lister->edit_copy_lock);
+	stccpy(lister->filter_name_copy, lister->filter_name, sizeof(lister->filter_name_copy));
+	ReleaseSemaphore(&lister->edit_copy_lock);
 
 	// Create string gadget
 	if (!(gadget = NewObject(0,
@@ -135,13 +145,19 @@ void lister_rem_filter(Lister *lister)
 void lister_handle_filter(Lister *lister)
 {
 	ListFormat *format = &lister->format;
+	char pattern[sizeof(lister->filter_name_copy)];
+
+	// The text as the edit hook last copied it
+	ObtainSemaphore(&lister->edit_copy_lock);
+	stccpy(pattern, lister->filter_name_copy, sizeof(pattern));
+	ReleaseSemaphore(&lister->edit_copy_lock);
 
 	// Short-circuit if the buffer matches what we already have compiled
-	if (stricmp(lister->filter_name, format->show_pattern) == 0)
+	if (stricmp(pattern, format->show_pattern) == 0)
 		return;
 
 	// Copy edit buffer into the format's show pattern and re-parse
-	stccpy(format->show_pattern, lister->filter_name, sizeof(format->show_pattern));
+	stccpy(format->show_pattern, pattern, sizeof(format->show_pattern));
 	ParsePatternNoCase(format->show_pattern, format->show_pattern_p, sizeof(format->show_pattern_p));
 
 	// Re-apply rejects against all buffered entries — no directory re-read

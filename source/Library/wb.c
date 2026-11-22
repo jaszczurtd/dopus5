@@ -2570,7 +2570,8 @@ static void wb_wait_patches(void)
 
 	for (patch = 0; patch < WB_PATCH_COUNT; patch++)
 	{
-		while (usecount[patch] != 0)
+		// The patch functions count with atomic_inc() and atomic_dec()
+		while (DOPUS_ATOMIC_LOAD(usecount[patch]) != 0)
 			Delay(1);
 	}
 }

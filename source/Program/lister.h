@@ -339,7 +339,7 @@ typedef struct ListerWindow
 	struct NotifyRequest *host_notify;	// Watch on that directory
 	TimerHandle *host_notify_timer;		// Collects a burst of notifications into one reread
 	char host_notify_path[512];			// Path the watch was last set up for
-	short host_notify_reading;			// Reread started from a notification (see lister_host_notify_check)
+	DOPUS_SHARED short host_notify_reading; // Reread started by the lister itself, for a notification or a queued rescan (see lister_host_notify_check); functions read it
 #endif
 
 	PopUpMenu lister_menu;	// Lister menus
@@ -427,12 +427,15 @@ typedef struct ListerWindow
 	struct MsgPort *notify_port;
 
 	char hot_name[32];	// Hot name
+	char hot_name_copy[32];	// What the edit hook copied (see lister_hotname.c)
 	short hot_name_pos;
 	struct Requester *hot_name_req;
 	short hot_name_bit;
 	struct Hook *hot_name_hook;
 
 	char filter_name[40];			// Live filter pattern edit buffer
+	char filter_name_copy[40];		// What the edit hook copied
+	struct SignalSemaphore edit_copy_lock;	// Guards the two copies
 	struct Requester *filter_name_req;
 	short filter_name_bit;
 	struct Hook *filter_name_hook;
@@ -538,6 +541,17 @@ _Static_assert(offsetof(Lister, more_flags) % 4 == 0, "Lister.more_flags not ali
 #define LISTERF_TOOLBAR (1 << 29)		   // Valid toolbar
 #define LISTERF_DEVICE_LIST (1 << 30)	   // Showing device list
 #define LISTERF_FIRST_TIME (1 << 31)	   // First initialisation
+
+// Is the lister busy (bits: LISTERF_BUSY or LISTERF_LOCK) for a function that
+// chooses its source and destination listers? On AxRT not while only a reread
+// that the lister started itself runs: the function still takes the lister,
+// and its LISTER_BUSY request waits for the reread (see lister_proc.c)
+#ifdef DOPUS_AXRT
+#define lister_busy_for_function(lister, bits) \
+	(((lister)->flags & (bits)) && !(lister)->host_notify_reading)
+#else
+#define lister_busy_for_function(lister, bits) ((lister)->flags & (bits))
+#endif
 
 #define LISTERF2_UNAVAILABLE (1 << 0)  // Lister is unavailable for functions
 #define LISTERF2_DUAL (1 << 1)		 // Lister is in dual-panel mode

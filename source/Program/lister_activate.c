@@ -55,7 +55,7 @@ Lister *lister_default(ULONG flags, BOOL valid)
 			continue;
 
 		// Is this lister the right type and not busy
-		if (lister->flags & flags && !(lister->flags & LISTERF_LOCK))
+		if (lister->flags & flags && !lister_busy_for_function(lister, LISTERF_LOCK))
 		{
 			// Does lister need to be valid?
 			if (!valid || lister->cur_buffer->buf_Path[0] || lister->cur_buffer->buf_CustomHandler[0])
@@ -117,7 +117,7 @@ Lister *lister_dual_default(void)
 	for (ipc = (IPCData *)GUI->lister_list.list.lh_Head; ipc->node.mln_Succ; ipc = (IPCData *)ipc->node.mln_Succ)
 	{
 		lister = IPCDATA(ipc);
-		if (lister_dual_one_window(lister) && !(lister->flags & LISTERF_LOCK) &&
+		if (lister_dual_one_window(lister) && !lister_busy_for_function(lister, LISTERF_LOCK) &&
 			(!dual || lister == GUI->current_lister))
 			dual = lister;
 	}

@@ -221,6 +221,9 @@ void send_notify_msg(ULONG type,
 				{
 					msg->dn_Msg.mn_ReplyPort = ack_port;
 					DOPUS_ATOMIC_ADD(*ack_count, 1);
+#ifdef DOPUS_AXRT
+					DOPUS_ATOMIC_ADD(((struct LibData *)libbase->ml_UserData)->app_acks_out, 1);
+#endif
 				}
 
 				// Send message

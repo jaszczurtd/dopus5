@@ -1177,6 +1177,9 @@ struct gpResize
 #define GTCustom_UpperCase TAG_USER + 53	   // Uppercase
 #define GTCustom_Recessed TAG_USER + 54		   // Recessed border
 #define GTCustom_FixedWidthOnly TAG_USER + 55  // Only show fixed-width fonts
+#define GTCustom_ChangeCopy TAG_USER + 59	   // Buffer the edit hook copies a change into
+#define GTCustom_ChangeCopySize TAG_USER + 60  // Size of that buffer
+#define GTCustom_ChangeLock TAG_USER + 61	   // Semaphore held while it copies
 
 #define LAYOUTF_SAME_HEIGHT (1 << 0)
 #define LAYOUTF_SAME_WIDTH (1 << 1)

@@ -2,10 +2,13 @@
 # Clean build of AxRuntime and DOpus5 (x86_64-axrt) from pinned sources.
 #
 #   build-all.sh [--install-deps] [--axrt-archive <file>] [--axrt-patch <file>]
+#                [--test]
 #
 # Steps: build dependencies (optional apt install), AxRuntime at AXRT_SHA,
 # xadmaster library from AROS-Contrib at CONTRIB_SHA, DOpus5 from the
-# repository that contains this script, report of unresolved symbols.
+# repository that contains this script, report of unresolved symbols; with
+# --test also the tests of run-tests.sh (in Xvfb), whose packages then join
+# the dependencies.
 #
 # Environment:
 #   WORK      work directory for AxRT sources and build (default ~/axrt-work);
@@ -23,13 +26,17 @@ AXRT_SHA=02753ed87d22c5431a4c4e3bd12a9c7e62195449
 CONTRIB_REPO=https://github.com/aros-development-team/contrib.git
 CONTRIB_SHA=a164e1ce270da2e4fda9480d61f7e73f7a11efb6
 
-# Ubuntu 24.04 / Linux Mint 22 package names: the AxRT INSTALL.md list plus
-# rsync and patchelf for working with the results.
+# Ubuntu 24.04 / Linux Mint 22 package names: the AxRT INSTALL.md list,
+# what the AxRT fetch script unpacks and patches with (a plain Ubuntu lacks
+# unzip), rsync and patchelf for working with the results.
 DEPS=(git gcc g++ make gawk bison flex bzip2 netpbm autoconf automake
       libx11-dev libxext-dev libc6-dev liblzo2-dev libxxf86vm-dev libpng-dev
       gcc-multilib libsdl1.2-dev byacc python3-mako libxcursor-dev cmake
       genisoimage dh-make yasm curl nasm xorriso mtools libjpeg-dev
-      libxinerama-dev rsync patchelf libarchive-tools valgrind)
+      libxinerama-dev unzip patch xz-utils rsync patchelf libarchive-tools
+      valgrind ca-certificates)
+# run-tests.sh: X server, input and screenshots, pgrep, the MIME database
+TEST_DEPS=(xvfb xdotool x11-apps procps shared-mime-info)
 
 DOPUS_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 WORK=${WORK:-$HOME/axrt-work}
@@ -37,12 +44,14 @@ JOBS=${JOBS:-$(nproc)}
 install_deps=no
 axrt_archive=
 axrt_patch=
+run_tests=no
 
 while [[ $# -gt 0 ]]; do
     case $1 in
     --install-deps) install_deps=yes; shift ;;
     --axrt-archive) axrt_archive=$(realpath "$2"); shift 2 ;;
     --axrt-patch) axrt_patch=$(realpath "$2"); shift 2 ;;
+    --test) run_tests=yes; shift ;;
     *) echo "build-all: unknown argument $1" >&2; exit 2 ;;
     esac
 done
@@ -69,10 +78,15 @@ fetch_commit() {
     [[ $(git -C "$dir" rev-parse HEAD) == "$sha" ]]
 }
 
+[[ $run_tests == yes ]] && DEPS+=("${TEST_DEPS[@]}")
+# root (a container) needs no sudo
+SUDO=sudo
+[[ $(id -u) == 0 ]] && SUDO=
+
 step "dependencies"
 if [[ $install_deps == yes ]]; then
-    sudo apt-get update
-    sudo DEBIAN_FRONTEND=noninteractive apt-get install -y "${DEPS[@]}"
+    $SUDO apt-get update
+    $SUDO env DEBIAN_FRONTEND=noninteractive apt-get install -y "${DEPS[@]}"
 fi
 missing=()
 for p in "${DEPS[@]}"; do
@@ -112,6 +126,16 @@ fi
 
 step "AROS-Contrib xad sources $CONTRIB_SHA"
 fetch_commit AROS/contrib "$CONTRIB_REPO" "$CONTRIB_SHA" workbench/libs/xad
+
+# A checkout writes the files in no fixed order within the same second, so a
+# generated configure can come out a few nanoseconds older than its
+# configure.in. make then runs autoconf and config.status --recheck in AHI,
+# which drops the tool settings AROS passed to configure (ar without its
+# flags), and the build fails now and then. One time stamp for every source
+# file keeps the generated ones up to date.
+stamp=$(date +%s)
+find AROS \( -path AROS/.git -o -path AROS/contrib/.git \) -prune -o -print0 |
+    xargs -0 touch -c -h -d "@$stamp"
 
 step "AxRuntime configure and build (log: $LOGS/axrt-build.log)"
 rm -rf "$BUILD"
@@ -161,6 +185,13 @@ symbols_status=0
 "$DOPUS_DIR/axrt/check-symbols.sh" "$DOPUS_DIR/source/bin.x86_64-axrt" "$SDK" \
     "$LOGS/unresolved-symbols.txt" || symbols_status=$?
 
+tests_status=0
+if [[ $run_tests == yes ]]; then
+    step "tests (log: $LOGS/tests.log)"
+    "$DOPUS_DIR/axrt/run-tests.sh" --axrt-work "$WORK" > "$LOGS/tests.log" 2>&1 || tests_status=$?
+    sed -n '/^== summary/,$p' "$LOGS/tests.log"
+fi
+
 step "done"
 echo "AxRT SDK:   $SDK"
 echo "DOpus bin:  $DOPUS_DIR/source/bin.x86_64-axrt"
@@ -170,4 +201,8 @@ if [[ $symbols_status -eq 0 ]]; then
 else
     echo "unresolved symbols: see $LOGS/unresolved-symbols.txt"
 fi
-exit "$symbols_status"
+if [[ $run_tests == yes ]]; then
+    echo "tests: $([[ $tests_status -eq 0 ]] && echo PASS || echo "FAIL, see $LOGS/tests.log")"
+fi
+[[ $symbols_status -eq 0 ]] || exit "$symbols_status"
+exit "$tests_status"

@@ -306,6 +306,11 @@ void function_handle_init(FunctionHandle *handle, BOOL clear)
 	handle->dest_entry_count = 0;
 	handle->dest_entry_path = 0;
 	handle->dest_last_filename[0] = 0;
+
+	// File changes of an earlier run are not used any more (the handle
+	// starts zeroed, so the first time the list is not set up yet)
+	if (handle->filechange.lh_Head)
+		function_filechange_free(handle);
 	NewList(&handle->filechange);
 
 	// Script file stuff
@@ -345,6 +350,9 @@ void function_free(FunctionHandle *handle)
 			FreeArgArray(handle->args);
 		if (handle->arg_passthru)
 			FreeArgArray(handle->arg_passthru);
+
+		// File changes left (their FileInfoBlocks are dos objects)
+		function_filechange_free(handle);
 
 		// Free handle memory
 		FreeMemHandle(handle->memory);
@@ -601,7 +609,7 @@ Lister *function_valid_lister(FunctionHandle *handle, Lister *lister)
 			}
 
 			// Make sure it's not busy
-			if (lister->flags & LISTERF_BUSY)
+			if (lister_busy_for_function(lister, LISTERF_BUSY))
 			{
 				// Are we not the ones making it busy?
 				if (lister->locker_ipc != handle->ipc)
@@ -979,7 +987,7 @@ Lister *function_get_paths(FunctionHandle *handle, PathList *list, ULONG flags, 
 				continue;
 
 			// Is this lister the right type and not busy, or an icon view?
-			if (lister->flags & flags && !(lister->flags & LISTERF_BUSY) &&
+			if (lister->flags & flags && !lister_busy_for_function(lister, LISTERF_BUSY) &&
 				(!(lister->flags & LISTERF_VIEW_ICONS) || lister->flags & LISTERF_ICON_ACTION))
 			{
 				// Not the one we already have?
@@ -1064,7 +1072,7 @@ BOOL lister_has_selection(void)
 
 		// Same candidacy as function_get_paths for a source lister: must be a
 		// source, not busy, and an icon view only when in icon action mode.
-		if (!(lister->flags & LISTERF_SOURCE) || lister->flags & LISTERF_BUSY ||
+		if (!(lister->flags & LISTERF_SOURCE) || lister_busy_for_function(lister, LISTERF_BUSY) ||
 			(lister->flags & LISTERF_VIEW_ICONS && !(lister->flags & LISTERF_ICON_ACTION)))
 			continue;
 		any_source = TRUE;
@@ -1110,7 +1118,7 @@ BOOL lister_has_selection(void)
 	unlock_listlock(&GUI->lister_list);
 
 	// Otherwise the active panel of a dual lister is the source
-	if (!found && !any_source && (lister = lister_dual_default()) && !(lister->flags & LISTERF_BUSY))
+	if (!found && !any_source && (lister = lister_dual_default()) && !lister_busy_for_function(lister, LISTERF_BUSY))
 		found = buffer_has_selection(lister_dual_side_buffer(lister, lister_dual_active_index(lister)));
 
 	return found;

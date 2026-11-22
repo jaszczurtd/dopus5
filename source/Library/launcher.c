@@ -919,6 +919,7 @@ void SAVEDS launcher_proc(void)
 			while ((ack = (DOpusNotify *)GetMsg(data->app_ack_port)))
 			{
 				DOPUS_ATOMIC_ADD(((AppEntry *)ack->dn_Data)->pending_acks, -1);
+				DOPUS_ATOMIC_ADD(data->app_acks_out, -1);
 				FreeVec(ack);
 			}
 		}
@@ -954,9 +955,29 @@ void SAVEDS launcher_proc(void)
 	DeleteMsgPort(reply_port);
 
 #ifdef DOPUS_AXRT
-	// Late replies must not signal this task once it is gone
+	// The port goes when no reply is outstanding; notifications are sent
+	// under patch_lock (wb.c), so none can start meanwhile. Otherwise it
+	// stays, and late replies must not signal this task once it is gone.
 	if (data->app_ack_port)
-		data->app_ack_port->mp_Flags = PA_IGNORE;
+	{
+		DOpusNotify *ack;
+
+		GetSemaphore(&data->wb_data.patch_lock, SEMF_EXCLUSIVE, 0);
+		while ((ack = (DOpusNotify *)GetMsg(data->app_ack_port)))
+		{
+			DOPUS_ATOMIC_ADD(((AppEntry *)ack->dn_Data)->pending_acks, -1);
+			DOPUS_ATOMIC_ADD(data->app_acks_out, -1);
+			FreeVec(ack);
+		}
+		if (DOPUS_ATOMIC_LOAD(data->app_acks_out) == 0)
+		{
+			DeleteMsgPort(data->app_ack_port);
+			data->app_ack_port = 0;
+		}
+		else
+			data->app_ack_port->mp_Flags = PA_IGNORE;
+		FreeSemaphore(&data->wb_data.patch_lock);
+	}
 #endif
 
 	// Free timers

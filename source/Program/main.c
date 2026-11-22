@@ -26,6 +26,8 @@ For more information on Directory Opus for Windows please see:
 
 #include "dopus.h"
 #include "linux_places.h"
+#include "linux_mime.h"
+#include "linux_session.h"
 #include "eliza.h"
 //#include "scripts.h"
 #include <proto/newicon.h>
@@ -57,6 +59,9 @@ int main(int argc, char **argv)
 	/******** Startup Stuff that happens before the progress bar is displayed ********/
 
 	startup_misc_init();						 // Miscellaneous startup stuff
+#ifdef DOPUS_AXRT
+	session_init_signals();						 // SIGTERM, SIGINT, SIGHUP quit DOpus
+#endif
 	startup_check_assign();						 // Check for DOPUS5: assignment
 	startup_open_dopuslib();					 // Open dopus5.library
 	init_locale_data(&locale);					 // Initialise locale info
@@ -76,6 +81,9 @@ int main(int argc, char **argv)
 	PROG(2);  // Initialise the position list
 	startup_init_ipc();
 	PROG(3);  // Initialise IPC
+#ifdef DOPUS_AXRT
+	session_init();	 // The quit command for those signals (main_ipc is up)
+#endif
 	startup_init_ports();
 	PROG(4);  // Initialise message ports
 	startup_read_openwith();
@@ -493,8 +501,9 @@ void startup_open_libraries()
 	if ((file = Open("DOpus5:System/seed", MODE_OLDFILE)))
 	{
 		char buf[20];
-		Read(file, buf, 20);
+		LONG len = Read(file, buf, sizeof(buf) - 1);
 		Close(file);
+		buf[len > 0 ? len : 0] = 0;
 		seed = atoi((buf[0] == '-' ? buf + 1 : buf));
 	}
 	seed += (long)IntuitionBase + (long)AslBase * (long)WorkbenchBase * IntuitionBase->Micros;
@@ -1234,6 +1243,7 @@ void startup_init_notification()
 	// Linux places for the device list
 	places_init();
 	places_sync();
+	mime_icons_init();
 #endif
 
 	GUI->filetype_notify = start_file_notify("DOpus5:Filetypes", NOTIFY_FILETYPES_CHANGED, GUI->appmsg_port);
