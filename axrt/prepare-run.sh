@@ -41,6 +41,10 @@ bash -e "$work/AROS/arch/all-runtimelinux/boot/deb/libaxrt/buildusersys.sh" \
     "$runtime" "$work/AROS" "$output/USERSYS"
 [[ -d $output/USERSYS/Locale ]] || { echo "AxRuntime needs the USERSYS fixes" >&2; exit 1; }
 bsdtar -xf "$repo/archive/basedata.lha" -C "$output"
+# The active Picture filetype opens pictures with MultiView, which AxRT does
+# not have; stored, it leaves them to the Linux desktop's viewer (the
+# default filetypes, Program/filetypes.c)
+mv "$output/DOpus5/Filetypes/Picture" "$output/DOpus5/Storage/filetypes/Picture, MultiView"
 mkdir -p "$output/DOpus5/Libs" "$output/DOpus5/Modules"
 install -m 755 "$bin/DirectoryOpus" "$bin/DOpusRT5" "$bin/LoadDB" "$bin/viewfont" "$output/DOpus5/"
 install -m 755 "$bin/dopus5.library" "$output/DOpus5/Libs/"

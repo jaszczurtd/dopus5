@@ -3,6 +3,15 @@
 set -euo pipefail
 bundle=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
 cd "$bundle"
+# Linux programs started from DOpus get the session's values of the variables
+# changed here back (Program/linux_launch_host.c): "+value", or "-" if unset
+for name in LD_LIBRARY_PATH LC_ALL LD_PRELOAD TSAN_OPTIONS ASAN_OPTIONS; do
+    if [[ -v $name ]]; then
+        export "DOPUS_HOST_$name=+${!name}"
+    else
+        export "DOPUS_HOST_$name=-"
+    fi
+done
 export LD_LIBRARY_PATH="$bundle/lib"
 export LC_ALL=C.UTF-8
 if [[ -f sanitizer ]]; then

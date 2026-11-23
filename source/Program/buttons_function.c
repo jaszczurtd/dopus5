@@ -154,6 +154,8 @@ void buttons_new_bank(Buttons *buttons, short func, Cfg_ButtonBank *use_bank)
 {
 	Cfg_ButtonBank *bank;
 	IPCData *ipc;
+	struct MsgPort *port;
+	IPTR sent = 0;
 
 	// Check for change
 	if (!buttons_check_change(buttons, 1))
@@ -233,6 +235,13 @@ void buttons_new_bank(Buttons *buttons, short func, Cfg_ButtonBank *use_bank)
 			return;
 	}
 
+	// The command to the editor goes out under the process list lock, so the
+	// editor cannot end meanwhile (buttons_edit() renames it and answers its
+	// commands under that lock), but the reply is awaited without the lock,
+	// which the editor needs exclusively
+	if ((port = CreateMsgPort()))
+		port->mp_Node.ln_Pri = PORT_ASYNC_MAGIC;
+
 	// Lock process list
 	lock_listlock(&GUI->process_list, FALSE);
 
@@ -243,11 +252,27 @@ void buttons_new_bank(Buttons *buttons, short func, Cfg_ButtonBank *use_bank)
 		buttons->bank->window.flags |= BTNWF_TOOLBAR;
 
 		// Tell editor to change bank pointer
-		IPC_Command(buttons->editor, BUTTONEDIT_CHANGE_BANK, (IPTR)bank, buttons->bank, 0, REPLY_NO_PORT);
+		if (port)
+			sent = IPC_Command(buttons->editor, BUTTONEDIT_CHANGE_BANK, (IPTR)bank, buttons->bank, 0, port);
 	}
 
 	// Unlock the process list
 	unlock_listlock(&GUI->process_list);
+
+	// Wait for the editor
+	if (port)
+	{
+		if (sent)
+		{
+			IPCMessage *msg;
+
+			while (!(msg = (IPCMessage *)GetMsg(port)))
+				WaitPort(port);
+			msg->msg.mn_ReplyPort = 0;
+			IPC_Reply(msg);
+		}
+		DeleteMsgPort(port);
+	}
 
 	// Signal for re-open
 	IPC_Command(buttons->ipc, BUTTONEDIT_REOPEN, 0, 0, 0, 0);

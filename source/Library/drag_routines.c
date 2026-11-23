@@ -1530,9 +1530,8 @@ void LIBFUNC L_RemoveDragImage(REG(a0, DragInfo *drag))
 		}
 	}
 
-	// Remove sprite from list
-	drag->sprite.PrevVSprite->NextVSprite = drag->sprite.NextVSprite;
-	drag->sprite.NextVSprite->PrevVSprite = drag->sprite.PrevVSprite;
+	// Remove sprite from list; AROS frees what AddVSprite() allocated for it
+	RemVSprite(&drag->sprite);
 }
 
 // Is this an RTG bitmap?

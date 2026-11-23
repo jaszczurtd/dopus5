@@ -65,7 +65,15 @@ one hour early). The features and fixes of the port that need the runtime:
 - commodities whose input handler cannot deadlock input.device (DOpus
   start-up hung now and then);
 - an overlay window in the X11 driver that shows what programs draw into
-  the screen's RastPort (the DOpus drag image);
+  the screen's RastPort (the DOpus drag image) and leaves no image behind
+  under a compositing window manager, and `RemVSprite()` (and `DrawGList()`
+  for a removed Bob) that frees what `AddVSprite()` allocated for the
+  sprite;
+- files dropped by other X11 programs (XDND) arrive at AppWindows as
+  AppMessages, as dropped icons do from Workbench; `SendAppWindowMessage()`
+  waits for the application's reply without the Workbench lock;
+- commodity hotkeys with Control, Alt or Amiga that also work while
+  another X11 program has the focus (grabbed on the X root window);
 - memory that `DeletePool()` frees together with its pool (DOpus frees its
   memory handles that way), and windows that free their Layer_Info when
   they close;
@@ -154,6 +162,32 @@ through `HOME:` and `ROOT:`. For the main menu, activate an empty area of
 the DOpus backdrop and hold the right mouse button. Select **Opus > Execute
 Command** to run an internal command prefixed with `+`.
 
+A double-click on a file that no DOpus filetype claims opens it the way a
+Linux file manager does: a Linux program, or a script starting with `#!`,
+that you may run starts as a Linux process in the file's drawer; anything
+else goes to `xdg-open`, which starts the desktop's program for its type.
+Pictures and sounds that datatypes recognise (PNG, JPEG, MP3 ...) open the
+same way, while the Amiga formats (ILBM, ANIM, 8SVX) stay with DOpus's
+Show and Play. **Run** on a Linux program starts it as a Linux process too.
+Files outside the Linux file system (`RAM Disk:`) open in the text viewer
+as before. `prepare-run.sh` moves the default "Picture" filetype into
+`DOpus5:Storage/filetypes`, because it opens pictures with MultiView, which
+AxRT does not have. Programs started this way get the session's values of
+the variables that `run-dopus` sets for DOpus (`LC_ALL`, `LD_LIBRARY_PATH`;
+it keeps them in `DOPUS_HOST_*`), and none of the files DOpus has open.
+
+Files dragged from a lister or off the desktop onto the window of a Linux
+program go to it as a Linux file manager drops them (XDND, `text/uri-list`):
+a text editor opens them, a file manager copies them. Files dragged from a
+Linux file manager or browser onto a lister arrive like icons dropped from
+Workbench: the lister copies them, or moves them within one volume, as a
+drag between listers does (default filetype "All").
+
+Hotkeys of the hotkey bank marked global work while another program has
+the focus, if they use Control, Alt or Amiga (the Super key); a key
+combination that another program has taken (such as a shortcut of the
+window manager) stays with that program.
+
 For archives, select the archive in a source lister and execute `+XADOpen`
 (a new lister) or `+XADOpenInLister` (the same lister). Browse directories
 and use Copy with a destination lister to extract selected entries.
@@ -195,19 +229,33 @@ Intuition menu stays a dock.
   `Signal()` from another task, `GetSysTime()` that never goes back, file
   metadata and 64-bit positions through the emul-handler, the task count,
   re-laying out a PNG icon.
+- `tests/launch-host.c`: a host program that checks how
+  `Program/linux_launch_host.c` tells Linux programs, scripts, AxRT programs
+  and documents apart, the environment it gives started programs, their
+  working directory and that they do not inherit DOpus's open files.
 - GUI tests (`tests/gui-*.sh`) on a fresh run directory: copy with dates,
   Delete All, makedir, `+XADExtract`, the type-ahead field of a lister
   closed by another window, scrolling 400 entries, a lister
   window moved over another, theme icons in icon mode, a background copy of
   968 files while shell commands change both directories, and the device
   list, which may show only `ROOT:`, `HOME:`, the user's XDG directories and
-  mounted media (`tests/xwdlines.c` counts its rows on the screen). The run
+  mounted media (`tests/xwdlines.c` counts its rows on the screen).
+  `gui-open.sh` double-clicks a text file, a PNG, a Linux program and
+  scripts with and without the execute bit, with a recording `xdg-open`
+  first in `PATH`. `gui-drag.sh` drags a file into the other lister, onto a
+  Linux program's window and from a Linux program onto a lister; the Linux
+  side is `tests/xdnd-peer.c`, a host program that acts as XDND target (an
+  ordinary window, framed under a window manager) or source.
+  `gui-hotkey.sh` presses a global hotkey while `xlogo` has the focus (the
+  run directory gets one global hotkey: the first button of the default
+  hotkey bank, Shift+Alt+R); `xev` on the `xlogo` window shows that a plain
+  key reaches it and the hotkey does not. The run
   gets its own `HOME` and XDG directories with the icon theme fixture of
   `tests/theme.py` as its only theme; the icon test counts the colours of
   the fixture icons on the screen. AxRT still takes `HOME:` from the user's
   passwd entry, so two runs of the same user must not overlap. At the end
   `SIGTERM` has to make DOpus quit with status 0.
-- memcheck: the scenario and the icon test under `valgrind --tool=memcheck`
+- memcheck: the scenario, the icon test and the drag test under `valgrind --tool=memcheck`
   with `--fair-sched=yes` (otherwise a thread spinning on a runtime
   spinlock can hold up the others for seconds), quit through `SIGTERM`,
   leak check. `tests/memcheck.supp` holds the
@@ -235,14 +283,22 @@ Build; the pinned AxRT alone fails some of them.
 
 ## Current limitations
 
-- Global shortcuts and the integration with Linux applications (opening
-  files with them, drag and drop between them and DOpus) require further
-  session work. Use the main menu while DOpus has focus.
+- A hotkey without Control, Alt or Amiga works only while DOpus has the
+  focus, and so does the default pop-up key (Control, left Alt and left
+  Shift without a key).
+- The type-ahead field of a lister is an Intuition requester that AxRT
+  draws into the screen bitmap. Over the lister only the field's frame
+  shows, not the text typed into it. When another program destroys a
+  lister's X window (`xdotool windowclose`, for example), the lister stays
+  open in DOpus and an open field's image stays on the screen; closing the
+  lister through the window manager or its close gadget works.
 - ARexx script execution has not been validated. xadopus uses DOpus's
   internal message interface; it does not require a running RexxMast
   interpreter.
 - Launching AxRT commands by double-click or from Execute Command runs them
-  as Workbench programs; a command without the AxRT start-up entry fails.
+  as Workbench programs. An ELF file that is neither an AxRT program (with
+  the start-up entry) nor a Linux program (a shared library, for example)
+  still fails to start.
 
 ## How the platform is wired
 
@@ -323,8 +379,17 @@ Places where AxRT needs different code than AROS, guarded by `DOPUS_AXRT`:
   come from the runtime's 64-bit examine data; `join` uses 64-bit sizes.
 - `Modules/play/play_host.c`: playback through `pw-play`.
 - `Library/config_open.c`: the default lister format hides dot files.
-- `Program/buttons_edit.c`, `Program/cx.c`: renames and layer locks that
-  `Forbid()` alone no longer excludes.
+- `Program/cx.c`: layer locks that `Forbid()` alone no longer excludes.
+- `Program/linux_launch.c`, `Program/linux_launch_host.c`,
+  `Program/function_show.c`, `Program/function_runprog.c`,
+  `Program/filetypes.c`: double-click and **Run** hand files to Linux
+  programs (see Run in an X11 session); AxRT programs are told apart from
+  Linux ones by the `__startup_entry` symbol that AxRT's `LoadSeg()` runs.
+- `Program/linux_xdnd.c`, `Program/linux_xdnd_host.c`,
+  `Program/file_select.c`, `Program/backdrop_buttons.c`: a drag that ends
+  where AxRT finds no window of DOpus (`WhichLayer()` returns no layer)
+  goes to the window of the Linux program there through XDND, on a
+  connection of its own; libX11 is loaded at run time.
 - `Modules/ftp/ftp.h`: includes `<arpa/inet.h>` and `<unistd.h>`. AxRT
   programs use the Linux network stack directly and its `bsdsocket.library`
   only provides the AROS-specific calls (`CloseSocket()`, `WaitSelect()` and

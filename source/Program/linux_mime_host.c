@@ -40,9 +40,8 @@ modify it under the terms of the AROS Public License version 1.1.
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
+#include "linux_launch_host.h"
 #include "linux_mime_host.h"
-
-extern char **environ;
 
 #define ICON_SIZE 48
 
@@ -482,18 +481,15 @@ static void add_theme(const char *name)
 	load_theme(&themes[nthemes++]);
 }
 
-#if defined(__SANITIZE_THREAD__) || defined(__SANITIZE_ADDRESS__)
-#define CHILD_DROPS_PRELOAD 1
-#endif
-
 /* First line that "gsettings get <schema> <key>" prints, empty on failure.
-   gsettings starts directly, without a shell. In a sanitizer build the
-   sanitizer runtime is preloaded into DOpus only: under a preloaded
+   gsettings starts directly, without a shell, and with the environment of
+   other programs started from DOpus: in a sanitizer build the sanitizer
+   runtime is preloaded into DOpus only, as under a preloaded
    ThreadSanitizer the shell and gsettings crash. */
 static void gsettings_get(const char *schema, const char *key, char *line, size_t size)
 {
 	char *argv[] = {"gsettings", "get", (char *)schema, (char *)key, 0};
-	char **envp = environ, **clean = 0;
+	char **envp;
 	posix_spawn_file_actions_t fa;
 	int fds[2], status, ok;
 	pid_t pid;
@@ -501,23 +497,11 @@ static void gsettings_get(const char *schema, const char *key, char *line, size_
 	ssize_t r;
 
 	line[0] = 0;
-#ifdef CHILD_DROPS_PRELOAD
-	{
-		int i, n = 0;
-		for (i = 0; environ[i]; i++)
-			;
-		if (!(clean = malloc((i + 1) * sizeof(char *))))
-			return;
-		for (i = 0; environ[i]; i++)
-			if (strncmp(environ[i], "LD_PRELOAD=", 11))
-				clean[n++] = environ[i];
-		clean[n] = 0;
-		envp = clean;
-	}
-#endif
+	if (!(envp = launchhost_environ()))
+		return;
 	if (pipe2(fds, O_CLOEXEC) != 0)
 	{
-		free(clean);
+		launchhost_environ_free(envp);
 		return;
 	}
 	posix_spawn_file_actions_init(&fa);
@@ -525,7 +509,7 @@ static void gsettings_get(const char *schema, const char *key, char *line, size_
 	posix_spawn_file_actions_addopen(&fa, 2, "/dev/null", O_WRONLY, 0);
 	ok = posix_spawnp(&pid, "gsettings", &fa, 0, argv, envp) == 0;
 	posix_spawn_file_actions_destroy(&fa);
-	free(clean);
+	launchhost_environ_free(envp);
 	close(fds[1]);
 	while (ok && used + 1 < size && (r = read(fds[0], line + used, size - 1 - used)) != 0)
 	{

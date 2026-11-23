@@ -889,7 +889,8 @@ void backdrop_scroll(BackdropInfo *info, short dx, short dy)
 {
 	short old_x, old_y;
 
-	// Lock window
+	// Lock backdrop list, then window (the order every drawing path takes them in)
+	lock_listlock(&info->objects, 0);
 	GetSemaphore(&info->window_lock, SEMF_EXCLUSIVE, 0);
 
 	// Window open?
@@ -958,8 +959,9 @@ void backdrop_scroll(BackdropInfo *info, short dx, short dy)
 		}
 	}
 
-	// Unlock window
+	// Unlock window and list
 	FreeSemaphore(&info->window_lock);
+	unlock_listlock(&info->objects);
 }
 
 // Position from sliders
@@ -968,7 +970,8 @@ void backdrop_pos_slider(BackdropInfo *info, short which)
 	short old_x, old_y;
 	IPTR pos;
 
-	// Lock window
+	// Lock backdrop list, then window (the order every drawing path takes them in)
+	lock_listlock(&info->objects, 0);
 	GetSemaphore(&info->window_lock, SEMF_EXCLUSIVE, 0);
 
 	// Non-backdrop window open?
@@ -1016,8 +1019,9 @@ void backdrop_pos_slider(BackdropInfo *info, short which)
 		}
 	}
 
-	// Unlock window
+	// Unlock window and list
 	FreeSemaphore(&info->window_lock);
+	unlock_listlock(&info->objects);
 }
 
 // Return a lock on an icon

@@ -22,6 +22,7 @@ For more information on Directory Opus for Windows please see:
 */
 
 #include "dopus.h"
+#include "linux_xdnd.h"
 
 BOOL backdrop_handle_button(BackdropInfo *info, struct IntuiMessage *msg, unsigned short flags)
 {
@@ -396,9 +397,11 @@ BOOL backdrop_handle_button(BackdropInfo *info, struct IntuiMessage *msg, unsign
 			{
 				short x, y;
 				struct Layer *layer;
-				struct Window *window;
-				struct AppWindow *appwindow = 0;
-				BOOL fail = 0;
+				struct Window *window, *drop_window = 0;
+				BOOL fail = 0, appwindow = 0;
+#ifdef DOPUS_AXRT
+				BOOL linux_drop = 0;
+#endif
 
 				// Convert mouse coordinates to screen-relative
 				x = msg->MouseX + info->window->LeftEdge;
@@ -474,24 +477,10 @@ BOOL backdrop_handle_button(BackdropInfo *info, struct IntuiMessage *msg, unsign
 						else
 							ok = 1;
 
-						// Ok to drop?
+						// Ok to drop? An AppWindow gets the objects
 						if (ok)
 						{
-							// Forbid
-							Forbid();
-
-							// AppWindow?
-							if ((appwindow = WB_FindAppWindow(window)))
-							{
-								// Do app stuff
-								backdrop_drop_appwindow(info, appwindow, x - window->LeftEdge, y - window->TopEdge);
-
-								// FindAppWindow left us in (nested) Forbid()
-								Permit();
-							}
-
-							// Permit
-							Permit();
+							drop_window = window;
 							fail = 1;
 						}
 					}
@@ -499,10 +488,24 @@ BOOL backdrop_handle_button(BackdropInfo *info, struct IntuiMessage *msg, unsign
 						fail = 1;
 				}
 				else
+				{
+#ifdef DOPUS_AXRT
+					// No window of ours there: a Linux program's window may take the files
+					linux_drop = 1;
+#endif
 					fail = 1;
+				}
 
 				// Unlock layer
 				UnlockScreenLayer(info->window->WScreen);
+
+				// Drop on an AppWindow, unless it has gone meanwhile
+				if (drop_window)
+					appwindow = backdrop_drop_appwindow(info, drop_window, x, y);
+#ifdef DOPUS_AXRT
+				else if (linux_drop)
+					appwindow = linux_drop_icons(info, x, y);
+#endif
 
 				// Ok to reposition?
 				if (!fail)

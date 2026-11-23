@@ -22,6 +22,7 @@ For more information on Directory Opus for Windows please see:
 */
 
 #include "dopus.h"
+#include "linux_launch.h"
 
 // RUN internal function
 DOPUS_FUNC(function_runprog)
@@ -41,6 +42,15 @@ DOPUS_FUNC(function_runprog)
 	{
 		struct DiskObject *icon;
 		BPTR file;
+
+#ifdef DOPUS_AXRT
+		// A Linux program or script runs as a Linux process
+		if (linux_run_native(entry->name))
+		{
+			function_end_entry(handle, entry, 1);
+			continue;
+		}
+#endif
 
 		// Does file have an icon? (don't check if not allowed to)
 		if (!(handle->flags & FUNCF_RUN_NO_ICONS))

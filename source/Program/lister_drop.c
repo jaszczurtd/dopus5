@@ -258,6 +258,8 @@ DirEntry *lister_test_drag(Lister *our_lister, DragInfo *drag, short x, short y,
 	struct Window *window;
 	Lister *lister = 0;
 	DirEntry *entry = 0;
+	IPCData *old_ipc = 0, *new_ipc = 0;
+	BOOL old_own = 0;
 
 	// Lock the lister list
 	lock_listlock(&GUI->lister_list, FALSE);
@@ -316,47 +318,47 @@ DirEntry *lister_test_drag(Lister *our_lister, DragInfo *drag, short x, short y,
 		*/
 	}
 
-	// Had a 'last lister' that was different?
+	// Had a 'last lister' that was different? Note which one to tell
 	if (*last_lister && *last_lister != lister)
 	{
 		// Was the last lister our lister?
 		if (*last_lister == our_lister)
-		{
-			// Remove highlight
-			lister_highlight(our_lister, -1, -1, drag);
-		}
+			old_own = 1;
 
 		// Is old lister still valid?
 		else if (lister_check_valid(*last_lister))
-		{
-			// Tell old lister to stop highlighting
-			IPC_Command((*last_lister)->ipc, LISTER_HIGHLIGHT, (IPTR)-1, drag, 0, REPLY_NO_PORT);
-		}
+			old_ipc = (*last_lister)->ipc;
 	}
 
-	// Got a new lister?
-	if (lister)
-	{
-		// Is it our lister?
-		if (lister == our_lister)
-		{
-			// Show highlight
-			entry = lister_highlight(our_lister, x, y, drag);
-		}
-
-		// Another lister
-		else
-		{
-			// Tell lister to highlight
-			entry = (DirEntry *)IPC_Command(lister->ipc, LISTER_HIGHLIGHT, (y << 16) | x, drag, 0, REPLY_NO_PORT);
-		}
-	}
+	// Another lister under the pointer?
+	if (lister && lister != our_lister)
+		new_ipc = lister->ipc;
 
 	// Save lister pointer
 	*last_lister = lister;
 
-	// Unlock lister list
+	// Unlock lister list before waiting for another lister: one that quits, or
+	// opens a new lister, needs the list exclusively before it can answer
 	unlock_listlock(&GUI->lister_list);
+
+	// Remove the old highlight
+	if (old_own)
+		lister_highlight(our_lister, -1, -1, drag);
+	else if (old_ipc)
+		IPC_SafeCommand(old_ipc, LISTER_HIGHLIGHT, (IPTR)-1, drag, 0, REPLY_NO_PORT, &GUI->lister_list);
+
+	// Show highlight
+	if (lister && lister == our_lister)
+		entry = lister_highlight(our_lister, x, y, drag);
+	else if (new_ipc)
+	{
+		IPTR res;
+
+		// Gone from the list (-1) or ended before it answered (IPC_ABORT)?
+		res = IPC_SafeCommand(new_ipc, LISTER_HIGHLIGHT, (y << 16) | x, drag, 0, REPLY_NO_PORT, &GUI->lister_list);
+		if (res != (IPTR)-1 && res != IPC_ABORT)
+			entry = (DirEntry *)res;
+	}
 
 	return entry;
 }

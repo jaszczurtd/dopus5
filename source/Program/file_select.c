@@ -22,6 +22,7 @@ For more information on Directory Opus for Windows please see:
 */
 
 #include "dopus.h"
+#include "linux_xdnd.h"
 
 #define EDIT_TIMEOUT 750000
 
@@ -255,7 +256,7 @@ short select_select_files(Lister *lister, UWORD qual, short mouse_x, short mouse
 					{
 						// Not allowed to drop over a sub-dir?
 						if (!(environment->env->lister_options & LISTEROPTF_SUBDROP) &&
-							!(msg->Qualifier & IEQUAL_ANYSHIFT))
+							!(msg_copy.Qualifier & IEQUAL_ANYSHIFT))
 						{
 							// If we had an entry highlighted, remove it
 							if (over_entry)
@@ -294,7 +295,7 @@ short select_select_files(Lister *lister, UWORD qual, short mouse_x, short mouse
 
 						// Not allowed to drop over a sub-dir?
 						if (!(environment->env->lister_options & LISTEROPTF_SUBDROP) &&
-							!(msg->Qualifier & IEQUAL_ANYSHIFT))
+							!(msg_copy.Qualifier & IEQUAL_ANYSHIFT))
 						{
 							// If we had an entry highlighted, remove it
 							if (over_entry)
@@ -986,14 +987,17 @@ short select_select_files(Lister *lister, UWORD qual, short mouse_x, short mouse
 			mouse_x = lister->window->WScreen->MouseX;
 			mouse_y = lister->window->WScreen->MouseY;
 
-			// Forbid while we do this
+			// Find which layer we dropped it on. Until the AppList is locked
+			// below, the window is only a key to look up, not to use
 			Forbid();
-
-			// Find which layer we dropped it on
 			if ((layer = WhichLayer(&lister->window->WScreen->LayerInfo, mouse_x, mouse_y)))
+				window = layer->Window;
+			Permit();
+
+			if (layer)
 			{
 				// Does layer have a window?
-				if ((window = layer->Window))
+				if (window)
 				{
 					// Is it over the 'parent' area of this lister?
 					if (window == lister->window && mouse_x - lister->window->LeftEdge >= 0 &&
@@ -1013,13 +1017,20 @@ short select_select_files(Lister *lister, UWORD qual, short mouse_x, short mouse
 							 lister_dual_dest_index(lister)))
 					{
 						// See if window is in list of AppWindows
-						if (!(app_window = WB_FindAppWindow(window)))
+						if ((app_window = appwindow_lock(window)))
+							UnlockAppList();
+						else
 							ok = 0;
 					}
 				}
 				else
 					ok = 0;
 			}
+#ifdef DOPUS_AXRT
+			// No window of ours there: a Linux program's window may take the files
+			else if (linux_drop_entries(lister->cur_buffer, entry, multi_drag, mouse_x, mouse_y))
+				refresh = 1;
+#endif
 			else
 				ok = 0;
 
@@ -1032,8 +1043,22 @@ short select_select_files(Lister *lister, UWORD qual, short mouse_x, short mouse
 			{
 				struct MsgPort *port;
 
-				// Allocate AppMessage
+				// Build the AppMessage outside the AppList lock; it locks and
+				// examines files, which may wait
 				if ((msg = alloc_appmsg_files(entry, lister->cur_buffer, multi_drag)))
+				{
+					// The entries are deselected now
+					refresh = 1;
+				}
+
+				// Lock the AppList again; the window may have gone meanwhile
+				if (msg && !(app_window = appwindow_lock(window)))
+				{
+					FreeAppMessage(msg);
+					msg = 0;
+				}
+
+				if (msg)
 				{
 					// Get window information
 					port = WB_AppWindowData(app_window, &msg->da_Msg.am_ID, &msg->da_Msg.am_UserData);
@@ -1154,16 +1179,10 @@ short select_select_files(Lister *lister, UWORD qual, short mouse_x, short mouse
 					if (msg)
 						PutMsg(port, (struct Message *)msg);
 
-					// Refresh the lister
-					refresh = 1;
+					// Unlock the AppList
+					UnlockAppList();
 				}
-
-				// FindAppWindow left us in (nested) Forbid()
-				Permit();
 			}
-
-			// Unbusy
-			Permit();
 
 			// Need to refresh?
 			if (refresh)

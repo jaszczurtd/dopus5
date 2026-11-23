@@ -93,6 +93,18 @@ echo "work directory: $work"
 SANITIZE=$sanitize "$repo/axrt/prepare-run.sh" "$axrt_work" "$run" > "$logs/prepare-run.log" 2>&1 || {
     tail -n 20 "$logs/prepare-run.log"; echo "run-tests: prepare-run.sh failed" >&2; exit 1; }
 
+# One global hotkey for gui-hotkey.sh: the first button of the default hotkey
+# bank (Read "Ram Disk:", Shift+Alt+R) gets BUTNF_GLOBAL in the flags of its
+# BUTN chunk; the bytes are checked before the change
+hotkeys=$run/DOpus5/Buttons/Hotkeys
+if [[ $(dd if="$hotkeys" bs=1 skip=$((0x98)) count=4 2> /dev/null) == BUTN &&
+    $(dd if="$hotkeys" bs=1 skip=$((0xae)) count=16 2> /dev/null) == 'Read "Ram Disk:"' &&
+    $(od -An -tx1 -j $((0xa5)) -N 1 "$hotkeys") == " 10" ]]; then
+    printf '\x30' | dd of="$hotkeys" bs=1 seek=$((0xa5)) conv=notrunc 2> /dev/null
+else
+    echo "run-tests: unexpected default hotkey bank, gui-hotkey.sh will fail" >&2
+fi
+
 # Icon theme fixture and the environment of DOpus and of the tests
 python3 "$tests/theme.py" make "$work/xdg"
 real_home=$HOME
@@ -104,6 +116,12 @@ host_data_dirs=${XDG_DATA_DIRS:-/usr/local/share:/usr/share}
 export HOME=$work/home XDG_CONFIG_HOME=$work/home/.config XDG_CACHE_HOME=$work/home/.cache
 export XDG_DATA_HOME=$work/home/.local/share XDG_DATA_DIRS=$work/xdg
 export TEST_WORK=$work/files
+# xdg-open that only records what DOpus hands to the desktop (gui-open.sh)
+mkdir -p "$work/bin"
+# shellcheck disable=SC2016 # $PWD and $* belong to the fake script
+printf '#!/bin/sh\nprintf "%%s|%%s\\n" "$PWD" "$*" >> "$TEST_WORK/xdg-open.log"\n' > "$work/bin/xdg-open"
+chmod +x "$work/bin/xdg-open"
+export PATH=$work/bin:$PATH
 
 # running <pid>: the process exists and is not a zombie
 running() {
@@ -222,6 +240,26 @@ if want probes; then
         record "probe $name" $status
         echo "$([[ $status == 0 ]] && echo PASS || echo FAIL) probe $name"
     done
+    # starting Linux programs: a host program on the host part of DOpus
+    if gcc -O2 -g -Wall -I"$repo/source/Program" "$tests/launch-host.c" "$repo/source/Program/linux_launch_host.c" \
+        -o "$work/probes/launch-host" > "$logs/probe-launch-host-build.log" 2>&1 &&
+        gcc -shared -fPIC -o "$work/probes/libempty.so" -x c /dev/null >> "$logs/probe-launch-host-build.log" 2>&1; then
+        "$work/probes/launch-host" "$run/DOpus5/DirectoryOpus" "$work/probes/libempty.so" "$TEST_WORK/launch" \
+            > "$logs/probe-launch-host.log" 2>&1 < /dev/null
+        grep -q "^result: PASS" "$logs/probe-launch-host.log"
+        status=$?
+    else
+        status=1
+    fi
+    record "probe launch-host" $status
+    echo "$([[ $status == 0 ]] && echo PASS || echo FAIL) probe launch-host"
+fi
+
+# the Linux side of drag and drop (gui-drag.sh), a host program
+if want gui || want memcheck; then
+    export XDND_PEER=$work/xdnd-peer
+    gcc -O2 -Wall -o "$XDND_PEER" "$tests/xdnd-peer.c" -lX11 > "$logs/xdnd-peer-build.log" 2>&1 ||
+        record "xdnd-peer build" 1
 fi
 
 if want gui; then
@@ -248,6 +286,9 @@ if want gui; then
         gui_test "$log" gui-mimeicons.sh
         gui_test "$log" gui-copy-stress.sh "$copy_rounds"
         gui_test "$log" gui-devlist.sh
+        gui_test "$log" gui-open.sh
+        gui_test "$log" gui-drag.sh
+        gui_test "$log" gui-hotkey.sh
         # windows next to a Linux program: needs the window manager
         [[ -n $wm ]] && gui_test "$log" gui-windows.sh
         stop_dopus gui 120
@@ -279,6 +320,7 @@ if want memcheck; then
         vg_pid=$dopus_pid
         GUI_WAIT=6 GUI_PREFIX="memcheck: " gui_test "$log" gui-scenario.sh
         GUI_WAIT=6 GUI_PREFIX="memcheck: " gui_test "$log" gui-mimeicons.sh
+        GUI_WAIT=6 GUI_PREFIX="memcheck: " gui_test "$log" gui-drag.sh
         cp "/proc/$dopus_pid/maps" "$logs/memcheck.maps" 2>/dev/null
         stop_dopus memcheck 600
     else

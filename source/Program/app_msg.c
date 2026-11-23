@@ -154,6 +154,30 @@ DOpusAppMessage *alloc_appmsg_files(DirEntry *entry, DirBuffer *buffer, BOOL mul
 	return msg;
 }
 
+// Find the AppWindow of a window. When there is one, the AppList stays locked
+// until UnlockAppList(): the AppWindow and its port cannot go away meanwhile,
+// and neither can the window, as its owner removes the AppWindow before
+// closing it. Unlike WB_FindAppWindow(), this does not return in Forbid(), so
+// the caller may wait while it holds the list.
+struct AppWindow *appwindow_lock(struct Window *window)
+{
+	APTR entry;
+
+	if (!window)
+		return 0;
+
+	// Search the locked list for the window
+	entry = LockAppList();
+	while ((entry = NextAppEntry(entry, APP_WINDOW)))
+	{
+		if (WB_AppWindowWindow((struct AppWindow *)entry) == window)
+			return (struct AppWindow *)entry;
+	}
+
+	UnlockAppList();
+	return 0;
+}
+
 // Get arguments as an array
 struct ArgArray *AppArgArray(DOpusAppMessage *msg, short flags)
 {
@@ -235,8 +259,8 @@ void set_appmsg_data(DOpusAppMessage *msg, IPTR value1, IPTR value2, IPTR value3
 // Get AppMessage custom data
 BOOL get_appmsg_data(DOpusAppMessage *msg, IPTR *value1, IPTR *value2, IPTR *value3)
 {
-	// Check for valid message
-	if (!msg || msg->da_Custom[0] != (IPTR)msg)
+	// Check for valid message (a Workbench AppMessage carries no data)
+	if (!CheckAppMessage(msg))
 		return 0;
 
 	// Return data

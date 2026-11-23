@@ -1513,8 +1513,9 @@ IPC_EntryCode(environment_proc)
 					break;
 			}
 
-			// Close display
-			IPC_Command(&main_ipc, MAINCMD_CLOSE_DISPLAY, TRUE, 0, 0, (struct MsgPort *)-1);
+			// Close display; no answer (IPC_ABORT) when Opus quits this process
+			if (IPC_Command(&main_ipc, MAINCMD_CLOSE_DISPLAY, TRUE, 0, 0, (struct MsgPort *)-1) == IPC_ABORT)
+				break;
 
 			// Open progress indicator
 			progress = OpenProgressWindowTags(PW_Title,

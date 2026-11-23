@@ -22,6 +22,7 @@ For more information on Directory Opus for Windows please see:
 */
 
 #include "dopus.h"
+#include "linux_launch.h"
 
 #include <proto/module.h>
 
@@ -36,6 +37,9 @@ DOPUS_FUNC(function_show)
 #endif
 	short ret = 0, count = 0, funcid;
 	BOOL sync_flag = 0;
+#ifdef DOPUS_AXRT
+	BOOL linux_open = 0;
+#endif
 
 	// Got arguments? See if 'wait' flag is set
 	if (instruction->funcargs && instruction->funcargs->FA_Arguments[1])
@@ -48,6 +52,11 @@ DOPUS_FUNC(function_show)
 	// Called by default filetype?
 	if ((funcid = command->function) == FUNC_DEFFTYPE)
 	{
+#ifdef DOPUS_AXRT
+		// Files go to the programs of the Linux desktop; those it cannot take
+		// are read below, without the filetype sniffer
+		linux_open = 1;
+#else
 		// Flag set for create filetype?
 		if (environment->env->settings.general_flags & GENERALF_FILETYPE_SNIFFER)
 		{
@@ -113,6 +122,7 @@ DOPUS_FUNC(function_show)
 				ret = 0;
 			}
 		}
+#endif
 
 		// Change to smartread
 		funcid = FUNC_SMARTREAD;
@@ -128,6 +138,15 @@ DOPUS_FUNC(function_show)
 		// Build full name
 		function_build_source(handle, entry, handle->work_buffer);
 
+#ifdef DOPUS_AXRT
+		// Opened by a Linux program?
+		if (linux_open && linux_open_file(handle->work_buffer))
+		{
+			function_end_entry(handle, entry, 1);
+			continue;
+		}
+#endif
+
 		// Add entry to list
 		Att_NewNode(list, handle->work_buffer, (IPTR)entry, 0);
 
@@ -135,6 +154,15 @@ DOPUS_FUNC(function_show)
 		function_end_entry(handle, entry, 1);
 		++count;
 	}
+
+#ifdef DOPUS_AXRT
+	// Linux programs took all the files?
+	if (linux_open && !count)
+	{
+		Att_RemList(list, 0);
+		return 1;
+	}
+#endif
 
 	// Read?
 	if (funcid == FUNC_READ || funcid == FUNC_HEXREAD || funcid == FUNC_ANSIREAD || funcid == FUNC_SMARTREAD)

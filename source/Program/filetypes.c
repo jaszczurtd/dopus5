@@ -168,6 +168,16 @@ void filetype_read_list_async(APTR memory)
 		filetype_read_list(memory, &GUI->filetypes);
 }
 
+// Pictures and sounds that datatypes recognise (PNG, JPEG, MP3 ...) open
+// with the programs of the Linux desktop on AxRT, like files of an unknown
+// type (function_show.c); the Amiga formats (ILBM, ANIM, 8SVX) stay with
+// show and play
+#ifdef DOPUS_AXRT
+	#define DATATYPE_OPEN(command) "defftype"
+#else
+	#define DATATYPE_OPEN(command) command
+#endif
+
 // Create default filetype list
 void filetype_default_list(APTR memory, struct ListLock *main_list)
 {
@@ -204,7 +214,7 @@ void filetype_default_list(APTR memory, struct ListLock *main_list)
 		// Create default picture filetype (if we have datatypes)
 		if (DataTypesBase)
 		{
-			if ((type = filetype_default_new(memory, list, "Picture", "PICTURE", 6, "show", 0)))
+			if ((type = filetype_default_new(memory, list, "Picture", "PICTURE", 6, DATATYPE_OPEN("show"), 0)))
 			{
 				// Recognition string for Picture
 				type->recognition[0] = FTOP_MATCHDTGROUP;
@@ -231,7 +241,7 @@ void filetype_default_list(APTR memory, struct ListLock *main_list)
 		// Create default sound filetype (if we have datatypes)
 		if (DataTypesBase)
 		{
-			if ((type = filetype_default_new(memory, list, "Sound", "SOUND", 6, "play", 0)))
+			if ((type = filetype_default_new(memory, list, "Sound", "SOUND", 6, DATATYPE_OPEN("play"), 0)))
 			{
 				// Recognition string for Sound
 				type->recognition[0] = FTOP_MATCHDTGROUP;

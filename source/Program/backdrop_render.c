@@ -279,7 +279,8 @@ static void backdrop_draw_over(BackdropInfo *info, BackdropObject *object, UWORD
 // Scroll the icons
 void backdrop_scroll_objects(BackdropInfo *info, short off_x, short off_y)
 {
-	// Lock window
+	// Lock backdrop list, then window (the order every drawing path takes them in)
+	lock_listlock(&info->objects, 0);
 	GetSemaphore(&info->window_lock, SEMF_EXCLUSIVE, 0);
 
 	// Window open?
@@ -452,8 +453,9 @@ void backdrop_scroll_objects(BackdropInfo *info, short off_x, short off_y)
 		}
 	}
 
-	// Unlock window
+	// Unlock window and list
 	FreeSemaphore(&info->window_lock);
+	unlock_listlock(&info->objects);
 }
 
 // Show the backdrop objects
