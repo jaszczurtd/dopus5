@@ -1,7 +1,7 @@
 /*
 
 Directory Opus 5
-AxRT (Linux) port: quitting on the signals of the Linux session
+AxRT (Linux) port: signals and mounts of the Linux session
 
 This program is free software; you can redistribute it and/or
 modify it under the terms of the AROS Public License version 1.1.
@@ -13,18 +13,22 @@ modify it under the terms of the AROS Public License version 1.1.
  * linux_session_host.h. The session manager ends programs with SIGTERM at
  * logout, and a terminal sends SIGINT. The handler only writes the signal
  * number into a pipe (async-signal-safe); a DOpus task reads it and asks the
- * main process to quit the usual way.
+ * main process to quit the usual way. The same task learns about mounted and
+ * unmounted media: /proc/self/mounts reports a change of the mount table to
+ * poll() as POLLPRI.
  */
 
 #define _GNU_SOURCE /* pipe2 */
 #include <errno.h>
 #include <fcntl.h>
+#include <poll.h>
 #include <signal.h>
 #include <string.h>
 #include <unistd.h>
 #include "linux_session_host.h"
 
 static int fds[2] = {-1, -1};
+static int mounts_fd = -1;
 
 static void handler(int sig)
 {
@@ -50,6 +54,7 @@ int session_host_init(void)
 	sa.sa_flags = SA_RESTART;
 	for (i = 0; i < sizeof(sigs) / sizeof(sigs[0]); i++)
 		sigaction(sigs[i], &sa, 0);
+	mounts_fd = open("/proc/self/mounts", O_RDONLY | O_CLOEXEC);
 	return 0;
 }
 
@@ -59,12 +64,26 @@ int session_host_wait(void)
 
 	for (;;)
 	{
-		ssize_t r = read(fds[0], &b, 1);
-		if (r == 1)
-			return b;
-		if (r < 0 && errno == EINTR)
-			continue;
-		return 0;
+		struct pollfd p[2] = {{fds[0], POLLIN, 0}, {mounts_fd, POLLPRI, 0}};
+
+		if (poll(p, (mounts_fd >= 0) ? 2 : 1, -1) < 0)
+		{
+			if (errno == EINTR)
+				continue;
+			return 0;
+		}
+		if (p[0].revents)
+		{
+			ssize_t r = read(fds[0], &b, 1);
+			if (r == 1)
+				return b;
+			if (r < 0 && errno == EINTR)
+				continue;
+			return 0;
+		}
+		// the kernel re-arms the event once poll() has reported it
+		if (mounts_fd >= 0 && p[1].revents & (POLLPRI | POLLERR))
+			return SESSION_HOST_MOUNTS;
 	}
 }
 

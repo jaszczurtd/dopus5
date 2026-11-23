@@ -40,11 +40,13 @@ for r in $(seq 1 "$ROUNDS"); do
     setpath right "$(aros_path "$M/dst")/" && setpath left "$(aros_path "$M/src")/"
     pause 1
     wait_screen 300 2
-    # the churn starts after the selection, so only unselected files vanish
-    dopus_cmd "+All"
+    # the churn starts after the selection, so only unselected files vanish.
+    # All and Copy are buttons of the bank: one click each, without typing
+    # into the Execute Command requester while the listers reread
+    click "$BUTTON_ALL"
     wait_screen 120 2
     touch "$M/.churn"; churn & cpid=$!
-    dopus_cmd "+Copy"
+    click "$BUTTON_COPY"
     for _ in $(seq 1 20); do
         xd mousemove "$LIST_X" 300 click --repeat 6 --delay 20 5 click --repeat 6 --delay 20 4
         xd mousemove 1000 450 click --repeat 6 --delay 20 5 click --repeat 6 --delay 20 4

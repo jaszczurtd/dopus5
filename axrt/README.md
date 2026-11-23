@@ -125,12 +125,29 @@ cp "$HOME/dopus-axrt/dopus5-axrt.desktop" "$HOME/.config/autostart/"
 ```
 
 Regenerate the desktop file if you move the directory. Remove the copied
-file to disable autostart. This starts an application in the existing
-session; configuring DOpus as the session desktop is separate work.
+file to disable autostart.
 
-DOpus quits as after **Quit** (without the requester) on `SIGTERM`, which
-the session sends at logout, on `SIGINT` (Ctrl-C in the terminal that
-started it) and on `SIGHUP`.
+DOpus quits as after **Quit** (without the requester) on `SIGTERM`, on
+`SIGINT` (Ctrl-C in the terminal that started it) and on `SIGHUP`. Started
+from the autostart, `run-dopus` runs DOpus through `session-client.py`,
+which registers with the session manager over D-Bus
+(`org.gnome.SessionManager`, provided by mate-session and gnome-session;
+it needs `python3-gi`). At logout the session manager asks it to end, it
+sends DOpus `SIGTERM` and lets the session go on once DOpus has quit.
+Without the registration the X server goes away first and DOpus quits on
+the lost connection with status 1.
+
+To let DOpus draw the desktop of a MATE session instead of Caja:
+
+```sh
+gsettings set org.mate.background show-desktop-icons false
+```
+
+The DOpus backdrop then covers the whole screen below the panel and shows
+the volume icons. A volume icon snapshot on the desktop keeps its position
+in `DOpus5:System/position-info` instead of writing `Disk.info` into the
+volume's root (`ROOT:` is the read-only `/`, and media should not get
+`.info` files).
 
 Double-click the DOpus backdrop to open a lister. Linux files are available
 through `HOME:` and `ROOT:`. For the main menu, activate an empty area of
@@ -151,14 +168,26 @@ doubled `/`, or a `..` component) are neither listed nor extracted.
 `run-tests.sh` tests an existing build (from `build-all.sh` or the
 incremental make): runtime probes, GUI tests driven with `xdotool`, and
 DOpus under Valgrind's memcheck. `build-all.sh --test` installs the extra
-packages with the others (`xvfb`, `xdotool`, `x11-apps`, `procps`,
-`shared-mime-info`) and runs the tests after the build.
+packages with the others (`xvfb`, `xdotool`, `x11-apps`, `x11-utils`,
+`procps`, `shared-mime-info`) and runs the tests after the build.
 
 ```sh
 axrt/run-tests.sh                            # all parts, own Xvfb display
 axrt/run-tests.sh --axrt-work /path/to/work --only probes,gui
+axrt/run-tests.sh --only gui --wm marco      # GUI tests under marco
 axrt/build-all.sh --install-deps --axrt-patch /tmp/axrt.patch --test
 ```
+
+`--wm marco` starts marco, the window manager of the MATE session, on the
+test display; the GUI tests then run with window management and keyboard
+focus as in the desktop session. A typed command goes only to a window of
+the X class `AxRT_Window`. With a window manager `tests/gui-windows.sh`
+runs too: a lister next to `xlogo` carries its title and the program name
+in its X window, takes the focus and comes to the front on a click, is
+drawn again after `xlogo` covered it, comes back after being minimised, and
+Alt+Tab switches between the two. The borderless button bank is an ordinary
+window with the bank's name that an active `xlogo` covers, while an
+Intuition menu stays a dock.
 
 - Probes (`tests/probes/*.c`): small AxRT programs, each checks runtime
   behaviour that DOpus relies on: exec lists, messages, timers and
@@ -178,8 +207,10 @@ axrt/build-all.sh --install-deps --axrt-patch /tmp/axrt.patch --test
   the fixture icons on the screen. AxRT still takes `HOME:` from the user's
   passwd entry, so two runs of the same user must not overlap. At the end
   `SIGTERM` has to make DOpus quit with status 0.
-- memcheck: the scenario and the icon test under `valgrind --tool=memcheck`,
-  quit through `SIGTERM`, leak check. `tests/memcheck.supp` holds the
+- memcheck: the scenario and the icon test under `valgrind --tool=memcheck`
+  with `--fair-sched=yes` (otherwise a thread spinning on a runtime
+  spinlock can hold up the others for seconds), quit through `SIGTERM`,
+  leak check. `tests/memcheck.supp` holds the
   suppressions for the runtime, each with its reason.
   `tests/memcheck-report.py` groups the reports and separates errors in
   DOpus code (source files under `source/`) from errors in the runtime;
@@ -204,9 +235,9 @@ Build; the pinned AxRT alone fails some of them.
 
 ## Current limitations
 
-- Global shortcuts, desktop ownership beside Caja, and integration with
-  Linux applications require further session work. Use the main menu while
-  DOpus has focus; its backdrop can be covered by the session desktop.
+- Global shortcuts and the integration with Linux applications (opening
+  files with them, drag and drop between them and DOpus) require further
+  session work. Use the main menu while DOpus has focus.
 - ARexx script execution has not been validated. xadopus uses DOpus's
   internal message interface; it does not require a running RexxMast
   interpreter.
@@ -249,7 +280,7 @@ Places where AxRT needs different code than AROS, guarded by `DOPUS_AXRT`:
 - `Program/linux_places.c`, `Program/function_devicelist.c`,
   `Program/backdrop_devices.c`: the device list and the desktop show the
   Linux file system (`ROOT:`), `HOME:`, the XDG user directories and mounted
-  media (as assigns). The runtime's devices (`EMU:`, `RAM:`) and assigns
+  media (as assigns; the desktop shows media as disk icons). The runtime's devices (`EMU:`, `RAM:`) and assigns
   (`C:`, `LIBS:` ...) stay hidden, and so does `RAM Disk:`, which is memory
   of the DOpus process that Linux programs never see. Assign paths in the
   full list are shown by volume (`ROOT:...`).
@@ -261,7 +292,20 @@ Places where AxRT needs different code than AROS, guarded by `DOPUS_AXRT`:
   read after a change of the theme use the new one.
 - `Program/linux_session.c`, `Program/linux_session_host.c`: `SIGTERM`,
   `SIGINT` and `SIGHUP` reach a DOpus task through a pipe, and the task
-  sends the main process the quit command.
+  sends the main process the quit command. The same task waits for changes
+  of the mount table (`/proc/self/mounts`) and then updates the places and
+  the disks on the desktop.
+- `Program/buttons_window.c`, `Program/buttons_proc.c`: a borderless button
+  bank opens with its drag gadget and the bank name as window title. AxRT
+  makes a borderless window with a drag gadget an ordinary X window (other
+  borderless windows, such as menus, are docks), and the title names it on
+  the panel; Intuition draws no title bar without a border.
+- `Program/display.c`: the main window in its default position starts at
+  the top of the screen; the X screen has no Amiga screen title bar above
+  the desktop.
+- `Program/position.c`, `Program/backdrop.c`, `Program/backdrop_snapshot.c`:
+  snapshot positions of volume icons on the desktop live in the position
+  list (`DPOS` chunks of `DOpus5:System/position-info`), not in `Disk.info`.
 - `Library/string_hook.c`, `Program/lister_hotname.c`,
   `Program/lister_filter.c`: Intuition writes a string gadget's buffer from
   the input task, so the type-ahead and live filter fields read a copy the

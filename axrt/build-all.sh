@@ -36,7 +36,7 @@ DEPS=(git gcc g++ make gawk bison flex bzip2 netpbm autoconf automake
       libxinerama-dev unzip patch xz-utils rsync patchelf libarchive-tools
       valgrind ca-certificates)
 # run-tests.sh: X server, input and screenshots, pgrep, the MIME database
-TEST_DEPS=(xvfb xdotool x11-apps procps shared-mime-info)
+TEST_DEPS=(xvfb xdotool x11-apps x11-utils procps shared-mime-info)
 
 DOPUS_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 WORK=${WORK:-$HOME/axrt-work}

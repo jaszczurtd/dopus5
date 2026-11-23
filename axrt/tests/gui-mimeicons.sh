@@ -13,7 +13,9 @@ M=$TEST_WORK/mime
 THEME=${XDG_DATA_DIRS%%:*}/icons/hicolor
 CACHE=$HOME/.cache/dopus5/mime-icons
 
-rm -rf "$M"; mkdir -p "$M/drawer"
+# run-tests.sh starts DOpus again for the memcheck part with the same HOME:
+# without the copies of the previous part, the cache shows this part's work
+rm -rf "$M" "$CACHE"; mkdir -p "$M/drawer"
 echo "plain text" > "$M/note.txt"; echo "more text" > "$M/readme.txt"
 python3 "$T/theme.py" png "$M/picture.png"
 printf '#!/bin/sh\necho hi\n' > "$M/script.sh"; chmod +x "$M/script.sh"
@@ -23,17 +25,30 @@ head -c 3000 /dev/urandom > "$M/blob.bin"
 # a new lister in icon mode with Show All; the two listers of the other
 # tests stay as they are
 before=$(xd search --onlyvisible --name "" 2>/dev/null | sort)
-dopus_cmd "+ScanDir $(aros_path "$M")/ NEW MODE=ICON SHOWALL"
-# DOpus reads the icons in the background
-wait_stable 240 5 ls "$CACHE"
-pause 2
+# new_lister: a window larger than 200x200 that was not there before the
+# command; sets win and its geometry
+new_lister() {
+    local w X Y WIDTH HEIGHT
+    for w in $(xd search --onlyvisible --name "" 2>/dev/null | sort); do
+        grep -qx "$w" <<< "$before" && continue
+        eval "$(xd getwindowgeometry --shell "$w" 2>/dev/null)"
+        [[ ${WIDTH:-0} -gt 200 && ${HEIGHT:-0} -gt 200 ]] || continue
+        win=$w wx=$X wy=$Y ww=$WIDTH wh=$HEIGHT
+        return 0
+    done
+    return 1
+}
+cache_filled() { [[ -n $(ls "$CACHE" 2>/dev/null) ]]; }
 win=""
-for w in $(xd search --onlyvisible --name "" 2>/dev/null | sort); do
-    grep -qx "$w" <<< "$before" && continue
-    eval "$(xd getwindowgeometry --shell "$w" 2>/dev/null)"
-    [[ ${WIDTH:-0} -gt 200 && ${HEIGHT:-0} -gt 200 ]] && { win=$w; wx=$X; wy=$Y; ww=$WIDTH; wh=$HEIGHT; break; }
-done
+dopus_cmd "+ScanDir $(aros_path "$M")/ NEW MODE=ICON SHOWALL"
+# under memcheck the lister opens and the first icons arrive seconds after
+# the command; DOpus then reads the icons in the background and draws them
+wait_until "$(scaled 30)" new_lister
+new_lister
 step "icon mode lister opened" "$([[ -n $win ]] && echo 0 || echo 1)"
+wait_until "$(scaled 30)" cache_filled
+wait_stable 240 5 ls "$CACHE"
+wait_screen 120 2
 
 n=0 strange=0
 for f in "$CACHE"/*.info; do

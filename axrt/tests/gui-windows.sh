@@ -1,0 +1,139 @@
+#!/usr/bin/env bash
+# Under a window manager (run-tests.sh --wm marco), after the other tests:
+# a lister next to a window of a Linux program (xlogo). The lister's X
+# window carries its title and the program name, follows a change of the
+# title, takes the focus and comes to the front on a click, is drawn again
+# after the other window covered it, comes back from the minimised state,
+# and Alt+Tab switches between it and the other window. The borderless
+# button bank is an ordinary window with the bank's name (below an active
+# xlogo, on the panel), while an Intuition menu stays a dock.
+# shellcheck source=lib.sh
+. "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+M=$TEST_WORK/windows
+
+# prop <window> <property>: the value of an X property as xprop prints it
+prop() { xprop -id "$1" "$2" 2>/dev/null; }
+title_has() { prop "$lw" _NET_WM_NAME | grep -q "$1" && prop "$lw" WM_NAME | grep -q "$1"; }
+active_is() { [[ $(xd getactivewindow 2>/dev/null) == "$1" ]]; }
+# above <a> <b>: window a lies above window b in the stacking order of the
+# window manager (_NET_CLIENT_LIST_STACKING, client windows, bottom first)
+stack_pos() {
+    local i=0 w
+    for w in $(xprop -root _NET_CLIENT_LIST_STACKING | sed 's/.*# //; s/,//g'); do
+        [[ $((w)) == $(($1)) ]] && { echo $i; return; }
+        i=$((i + 1))
+    done
+    echo -1
+}
+above() { [[ $(stack_pos "$1") -gt $(stack_pos "$2") ]]; }
+iconic() { prop "$lw" WM_STATE | grep -q "window state: Iconic"; }
+# docks: visible AxRT windows of type dock (menus, pop-ups)
+docks() {
+    local w n=0
+    for w in $(xd search --onlyvisible --class '^AxRT_Window$' 2>/dev/null); do
+        prop "$w" _NET_WM_WINDOW_TYPE | grep -q _NET_WM_WINDOW_TYPE_DOCK && n=$((n + 1))
+    done
+    echo $n
+}
+normal() { prop "$lw" WM_STATE | grep -q "window state: Normal"; }
+lister_sum() { xwd_sum -id "$lw"; }
+
+rm -rf "$M"; mkdir -p "$M/win_one" "$M/win_two"
+touch "$M/win_one/a.txt" "$M/win_two/b.txt"
+
+read -r lw lx ly lww _ <<< "$(lister_window left)" || true
+step "left lister found" "$([[ -n ${lw:-} ]] && echo 0 || echo 1)"
+[[ -n ${lw:-} ]] || { finish gui-windows; exit; }
+
+# the X window shows the title of the lister and the name of the program
+setpath left "$(aros_path "$M/win_one")/"
+wait_until "$(scaled 10)" title_has win_one
+step "X title follows the lister title" $? "($(prop "$lw" _NET_WM_NAME))"
+setpath left "$(aros_path "$M/win_two")/"
+wait_until "$(scaled 10)" title_has win_two
+step "X title changes with the directory" $? "($(prop "$lw" _NET_WM_NAME))"
+prop "$lw" WM_CLASS | grep -q '= "DirectoryOpus", "AxRT_Window"'
+step "WM_CLASS names the program" $? "($(prop "$lw" WM_CLASS))"
+
+# a Linux program away from the lister; it takes the focus when it maps
+xlogo -geometry 300x260+900+460 > /dev/null 2>&1 & xpid=$!
+xl=""
+for _ in $(seq 1 40); do
+    xl=$(xd search --onlyvisible --class '^XLogo$' 2>/dev/null | head -1)
+    [[ -n $xl ]] && break
+    sleep 0.25
+done
+step "xlogo window" "$([[ -n $xl ]] && echo 0 || echo 1)"
+
+# a click on the lister's title bar gives it the focus and brings it up
+xd mousemove $((lx + lww / 2)) $((ly + 8)) click 1
+wait_until "$(scaled 5)" active_is "$lw"
+step "click focuses the lister" $?
+above "$lw" "$xl"
+step "lister above xlogo after the click" $?
+
+# DOpus draws the lister again after xlogo covered it: same pixels, with
+# the lister inactive both times
+xd windowactivate "$xl" 2>/dev/null
+wait_until "$(scaled 5)" active_is "$xl"; pause 1
+wait_screen 30 2
+before=$(lister_sum)
+xd windowmove "$xl" $((lx + 60)) $((ly + 120)); pause 1
+xd windowmove "$xl" 900 460; pause 1
+wait_screen 30 2
+[[ $(lister_sum) == "$before" ]]
+step "lister drawn again after xlogo covered it" $?
+
+# minimise and restore (the panel does the same through _NET_ACTIVE_WINDOW)
+xd windowactivate "$lw" 2>/dev/null
+wait_until "$(scaled 5)" active_is "$lw"; pause 1
+wait_screen 30 2
+before=$(lister_sum)
+xd windowminimize "$lw" 2>/dev/null
+wait_until "$(scaled 5)" iconic
+step "lister minimised" $?
+xd windowactivate "$lw" 2>/dev/null
+wait_until "$(scaled 5)" normal
+step "lister restored" $?
+pause 1
+wait_screen 30 2
+[[ $(lister_sum) == "$before" ]]
+step "lister drawn after the restore" $?
+
+# Alt+Tab: away from the lister and back
+active_is "$lw" || { xd windowactivate "$lw" 2>/dev/null; wait_until "$(scaled 5)" active_is "$lw"; }
+xd key alt+Tab
+wait_until "$(scaled 5)" eval '! active_is "$lw"'
+step "Alt+Tab leaves the lister" $?
+pause 0.5
+xd key alt+Tab
+wait_until "$(scaled 5)" active_is "$lw"
+step "Alt+Tab returns to the lister" $?
+
+# the borderless button bank: an ordinary window of the session
+read -r bw _ <<< "$(bank_window "$BUTTON_ALL")" || true
+step "button bank found" "$([[ -n ${bw:-} ]] && echo 0 || echo 1)"
+if [[ -n ${bw:-} ]]; then
+    prop "$bw" _NET_WM_WINDOW_TYPE | grep -q _NET_WM_WINDOW_TYPE_NORMAL
+    step "button bank is an ordinary window" $? "($(prop "$bw" _NET_WM_WINDOW_TYPE))"
+    ! prop "$bw" _NET_WM_STATE | grep -q SKIP_TASKBAR && [[ -n $(xd getwindowname "$bw" 2>/dev/null) ]]
+    step "button bank on the panel with a name" $? "($(xd getwindowname "$bw" 2>/dev/null))"
+    xd windowactivate "$xl" 2>/dev/null
+    wait_until "$(scaled 5)" active_is "$xl"
+    above "$xl" "$bw"
+    step "active xlogo above the button bank" $?
+fi
+
+# an Intuition menu (right button held over the desktop) stays a dock
+before=$(docks)
+xd mousemove 150 700 click 1; pause 0.4
+xd mousedown 3; pause 1
+during=$(docks)
+xd mouseup 3; pause 1
+[[ $during -gt $before ]]
+step "Intuition menu is a dock" $? "(docks $before, with the menu $during)"
+
+kill "$xpid" 2>/dev/null; wait "$xpid" 2>/dev/null
+pause 1
+alive; step "DOpus alive" $?
+finish gui-windows

@@ -25,6 +25,17 @@ For more information on Directory Opus for Windows please see:
 
 #define BUTTONS_FLASH_RATE 500000
 
+// Bank name in the title of its window. A borderless window has no title
+// bar; on AxRT its title still names the window on the session panel
+static void buttons_show_title(Buttons *buttons)
+{
+#ifndef DOPUS_AXRT
+	if (DOPUS_ATOMIC_LOAD(buttons->window->Flags) & WFLG_BORDERLESS)
+		return;
+#endif
+	SetWindowTitles(buttons->window, buttons->bank->window.name, (char *)-1);
+}
+
 // Initialise a new button bank
 IPC_StartupCode(buttons_init, Buttons *, buttons, static)
 {
@@ -435,8 +446,7 @@ IPC_EntryCode(buttons_code)
 				// Refresh if window is open
 				if (buttons->window)
 				{
-					if (!(DOPUS_ATOMIC_LOAD(buttons->window->Flags) & WFLG_BORDERLESS))
-						SetWindowTitles(buttons->window, buttons->bank->window.name, (char *)-1);
+					buttons_show_title(buttons);
 					buttons_refresh(buttons, BUTREFRESH_FONT | BUTREFRESH_RESIZE | BUTREFRESH_REFRESH);
 				}
 
@@ -460,8 +470,8 @@ IPC_EntryCode(buttons_code)
 				buttons_refresh(buttons, lmsg->flags);
 
 				// Refresh window title (kludgy)
-				if (!(lmsg->flags & BUTREFRESH_SELECTOR) && !(DOPUS_ATOMIC_LOAD(buttons->window->Flags) & WFLG_BORDERLESS))
-					SetWindowTitles(buttons->window, buttons->bank->window.name, (char *)-1);
+				if (!(lmsg->flags & BUTREFRESH_SELECTOR))
+					buttons_show_title(buttons);
 				break;
 
 			// Get current selection

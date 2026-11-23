@@ -16,6 +16,14 @@ if [[ -f sanitizer ]]; then
     export ASAN_OPTIONS="detect_leaks=0 ${ASAN_OPTIONS:-}"
     # GCC 13's ThreadSanitizer cannot map its shadow with 32 bits of mmap
     # randomisation
-    exec setarch "$(uname -m)" -R env LD_PRELOAD="$lib" ./DOpus5/DirectoryOpus "$@"
+    cmd=(setarch "$(uname -m)" -R env LD_PRELOAD="$lib" ./DOpus5/DirectoryOpus)
+else
+    cmd=(./DOpus5/DirectoryOpus)
 fi
-exec ./DOpus5/DirectoryOpus "$@"
+# Started by the session manager (autostart): run DOpus as a session client,
+# so that logging out ends it with SIGTERM before the X server goes away
+if [[ -n ${DESKTOP_AUTOSTART_ID:-} && -f session-client.py ]] &&
+    python3 -c 'import gi; gi.require_version("Gio", "2.0")' 2> /dev/null; then
+    exec python3 session-client.py "${cmd[@]}" "$@"
+fi
+exec "${cmd[@]}" "$@"

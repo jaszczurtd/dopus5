@@ -47,6 +47,7 @@ install -m 755 "$bin/dopus5.library" "$output/DOpus5/Libs/"
 install -m 755 "$bin/"*.module "$output/DOpus5/Modules/"
 cp -a "$runtime/Development/lib/libaxrt-4.0.so" "$output/lib/"
 install -m 755 "$repo/axrt/run-dopus.sh" "$output/run-dopus"
+install -m 644 "$repo/axrt/session-client.py" "$output/session-client.py"
 [[ -z $san_lib ]] || printf '%s\n%s\n' "$sanitize" "$san_lib" > "$output/sanitizer"
 exec_path=$output/run-dopus
 exec_path=${exec_path//\\/\\\\}

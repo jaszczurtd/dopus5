@@ -2,7 +2,8 @@
 # Tests of the AxRT build: runtime probes, GUI tests and a memcheck run.
 #
 #   run-tests.sh [--axrt-work <dir>] [--work <dir>] [--display <:n>]
-#                [--only <list>] [--copy-rounds <n>] [--sanitize <kind>]
+#                [--wm marco] [--only <list>] [--copy-rounds <n>]
+#                [--sanitize <kind>]
 #
 #   --axrt-work    AxRT work directory with the runtime build (default
 #                  ~/axrt-work, as build-all.sh leaves it)
@@ -10,6 +11,9 @@
 #                  ${TMPDIR:-/tmp}/dopus5-axrt-tests); the run directory,
 #                  the test files and the logs stay there after the run
 #   --display      X display to use; default: a new Xvfb 1280x800 display
+#   --wm           window manager started on the display for the GUI tests
+#                  (marco, as in the MATE session), which adds
+#                  gui-windows.sh; default: none
 #   --only         comma-separated parts: probes, gui, memcheck (default all)
 #   --copy-rounds  rounds of gui-copy-stress.sh (default 1)
 #   --sanitize     thread or address: the GUI tests on that diagnostic build
@@ -17,8 +21,10 @@
 #                  Only with --only gui
 #
 # The GUI tests need a 1280x800 screen without other windows in the middle:
-# use Xvfb unless you know the display is free. DOpus runs with its own HOME
-# and with the icon theme fixture as the only icon theme (tests/theme.py).
+# use Xvfb unless you know the display is free. The run gets its own HOME and
+# XDG directories with the icon theme fixture as the only icon theme
+# (tests/theme.py); AxRT still takes HOME: from the passwd entry, so two runs
+# of the same user must not overlap.
 # Exit status 0 when every part passed.
 set -uo pipefail
 export LC_ALL=C.UTF-8
@@ -31,6 +37,7 @@ display=
 only=probes,gui,memcheck
 copy_rounds=1
 sanitize=
+wm=
 
 while [[ $# -gt 0 ]]; do
     case $1 in
@@ -40,6 +47,7 @@ while [[ $# -gt 0 ]]; do
     --only) only=$2; shift 2 ;;
     --copy-rounds) copy_rounds=$2; shift 2 ;;
     --sanitize) sanitize=$2; shift 2 ;;
+    --wm) wm=$2; shift 2 ;;
     *) echo "run-tests: unknown argument $1" >&2; exit 2 ;;
     esac
 done
@@ -50,11 +58,16 @@ case $sanitize in
         [[ $only == gui ]] || { echo "run-tests: --sanitize needs --only gui" >&2; exit 2; } ;;
     *) echo "run-tests: --sanitize takes thread or address" >&2; exit 2 ;;
 esac
+case $wm in
+    ''|marco) ;;
+    *) echo "run-tests: --wm takes marco" >&2; exit 2 ;;
+esac
 
 sdk=$axrt_work/alt-runtimelinux-x86_64-d/bin/runtimelinux-x86_64/AROS/Development
 tools=(gcc python3 xdotool xwd)
 want memcheck && tools+=(valgrind)
 [[ -z $display ]] && tools+=(Xvfb)
+[[ -n $wm ]] && tools+=("$wm" xprop xlogo)
 for t in "${tools[@]}"; do
     command -v "$t" > /dev/null || { echo "run-tests: $t is missing" >&2; exit 2; }
 done
@@ -86,6 +99,8 @@ real_home=$HOME
 if [[ -z ${XAUTHORITY:-} && -f $real_home/.Xauthority ]]; then
     export XAUTHORITY=$real_home/.Xauthority
 fi
+# the window manager reads its GSettings schemas from the system data dirs
+host_data_dirs=${XDG_DATA_DIRS:-/usr/local/share:/usr/share}
 export HOME=$work/home XDG_CONFIG_HOME=$work/home/.config XDG_CACHE_HOME=$work/home/.cache
 export XDG_DATA_HOME=$work/home/.local/share XDG_DATA_DIRS=$work/xdg
 export TEST_WORK=$work/files
@@ -98,6 +113,7 @@ running() {
 }
 
 xvfb_pid=
+wm_pid=
 test_pid=
 cleanup() {
     local p
@@ -105,6 +121,7 @@ cleanup() {
     for p in $(pgrep -x DirectoryOpus) ${vg_pid:-}; do
         [[ $(readlink "/proc/$p/cwd" 2>/dev/null) == "$run" ]] && kill -KILL "$p" 2>/dev/null
     done
+    [[ -n $wm_pid ]] && kill "$wm_pid" 2>/dev/null
     [[ -n $xvfb_pid ]] && kill "$xvfb_pid" 2>/dev/null
 }
 trap cleanup EXIT
@@ -126,25 +143,28 @@ for i in $(seq 1 50); do xdotool getdisplaygeometry > /dev/null 2>&1 && break; s
 geometry=$(xdotool getdisplaygeometry 2>/dev/null) || { echo "run-tests: display $DISPLAY does not answer" >&2; exit 1; }
 echo "display: $DISPLAY ($geometry)"
 [[ $geometry == "1280 800" ]] || echo "run-tests: the GUI tests expect 1280x800" >&2
+if [[ -n $wm ]]; then
+    XDG_DATA_DIRS=$host_data_dirs "$wm" --replace --no-composite > "$logs/wm.log" 2>&1 &
+    wm_pid=$!
+    sleep 2
+    running "$wm_pid" || { echo "run-tests: $wm did not start (see $logs/wm.log)" >&2; exit 1; }
+    echo "window manager: $wm"
+fi
+
+# shellcheck source=tests/windows.sh
+. "$tests/windows.sh"
 
 # start_dopus <log> <command...>: starts DOpus from the run directory and
-# waits until its lister window is on the screen (an X window without a name,
-# 400 to 500 pixels wide, left of the middle; the start-up picture comes
-# first); sets dopus_pid
+# waits until its lister window is on the screen (left of the middle; the
+# start-up picture comes first); sets dopus_pid
 start_dopus() {
-    # X Y WIDTH HEIGHT SCREEN WINDOW come from xdotool's --shell output
-    # shellcheck disable=SC2034
-    local log=$1 i w X Y WIDTH HEIGHT SCREEN WINDOW
+    local log=$1 i
     shift
     (cd "$run" && LD_LIBRARY_PATH=$run/lib AXRT_FORBID_DIAG=1000 exec "$@") > "$log" 2>&1 < /dev/null &
     dopus_pid=$!
     for ((i = 0; i < ${START_LIMIT:-120}; i++)); do
         running "$dopus_pid" || return 1
-        for w in $(xdotool search --onlyvisible --name "" 2>/dev/null); do
-            eval "$(xdotool getwindowgeometry --shell "$w" 2>/dev/null)"
-            [[ -z $(xdotool getwindowname "$w" 2>/dev/null) && ${WIDTH:-0} -ge 400 && ${WIDTH:-0} -le 500 &&
-               ${HEIGHT:-0} -gt 300 && ${X:-640} -lt 640 ]] && { sleep "${START_SETTLE:-5}"; return 0; }
-        done
+        lister_window left > /dev/null && { sleep "${START_SETTLE:-5}"; return 0; }
         sleep 1
     done
     return 1
@@ -228,6 +248,8 @@ if want gui; then
         gui_test "$log" gui-mimeicons.sh
         gui_test "$log" gui-copy-stress.sh "$copy_rounds"
         gui_test "$log" gui-devlist.sh
+        # windows next to a Linux program: needs the window manager
+        [[ -n $wm ]] && gui_test "$log" gui-windows.sh
         stop_dopus gui 120
     else
         record "gui: DOpus start" 1
@@ -247,8 +269,11 @@ if want memcheck; then
     log=$logs/dopus-memcheck.log
     vglog=$logs/memcheck.log
     # the process maps let memcheck-report.py resolve frames Valgrind could
-    # not; --fullpath-after= keeps source paths, which tell DOpus code apart
-    if START_LIMIT=900 START_SETTLE=30 start_dopus "$log" valgrind --tool=memcheck --leak-check=full --track-origins=yes --fullpath-after= \
+    # not; --fullpath-after= keeps source paths, which tell DOpus code apart.
+    # Valgrind runs one thread at a time; without --fair-sched=yes a thread
+    # spinning on a runtime spinlock can keep the CPU for seconds while the
+    # holder waits, and a GUI step times out
+    if START_LIMIT=900 START_SETTLE=30 start_dopus "$log" valgrind --tool=memcheck --fair-sched=yes --leak-check=full --track-origins=yes --fullpath-after= \
         --show-leak-kinds=definite --errors-for-leak-kinds=definite --num-callers=40 \
         --suppressions="$tests/memcheck.supp" --log-file="$vglog" ./DOpus5/DirectoryOpus; then
         vg_pid=$dopus_pid

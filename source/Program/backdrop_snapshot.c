@@ -260,6 +260,27 @@ void backdrop_snapshot(BackdropInfo *info, BOOL unsnapshot, BOOL all, BackdropOb
 				unlock_listlock(&GUI->positions);
 			}
 
+#ifdef DOPUS_AXRT
+			// Volume on the desktop: the position goes to the position list,
+			// not into a Disk.info in the root of a Linux file system
+			else if (object->type == BDO_DISK && info->flags & BDIF_MAIN_DESKTOP)
+			{
+				if (PositionDiskStore(object->name, x, y))
+				{
+					// The next layout of the desktop uses it (backdrop_get_icon())
+					if (unsnapshot)
+						object->flags &= ~BDOF_CUSTOM_POS;
+					else
+					{
+						object->custom_pos = ((ULONG)(UWORD)x << 16) | (UWORD)y;
+						object->flags |= BDOF_CUSTOM_POS;
+					}
+				}
+				else
+					beep = 1;
+			}
+#endif
+
 #ifdef DISTINCT_OK
 			// Distinct icon positions?
 			else if (environment->env->desktop_flags & DESKTOPF_DISTINCT && info->flags & BDIF_MAIN_DESKTOP)

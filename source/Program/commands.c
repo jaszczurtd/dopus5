@@ -502,7 +502,7 @@ void update_commands(ULONG flag)
 
 	// Rexx and modules?
 	else if (flag == SNIFF_BOTH)
-		init_commands_scan((GUI->flags & GUIF_REXX) ? SCAN_BOTH : SCAN_MODULES);
+		init_commands_scan((DOPUS_ATOMIC_LOAD(GUI->flags) & GUIF_REXX) ? SCAN_BOTH : SCAN_MODULES);
 
 	// User
 	else if (flag == SNIFF_USER)

@@ -18,17 +18,17 @@ export LC_ALL=C.UTF-8
 : "${TEST_WORK:?TEST_WORK is not set}" "${DOPUS_PID:?DOPUS_PID is not set}"
 DOPUS_LOG=${DOPUS_LOG:-/dev/null}
 GUI_WAIT=${GUI_WAIT:-1}
-XDOTOOL=${XDOTOOL:-xdotool}
 fails=0
+# shellcheck source=windows.sh
+. "$(dirname "${BASH_SOURCE[0]}")/windows.sh"
 
 # Rows of the left lister's file list, buttons of the button bank
 LIST_X=240
 ROW1=149 ROW2=157 ROW3=165 ROW4=173
+BUTTON_ALL="754 68"
 BUTTON_COPY="754 92"
 BUTTON_DELETE="754 128"
 BUTTON_MAKEDIR="754 224"
-
-xd() { "$XDOTOOL" "$@"; }
 
 # pause <seconds>: wait, longer in slow runs
 pause() { sleep "$(awk -v s="$1" -v f="$GUI_WAIT" 'BEGIN { printf "%.2f", s * f }')"; }
@@ -36,44 +36,19 @@ pause() { sleep "$(awk -v s="$1" -v f="$GUI_WAIT" 'BEGIN { printf "%.2f", s * f 
 # AmigaDOS name of a host path (AxRT shows the Linux root as ROOT:)
 aros_path() { printf 'ROOT:%s' "${1#/}"; }
 
-# Refuse to type when a window of another program has the focus (AxRT
-# windows have no name; without a window manager there is no active window)
+# Refuse to type when a window of another program has the focus. Without a
+# window manager there is no active window; under one (marco) the active
+# window must be a DOpus window, i.e. of the X class AxRT_Window (the name is
+# the window's title, which other programs may share)
 guard() {
-    local n
-    n=$(xd getactivewindow getwindowname 2>/dev/null) || return 0
-    [[ -z $n ]] && return 0
-    echo "guard: focus on [$n], not typing" >&2
-    return 1
-}
-
-# lister_window <left|right>: X window of a lister (AxRT windows have no
-# name; a lister is 400 to 500 pixels wide), as "<id> <x> <y> <w> <h>"
-lister_window() {
-    local w X Y WIDTH HEIGHT
-    for w in $(xd search --onlyvisible --name "" 2>/dev/null); do
-        [[ -z $(xd getwindowname "$w" 2>/dev/null) ]] || continue
-        eval "$(xd getwindowgeometry --shell "$w" 2>/dev/null)"
-        [[ ${WIDTH:-0} -ge 400 && ${WIDTH:-0} -le 500 && ${HEIGHT:-0} -gt 300 ]] || continue
-        if [[ $1 == left && $X -lt 640 || $1 == right && $X -ge 640 ]]; then
-            echo "$w $X $Y $WIDTH $HEIGHT"
-            return 0
-        fi
+    local active w
+    active=$(xd getactivewindow 2>/dev/null) || return 0
+    for w in $(xd search --class '^AxRT_Window$' 2>/dev/null); do
+        [[ $w == "$active" ]] && return 0
     done
+    echo "guard: focus on [$(xd getwindowname "$active" 2>/dev/null)], not typing" >&2
     return 1
 }
-
-# requester_window: an open DOpus requester (the only windows with a name:
-# "Directory Opus Request"), as "<id> <x> <y> <w> <h>"; no_requester: none
-requester_window() {
-    local w X Y WIDTH HEIGHT
-    for w in $(xd search --onlyvisible --name '^Directory Opus Request$' 2>/dev/null); do
-        eval "$(xd getwindowgeometry --shell "$w" 2>/dev/null)"
-        echo "$w $X $Y $WIDTH $HEIGHT"
-        return 0
-    done
-    return 1
-}
-no_requester() { ! requester_window > /dev/null; }
 
 # setpath <left|right> <AmigaDOS path>: set the path field of a lister (35
 # pixels above the bottom edge of its window)
@@ -158,10 +133,25 @@ wait_until() {
 # scaled <s>: a time limit in whole seconds, scaled like pause (GUI_WAIT)
 scaled() { awk -v s="$1" -v f="$GUI_WAIT" 'BEGIN { printf "%d", s * f + 0.999 }'; }
 
+# xwd_sum <xwd arguments>: checksum of the pixels of an xwd dump (of the
+# screen with -root, of one window with -id). xwd leaves the pad byte of each
+# 12-byte colormap entry uninitialised, so only the pixels after the header
+# and the colormap count: from header_size + ncolors * 12, read from the
+# big-endian header (the header holds the window name, its size varies)
+xwd_sum() {
+    local f h
+    f=$(mktemp -p "$TEST_WORK" xwd.XXXXXX)
+    xwd -silent "$@" > "$f" 2>/dev/null
+    read -r -a h <<< "$(head -c 80 "$f" | od -An -tu4 --endian=big -w80)"
+    tail -c +$((h[0] + h[19] * 12 + 1)) "$f" | md5sum
+    rm -f "$f"
+}
+
 # wait_screen <limit s> <stable s>: until the screen stops changing (DOpus
-# done reading a directory or drawing a selection; slow under sanitizers)
-screen_sum() { xwd -root -silent 2>/dev/null | md5sum; }
-wait_screen() { wait_stable "$1" "$2" screen_sum; }
+# done reading a directory or drawing a selection). The stable time scales
+# like pause (GUI_WAIT): under sanitizers DOpus pauses longer between redraws.
+screen_sum() { xwd_sum -root; }
+wait_screen() { wait_stable "$1" "$(scaled "$2")" screen_sum; }
 
 # Checks shared by all tests at their end
 finish() {

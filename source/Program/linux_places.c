@@ -22,13 +22,14 @@ modify it under the terms of the AROS Public License version 1.1.
 #include "linux_places.h"
 
 #define MAX_PLACES 32
-#define PLACE_NAME_LEN 32
+#define PLACE_NAME_LEN PLACES_NAME_LEN
 #define PLACE_PATH_LEN 512
 
 typedef struct
 {
 	char name[PLACE_NAME_LEN];
 	char path[PLACE_PATH_LEN];
+	BOOL media;
 } Place;
 
 // places_lock guards the table of our names for readers that may hold the
@@ -37,6 +38,7 @@ typedef struct
 static struct SignalSemaphore places_lock, places_sync_lock;
 static BOOL places_ready;
 static char places_ours[MAX_PLACES][PLACE_NAME_LEN];
+static BOOL places_ours_media[MAX_PLACES];
 static short places_count;
 static struct MsgPort *places_host_port; // Handler of the Linux file system (ROOT:)
 
@@ -51,7 +53,7 @@ void places_init(void)
 }
 
 // Add a candidate unless the name is already taken by an earlier one
-static void places_add(Place *list, short *count, const char *name, const char *path)
+static void places_add(Place *list, short *count, const char *name, const char *path, BOOL media)
 {
 	short num;
 
@@ -63,6 +65,7 @@ static void places_add(Place *list, short *count, const char *name, const char *
 			return;
 	strcpy(list[*count].name, name);
 	strcpy(list[*count].path, path);
+	list[*count].media = media;
 	(*count)++;
 }
 
@@ -105,7 +108,7 @@ static void places_read_xdg(Place *list, short *count)
 		stccpy(name, places_basename(path), sizeof(name));
 		if ((end = name + strlen(name) - 1) >= name && *end == '/')
 			*end = 0;
-		places_add(list, count, name, path);
+		places_add(list, count, name, path, FALSE);
 	}
 
 	Close(file);
@@ -152,7 +155,7 @@ static void places_read_mounts(Place *list, short *count)
 			continue;
 
 		lsprintf(path, "ROOT:%s", point + 1);
-		places_add(list, count, places_basename(point), path);
+		places_add(list, count, places_basename(point), path, TRUE);
 	}
 
 	Close(file);
@@ -188,6 +191,7 @@ void places_sync(void)
 {
 	Place list[MAX_PLACES];
 	char made[MAX_PLACES][PLACE_NAME_LEN];
+	BOOL made_media[MAX_PLACES];
 	short count = 0, num, done = 0;
 	struct MsgPort *host_port = NULL;
 	struct DevProc *proc;
@@ -221,6 +225,7 @@ void places_sync(void)
 			UnLock(lock);
 			continue;
 		}
+		made_media[done] = list[num].media;
 		strcpy(made[done++], list[num].name);
 	}
 
@@ -238,7 +243,10 @@ void places_sync(void)
 
 	ObtainSemaphore(&places_lock);
 	for (num = 0; num < done; num++)
+	{
 		strcpy(places_ours[num], made[num]);
+		places_ours_media[num] = made_media[num];
+	}
 	places_count = done;
 	places_host_port = host_port;
 	ReleaseSemaphore(&places_lock);
@@ -259,6 +267,20 @@ static BOOL places_is_place(const char *name)
 	ok = places_is_ours(name);
 	ReleaseSemaphore(&places_lock);
 	return ok;
+}
+
+short places_media(char names[][PLACES_NAME_LEN], short max)
+{
+	short num, count = 0;
+
+	if (!places_ready)
+		return 0;
+	ObtainSemaphoreShared(&places_lock);
+	for (num = 0; num < places_count && count < max; num++)
+		if (places_ours_media[num])
+			strcpy(names[count++], places_ours[num]);
+	ReleaseSemaphore(&places_lock);
+	return count;
 }
 
 BOOL places_shown(ULONG type, struct DosList *entry, const char *name)

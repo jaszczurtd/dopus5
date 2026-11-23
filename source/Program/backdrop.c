@@ -584,6 +584,22 @@ void backdrop_get_icon(BackdropInfo *info, BackdropObject *object, short flags)
 		if (object->type == BDO_GROUP)
 			object->icon->do_Type = WBDRAWER;
 
+#ifdef DOPUS_AXRT
+		// Volume on the desktop: snapshot position from the position list
+		if (object->type == BDO_DISK && info->flags & BDIF_MAIN_DESKTOP)
+		{
+			short x, y;
+
+			if (PositionDiskFind(object->name, &x, &y))
+			{
+				object->custom_pos = ((ULONG)(UWORD)x << 16) | (UWORD)y;
+				object->flags |= BDOF_CUSTOM_POS;
+			}
+			else
+				object->flags &= ~BDOF_CUSTOM_POS;
+		}
+#endif
+
 		// Is it a new icon?
 		if (new_icon)
 		{

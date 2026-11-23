@@ -659,7 +659,7 @@ void event_loop()
 				else if (notify->dn_Type == DN_REXX_UP)
 				{
 					// Wasn't running before?
-					if (!(GUI->flags & GUIF_REXX))
+					if (!(DOPUS_ATOMIC_LOAD(GUI->flags) & GUIF_REXX))
 					{
 						// Set flag
 						DOPUS_ATOMIC_OR(GUI->flags, GUIF_REXX);

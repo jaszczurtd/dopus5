@@ -216,6 +216,43 @@ short backdrop_get_devices(BackdropInfo *info)
 	// Free dos list memory
 	FreeMemHandle(memory);
 
+#ifdef DOPUS_AXRT
+	// Mounted media are assigns here (linux_places.c); the desktop shows them
+	// as disks, as a Linux file manager does
+	if (info->flags & BDIF_MAIN_DESKTOP)
+	{
+		char media[16][PLACES_NAME_LEN], device_name[PLACES_NAME_LEN + 1];
+		short count = places_media(media, 16), num;
+
+		for (num = 0; num < count; num++)
+		{
+			struct List *search = &info->objects.list;
+
+			lsprintf(device_name, "%s:", (IPTR)media[num]);
+			while ((object = (BackdropObject *)FindName(search, media[num])))
+			{
+				if (object->type == BDO_DISK && object->device_name && !stricmp(object->device_name, device_name))
+					break;
+				search = (struct List *)object;
+			}
+
+			// Already shown
+			if (object)
+			{
+				object->flags |= BDOF_OK;
+				continue;
+			}
+
+			if (!(object = backdrop_new_object(info, media[num], device_name, BDO_DISK)))
+				break;
+			object->misc_data = ID_DOS_DISK;
+			object->flags = BDOF_OK | BDOF_NO_POSITION;
+			AddTail(&info->objects.list, &object->node);
+			change |= BDEVF_DISK_ADDED;
+		}
+	}
+#endif
+
 	// Go through backdrop list
 	for (object = (BackdropObject *)info->objects.list.lh_Head; object->node.ln_Succ;)
 	{

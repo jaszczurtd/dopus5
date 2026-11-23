@@ -45,7 +45,11 @@ void GetPositions(struct ListLock *list, APTR memory, char *name)
 		struct Node *entry;
 
 		// Valid chunk?
-		if (id != ID_POSI && id != ID_LOUT && id != ID_ICON && id != ID_STRT)
+		if (id != ID_POSI && id != ID_LOUT && id != ID_ICON && id != ID_STRT
+#ifdef DOPUS_AXRT
+			&& id != ID_DPOS
+#endif
+		)
 			continue;
 
 		// Allocate record
@@ -114,6 +118,18 @@ void GetPositions(struct ListLock *list, APTR memory, char *name)
 			entry->ln_Type = PTYPE_APPICON;
 			entry->ln_Name = ((leftout_record *)entry)->name;
 		}
+#ifdef DOPUS_AXRT
+		else if (id == ID_DPOS)
+		{
+			leftout_record *rec = (leftout_record *)entry;
+
+			rec->icon_x = AROS_BE2WORD(rec->icon_x);
+			rec->icon_y = AROS_BE2WORD(rec->icon_y);
+			rec->flags = AROS_BE2LONG(rec->flags);
+			entry->ln_Type = PTYPE_DISKPOS;
+			entry->ln_Name = rec->name;
+		}
+#endif
 
 		// Add to list
 		AddTail((struct List *)list, entry);
@@ -178,6 +194,15 @@ void SavePositions(struct List *list, char *name)
 				size = sizeof(leftout_record) - sizeof(struct Node);
 			}
 
+#ifdef DOPUS_AXRT
+			// Volume icon on the desktop?
+			else if (node->ln_Type == PTYPE_DISKPOS)
+			{
+				id = ID_DPOS;
+				size = sizeof(leftout_record) - sizeof(struct Node);
+			}
+#endif
+
 #ifdef __AROS__
 			if ((node_be = AllocVec(sizeof(struct Node) + size + strlen(node->ln_Name) + 1, MEMF_CLEAR)))
 			{
@@ -236,6 +261,79 @@ void SavePositions(struct List *list, char *name)
 	// Close file
 	IFFClose(iff);
 }
+
+#ifdef DOPUS_AXRT
+// Volume icons on the desktop keep their snapshot positions in the position
+// list: on Linux the root of a volume is often read-only (ROOT:), and a
+// Disk.info written there would land on the user's media.
+
+static leftout_record *position_disk_record(const char *name)
+{
+	struct Node *node;
+
+	for (node = GUI->positions.list.lh_Head; node->ln_Succ; node = node->ln_Succ)
+		if (node->ln_Type == PTYPE_DISKPOS && strcmp(node->ln_Name, name) == 0)
+			return (leftout_record *)node;
+	return 0;
+}
+
+// Desktop position of the icon of volume <name>; FALSE when it has none
+BOOL PositionDiskFind(const char *name, short *x, short *y)
+{
+	leftout_record *rec;
+
+	lock_listlock(&GUI->positions, FALSE);
+	if ((rec = position_disk_record(name)))
+	{
+		*x = rec->icon_x;
+		*y = rec->icon_y;
+	}
+	unlock_listlock(&GUI->positions);
+	return rec != 0;
+}
+
+// Stores the desktop position of the icon of volume <name> (x and y -1
+// remove it) and saves the position list; FALSE when out of memory
+BOOL PositionDiskStore(const char *name, short x, short y)
+{
+	leftout_record *rec;
+	BOOL ok = TRUE;
+
+	lock_listlock(&GUI->positions, TRUE);
+	rec = position_disk_record(name);
+	if (x == -1 && y == -1)
+	{
+		if (rec)
+		{
+			Remove((struct Node *)rec);
+			FreeMemH(rec);
+		}
+	}
+	else
+	{
+		if (!rec && (rec = AllocMemH(GUI->position_memory, sizeof(leftout_record) + strlen(name))))
+		{
+			strcpy(rec->name, name);
+			stccpy(rec->icon_label, name, sizeof(rec->icon_label));
+			rec->node.ln_Name = rec->name;
+			rec->node.ln_Type = PTYPE_DISKPOS;
+			AddTail((struct List *)&GUI->positions, (struct Node *)rec);
+		}
+		if (rec)
+		{
+			rec->icon_x = x;
+			rec->icon_y = y;
+			rec->flags = 0;
+		}
+		else
+			ok = FALSE;
+	}
+	if (ok)
+		SavePositions(&GUI->positions.list, GUI->position_name);
+	unlock_listlock(&GUI->positions);
+	return ok;
+}
+#endif
 
 // Get the position for a lister
 position_rec *GetListerPosition(char *path,

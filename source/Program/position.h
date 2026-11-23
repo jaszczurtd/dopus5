@@ -24,6 +24,10 @@ For more information on Directory Opus for Windows please see:
 #define ID_POSI MAKE_ID('P', 'O', 'S', 'I')
 #define ID_LOUT MAKE_ID('L', 'O', 'U', 'T')
 #define ID_ICON MAKE_ID('I', 'C', 'O', 'N')
+#ifdef DOPUS_AXRT
+	// Desktop position of a volume icon (leftout_record, see PositionDiskStore())
+	#define ID_DPOS MAKE_ID('D', 'P', 'O', 'S')
+#endif
 
 #ifndef __amigaos3__
 	#pragma pack(2)
@@ -84,6 +88,9 @@ typedef struct position_record
 #define PTYPE_LEFTOUT 2
 #define PTYPE_APPICON 3
 #define PTYPE_STARTMENU 4
+#ifdef DOPUS_AXRT
+	#define PTYPE_DISKPOS 5
+#endif
 
 #define LISTERMODE_ICON 1
 #define LISTERMODE_SHOW_ALL 2
@@ -115,6 +122,10 @@ void CopyPositions(struct ListLock *, struct List *, APTR);
 void FreePositions(struct List *);
 void SavePositions(struct List *, char *);
 void PositionRemove(struct ListerWindow *, BOOL);
+#ifdef DOPUS_AXRT
+BOOL PositionDiskFind(const char *name, short *x, short *y);
+BOOL PositionDiskStore(const char *name, short x, short y);
+#endif
 
 #define GLPF_USE_MODE (1 << 0)	// Mode supplied
 

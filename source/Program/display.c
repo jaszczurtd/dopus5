@@ -61,6 +61,15 @@ BOOL display_clut_bitmap(struct BitMap *bm)
 // How long display_open() holds the first icon paint for the backdrop picture (ticks)
 #define PATTERN_WAIT_TICKS 100
 
+// Top edge of the main window in its default position: below the screen's
+// title bar. On AxRT the X screen has no such bar; the window covers the
+// whole screen as the desktop of the Linux session
+#ifdef DOPUS_AXRT
+	#define DESKTOP_TOP(scr) 0
+#else
+	#define DESKTOP_TOP(scr) ((scr)->BarHeight + 1)
+#endif
+
 // Give the pattern process a bounded chance to load the main backdrop picture.
 // Returns TRUE if the picture is ready, so the first paint of the window shows it.
 static BOOL display_wait_pattern(void)
@@ -359,9 +368,9 @@ BOOL display_open(long flags)
 		{
 			// Default size and positioning
 			dims.Left = 0;
-			dims.Top = use_screen->BarHeight + 1;
+			dims.Top = DESKTOP_TOP(use_screen);
 			dims.Width = use_screen->Width;
-			dims.Height = use_screen->Height - use_screen->BarHeight - 1;
+			dims.Height = use_screen->Height - DESKTOP_TOP(use_screen);
 		}
 
 		// Otherwise, use configured dimensions
@@ -1080,9 +1089,9 @@ void display_store_pos(void)
 	if (GUI->window && !(DOPUS_ATOMIC_LOAD(GUI->window->Flags) & WFLG_BACKDROP))
 	{
 		// Is window positioned in "default" position?
-		if (GUI->window->LeftEdge == 0 && GUI->window->TopEdge == GUI->window->WScreen->BarHeight + 1 &&
+		if (GUI->window->LeftEdge == 0 && GUI->window->TopEdge == DESKTOP_TOP(GUI->window->WScreen) &&
 			GUI->window->Width == GUI->window->WScreen->Width &&
-			GUI->window->Height == GUI->window->WScreen->Height - GUI->window->WScreen->BarHeight - 1)
+			GUI->window->Height == GUI->window->WScreen->Height - DESKTOP_TOP(GUI->window->WScreen))
 		{
 			// Set default position
 			environment->env->window_pos.Width = (WORD)-1;

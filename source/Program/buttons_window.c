@@ -201,6 +201,12 @@ BOOL buttons_open(Buttons *buttons, struct Screen *screen, short flags)
 		// Get extra width for vertical drag
 		else if (buttons->drag_gadget.Flags & GFLG_RELHEIGHT)
 			width_extra = buttons->drag_gadget.Width;
+
+#ifdef DOPUS_AXRT
+		// The window opens with its drag gadget: AxRT then makes it an
+		// ordinary window of the Linux session, not a dock like a menu
+		gadget = &buttons->drag_gadget;
+#endif
 	}
 
 	// Otherwise, create iconify gadget
@@ -240,7 +246,12 @@ BOOL buttons_open(Buttons *buttons, struct Screen *screen, short flags)
 			  border,
 			  WA_SizeGadget,
 			  border,
+#ifdef DOPUS_AXRT
+			  // No title bar without a border; the name goes to the panel
+			  WA_Title,
+#else
 			  (border) ? WA_Title : TAG_IGNORE,
+#endif
 			  buttons->bank->window.name,
 			  WA_SizeBRight,
 			  TRUE,
@@ -373,8 +384,11 @@ BOOL buttons_open(Buttons *buttons, struct Screen *screen, short flags)
 		buttons_fix_internal(buttons);
 	}
 
-	// Add dragging gadget
-	AddGList(buttons->window, &buttons->drag_gadget, -1, 1, 0);
+	// Add dragging gadget (on AxRT a borderless window already has it)
+#ifdef DOPUS_AXRT
+	if (border)
+#endif
+		AddGList(buttons->window, &buttons->drag_gadget, -1, 1, 0);
 
 	// Set font
 	if (buttons->font)
