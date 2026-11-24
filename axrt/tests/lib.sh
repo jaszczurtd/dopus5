@@ -75,6 +75,16 @@ dopus_cmd() {
     wait_until "$(scaled 20)" no_requester; pause 2.5
 }
 
+# binary_file <path> <size>: binary data that no type of the MIME database
+# claims, the same every time (random bytes may look like a type: a % at the
+# start makes MATLAB code, a kind of plain text)
+binary_file() {
+    python3 -c 'import sys
+d = bytearray(0 if i % 20 == 0 else 0x80 + i * 7 % 120 for i in range(int(sys.argv[1])))
+d[0:17] = b"\0DOpus test data\0"
+sys.stdout.buffer.write(d)' "$2" > "$1"
+}
+
 # click_row <y> [more y ...]: select entries of the left lister
 click_row() { local y; for y in "$@"; do xd mousemove "$LIST_X" "$y" click 1; pause 0.3; done; }
 

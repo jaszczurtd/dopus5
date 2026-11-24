@@ -20,7 +20,7 @@ echo "plain text" > "$M/note.txt"; echo "more text" > "$M/readme.txt"
 python3 "$T/theme.py" png "$M/picture.png"
 printf '#!/bin/sh\necho hi\n' > "$M/script.sh"; chmod +x "$M/script.sh"
 cp /bin/true "$M/program"
-head -c 3000 /dev/urandom > "$M/blob.bin"
+binary_file "$M/blob.bin" 3000
 
 # a new lister in icon mode with Show All; the two listers of the other
 # tests stay as they are

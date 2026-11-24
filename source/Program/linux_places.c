@@ -10,18 +10,23 @@ modify it under the terms of the AROS Public License version 1.1.
 
 /*
  * On AxRT the devices (EMU:, RAM:) and assigns (C:, LIBS:, DEVS: ...) of the
- * runtime are internal names that mean nothing to a Linux user, and RAM Disk:
- * is memory of this process that no Linux program sees. The device list shows
- * instead what a Linux file manager shows: the Linux file system (ROOT:), the
- * home directory, the XDG user directories (Desktop, Documents ... under their
- * localised names) and the mounted removable media. The last two are made
- * assigns here, so that the rest of DOpus can use them like any other device.
+ * runtime are internal names that mean nothing to a Linux user. The device
+ * list shows instead what a Linux file manager shows: the volumes on the
+ * Linux file system, the home directory, the XDG user directories (Desktop,
+ * Documents ... under their localised names) and the mounted removable media.
+ * The volumes on the Linux file system are those of emul-handler: ROOT: and
+ * RAM Disk:, which the runtime puts on a directory in the memory of Linux,
+ * shared by the AxRT programs of the user. When the runtime could not use
+ * that directory, RAM Disk: is memory of this process that no Linux program
+ * sees, and stays hidden. The XDG directories and the media are made assigns
+ * here, so that the rest of DOpus can use them like any other device.
  */
 
 #include "dopus.h"
 #include "linux_places.h"
 
 #define MAX_PLACES 32
+#define MAX_HOST_PORTS 8
 #define PLACE_NAME_LEN PLACES_NAME_LEN
 #define PLACE_PATH_LEN 512
 
@@ -40,7 +45,8 @@ static BOOL places_ready;
 static char places_ours[MAX_PLACES][PLACE_NAME_LEN];
 static BOOL places_ours_media[MAX_PLACES];
 static short places_count;
-static struct MsgPort *places_host_port; // Handler of the Linux file system (ROOT:)
+static struct MsgPort *places_host_ports[MAX_HOST_PORTS];  // Handlers of the Linux file system
+static short places_host_count;
 
 void places_init(void)
 {
@@ -187,27 +193,55 @@ static BOOL places_taken(const char *name)
 	return taken;
 }
 
+// The handlers of the volumes on the Linux file system: the one of ROOT:
+// and the emul-handler devices (RAM: when the runtime put it on a directory
+// of the host). Takes the DOS list; at most max, returns the count.
+static short places_host_handlers(struct MsgPort **ports, short max)
+{
+	struct DosList *dl;
+	struct DevProc *proc;
+	short count = 0, num;
+
+	if ((proc = GetDeviceProc("ROOT:", NULL)))
+	{
+		ports[count++] = proc->dvp_Port;
+		FreeDeviceProc(proc);
+	}
+
+	if (!(dl = LockDosList(LDF_DEVICES | LDF_READ)))
+		return count;
+	while (count < max && (dl = NextDosEntry(dl, LDF_DEVICES)))
+	{
+		BSTR handler = dl->dol_misc.dol_handler.dol_Handler;
+
+		if (!dl->dol_Task || !handler || AROS_BSTR_strlen(handler) != 12 ||
+			strnicmp((char *)AROS_BSTR_ADDR(handler), "emul-handler", 12))
+			continue;
+		for (num = 0; num < count; num++)
+			if (ports[num] == dl->dol_Task)
+				break;
+		if (num == count)
+			ports[count++] = dl->dol_Task;
+	}
+	UnLockDosList(LDF_DEVICES | LDF_READ);
+
+	return count;
+}
+
 void places_sync(void)
 {
 	Place list[MAX_PLACES];
 	char made[MAX_PLACES][PLACE_NAME_LEN];
 	BOOL made_media[MAX_PLACES];
-	short count = 0, num, done = 0;
-	struct MsgPort *host_port = NULL;
-	struct DevProc *proc;
+	short count = 0, num, done = 0, host_count;
+	struct MsgPort *host_ports[MAX_HOST_PORTS];
 
 	if (!places_ready)
 		return;
 
 	places_read_xdg(list, &count);
 	places_read_mounts(list, &count);
-
-	// The volumes of this handler are the ones on the Linux file system
-	if ((proc = GetDeviceProc("ROOT:", NULL)))
-	{
-		host_port = proc->dvp_Port;
-		FreeDeviceProc(proc);
-	}
+	host_count = places_host_handlers(host_ports, MAX_HOST_PORTS);
 
 	ObtainSemaphore(&places_sync_lock);
 
@@ -248,7 +282,9 @@ void places_sync(void)
 		places_ours_media[num] = made_media[num];
 	}
 	places_count = done;
-	places_host_port = host_port;
+	for (num = 0; num < host_count; num++)
+		places_host_ports[num] = host_ports[num];
+	places_host_count = host_count;
 	ReleaseSemaphore(&places_lock);
 
 	ReleaseSemaphore(&places_sync_lock);
@@ -286,6 +322,7 @@ short places_media(char names[][PLACES_NAME_LEN], short max)
 BOOL places_shown(ULONG type, struct DosList *entry, const char *name)
 {
 	BOOL ok;
+	short num;
 
 	// The devices are the handlers of the runtime
 	if (type == LDF_DEVICES)
@@ -293,12 +330,14 @@ BOOL places_shown(ULONG type, struct DosList *entry, const char *name)
 	if (type == LDF_ASSIGNS)
 		return places_is_place(name);
 
-	// Volumes on the Linux file system only; all of them while that handler
-	// is unknown, so that ROOT: never goes missing
+	// Volumes on the Linux file system only; all of them while those handlers
+	// are unknown, so that ROOT: never goes missing
 	if (!places_ready)
 		return TRUE;
 	ObtainSemaphoreShared(&places_lock);
-	ok = !places_host_port || entry->dol_Task == places_host_port;
+	ok = !places_host_count;
+	for (num = 0; !ok && num < places_host_count; num++)
+		ok = (entry->dol_Task == places_host_ports[num]);
 	ReleaseSemaphore(&places_lock);
 	return ok;
 }

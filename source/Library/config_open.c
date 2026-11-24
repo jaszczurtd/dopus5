@@ -1688,7 +1688,8 @@ BOOL LIBFUNC L_OpenEnvironment(REG(a0, char *name), REG(a1, struct OpenEnvironme
 	// which the file system reports with the H bit), like the native file
 	// manager, in the default format and in the listers this environment
 	// opens. env_pad_15 records it, so a later choice of the user stays.
-	if ((data->flags & OEDF_ENVR) && data->env.env_pad_15 != ENV_AXRT_DEFAULTS)
+	if ((data->flags & OEDF_ENVR) && data->env.env_pad_15 != ENV_AXRT_DEFAULTS &&
+		data->env.env_pad_15 != ENV_AXRT_DESKTOP)
 	{
 		OpenListerNode *lister;
 

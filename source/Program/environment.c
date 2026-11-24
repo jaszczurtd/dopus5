@@ -29,6 +29,9 @@ For more information on Directory Opus for Windows please see:
 #include <libraries/multiuser.h>
 #include <proto/configopus.h>
 #include <proto/multiuser.h>
+#ifdef DOPUS_AXRT
+	#include "linux_places_host.h"
+#endif
 
 static int write_env_string(APTR, char *, ULONG);
 
@@ -399,6 +402,36 @@ static BOOL environment_has_old_aros_workbench_look(CFG_ENVR *cfg)
 				  cfg->env_flags == 0 && cfg->desktop_flags == 0 && cfg->lister_options == 0);
 }
 
+	#ifdef DOPUS_AXRT
+// First use on Linux: the desktop shows the XDG desktop directory, as the
+// desktop of a Linux session does, unless the user chose another desktop
+// folder. env_pad_15 records it, so a later choice of the user stays; while
+// the directory does not exist yet (a new account), the next start tries again.
+static void environment_linux_desktop(Cfg_Environment *env)
+{
+	CFG_ENVR *cfg = env->env;
+	char host[sizeof(cfg->desktop_location)], path[sizeof(cfg->desktop_location)];
+	BPTR lock;
+
+	if (cfg->env_pad_15 == ENV_AXRT_DESKTOP)
+		return;
+
+	// The Linux root is the volume ROOT:
+	if (!stricmp(cfg->desktop_location, "DOpus5:Desktop/") && placeshost_user_dir("DESKTOP", host, sizeof(host)) &&
+		host[0] == '/' && strlen(host) + 6 < sizeof(path))
+	{
+		lsprintf(path, "ROOT:%s", host + 1);
+		if (path[strlen(path) - 1] != '/')
+			strcat(path, "/");
+		if (!(lock = Lock(path, ACCESS_READ)))
+			return;
+		UnLock(lock);
+		strcpy(cfg->desktop_location, path);
+	}
+	cfg->env_pad_15 = ENV_AXRT_DESKTOP;
+}
+	#endif
+
 static void environment_harmonise_default_look(Cfg_Environment *env, char *name, BOOL first)
 {
 	CFG_ENVR *cfg;
@@ -478,6 +511,9 @@ BOOL environment_open(Cfg_Environment *env, char *name, BOOL first, APTR prog)
 
 #ifdef __AROS__
 		environment_harmonise_default_look(env, name, first);
+#endif
+#ifdef DOPUS_AXRT
+		environment_linux_desktop(env);
 #endif
 
 		// Get maximum filename length

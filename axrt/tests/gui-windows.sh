@@ -5,8 +5,9 @@
 # title, takes the focus and comes to the front on a click, is drawn again
 # after the other window covered it, comes back from the minimised state,
 # and Alt+Tab switches between it and the other window. The borderless
-# button bank is an ordinary window with the bank's name (below an active
-# xlogo, on the panel), while an Intuition menu stays a dock.
+# button bank is an ordinary window (below an active xlogo) that stays off
+# the panel and the pager, like a tool palette, while an Intuition menu stays
+# a dock.
 # shellcheck source=lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 M=$TEST_WORK/windows
@@ -110,14 +111,15 @@ xd key alt+Tab
 wait_until "$(scaled 5)" active_is "$lw"
 step "Alt+Tab returns to the lister" $?
 
-# the borderless button bank: an ordinary window of the session
+# the borderless button bank: an ordinary window of the session, a tool
+# palette (the window manager keeps the skip states it asked for)
 read -r bw _ <<< "$(bank_window "$BUTTON_ALL")" || true
 step "button bank found" "$([[ -n ${bw:-} ]] && echo 0 || echo 1)"
 if [[ -n ${bw:-} ]]; then
     prop "$bw" _NET_WM_WINDOW_TYPE | grep -q _NET_WM_WINDOW_TYPE_NORMAL
     step "button bank is an ordinary window" $? "($(prop "$bw" _NET_WM_WINDOW_TYPE))"
-    ! prop "$bw" _NET_WM_STATE | grep -q SKIP_TASKBAR && [[ -n $(xd getwindowname "$bw" 2>/dev/null) ]]
-    step "button bank on the panel with a name" $? "($(xd getwindowname "$bw" 2>/dev/null))"
+    prop "$bw" _NET_WM_STATE | grep -q _NET_WM_STATE_SKIP_TASKBAR && prop "$bw" _NET_WM_STATE | grep -q _NET_WM_STATE_SKIP_PAGER
+    step "button bank not on the panel or in the pager" $? "($(prop "$bw" _NET_WM_STATE))"
     xd windowactivate "$xl" 2>/dev/null
     wait_until "$(scaled 5)" active_is "$xl"
     above "$xl" "$bw"

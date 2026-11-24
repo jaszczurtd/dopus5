@@ -291,6 +291,10 @@ int request_file(struct Window *parent, char *title, char *buffer, char *def, UL
 	// Display requester
 	ret = AslRequest(filereq, 0);
 
+	// AROS asl.library can report success without a drawer or file name
+	if (ret && (!filereq->fr_Drawer || !filereq->fr_File))
+		ret = 0;
+
 	if (ret)
 	{
 		// Build path

@@ -23,6 +23,49 @@ For more information on Directory Opus for Windows please see:
 
 #include "dopus.h"
 
+#ifdef DOPUS_AXRT
+// Why a double-click finds no filetype for a file: DOpus identifies only the
+// files that it may read (GetMatchHandle()), and Linux has many others. The
+// DOS error, or 0 when the file can be read.
+static LONG filetype_read_error(char *name)
+{
+	D_S(struct FileInfoBlock, fib)
+	BPTR lock;
+	LONG error = 0;
+
+	if (!(lock = Lock(name, ACCESS_READ)))
+		return IoErr();
+	if (Examine(lock, fib) && fib->fib_DirEntryType < 0 && (fib->fib_Protection & FIBF_READ))
+		error = ERROR_READ_PROTECTED;
+	UnLock(lock);
+	return error;
+}
+
+// filetype_identify() for a file of the function. A double-click on a file
+// that DOpus may not read says so and tries again on request; aborted is set
+// when the user aborts the function.
+static Cfg_Filetype *filetype_identify_file(FunctionHandle *handle, char *name, unsigned short qual, BOOL *aborted)
+{
+	Cfg_Filetype *type;
+	LONG error;
+	int ret;
+
+	while (!(type = filetype_identify(name, handle->data, 0, qual)) && handle->data == FTTYPE_DOUBLE_CLICK &&
+		   !(handle->flags & FUNCF_DRAG_DROP) && (error = filetype_read_error(name)))
+	{
+		unlock_listlock(&GUI->filetypes);
+		ret = function_error(handle, FilePart(name), MSG_OPENING, error);
+		lock_listlock(&GUI->filetypes, FALSE);
+		if (ret != 1)
+		{
+			*aborted = (ret == -1);
+			break;
+		}
+	}
+	return type;
+}
+#endif
+
 // Do a filetype on a function (? :-)
 void function_filetype(FunctionHandle *handle)
 {
@@ -31,6 +74,9 @@ void function_filetype(FunctionHandle *handle)
 	struct List filechange_list;
 	struct Node *node, *next = 0;
 	unsigned short qual;
+#ifdef DOPUS_AXRT
+	BOOL aborted = 0;
+#endif
 
 	// Extract qualifier
 	qual = (handle->data >> 16) & 0xffff;
@@ -61,7 +107,11 @@ void function_filetype(FunctionHandle *handle)
 			 arg = (struct ArgArrayEntry *)arg->ae_Node.mln_Succ)
 		{
 			// Match filetype for this file
+#ifdef DOPUS_AXRT
+			if (!(type = filetype_identify_file(handle, arg->ae_String, qual, &aborted)))
+#else
 			if (!(type = filetype_identify(arg->ae_String, handle->data, 0, qual)))
+#endif
 			{
 				// Couldn't match. Was this a drag & drop operation?
 				if (handle->flags & FUNCF_DRAG_DROP)
@@ -70,6 +120,10 @@ void function_filetype(FunctionHandle *handle)
 					type = default_filetype;
 				}
 			}
+#ifdef DOPUS_AXRT
+			if (aborted)
+				break;
+#endif
 
 			// Got filetype?
 			if (type)

@@ -116,12 +116,29 @@ host_data_dirs=${XDG_DATA_DIRS:-/usr/local/share:/usr/share}
 export HOME=$work/home XDG_CONFIG_HOME=$work/home/.config XDG_CACHE_HOME=$work/home/.cache
 export XDG_DATA_HOME=$work/home/.local/share XDG_DATA_DIRS=$work/xdg
 export TEST_WORK=$work/files
-# xdg-open that only records what DOpus hands to the desktop (gui-open.sh)
+# RAM: of the AxRT programs of the tests (probes, DOpus), apart from the one
+# of the session: the runtime takes a directory of the user with mode 0700
+export AXRT_RAM_DIR=$work/ram
+mkdir -m 700 "$AXRT_RAM_DIR"
+# the XDG desktop directory, which the desktop of DOpus shows (gui-desktop.sh)
+mkdir -p "$HOME/Desktop"
+# xdg-open and gio that only record what DOpus hands to the desktop
+# (gui-open.sh): "<working directory>|<arguments>" in $TEST_WORK/<name>.log
 mkdir -p "$work/bin"
-# shellcheck disable=SC2016 # $PWD and $* belong to the fake script
-printf '#!/bin/sh\nprintf "%%s|%%s\\n" "$PWD" "$*" >> "$TEST_WORK/xdg-open.log"\n' > "$work/bin/xdg-open"
-chmod +x "$work/bin/xdg-open"
+for fake in xdg-open gio; do
+    # shellcheck disable=SC2016 # $PWD and $* belong to the fake script
+    printf '#!/bin/sh\nprintf "%%s|%%s\\n" "$PWD" "$*" >> "$TEST_WORK/%s.log"\n' "$fake" > "$work/bin/$fake"
+    chmod +x "$work/bin/$fake"
+done
 export PATH=$work/bin:$PATH
+# the one desktop application of the run, for plain text and PNG pictures:
+# a double-click hands such files to xdg-open (gui-open.sh, gui-ramdisk.sh),
+# files of other types make DOpus ask
+mkdir -p "$XDG_DATA_HOME/applications"
+printf '[Desktop Entry]\nType=Application\nName=DOpus Test Viewer\nExec=true %%f\nMimeType=text/plain;image/png;\n' \
+    > "$XDG_DATA_HOME/applications/dopus-test-viewer.desktop"
+printf '[MIME Cache]\ntext/plain=dopus-test-viewer.desktop;\nimage/png=dopus-test-viewer.desktop;\n' \
+    > "$XDG_DATA_HOME/applications/mimeinfo.cache"
 
 # running <pid>: the process exists and is not a zombie
 running() {
@@ -221,6 +238,10 @@ gui_test() {
 
 if want probes; then
     echo "== probes"
+    # T: is the /tmp of the host; Execute's temporary scripts (Startup-Sequence
+    # runs S:User-Startup) must not stay there after a program
+    tmp_scripts() { find /tmp -maxdepth 1 -name 'Tmp1*' -user "$(id -u)" 2>/dev/null | sort; }
+    scripts_before=$(tmp_scripts)
     mkdir -p "$TEST_WORK/meta" "$TEST_WORK/icons"
     cp "$work/xdg/icons/hicolor/48x48/mimetypes/text-x-generic.png" "$TEST_WORK/icons/a.info"
     cp "$work/xdg/icons/hicolor/48x48/mimetypes/image-x-generic.png" "$TEST_WORK/icons/b.info"
@@ -240,6 +261,76 @@ if want probes; then
         record "probe $name" $status
         echo "$([[ $status == 0 ]] && echo PASS || echo FAIL) probe $name"
     done
+    # RAM: across programs (roles of probes/ramdisk.c, separate processes):
+    # a file of one AxRT program reaches a later one and Linux; two programs
+    # take turns on the clipboard, and write and read it at the same time;
+    # the runtime makes a missing directory with mode 0700 and refuses
+    # another user's directory, other permissions, a link, a path with ~ and
+    # a directory in one that others may change
+    ram_probe() { # ram_probe <log name> <variable=value...>
+        local name=$1
+        shift
+        (cd "$run" && env LD_LIBRARY_PATH="$run/lib" "$@" timeout 300 "$work/probes/ramdisk") \
+            > "$logs/probe-ramdisk-$name.log" 2>&1 < /dev/null
+        grep -q "^result: PASS" "$logs/probe-ramdisk-$name.log"
+    }
+    if [[ -x $work/probes/ramdisk ]]; then
+        token=ram-$$-$RANDOM
+        status=1
+        ram_probe write RAM_ROLE=write RAM_TOKEN=$token && ram_probe read RAM_ROLE=read RAM_TOKEN=$token &&
+            [[ $(ls "$AXRT_RAM_DIR") == *shared.txt* && $(cat "$AXRT_RAM_DIR/shared.txt") == "$token" ]] &&
+            grep -q "^<<INFO>>: RAM DISK    : $AXRT_RAM_DIR\$" "$logs/probe-ramdisk-read.log" && status=0
+        record "probe ramdisk: a file of one program reaches the next one and Linux" $status
+        ram_probe clip-a RAM_ROLE=clip-a &
+        pid=$!
+        ram_probe clip-b RAM_ROLE=clip-b
+        status=$?
+        wait "$pid" || status=1
+        record "probe ramdisk: two programs take turns on the clipboard" $status
+        ram_probe stress-1 RAM_ROLE=clip-stress RAM_ROUNDS=300 &
+        pid=$!
+        ram_probe stress-2 RAM_ROLE=clip-stress RAM_ROUNDS=300
+        status=$?
+        wait "$pid" || status=1
+        rm -f "$AXRT_RAM_DIR"/stress-*
+        # write directories of unit 1 left in CLIPS: (RAM:Clipboards)
+        left=$(find "$AXRT_RAM_DIR" -mindepth 1 -maxdepth 1 -iname clipboards -exec find {} -mindepth 1 -maxdepth 1 -name '.1-*' \; | wc -l)
+        [[ $left == 0 ]] || status=1
+        record "probe ramdisk: two programs write the clipboard at once, whole clips ($left files of writes left)" $status
+        status=1
+        # a umask that takes the owner's write bit (mkdir alone gives 0500)
+        (umask 0277 && ram_probe new RAM_ROLE=write RAM_TOKEN=new AXRT_RAM_DIR="$work/ram-new") &&
+            [[ $(stat -c '%a %u' "$work/ram-new") == "700 $(id -u)" && $(cat "$work/ram-new/shared.txt") == new ]] &&
+            status=0
+        record "probe ramdisk: a missing directory is made with mode 0700" $status
+        # a directory of another user: /tmp, or one given to nobody when the
+        # tests run as root (the container)
+        other=/tmp
+        if [[ $(id -u) == 0 ]]; then
+            other=$work/ram-other
+            mkdir -m 700 "$other"
+            chown 65534 "$other"
+        fi
+        mkdir -m 755 "$work/ram-755"
+        ln -s "$AXRT_RAM_DIR" "$work/ram-link"
+        mkdir -m 700 "$work/ram~home"
+        mkdir -m 777 "$work/open"
+        mkdir -m 700 "$work/open/ram"
+        for refused in "$other|owned by another user" "$work/ram-755|permissions other than 0700" \
+            "$work/ram-link|not a directory" "$work/ram~home|a path with ~" \
+            "$work/open/ram|in a directory others may change"; do
+            dir=${refused%%|*}
+            status=1
+            name=refused-${dir#"$work"/}
+            name=${name//\//-}
+            ram_probe "$name" RAM_ROLE=private AXRT_RAM_DIR="$dir" &&
+                grep -qF "<<WARNING>>: RAM: not on $dir (${refused#*|})" "$logs/probe-ramdisk-$name.log" &&
+                status=0
+            record "probe ramdisk: $dir refused (${refused#*|}), RAM: private" $status
+        done
+    fi
+    left=$(comm -13 <(echo "$scripts_before") <(tmp_scripts) | grep -c .)
+    record "probes leave no temporary script of Execute in T: (/tmp) ($left left)" "$([[ $left == 0 ]] && echo 0 || echo 1)"
     # starting Linux programs: a host program on the host part of DOpus
     if gcc -O2 -g -Wall -I"$repo/source/Program" "$tests/launch-host.c" "$repo/source/Program/linux_launch_host.c" \
         -o "$work/probes/launch-host" > "$logs/probe-launch-host-build.log" 2>&1 &&
@@ -253,6 +344,20 @@ if want probes; then
     fi
     record "probe launch-host" $status
     echo "$([[ $status == 0 ]] && echo PASS || echo FAIL) probe launch-host"
+
+    # applications for Open With and the XDG desktop directory, host code
+    if gcc -O2 -g -Wall -I"$repo/source/Program" "$tests/apps-host.c" "$repo/source/Program/linux_apps_host.c" \
+        "$repo/source/Program/linux_mime_host.c" "$repo/source/Program/linux_launch_host.c" \
+        "$repo/source/Program/linux_places_host.c" -lpthread -o "$work/probes/apps-host" \
+        > "$logs/probe-apps-host-build.log" 2>&1; then
+        "$work/probes/apps-host" "$TEST_WORK" > "$logs/probe-apps-host.log" 2>&1 < /dev/null
+        grep -q "^result: PASS" "$logs/probe-apps-host.log"
+        status=$?
+    else
+        status=1
+    fi
+    record "probe apps-host" $status
+    echo "$([[ $status == 0 ]] && echo PASS || echo FAIL) probe apps-host"
 fi
 
 # the Linux side of drag and drop (gui-drag.sh), a host program
@@ -287,6 +392,8 @@ if want gui; then
         gui_test "$log" gui-copy-stress.sh "$copy_rounds"
         gui_test "$log" gui-devlist.sh
         gui_test "$log" gui-open.sh
+        gui_test "$log" gui-ramdisk.sh
+        gui_test "$log" gui-desktop.sh
         gui_test "$log" gui-drag.sh
         gui_test "$log" gui-hotkey.sh
         # windows next to a Linux program: needs the window manager

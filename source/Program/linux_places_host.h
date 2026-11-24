@@ -1,0 +1,22 @@
+/*
+Directory Opus 5
+AxRT (Linux) port: XDG user directories and RAM:, host side
+This program is free software; you can redistribute it and/or
+modify it under the terms of the AROS Public License version 1.1.
+*/
+
+#ifndef LINUX_PLACES_HOST_H
+#define LINUX_PLACES_HOST_H
+
+/* Host path of the XDG user directory of a key ("DESKTOP", "DOCUMENTS" ...)
+   as the session sees it: user-dirs.dirs in $XDG_CONFIG_HOME (or
+   $HOME/.config), else $HOME/Desktop for DESKTOP. 0 when there is none or
+   it does not fit; the directory may not exist. */
+int placeshost_user_dir(const char *key, char *out, int len);
+
+/* Host directory of RAM: when the runtime put it on a directory of the host
+   (RAM Disk: shared with Linux programs), from AXRT_RAM_MOUNT; 0 when RAM:
+   is the private memory of this process or the path does not fit. */
+int placeshost_ram_dir(char *out, int len);
+
+#endif

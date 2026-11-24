@@ -605,6 +605,10 @@ void backdrop_add_leftouts(BackdropInfo *info)
 BackdropObject *backdrop_create_shortcut(BackdropInfo *info, char *name, short x, short y)
 {
 	BPTR lock;
+	char *target = name;
+#ifdef DOPUS_AXRT
+	char volume_name[256];
+#endif
 	D_S(struct FileInfoBlock, fib)
 
 	// Lock object
@@ -621,19 +625,28 @@ BackdropObject *backdrop_create_shortcut(BackdropInfo *info, char *name, short x
 
 	// Locked object, get some info
 	else
+	{
 		Examine(lock, fib);
+#ifdef DOPUS_AXRT
+		// The link points to the volume name (ROOT:...), which the runtime
+		// stores as a host path that Linux programs can follow too
+		if (NameFromLock(lock, volume_name, sizeof(volume_name)))
+			target = volume_name;
+#endif
+	}
 
 	// Unlock object
 	UnLock(lock);
 
-	// Get destination (shortcut) pathname
-	StrCombine(info->buffer, "DOpus5:Desktop/", fib->fib_FileName, sizeof(info->buffer));
+	// Get destination (shortcut) pathname, in the desktop folder
+	stccpy(info->buffer, environment->env->desktop_location, sizeof(info->buffer));
+	AddPart(info->buffer, fib->fib_FileName, sizeof(info->buffer));
 
 	// Make name unique
 	backdrop_unique_name(info->buffer);
 
 	// Make the link
-	if (MakeLink(info->buffer, (SIPTR)name, TRUE))
+	if (MakeLink(info->buffer, (SIPTR)target, TRUE))
 	{
 		struct DiskObject *icon;
 

@@ -41,10 +41,24 @@ bash -e "$work/AROS/arch/all-runtimelinux/boot/deb/libaxrt/buildusersys.sh" \
     "$runtime" "$work/AROS" "$output/USERSYS"
 [[ -d $output/USERSYS/Locale ]] || { echo "AxRuntime needs the USERSYS fixes" >&2; exit 1; }
 bsdtar -xf "$repo/archive/basedata.lha" -C "$output"
-# The active Picture filetype opens pictures with MultiView, which AxRT does
-# not have; stored, it leaves them to the Linux desktop's viewer (the
-# default filetypes, Program/filetypes.c)
-mv "$output/DOpus5/Filetypes/Picture" "$output/DOpus5/Storage/filetypes/Picture, MultiView"
+# An active filetype takes a double-click before the Linux desktop does
+# (Program/linux_launch.c). basedata.lha activates many (text, pictures,
+# sounds, documents ...); on AxRT only those whose commands DOpus runs itself
+# on files and devices of DOpus or the Amiga stay active (archives through
+# XAD, fonts, versions, themes, group items, icons, the device menu), the
+# others wait in the storage drawer. The active Picture filetype opens
+# pictures with MultiView, which AxRT does not have.
+filetypes=$output/DOpus5/Filetypes
+storage=$(find "$output/DOpus5/Storage" -mindepth 1 -maxdepth 1 -type d -iname filetypes | head -n 1)
+[[ -n $storage ]] || { echo "no DOpus5/Storage/Filetypes in basedata.lha" >&2; exit 1; }
+mv "$filetypes/Picture" "$storage/Picture, MultiView"
+for file in "$filetypes"/*; do
+    case ${file##*/} in
+        "All" | "All, Directories" | "Archive, XAD" | "Font" | "Version" | "DOpus5, Theme" | \
+            "DOpus5, GroupItem" | "System, Icon" | "FileSystem, ALL") ;;
+        *) mv -f "$file" "$storage/" ;;
+    esac
+done
 mkdir -p "$output/DOpus5/Libs" "$output/DOpus5/Modules"
 install -m 755 "$bin/DirectoryOpus" "$bin/DOpusRT5" "$bin/LoadDB" "$bin/viewfont" "$output/DOpus5/"
 install -m 755 "$bin/dopus5.library" "$output/DOpus5/Libs/"

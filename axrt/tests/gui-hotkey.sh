@@ -24,8 +24,18 @@ listers() { lister_ids | grep -c .; }
 
 xlogo -geometry 200x150+540+620 &
 logo=$!
-# xlogo sets no _NET_WM_PID; its X class finds it
-logo_window() { xd search --onlyvisible --class '^xlogo$' 2>/dev/null | head -n 1; }
+# xlogo sets no _NET_WM_PID; its X class finds it. After gui-drag.sh the
+# search of xdotool once came back empty for 10 s while the window tree of
+# the X server listed the window: then the tree gives it, when it is viewable
+logo_window() {
+    local id
+    id=$(xd search --onlyvisible --class '^xlogo$' 2>/dev/null | head -n 1)
+    if [[ -z $id ]]; then
+        id=$(xwininfo -root -tree 2>/dev/null | sed -n 's/^ *\(0x[0-9a-f]*\) "xlogo": ("xlogo" "XLogo").*/\1/p' | head -n 1)
+        [[ -n $id ]] && xwininfo -id "$id" 2>/dev/null | grep -q 'Map State: IsViewable' || id=
+    fi
+    [[ -n $id ]] && echo "$id"
+}
 wait_until 10 logo_window
 w=$(logo_window)
 before=$(listers)
@@ -36,7 +46,9 @@ focused() { [[ -n $w && $(xd getwindowfocus 2>/dev/null) == "$w" ]]; }
 focus_logo() { xd windowfocus "$w" 2>/dev/null; sleep 0.5; focused; }
 wait_screen "$(scaled 20)" 1
 r=1; wait_until 10 focus_logo && r=0
-step "xlogo has the keyboard focus" $r
+# on a failure: the window that has the focus instead
+holder=$(xd getwindowfocus 2>/dev/null)
+step "xlogo has the keyboard focus" $r "(xlogo ${w:-none}, focus $holder $(xd getwindowname "$holder" 2>/dev/null))"
 
 # keys that reach xlogo's window (KeyPress is no exclusive selection). The
 # pointer goes off xlogo: over its inner widget, which takes key presses

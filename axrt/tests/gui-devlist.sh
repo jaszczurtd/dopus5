@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # gui-devlist.sh: the device list shows what a Linux file manager shows:
 # ROOT:, HOME:, the existing XDG user directories and the media mounted under
-# /media, /run/media or /mnt. Devices and assigns of the runtime (EMU:, RAM:,
-# C:, LIBS: ...) and RAM Disk: (memory of the DOpus process) add rows.
+# /media, /run/media or /mnt, and RAM Disk:, which the runtime puts on a
+# directory of the host (run-tests.sh: AXRT_RAM_DIR). Devices and assigns of
+# the runtime (EMU:, RAM:, C:, LIBS: ...) add rows.
 # Counts the rows of the list in the left lister (XWDLINES: the xwdlines tool).
 # shellcheck source=lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
@@ -12,7 +13,7 @@ home=$(getent passwd "$(id -u)" | cut -d: -f6)
 
 expected_rows() {
     local line dir names=()
-    names+=(ROOT HOME)
+    names+=(ROOT HOME "RAM Disk")
     if [[ -r $home/.config/user-dirs.dirs ]]; then
         while IFS= read -r line; do
             [[ $line =~ ^XDG_[A-Z_]+_DIR=\"(.+)\" ]] || continue

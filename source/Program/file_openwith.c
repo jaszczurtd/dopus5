@@ -22,10 +22,13 @@ For more information on Directory Opus for Windows please see:
 */
 
 #include "dopus.h"
+#ifdef DOPUS_AXRT
+	#include "linux_launch.h"
+#endif
 
 void file_open_with(struct Window *window, char *name, ULONG flags)
 {
-	char *buffer;
+	char *buffer, *def = 0;
 	short len, wb = 0, ok = 0;
 	struct DiskObject *icon;
 
@@ -71,8 +74,19 @@ void file_open_with(struct Window *window, char *name, ULONG flags)
 		// Build title
 		lsprintf(buffer + 1024, GetString(&locale, MSG_SELECT_APP), FilePart(name));
 
+#ifdef DOPUS_AXRT
+		// The applications of the Linux desktop first; the requester, in the
+		// drawer of the Linux programs, for another one
+		if (linux_open_with(window, name, buffer + 1024) == LINUX_OPENWITH_DONE)
+		{
+			FreeVec(buffer);
+			return;
+		}
+		def = "ROOT:usr/bin/";
+#endif
+
 		// Ask for file
-		if (!(request_file(window, buffer + 1024, buffer + 1, 0, 0, 0)) || !*(buffer + 1))
+		if (!(request_file(window, buffer + 1024, buffer + 1, def, 0, 0)) || !*(buffer + 1))
 		{
 			FreeVec(buffer);
 			return;
@@ -81,6 +95,15 @@ void file_open_with(struct Window *window, char *name, ULONG flags)
 		// Add App to OpenWith list
 		add_open_with(buffer + 1);
 	}
+
+#ifdef DOPUS_AXRT
+	// A Linux program or the desktop file of an application starts natively
+	if (linux_open_with_app(buffer + 1, name))
+	{
+		FreeVec(buffer);
+		return;
+	}
+#endif
 
 	// See if app has an icon
 	if ((icon = GetDiskObject(buffer + 1)))

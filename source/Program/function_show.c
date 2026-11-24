@@ -26,6 +26,106 @@ For more information on Directory Opus for Windows please see:
 
 #include <proto/module.h>
 
+// Runs the Filetype Sniffer (filetype.module) on the files of the function;
+// FALSE when the module could not be opened
+static BOOL show_sniffer(FunctionHandle *handle, short *ret)
+{
+	struct Library *ModuleBase;
+#ifdef __amigaos4__
+	struct ModuleIFace *IModule;
+#endif
+
+	// Open filetype module
+	if ((ModuleBase = OpenModule("filetype.module"))
+#ifdef __amigaos4__
+		&& (IModule = (struct ModuleIFace *)GetInterface(ModuleBase, "main", 1, NULL))
+#endif
+	)
+	{
+		// Call module
+		*ret = Module_Entry(0,
+							GUI->screen_pointer,
+							handle->ipc,
+							&main_ipc,
+							0,	// FindFileType
+							(IPTR)GET_CALLBACK(function_external_hook));
+
+// Close module
+#ifdef __amigaos4__
+		DropInterface((struct Interface *)IModule);
+#endif
+		CloseLibrary(ModuleBase);
+		return TRUE;
+	}
+
+	// Fail
+	CloseLibrary(ModuleBase);  // In case module opens but interface doesn't
+	DisplayBeep(0);
+	return FALSE;
+}
+
+#ifdef DOPUS_AXRT
+// What happens to the files that no Linux program opens
+enum { UNKNOWN_CANCEL, UNKNOWN_SNIFF, UNKNOWN_OPENWITH, UNKNOWN_READ, UNKNOWN_ASK };
+
+// Asks what to do with a file that no Linux program opens, as DOpus asks
+// about a file that it cannot identify; the Filetype Sniffer is offered when
+// the environment enables it
+static short show_ask_unknown(FunctionHandle *handle, FunctionEntry *entry)
+{
+	const char *fmt = GetString(&locale, MSG_SNIFF_CONFIRMATION);
+	BOOL sniff = (environment->env->settings.general_flags & GENERALF_FILETYPE_SNIFFER) != 0;
+	char *copy, *text, *cut;
+	size_t len = strlen(fmt) + 1;
+	short ret;
+
+	if (!(copy = AllocVec(len * 2 + strlen(entry->name), 0)))
+		return UNKNOWN_CANCEL;
+	text = copy + len;
+
+	// Without the sniffer only the first line: the file could not be identified
+	strcpy(copy, fmt);
+	if (!sniff && (cut = strchr(copy, '\n')))
+		*cut = 0;
+	lsprintf(text, copy, entry->name);
+
+	if (sniff)
+		ret = function_request(handle,
+							   text,
+							   0,
+							   GetString(&locale, MSG_SNIFF),
+							   GetString(&locale, MSG_OPEN_WITH_MENU),
+							   GetString(&locale, MSG_SEARCH_READ),
+							   GetString(&locale, MSG_CANCEL),
+							   0);
+	else
+		ret = function_request(handle,
+							   text,
+							   0,
+							   GetString(&locale, MSG_OPEN_WITH_MENU),
+							   GetString(&locale, MSG_SEARCH_READ),
+							   GetString(&locale, MSG_CANCEL),
+							   0);
+	FreeVec(copy);
+
+	// The buttons give 1, 2, ... in order and the last one 0; -1 when the
+	// function is aborted
+	if (ret <= 0)
+		return UNKNOWN_CANCEL;
+	return sniff ? ret : ret + 1;
+}
+
+// Window of the lister the files come from, or the main window
+static struct Window *show_window(FunctionHandle *handle)
+{
+	PathNode *path;
+
+	if ((path = function_path_current(&handle->source_paths)) && path->lister)
+		return path->lister->window;
+	return GUI->window;
+}
+#endif
+
 // SHOW/PLAY/READ/PRINT/ICONINFO internal function
 DOPUS_FUNC(function_show)
 {
@@ -39,6 +139,8 @@ DOPUS_FUNC(function_show)
 	BOOL sync_flag = 0;
 #ifdef DOPUS_AXRT
 	BOOL linux_open = 0;
+	short unknown = UNKNOWN_ASK, how;
+	BOOL sniffed = 0;
 #endif
 
 	// Got arguments? See if 'wait' flag is set
@@ -53,8 +155,8 @@ DOPUS_FUNC(function_show)
 	if ((funcid = command->function) == FUNC_DEFFTYPE)
 	{
 #ifdef DOPUS_AXRT
-		// Files go to the programs of the Linux desktop; those it cannot take
-		// are read below, without the filetype sniffer
+		// Files go to the programs of the Linux desktop; for those it has no
+		// program for, DOpus asks below
 		linux_open = 1;
 #else
 		// Flag set for create filetype?
@@ -83,35 +185,9 @@ DOPUS_FUNC(function_show)
 											GetString(&locale, MSG_CANCEL),
 											0)) == 1)
 				{
-					// Open filetype module
-					if ((ModuleBase = OpenModule("filetype.module"))
-#ifdef __amigaos4__
-						&& (IModule = (struct ModuleIFace *)GetInterface(ModuleBase, "main", 1, NULL))
-#endif
-					)
-					{
-						// Call module
-						ret = Module_Entry(0,
-										   GUI->screen_pointer,
-										   handle->ipc,
-										   &main_ipc,
-										   0,  // FindFileType
-										   (IPTR)GET_CALLBACK(function_external_hook));
-
-// Close module
-#ifdef __amigaos4__
-						DropInterface((struct Interface *)IModule);
-#endif
-						CloseLibrary(ModuleBase);
+					// Run the sniffer
+					if (show_sniffer(handle, &ret))
 						return ret;
-					}
-
-					// Fail
-					else
-					{
-						CloseLibrary(ModuleBase);  // In case module opens but interface doesn't
-						DisplayBeep(0);
-					}
 				}
 
 				// Cancel?
@@ -139,11 +215,36 @@ DOPUS_FUNC(function_show)
 		function_build_source(handle, entry, handle->work_buffer);
 
 #ifdef DOPUS_AXRT
-		// Opened by a Linux program?
-		if (linux_open && linux_open_file(handle->work_buffer))
+		if (linux_open && (how = linux_open_file(handle->work_buffer)) != LINUX_OPEN_ELSEWHERE)
 		{
-			function_end_entry(handle, entry, 1);
-			continue;
+			// No program for its type: asked once, for the first such file
+			if (how == LINUX_OPEN_UNKNOWN)
+			{
+				if (unknown == UNKNOWN_ASK)
+					unknown = show_ask_unknown(handle, entry);
+
+				// The sniffer takes this file and the ones after it
+				if (unknown == UNKNOWN_SNIFF)
+				{
+					if (show_sniffer(handle, &ret))
+					{
+						sniffed = 1;
+						break;
+					}
+					unknown = UNKNOWN_READ;
+					ret = 0;
+				}
+				if (unknown == UNKNOWN_OPENWITH)
+					file_open_with(show_window(handle), handle->work_buffer, 0);
+			}
+
+			// Opened by a Linux program or Open With, left selected after
+			// Cancel, or read below
+			if (how != LINUX_OPEN_UNKNOWN || unknown != UNKNOWN_READ)
+			{
+				function_end_entry(handle, entry, how != LINUX_OPEN_UNKNOWN || unknown != UNKNOWN_CANCEL);
+				continue;
+			}
 		}
 #endif
 
@@ -156,11 +257,12 @@ DOPUS_FUNC(function_show)
 	}
 
 #ifdef DOPUS_AXRT
-	// Linux programs took all the files?
+	// Linux programs, Open With or the sniffer took all the files, or the
+	// user cancelled them?
 	if (linux_open && !count)
 	{
 		Att_RemList(list, 0);
-		return 1;
+		return sniffed ? ret : 1;
 	}
 #endif
 

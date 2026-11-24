@@ -74,6 +74,11 @@ one hour early). The features and fixes of the port that need the runtime:
   waits for the application's reply without the Workbench lock;
 - commodity hotkeys with Control, Alt or Amiga that also work while
   another X11 program has the focus (grabbed on the X root window);
+- `RAM:` as an emul-handler volume "RAM Disk" on a directory of the host
+  that the AxRT programs of the user share (`AXRT_RAM_DIR`, else
+  `/dev/shm/axrt-ram-<uid>`; `ram-handler` when the directory is not safe
+  to use), C stdio paths into it, and a clipboard.device that keeps whole
+  clips when several programs share its directory;
 - memory that `DeletePool()` frees together with its pool (DOpus frees its
   memory handles that way), and windows that free their Layer_Info when
   they close;
@@ -84,12 +89,13 @@ one hour early). The features and fixes of the port that need the runtime:
 
 Keep these changes in your AxRuntime checkout and export them against the
 pinned base. Some of them are new files; a temporary index takes them into
-the diff without touching the checkout's own index:
+the diff without touching the checkout's own index, and the checkout's Git
+hook (`.githooks`) stays out of it:
 
 ```sh
 cd /path/to/AxRuntime
 cp .git/index /tmp/axrt-index
-GIT_INDEX_FILE=/tmp/axrt-index git add -A
+GIT_INDEX_FILE=/tmp/axrt-index git add -A -- . ':!.githooks'
 GIT_INDEX_FILE=/tmp/axrt-index git diff --cached --binary 02753ed87d22c5431a4c4e3bd12a9c7e62195449 > /tmp/axrt.patch
 rm /tmp/axrt-index
 axrt/build-all.sh --axrt-patch /tmp/axrt.patch
@@ -152,29 +158,64 @@ gsettings set org.mate.background show-desktop-icons false
 ```
 
 The DOpus backdrop then covers the whole screen below the panel and shows
-the volume icons. A volume icon snapshot on the desktop keeps its position
+the volume icons and, like the desktop of a Linux session, the files of the
+XDG desktop directory (`XDG_DESKTOP_DIR` in `user-dirs.dirs`, else
+`~/Desktop`): DOpus makes it the desktop folder the first time it runs on
+Linux, unless the environment names another one. A volume icon snapshot on
+the desktop keeps its position
 in `DOpus5:System/position-info` instead of writing `Disk.info` into the
 volume's root (`ROOT:` is the read-only `/`, and media should not get
 `.info` files).
 
 Double-click the DOpus backdrop to open a lister. Linux files are available
-through `HOME:` and `ROOT:`. For the main menu, activate an empty area of
-the DOpus backdrop and hold the right mouse button. Select **Opus > Execute
-Command** to run an internal command prefixed with `+`.
+through `HOME:` and `ROOT:`. `RAM Disk:` is a directory in the memory of
+Linux, `/dev/shm/axrt-ram-<uid>` (or the directory in `AXRT_RAM_DIR`): the
+AxRT programs of the user share it, Linux programs see its files, and it
+empties when the computer restarts. The runtime takes only a directory of
+the user with mode 0700 that is not a link, inside a directory that other
+users cannot change (or one with the sticky bit, as `/dev/shm`), and makes
+it when it is missing; otherwise `RAM:` stays memory of each program and the
+device list and the desktop hide it. With the default `RemoveIPC=yes` of
+systemd-logind, logging out of the last session of the user empties it too.
+For the main menu, activate an empty area of the DOpus backdrop and hold the
+right mouse button. Select **Opus > Execute Command** to run an internal
+command prefixed with `+`.
 
 A double-click on a file that no DOpus filetype claims opens it the way a
 Linux file manager does: a Linux program, or a script starting with `#!`,
 that you may run starts as a Linux process in the file's drawer; anything
 else goes to `xdg-open`, which starts the desktop's program for its type.
+When the desktop has no program for the type, DOpus asks what to do, as it
+does on the Amiga about a file it cannot identify: **Open With...**,
+**Read** (the text viewer) or, with the Filetype Sniffer on in the
+environment settings, **Sniff!**. DOpus identifies only the files it may
+read, so a file you may not read gives an error requester instead.
 Pictures and sounds that datatypes recognise (PNG, JPEG, MP3 ...) open the
 same way, while the Amiga formats (ILBM, ANIM, 8SVX) stay with DOpus's
 Show and Play. **Run** on a Linux program starts it as a Linux process too.
-Files outside the Linux file system (`RAM Disk:`) open in the text viewer
-as before. `prepare-run.sh` moves the default "Picture" filetype into
-`DOpus5:Storage/filetypes`, because it opens pictures with MultiView, which
-AxRT does not have. Programs started this way get the session's values of
-the variables that `run-dopus` sets for DOpus (`LC_ALL`, `LD_LIBRARY_PATH`;
-it keeps them in `DOPUS_HOST_*`), and none of the files DOpus has open.
+Files of `RAM Disk:` open the same way, with their path in the directory of
+`RAM Disk:`; when `RAM:` is memory of DOpus, they open in the text viewer as
+before. `prepare-run.sh` leaves active only the filetypes whose commands
+DOpus runs itself on files and devices of DOpus or the Amiga (All, All
+Directories, the XAD archives, fonts, Version, themes, group items, icons,
+the device menu) and moves the other ones `basedata.lha` installs (text,
+pictures, sounds, documents ...) into `DOpus5:Storage/Filetypes`, so that
+those files open with the programs of the Linux desktop; the "Picture"
+filetype goes there as "Picture, MultiView", because it opens pictures with
+MultiView, which AxRT does not have. Programs started this way get the
+session's values of the variables that `run-dopus` sets for DOpus
+(`LC_ALL`, `LD_LIBRARY_PATH`; it keeps them in `DOPUS_HOST_*`), and none of
+the files DOpus has open.
+
+**Open With** on a file of the Linux file system works as in a Linux file
+manager: it lists the applications the Linux desktop has for the file's
+type (the default one first, from `mimeapps.list` and the `mimeinfo.cache`
+files) and **More applications...**; for a file of no known type, or after
+**More applications...**, it lists all the applications that open files,
+sorted by name and with none selected. The chosen one starts on the file
+through `gio launch` and joins the Open With menu under its name.
+**Other...** opens the file requester in `ROOT:usr/bin/`; a Linux program
+chosen there starts as a Linux process.
 
 Files dragged from a lister or off the desktop onto the window of a Linux
 program go to it as a Linux file manager drops them (XDND, `text/uri-list`):
@@ -220,29 +261,59 @@ runs too: a lister next to `xlogo` carries its title and the program name
 in its X window, takes the focus and comes to the front on a click, is
 drawn again after `xlogo` covered it, comes back after being minimised, and
 Alt+Tab switches between the two. The borderless button bank is an ordinary
-window with the bank's name that an active `xlogo` covers, while an
-Intuition menu stays a dock.
+window that an active `xlogo` covers and that stays off the panel and the
+pager, while an Intuition menu stays a dock.
 
 - Probes (`tests/probes/*.c`): small AxRT programs, each checks runtime
   behaviour that DOpus relies on: exec lists, messages, timers and
   `Forbid()`, `Forbid()` waiters by priority, `CheckSignal()` against
   `Signal()` from another task, `GetSysTime()` that never goes back, file
-  metadata and 64-bit positions through the emul-handler, the task count,
-  re-laying out a PNG icon.
+  metadata and 64-bit positions through the emul-handler, reading a file
+  without a change notification for its drawer, the read protection of a
+  file and a drawer the user may not read, `MODE_NEWFILE` on a file the
+  user may not write, the task count, re-laying
+  out a PNG icon. `probes/ramdisk.c` checks `RAM:` on the directory of the
+  run (`AXRT_RAM_DIR`): files written through AmigaDOS, the host and C
+  stdio, links inside it and to `ROOT:`, and the clipboard. `run-tests.sh`
+  also starts its roles as separate programs: a file of one program in
+  `RAM:` reaches the next one and `ls`, two programs take turns on the
+  clipboard and write it at the same time without a broken clip, a missing
+  directory is made with mode 0700, and a directory of another user, with
+  other permissions, a link, a path with `~` or a directory in one that
+  others may change leaves `RAM:` private. After the probes no temporary
+  script of `Execute` (`S:Startup-Sequence` runs `S:User-Startup`) is left
+  in `T:`, the `/tmp` of the host.
 - `tests/launch-host.c`: a host program that checks how
   `Program/linux_launch_host.c` tells Linux programs, scripts, AxRT programs
   and documents apart, the environment it gives started programs, their
   working directory and that they do not inherit DOpus's open files.
+- `tests/apps-host.c`: a host program that checks, in a fixture of XDG
+  directories, the applications `Program/linux_apps_host.c` lists for a
+  file (order, types a type is a kind of, removed and hidden entries,
+  localised names), all the applications that open files, and the desktop
+  directory of
+  `Program/linux_places_host.c`.
 - GUI tests (`tests/gui-*.sh`) on a fresh run directory: copy with dates,
   Delete All, makedir, `+XADExtract`, the type-ahead field of a lister
   closed by another window, scrolling 400 entries, a lister
   window moved over another, theme icons in icon mode, a background copy of
   968 files while shell commands change both directories, and the device
-  list, which may show only `ROOT:`, `HOME:`, the user's XDG directories and
-  mounted media (`tests/xwdlines.c` counts its rows on the screen).
+  list, which may show only `ROOT:`, `HOME:`, `RAM Disk:`, the user's XDG
+  directories and mounted media (`tests/xwdlines.c` counts its rows on the
+  screen). `gui-ramdisk.sh` copies a file from a lister to `RAM Disk:`,
+  finds it in the directory of the run, and opens it and a file a Linux
+  program wrote there with the recording `xdg-open`.
   `gui-open.sh` double-clicks a text file, a PNG, a Linux program and
   scripts with and without the execute bit, with a recording `xdg-open`
-  first in `PATH`. `gui-drag.sh` drags a file into the other lister, onto a
+  first in `PATH` and the run's desktop application for text and PNG; a
+  binary file, whose requester leads to the Filetype Finder, the text
+  viewer, the Open With list or nothing; a file the user may not read,
+  which gives an error requester; and Open With (a recording `gio`): the
+  list of all applications for a file of no known type, the entry the
+  application then gets in the Open With menu, and the list for plain text
+  with its default. `gui-desktop.sh` copies a file into the
+  XDG desktop directory and back out and watches its icon on the desktop.
+  `gui-drag.sh` drags a file into the other lister, onto a
   Linux program's window and from a Linux program onto a lister; the Linux
   side is `tests/xdnd-peer.c`, a host program that acts as XDND target (an
   ordinary window, framed under a window manager) or source.
@@ -336,10 +407,16 @@ Places where AxRT needs different code than AROS, guarded by `DOPUS_AXRT`:
 - `Program/linux_places.c`, `Program/function_devicelist.c`,
   `Program/backdrop_devices.c`: the device list and the desktop show the
   Linux file system (`ROOT:`), `HOME:`, the XDG user directories and mounted
-  media (as assigns; the desktop shows media as disk icons). The runtime's devices (`EMU:`, `RAM:`) and assigns
-  (`C:`, `LIBS:` ...) stay hidden, and so does `RAM Disk:`, which is memory
-  of the DOpus process that Linux programs never see. Assign paths in the
-  full list are shown by volume (`ROOT:...`).
+  media (as assigns; the desktop shows media as disk icons), and `RAM Disk:`
+  when the runtime has it on a directory of the host (a volume of
+  emul-handler, like `ROOT:`). The runtime's devices (`EMU:`, `RAM:`) and
+  assigns (`C:`, `LIBS:` ...) stay hidden, and so does a `RAM Disk:` that is
+  memory of the DOpus process. Assign paths in the full list are shown by
+  volume (`ROOT:...`).
+- `Program/linux_launch.c`, `Program/linux_places_host.c`: the host path of
+  a file of `RAM Disk:` for Linux programs (opening, drag and drop) comes
+  from `AXRT_RAM_MOUNT`, which the runtime sets while `RAM:` is on a
+  directory of the host.
 - `Program/linux_mime.c`, `Program/linux_mime_host.c`: a file or drawer
   without its own `.info` shows the image that the session's Linux icon
   theme has for its MIME type (shared-mime-info type, icon names and theme
@@ -353,9 +430,10 @@ Places where AxRT needs different code than AROS, guarded by `DOPUS_AXRT`:
   the disks on the desktop.
 - `Program/buttons_window.c`, `Program/buttons_proc.c`: a borderless button
   bank opens with its drag gadget and the bank name as window title. AxRT
-  makes a borderless window with a drag gadget an ordinary X window (other
-  borderless windows, such as menus, are docks), and the title names it on
-  the panel; Intuition draws no title bar without a border.
+  makes a borderless window with a drag gadget an ordinary X window that
+  stays off the panel and the pager, like a tool palette (other borderless
+  windows, such as menus, are docks); Intuition draws no title bar without
+  a border.
 - `Program/display.c`: the main window in its default position starts at
   the top of the screen; the X screen has no Amiga screen title bar above
   the desktop.
@@ -379,12 +457,28 @@ Places where AxRT needs different code than AROS, guarded by `DOPUS_AXRT`:
   come from the runtime's 64-bit examine data; `join` uses 64-bit sizes.
 - `Modules/play/play_host.c`: playback through `pw-play`.
 - `Library/config_open.c`: the default lister format hides dot files.
+- `Program/environment.c`, `Program/linux_places_host.c`: the first time on
+  Linux the desktop folder becomes the XDG desktop directory
+  (`env_pad_15` records it, so a later choice of the user stays).
+- `Program/backdrop_leftout.c`: a desktop shortcut links to the volume
+  name of its target (`ROOT:...`), which AxRT stores as the host path, so
+  that Linux programs can follow it too.
 - `Program/cx.c`: layer locks that `Forbid()` alone no longer excludes.
 - `Program/linux_launch.c`, `Program/linux_launch_host.c`,
   `Program/function_show.c`, `Program/function_runprog.c`,
   `Program/filetypes.c`: double-click and **Run** hand files to Linux
   programs (see Run in an X11 session); AxRT programs are told apart from
   Linux ones by the `__startup_entry` symbol that AxRT's `LoadSeg()` runs.
+  A file of a type the desktop has no program for gets the requester DOpus
+  shows for a file it cannot identify, with Open With added.
+- `Program/function_filetype.c`: a double-click on a file DOpus may not
+  read (no filetype matches it then) shows the DOS error instead of doing
+  nothing.
+- `Program/file_openwith.c`, `Program/linux_apps_host.c`,
+  `Program/backdrop_popup.c`: Open With lists the applications of the
+  Linux desktop for the file and starts the chosen one through `gio
+  launch`; Linux programs from the Open With menu or the requester start
+  as Linux processes.
 - `Program/linux_xdnd.c`, `Program/linux_xdnd_host.c`,
   `Program/file_select.c`, `Program/backdrop_buttons.c`: a drag that ends
   where AxRT finds no window of DOpus (`WhichLayer()` returns no layer)
@@ -394,6 +488,34 @@ Places where AxRT needs different code than AROS, guarded by `DOPUS_AXRT`:
   programs use the Linux network stack directly and its `bsdsocket.library`
   only provides the AROS-specific calls (`CloseSocket()`, `WaitSelect()` and
   others), so `inet_addr()` and `gethostname()` come from glibc.
+
+## Git hooks
+
+`.githooks/pre-commit` tidies the lines a commit adds or changes: LF line
+ends, no trailing blanks, a newline at the end of the file, ASCII instead of
+curly quotes, dashes, the arrow and the ellipsis, and clang-format with the
+repository's `_clang-format` for C and C++ sources. Lines the commit does
+not change stay as upstream has them. Catalog files (`.cd`, `.ct`) and
+patches keep their trailing blanks. The hook fixes the staged version, and
+the working tree file only when it has no unstaged changes.
+`PRECOMMIT_DRY_RUN=1 .githooks/pre-commit` lists the files it would change.
+
+`.githooks/commit-msg` takes commit messages in the Conventional Commits
+form `type(scope): subject` (types feat, fix, docs, style, refactor, perf,
+test, build, ci, chore, revert; the scope and a `!` are optional) with a
+subject line of at most 100 characters. It turns the same UTF-8
+punctuation into ASCII and removes `Co-authored-by:` lines. A merge needs
+such a message too, for example `chore(merge): merge upstream master
+<commit>`; git's default "Merge branch ..." is refused.
+
+Enable both hooks once per clone:
+
+```sh
+git config core.hooksPath .githooks
+```
+
+The AxRuntime fork has the same hooks; there pre-commit runs no
+clang-format, because AROS has no configuration for it.
 
 ## Diagnostics
 

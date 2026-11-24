@@ -787,6 +787,34 @@ const char *mimehost_type(const char *name, int is_dir, int is_exec, long size, 
 	return mime;
 }
 
+int mimehost_supertypes(const char *mime, const char **out, int max)
+{
+	int n = 0, i, j, k;
+
+	pthread_once(&once, mime_init);
+	if (max < 1)
+		return 0;
+	out[n++] = mime;
+	for (i = 0; i < n; i++)
+		for (j = 0; j < nsubclasses && n < max; j++)
+		{
+			if (strcmp(subclasses[j].key, out[i]))
+				continue;
+			for (k = 0; k < n && strcmp(out[k], subclasses[j].value); k++)
+				;
+			if (k == n)
+				out[n++] = subclasses[j].value;
+		}
+	if (!strncmp(mime, "text/", 5) && n < max)
+	{
+		for (k = 0; k < n && strcmp(out[k], "text/plain"); k++)
+			;
+		if (k == n)
+			out[n++] = "text/plain";
+	}
+	return n;
+}
+
 /* Copy src to dst unless dst is already a copy of the same size and age */
 static int copy_file(const char *src, const char *dst)
 {

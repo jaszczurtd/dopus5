@@ -22,6 +22,9 @@ For more information on Directory Opus for Windows please see:
 */
 
 #include "dopus.h"
+#ifdef DOPUS_AXRT
+	#include "linux_launch.h"
+#endif
 
 #define BPF_SNAPSHOT (1 << 0)
 #define BPF_CLOSE (1 << 1)
@@ -1259,8 +1262,17 @@ void popup_build_openwith(PopUpHandle *menu)
 			// Go through OpenWith list
 			for (node = GUI->open_with_list.list.lh_Head; node->ln_Succ; node = node->ln_Succ, count++)
 			{
+				IPTR label = (IPTR)FilePart(node->ln_Name);
+#ifdef DOPUS_AXRT
+				char *name;
+
+				// An application of the Linux desktop shows its name
+				if ((name = linux_open_with_label(node->ln_Name, menu->ph_Memory)))
+					label = (IPTR)name;
+#endif
+
 				// Add item
-				PopUpNewItem(menu, (IPTR)FilePart(node->ln_Name), MENU_OPEN_WITH_BASE + count, POPUPF_STRING);
+				PopUpNewItem(menu, label, MENU_OPEN_WITH_BASE + count, POPUPF_STRING);
 			}
 
 			// Add separator
