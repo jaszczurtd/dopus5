@@ -1059,6 +1059,7 @@ void UserLibCleanup()
 			locale->li_LocaleBase = NULL;
 			locale->li_Catalog = NULL;
 		}
+		free_locale_data(locale);
 		FreeVec(locale);
 		locale = NULL;
 	}

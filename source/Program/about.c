@@ -40,6 +40,15 @@ void show_about(struct Screen *screen, IPCData *ipc)
 	static const char about_1[] = "(c) 1993-2012 Jonathan Potter & GP Software";
 	static const char about_2[] = "(c) 2012-2015 DOpus 5 Open Source Team";
 	static const char about_3[] = "(c) 2023-2026 Dimitris Panokostas";
+#ifdef DOPUS_AXRT
+	// The Linux port is called Linux Opus: the trademark licence of the APL
+	// release keeps the name Directory Opus to Amiga-like systems
+	static const char about_name[] = "Linux Opus";
+	static const char about_url[] = "https://github.com/jaszczurtd/dopus5";
+#else
+	const char *about_name = dopus_name;
+	static const char about_url[] = "https://github.com/BlitterStudio/dopus5";
+#endif
 
 	char buf[80], *buffer;
 	struct Library *ModuleBase;
@@ -54,7 +63,7 @@ void show_about(struct Screen *screen, IPCData *ipc)
 		return;
 
 	// Build lines
-	snprintf(buf, sizeof(buf), "%s %ld.%ld %s", dopus_name, (long)PROG_VERSION, (long)PROG_REVISION, version_string);
+	snprintf(buf, sizeof(buf), "%s %ld.%ld %s", about_name, (long)PROG_VERSION, (long)PROG_REVISION, version_string);
 	Att_NewNode(list, buf, 2, 0);
 	Att_NewNode(list, about_1, 2, 0);
 	Att_NewNode(list, about_2, 2, 0);
@@ -68,11 +77,15 @@ void show_about(struct Screen *screen, IPCData *ipc)
 	strcpy(buf, "Build date: ");
 	strcat(buf, DOPUSDATE);
 	Att_NewNode(list, "", 1, 0);
+#ifdef DOPUS_AXRT
+	// Author of the Linux port (ISO-8859-1 text has no n with acute)
+	Att_NewNode(list, "Linux port: Marcin 'Jaszczur' Kielesinski", 1, 0);
+#endif
 	Att_NewNode(list, buf, 1, 0);
 	Att_NewNode(list, "", 1, 0);
 
-	// Link on site
-	Att_NewNode(list, "https://github.com/BlitterStudio/dopus5", 1, 0);
+	// Link on site (upstream: https://github.com/BlitterStudio/dopus5)
+	Att_NewNode(list, about_url, 1, 0);
 	Att_NewNode(list, "", 0, 0);
 
 	// Try for external about library

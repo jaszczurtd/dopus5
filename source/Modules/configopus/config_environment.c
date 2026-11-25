@@ -859,8 +859,10 @@ unsigned long LIBFUNC L_Config_Environment(REG(a0, Cfg_Environment *env),
 					// Output device
 					case GAD_ENVIRONMENT_OUTPUT_DEVICE:
 
-						// Check valid device
+	#ifndef DOPUS_AXRT
+						// Check valid device (on Linux the field holds the terminal)
 						config_env_check_device(data);
+	#endif
 						break;
 
 					// Pop-up list for status bar text
@@ -2041,9 +2043,19 @@ void _config_env_set(config_env_data *data, short option)
 
 	// Output window
 	case ENVIRONMENT_OUTPUT_WINDOW:
+#ifdef DOPUS_AXRT
+		// Linux: the terminal command ("CON:", the Amiga default, shows as
+		// empty: the terminal of the desktop)
+		SetGadgetValue(data->option_list,
+					   GAD_ENVIRONMENT_OUTPUT_DEVICE,
+					   (IPTR)((stricmp(data->config->output_device, "CON:")) ? data->config->output_device : ""));
+		SetGadgetValue(
+			data->option_list, GAD_ENVIRONMENT_TERMINAL_KEEP, !(data->config->env_flags & ENVF_TERMINAL_CLOSE));
+#else
 		_config_env_update_output(data);
 		SetGadgetValue(data->option_list, GAD_ENVIRONMENT_OUTPUT_DEVICE, (IPTR)data->config->output_device);
 		SetGadgetValue(data->option_list, GAD_ENVIRONMENT_STACK, data->config->default_stack);
+#endif
 		SetGadgetValue(data->option_list, GAD_ENVIRONMENT_CLL, data->config->settings.command_line_length);
 		break;
 
@@ -2130,6 +2142,16 @@ void _config_env_set(config_env_data *data, short option)
 
 		// Folder location
 		SetGadgetValue(data->option_list, GAD_ENVIRONMENT_DESKTOP_LOCATION, (IPTR)data->config->desktop_location);
+
+#ifdef DOPUS_AXRT
+		// The two options of WB Emulation that Linux keeps
+		SetGadgetValue(data->option_list,
+					   GAD_ENVIRONMENT_OPTIONS_SHOW_DT_FIRST,
+					   data->config->display_options & DISPOPTF_SHOW_DATATYPES_FIRST);
+		SetGadgetValue(data->option_list,
+					   GAD_ENVIRONMENT_OPTIONS_ENABLE_SHORTCUTS,
+					   data->config->env_flags & ENVF_ENABLE_SHORTCUTS);
+#endif
 
 		// Set default action
 		SetGadgetValue(data->option_list, GAD_ENVIRONMENT_DESKTOP_DEFAULT, data->config->desktop_popup_default);
@@ -2462,11 +2484,13 @@ void _config_env_store(config_env_data *data, short option)
 		// ENVARC: write when the user toggles ON then OFF, or vice versa.
 		// See the success block at the bottom of L_Config_Environment for
 		// the SetVar/DeleteVar call.
+#ifndef DOPUS_AXRT
 		{
 			BOOL want = (GetGadgetValue(data->option_list, GAD_ENVIRONMENT_DOS_PATCH) != 0);
 			data->dos_patch_state = want;
 			data->dos_patch_modified = (want != data->dos_patch_initial);
 		}
+#endif
 		break;
 
 	// Lister colours
@@ -2523,6 +2547,8 @@ void _config_env_store(config_env_data *data, short option)
 		// Picture flags
 		if (!(GetGadgetValue(data->option_list, GAD_ENVIRONMENT_OPTIONS_DISPLAY_BACKDROP)))
 			data->config->display_options |= DISPOPTF_NO_BACKDROP;
+#ifndef DOPUS_AXRT
+		// WBPattern (not on Linux, where it stays off)
 		if (GetGadgetValue(data->option_list, GAD_ENVIRONMENT_PICTURE_USE_WBPATTERN))
 			data->config->display_options |= DISPOPTF_USE_WBPATTERN;
 
@@ -2530,6 +2556,7 @@ void _config_env_store(config_env_data *data, short option)
 		stccpy(data->config->backdrop_prefs,
 			   (char *)GetGadgetValue(data->option_list, GAD_ENVIRONMENT_MAIN_WINDOW_FIELD),
 			   sizeof(data->config->backdrop_prefs));
+#endif
 		for (a = 0; a < 3; a++)
 			stccpy(data->config->env_BackgroundPic[a],
 				   (char *)GetGadgetValue(data->option_list, GAD_ENVIRONMENT_PICTURE_DESK_FIELD + a),
@@ -2544,9 +2571,22 @@ void _config_env_store(config_env_data *data, short option)
 	// Output window
 	case ENVIRONMENT_OUTPUT_WINDOW:
 	{
+#ifndef DOPUS_AXRT
 		char *name;
 		size_t len;
+#endif
 
+#ifdef DOPUS_AXRT
+		// Linux: the terminal command and whether it stays open; the output
+		// window of AmigaDOS programs and the stack keep their values
+		stccpy(data->config->output_device,
+			   (char *)GetGadgetValue(data->option_list, GAD_ENVIRONMENT_OUTPUT_DEVICE),
+			   sizeof(data->config->output_device));
+		if (GetGadgetValue(data->option_list, GAD_ENVIRONMENT_TERMINAL_KEEP))
+			data->config->env_flags &= ~ENVF_TERMINAL_CLOSE;
+		else
+			data->config->env_flags |= ENVF_TERMINAL_CLOSE;
+#else
 		// Build output string
 		lsprintf(data->config->output_window,
 				 "%ld/%ld/%ld/%ld/",
@@ -2570,6 +2610,7 @@ void _config_env_store(config_env_data *data, short option)
 		data->config->default_stack = GetGadgetValue(data->option_list, GAD_ENVIRONMENT_STACK);
 		if (data->config->default_stack < STACK_DEFAULT)
 			data->config->default_stack = STACK_DEFAULT;
+#endif
 
 		// Command line length
 		data->config->settings.command_line_length = GetGadgetValue(data->option_list, GAD_ENVIRONMENT_CLL);
@@ -2660,6 +2701,16 @@ void _config_env_store(config_env_data *data, short option)
 
 		// Get default action
 		data->config->desktop_popup_default = GetGadgetValue(data->option_list, GAD_ENVIRONMENT_DESKTOP_DEFAULT);
+
+#ifdef DOPUS_AXRT
+		// The two options of WB Emulation that Linux keeps
+		data->config->display_options &= ~DISPOPTF_SHOW_DATATYPES_FIRST;
+		if (GetGadgetValue(data->option_list, GAD_ENVIRONMENT_OPTIONS_SHOW_DT_FIRST))
+			data->config->display_options |= DISPOPTF_SHOW_DATATYPES_FIRST;
+		data->config->env_flags &= ~ENVF_ENABLE_SHORTCUTS;
+		if (GetGadgetValue(data->option_list, GAD_ENVIRONMENT_OPTIONS_ENABLE_SHORTCUTS))
+			data->config->env_flags |= ENVF_ENABLE_SHORTCUTS;
+#endif
 		break;
 
 	// Icons
@@ -2759,7 +2810,8 @@ void _config_env_store(config_env_data *data, short option)
 	// Icon colours
 	case ENVIRONMENT_ICON_COLOURS:
 
-		// Flags
+#ifndef DOPUS_AXRT
+		// Flags (NewIcons, not on Linux)
 		data->config->env_NewIconsFlags = 0;
 		if (GetGadgetValue(data->option_list, GAD_ENVIRONMENT_NEWICONS_ENABLE))
 			data->config->env_NewIconsFlags |= ENVNIF_ENABLE;
@@ -2776,6 +2828,7 @@ void _config_env_store(config_env_data *data, short option)
 			data->config->env_NewIconsPrecision = -1;
 		else if (data->config->env_NewIconsPrecision > 16)
 			data->config->env_NewIconsPrecision = 16;
+#endif
 		break;
 
 	// Copy

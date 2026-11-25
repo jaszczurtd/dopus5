@@ -684,11 +684,18 @@ BOOL function_lock_paths(FunctionHandle *handle, PathList *list, int locker)
 					node->flags |= LISTNF_LOCKED | LISTNF_SHARED_LOCK;
 				}
 
-				// Make lister busy
+				// A lister that is going away takes no commands any more:
+				// IPC_Free() marks its IPC invalid before it leaves the lister
+				// list, IPC_Command() then sends nothing, and no reply would come
+				else if (!IPC_Command(node->lister->ipc, LISTER_BUSY, 0, (APTR)1, 0, handle->reply_port))
+				{
+					node->lister = 0;
+					result = 0;
+				}
+
+				// Otherwise wait for its answer
 				else
 				{
-					IPC_Command(node->lister->ipc, LISTER_BUSY, 0, (APTR)1, 0, handle->reply_port);
-
 					// Unlock lister list
 					unlock_listlock(&GUI->lister_list);
 

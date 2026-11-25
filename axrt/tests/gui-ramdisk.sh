@@ -16,8 +16,6 @@ rm -rf "$M" "$R"
 mkdir -p "$M" "$R"
 echo "a note for the RAM Disk" > "$M/r-note.txt"
 
-# showing <left|right> <end of the title>: the lister has read the drawer
-showing() { local g; read -r -a g <<< "$(lister_window "$1")" && [[ $(xd getwindowname "${g[0]}") == *"$2" ]]; }
 
 setpath right "RAM Disk:s12/" && setpath left "$(aros_path "$M")/"
 wait_until "$(scaled 30)" showing left ramdisk

@@ -27,6 +27,8 @@ typedef struct _SubOptionHandle
 #endif
 
 void init_locale_data(struct DOpusLocale *);
+// Frees what init_locale_data() made (on Linux the texts of config_linux.h)
+void free_locale_data(struct DOpusLocale *);
 void lsprintf __ARGS((char *, ...));
 
 Att_List *build_sub_options(const SubOptionHandle *);

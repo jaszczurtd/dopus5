@@ -26,6 +26,9 @@ For more information on Directory Opus for Windows please see:
 
 #include "dopus.h"
 #include "scripts.h"
+#ifdef DOPUS_AXRT
+	#include "linux_launch.h"
+#endif
 
 #include <proto/configopus.h>
 #include <proto/module.h>
@@ -124,18 +127,27 @@ IPC_EntryCode(misc_proc)
 										   GUI->command_history,
 										   ipc,
 										   GetString(&locale, MSG_OKAY),
+#ifdef DOPUS_AXRT
+										   // A command line of the Linux shell: OK runs it in
+										   // the background, Terminal in a terminal that shows
+										   // its output
+										   (no_cli) ? (char *)GetString(&locale, MSG_CANCEL) : "Terminal",
+#else
 										   GetString(&locale, (no_cli) ? MSG_CANCEL : MSG_CLI),
+#endif
 										   (no_cli) ? 0 : GetString(&locale, MSG_CANCEL),
 										   0)))
 				break;
 
-			// CLI?
+#ifndef DOPUS_AXRT
+			// CLI? (on Linux the button is Terminal, see below)
 			if (ret == 2)
 			{
 				// Run CLI function
 				function_launch_quick(FUNCTION_RUN_FUNCTION, def_function_cli, 0);
 				break;
 			}
+#endif
 
 			// Add to command history
 			if (GUI->command_history)
@@ -161,6 +173,16 @@ IPC_EntryCode(misc_proc)
 				}
 			}
 
+#ifdef DOPUS_AXRT
+			// Terminal: the command, or without one the shell, in a terminal;
+			// a DOpus command ("+") runs as with OK
+			if (ret == 2 && buf[0] != '+')
+			{
+				linux_execute((buf[0]) ? buf : 0, TRUE);
+				break;
+			}
+#endif
+
 			// Invalid string?
 			if (!buf[0])
 				break;
@@ -182,6 +204,15 @@ IPC_EntryCode(misc_proc)
 				break;
 			}
 
+#ifdef DOPUS_AXRT
+			// A command of the Linux shell, in the directory of the source lister
+			if (!no_cli)
+			{
+				linux_execute(buf, FALSE);
+				break;
+			}
+#endif
+
 			// Launch file
 			file_launch(buf, 0, (no_cli) ? "" : "ram:");
 			break;
@@ -189,6 +220,10 @@ IPC_EntryCode(misc_proc)
 
 		// NewShell
 		case MENU_NEWSHELL: {
+#ifdef DOPUS_AXRT
+			// The terminal of the Linux desktop
+			linux_new_shell();
+#else
 			char *command;
 			char *screen;
 			char *window;
@@ -230,6 +265,7 @@ IPC_EntryCode(misc_proc)
 
 			FreeVec(command);
 			FreeVec(window);
+#endif
 		}
 		break;
 

@@ -1,0 +1,125 @@
+#!/usr/bin/env bash
+# gui-environment.sh: the environment on Linux. The Terminal page of the
+# Environment editor (Settings menu) sets the terminal of the Linux
+# commands: a command of its own and whether it stays open after a command,
+# which Execute Command's Terminal button then uses. Information on a file
+# opens the window of DOpus. An option of the look the AROS port applies,
+# turned off, stays off after LoadEnvironment (the look is applied once per
+# environment, ENVF_LOOK_HARMONISED). Settings/Save
+# Environment writes the environment of the run directory, which has the
+# WBPattern prefs off from the first start (Program/environment.c: the
+# runtime has neither the prefs file nor its editor; with the option on,
+# DOpus ignored its own background pictures). Runs last: the saved
+# environment is the one the next start of the run directory reads.
+# shellcheck source=lib.sh
+. "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+ENV_FILE=$(realpath -m "$TEST_WORK/../run/DOpus5/Environment/default")
+
+# display_options of an environment file: in its ENVR chunk (CFG_ENVR in
+# Program/dopus_config.h) at offset 1128, after status_text at 1032, the
+# font sizes and a pad
+display_options() {
+    python3 -c 'import struct, sys
+d = open(sys.argv[1], "rb").read()
+pos = 12
+while pos + 8 <= len(d):
+    cid, size = d[pos:pos + 4], struct.unpack(">I", d[pos + 4:pos + 8])[0]
+    if cid == b"ENVR" and size >= 1130:
+        print(struct.unpack(">H", d[pos + 8 + 1128:pos + 8 + 1130])[0])
+        break
+    pos += 8 + size + (size & 1)' "$1" 2>/dev/null
+}
+saved() { [[ $(stat -c %Y "$ENV_FILE" 2>/dev/null) != "$before" ]]; }
+
+# A terminal of its own: records its arguments, runs what follows -e
+TERM_LOG=$TEST_WORK/dopus-test-term.log
+TERM_OUT=$TEST_WORK/dopus-test-term.out
+rm -f "$TERM_LOG" "$TERM_OUT"
+# shellcheck disable=SC2016 # $* and $@ belong to the fake terminal
+printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> "%s"\n[ "$1" = -e ] && shift && exec "$@" >> "%s" 2>&1\n' \
+    "$TERM_LOG" "$TERM_OUT" > "$TEST_WORK/../bin/dopus-test-term"
+chmod +x "$TEST_WORK/../bin/dopus-test-term"
+
+# Settings/Environment..., the Terminal page (last in the page list):
+# positions from the top left corner of the editor window
+editor() { xd search --onlyvisible --name '^Environment$' 2>/dev/null | head -n 1; }
+no_editor() { [[ -z $(editor) ]]; }
+xd mousemove 150 700 click 1; pause 0.4
+xd mousedown 3; sleep 0.3; xd mousemove 15 15; sleep 0.3; xd mousemove 158 16; sleep 0.3
+xd mousemove 186 128; sleep 0.3; xd mouseup 3
+r=1
+if wait_until "$(scaled 20)" editor; then
+    pause 2
+    eval "$(xd getwindowgeometry --shell "$(editor)" 2>/dev/null)"
+    for _ in 1 2 3 4 5 6 7 8 9 10; do xd mousemove $((X + 131)) $((Y + 285)) click 1; sleep 0.2; done
+    pause 1
+    xd mousemove $((X + 33)) $((Y + 282)) click 1; pause 1.5
+    xd mousemove $((X + 332)) $((Y + 96)) click 1; pause 0.3
+    guard && xd key ctrl+x && xd type --delay 40 "dopus-test-term -e" && xd key Return
+    pause 0.5
+    # Keep open after a command: off
+    xd mousemove $((X + 227)) $((Y + 145)) click 1; pause 0.5
+    # Icon Settings (page 8, the list back at its top): Real-time icon
+    # scrolling off, an option of the look the AROS port applies
+    for _ in 1 2 3 4 5 6 7 8 9 10; do xd mousemove $((X + 131)) $((Y + 270)) click 1; sleep 0.2; done
+    pause 1
+    xd mousemove $((X + 33)) $((Y + 42 + 16 * 8)) click 1; pause 1.5
+    xd mousemove $((X + 244)) $((Y + 210)) click 1; pause 0.5
+    # Save
+    xd mousemove $((X + 49)) $((Y + 305)) click 1
+    wait_until "$(scaled 20)" no_editor && r=0
+fi
+step "the Terminal page of the Environment editor takes a terminal and keep open off" $r
+pause 2
+term_ran() { grep -qF "via-settings" "$TERM_OUT" 2>/dev/null; }
+execute_command 628 'echo via-settings'
+r=1; wait_until "$(scaled 10)" term_ran && ! grep -qF "Press Enter" "$TERM_OUT" && r=0
+step "Execute Command's Terminal button runs the terminal of the settings, which does not stay open" $r \
+    "($(head -n 1 "$TERM_LOG" 2>/dev/null | cut -c1-60); $(tr '\n' ' ' < "$TERM_OUT" 2>/dev/null))"
+
+# Information on a file (popup menu of the lister, third item): the
+# information window of DOpus (on Linux the Workbench information of the
+# runtime, WANDERER:Tools/Info, opened nothing)
+I=$TEST_WORK/info; rm -rf "$I"; mkdir -p "$I"; echo text > "$I/file.txt"
+goto_dir left "$I"
+windows_now() { xd search --onlyvisible --class '^AxRT_Window$' 2>/dev/null | sort; }
+new_window() { comm -13 <(printf '%s\n' "$before_info") <(windows_now) | head -n 1; }
+shown() { [[ -n $(new_window) ]]; }
+before_info=$(windows_now)
+xd mousemove "$LIST_X" "$ROW1"; pause 0.3; xd mousedown 3
+wait_until "$(scaled 5)" shown; pause 0.5
+popup_window=$(new_window)
+xd mousemove $((LIST_X + 52)) $((ROW1 + 38)); pause 0.8; xd mouseup 3
+popup_gone() { ! windows_now | grep -qx "$popup_window"; }
+wait_until "$(scaled 5)" popup_gone
+r=1; wait_until "$(scaled 15)" shown && r=0
+step "Information on a file opens the information window of DOpus" $r
+if [[ $r == 0 ]]; then
+    eval "$(xd getwindowgeometry --shell "$(new_window)" 2>/dev/null)"
+    info_window=$(new_window)
+    xd mousemove $((X + 16)) $((Y + 16)) click 1
+    gone_info() { ! windows_now | grep -qx "$info_window"; }
+    wait_until "$(scaled 10)" gone_info
+fi
+
+# The saved environment again (LoadEnvironment): the AROS port applies its
+# look once, so Real-time icon scrolling stays off
+dopus_cmd "+LoadEnvironment $(aros_path "$ENV_FILE")"
+wait_screen "$(scaled 30)" 2
+
+before=$(stat -c %Y "$ENV_FILE" 2>/dev/null)
+sleep 1.1
+# Settings menu at x 158, Save Environment at y 297
+xd mousemove 150 700 click 1; pause 0.4
+xd mousedown 3; sleep 0.3; xd mousemove 15 15; sleep 0.3; xd mousemove 158 16; sleep 0.3
+xd mousemove 196 297; sleep 0.3; xd mouseup 3
+r=1; wait_until "$(scaled 20)" saved && r=0
+pause 1
+step "Settings/Save Environment writes the environment" $r
+opts=$(display_options "$ENV_FILE")
+r=1; [[ -n $opts ]] && (((opts & (1 << 8)) == 0)) && r=0
+step "the saved environment has the WBPattern prefs off" $r "(display_options ${opts:-?})"
+r=1; [[ -n $opts ]] && (((opts & (1 << 10)) == 0)) && r=0
+step "Real-time icon scrolling turned off stays off after loading the environment again" $r "(display_options ${opts:-?})"
+
+finish gui-environment

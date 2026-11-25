@@ -59,6 +59,15 @@ for file in "$filetypes"/*; do
         *) mv -f "$file" "$storage/" ;;
     esac
 done
+# The archive entries of the User Menu run the AmigaDOS commands lha and lzx;
+# on Linux they view and extract through XAD and pack with Linux programs
+# (usermenu.py)
+python3 "$repo/axrt/usermenu.py" "$output/DOpus5/Buttons/User Menu" > /dev/null
+# On Linux an AmigaDOS instruction is a command line of the Linux shell; the
+# stock ones that call Amiga programs (Ed, MultiView, Version, newshell) get
+# their Linux counterparts, also in the filetypes waiting in storage
+# (linuxconfig.py)
+python3 "$repo/axrt/linuxconfig.py" "$output/DOpus5/Buttons/"* "$output/DOpus5/Filetypes/"* "$storage/"* > /dev/null
 mkdir -p "$output/DOpus5/Libs" "$output/DOpus5/Modules"
 install -m 755 "$bin/DirectoryOpus" "$bin/DOpusRT5" "$bin/LoadDB" "$bin/viewfont" "$output/DOpus5/"
 install -m 755 "$bin/dopus5.library" "$output/DOpus5/Libs/"

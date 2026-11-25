@@ -1336,9 +1336,12 @@ int UserLibInit(REG(a6, struct MyLibrary *libbase))
 	if (GetVar("dopus/OuEstLeMinibar", buf, 2, GVF_GLOBAL_ONLY) > -1)
 		data->flags |= LIBDF_NOSTIPPLE;
 
-	// Variable set to install DOS patches
+#ifndef DOPUS_AXRT
+	// Variable set to install DOS patches (not on Linux: listers follow every
+	// change of their directory through inotify, Program/lister_proc.c)
 	if (GetVar("dopus/DOSPatch", buf, 2, GVF_GLOBAL_ONLY) > -1)
 		data->flags |= LIBDF_DOS_PATCH;
+#endif
 
 	// Variable set to install filetype cache
 	if (GetVar("dopus/FiletypeCache", buf, 14, GVF_GLOBAL_ONLY) > -1)

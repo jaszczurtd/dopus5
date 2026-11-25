@@ -25,6 +25,13 @@ For more information on Directory Opus for Windows please see:
 
 #include <libraries/newicon.h>
 
+// True colour images: pictures that datatypes read (PNG, JPEG ...) and true
+// colour icons keep their ARGB pixels, drawn with alpha on screens deeper
+// than 8 bits; screens with a palette get the planar copy
+#ifdef DOPUS_AXRT
+	#define IMAGE_ARGB
+#endif
+
 #ifndef __amigaos3__
 	#pragma pack(2)
 #endif
@@ -54,6 +61,10 @@ typedef struct
 	struct Image *remap_image[2];		// Remapped images
 
 	ImageRemap *remap_info;	 // Image remap info
+
+#ifdef IMAGE_ARGB
+	ULONG *argb[2];	 // ARGB pixels (bytes A, R, G, B), width x height, or 0
+#endif
 
 	/*
 		Object			*dt_object;		// Datatypes object

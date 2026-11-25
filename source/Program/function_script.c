@@ -22,23 +22,46 @@ For more information on Directory Opus for Windows please see:
 */
 
 #include "dopus.h"
+#ifdef DOPUS_AXRT
+	#include "linux_launch.h"
+	#include "linux_launch_host.h"
+#endif
+
+static void function_script_finished(FunctionHandle *handle);
+#ifdef DOPUS_AXRT
+static void function_run_shell(FunctionHandle *handle, int run_okay);
+#endif
+
+// A new key for the temporary files of a script
+static void function_new_key(FunctionHandle *handle)
+{
+	ULONG micros, secs;
+
+	handle->temp_key = (IPTR)handle->ipc;
+	CurrentTime(&secs, &micros);
+	if (micros)
+		handle->temp_key *= micros;
+	handle->temp_key += secs;
+}
+
+// A line of the AmigaDOS script
+static void function_script_line(FunctionHandle *handle, char *line)
+{
+	WriteBuf(handle->script_file, line, -1);
+	WriteBuf(handle->script_file, "\n", 1);
+}
 
 // Open script file
 int function_open_script(FunctionHandle *handle)
 {
 	unsigned short a;
-	ULONG micros, secs;
 
 	// If script file is already open, return
 	if (handle->script_file)
 		return 1;
 
 	// Get temporary key
-	handle->temp_key = (IPTR)handle->ipc;
-	CurrentTime(&secs, &micros);
-	if (micros)
-		handle->temp_key *= micros;
-	handle->temp_key += secs;
+	function_new_key(handle);
 
 	// Create a temporary script file; try up to 99 times
 	for (a = 0; a < 99; a++)
@@ -81,14 +104,84 @@ int function_open_script(FunctionHandle *handle)
 		strcat(handle->temp_buffer, "\"");
 
 		// Write command
-		function_write_script(handle, handle->temp_buffer, INST_AMIGADOS);
+		function_script_line(handle, handle->temp_buffer);
 	}
 
 	// Write stack line
 	lsprintf(handle->temp_buffer, "stack %ld", environment->env->default_stack);
-	function_write_script(handle, handle->temp_buffer, INST_AMIGADOS);
+	function_script_line(handle, handle->temp_buffer);
 	return 1;
 }
+
+#ifdef DOPUS_AXRT
+// The directory the script of the Linux shell goes to: the destination with
+// CD destination, otherwise the source ("" without one). The names alone in
+// its command lines are relative to it (function_build_instruction())
+char *function_shell_dir(FunctionHandle *handle)
+{
+	ULONG flags = handle->func_parameters.flags;
+
+	return (!(flags & FUNCF_CD_SOURCE) && (flags & FUNCF_CD_DESTINATION)) ? handle->dest_path : handle->source_path;
+}
+
+	// The script of the Linux shell that the AmigaDOS instructions of a function
+	// write (function_build_instruction() makes them command lines of the
+	// shell). It removes itself when it starts, goes to function_shell_dir(),
+	// and with output to a file (and the function not run async) writes
+	// everything there. A directory or file it cannot name ends it there
+	#define SHELL_LINE_MAX (1024 * 4 + 64)
+static int function_open_shell(FunctionHandle *handle)
+{
+	ULONG flags = handle->func_parameters.flags;
+	char *line, *host, *path;
+	short start;
+	BOOL closed;
+
+	if (handle->shell_file)
+		return 1;
+	function_new_key(handle);
+	lsprintf(handle->shell_name, "T:dopus-%lx-sh", handle->temp_key);
+	if (!(line = AllocVec(SHELL_LINE_MAX + 1 + 1024, MEMF_CLEAR)))
+		return 0;
+	if (!(handle->shell_file = OpenBuf(handle->shell_name, MODE_NEWFILE, 2048)))
+	{
+		FreeVec(line);
+		return 0;
+	}
+	host = line + SHELL_LINE_MAX + 1;
+	WriteBuf(handle->shell_file, "rm -f -- \"$0\"\n", -1);
+
+	// (a quoted host path takes at most four times its length)
+	path = function_shell_dir(handle);
+	if (path[0])
+	{
+		strcpy(line, "cd ");
+		if (linux_host_name(path, host, 1024) &&
+			linux_shell_quote(line, SHELL_LINE_MAX - 16, host, &start, &closed) > 0)
+			strcat(line, " || exit 1\n");
+		else
+			strcpy(line, "exit 1\n");
+		WriteBuf(handle->shell_file, line, -1);
+	}
+	if ((flags & FUNCF_OUTPUT_FILE) && !(flags & FUNCF_RUN_ASYNC))
+	{
+		lsprintf(line, "%s-out", handle->shell_name);
+		if (linux_host_name(line, host, 1024))
+		{
+			strcpy(line, "exec >");
+			if (linux_shell_quote(line, SHELL_LINE_MAX - 16, host, &start, &closed) > 0)
+				strcat(line, " 2>&1\n");
+			else
+				strcpy(line, "exit 1\n");
+		}
+		else
+			strcpy(line, "exit 1\n");
+		WriteBuf(handle->shell_file, line, -1);
+	}
+	FreeVec(line);
+	return 1;
+}
+#endif
 
 static char const *const script_type_intro[] = {
 	0,					   // INST_COMMAND
@@ -101,6 +194,18 @@ static char const *const script_type_intro[] = {
 // Write a line to the script file
 int function_write_script(FunctionHandle *handle, char *script_line, short type)
 {
+#ifdef DOPUS_AXRT
+	// An AmigaDOS instruction is a command line of the Linux shell
+	if (type == INST_AMIGADOS)
+	{
+		if (!(function_open_shell(handle)))
+			return 0;
+		WriteBuf(handle->shell_file, script_line, -1);
+		WriteBuf(handle->shell_file, "\n", 1);
+		return 1;
+	}
+#endif
+
 	// Check script file is open
 	if (!(function_open_script(handle)))
 		return 0;
@@ -148,9 +253,9 @@ void function_close_script(FunctionHandle *handle, int run_okay)
 			if (handle->func_parameters.flags & FUNCF_WAIT_CLOSE)
 			{
 				// Write command
-				function_write_script(handle, "echo \"\"", INST_AMIGADOS);
+				function_script_line(handle, "echo \"\"");
 				lsprintf(handle->temp_buffer, "echo \"%s\" noline", GetString(&locale, MSG_PRESS_MOUSE_BUTTON));
-				function_write_script(handle, handle->temp_buffer, INST_AMIGADOS);
+				function_script_line(handle, handle->temp_buffer);
 			}
 		}
 
@@ -250,64 +355,140 @@ void function_close_script(FunctionHandle *handle, int run_okay)
 				// Not run async?
 				if (!(handle->func_parameters.flags & FUNCF_RUN_ASYNC))
 				{
-					// Rescan source?
-					if (handle->func_parameters.flags & FUNCF_RESCAN_SOURCE)
-					{
-						PathNode *path = function_path_current(&handle->source_paths);
-						if (path)
-							path->flags |= LISTNF_RESCAN;
-					}
-
-					// Rescan destination?
-					if (handle->func_parameters.flags & FUNCF_RESCAN_DEST)
-					{
-						PathNode *path = function_path_current(&handle->dest_paths);
-						if (path)
-							path->flags |= LISTNF_RESCAN;
-					}
-
 					// Delete script file
 					DeleteFile(handle->script_name);
-
-					// View temporary file (if any)
-					if (handle->temp_name[0])
-					{
-						Att_List *list;
-
-						// Create list
-						if ((list = Att_NewList(0)))
-						{
-							Att_Node *node;
-
-							// Add node with filename
-							if ((node = Att_NewNode(list, handle->temp_name, 0, 0)))
-							{
-								struct read_startup *startup;
-
-								// Set flag to indicate delete file
-								node->node.ln_Pri = 1;
-
-								// Allocate startup
-								if ((startup = AllocVec(sizeof(struct read_startup), MEMF_CLEAR)))
-								{
-									// Read file
-									startup->files = (struct List *)list;
-									startup->wheel_scroll_lines = environment->env->env_wheel_scroll_lines;
-									if (misc_startup("dopus_read", FUNC_READ, 0, startup, FALSE))
-										/* */ return;
-									FreeVec(startup);
-								}
-							}
-
-							// Failed
-							Att_RemList(list, 0);
-						}
-
-						// Failed to read; delete file
-						DeleteFile(handle->temp_name);
-					}
+					function_script_finished(handle);
 				}
 			}
 		}
 	}
+
+#ifdef DOPUS_AXRT
+	// Then the script of the Linux shell. After a command line that could not
+	// be built (a name without a host path, or too long) none of it runs:
+	// part of the selection would be done without a word
+	if (handle->shell_file)
+		function_run_shell(handle, run_okay && !handle->shell_refused);
+	if (handle->shell_refused)
+	{
+		handle->shell_refused = FALSE;
+		DisplayBeep(GUI->screen_pointer);
+	}
+#endif
 }
+
+// A script of the function has ended: the listers to read again, and its
+// output to read (temp_name)
+static void function_script_finished(FunctionHandle *handle)
+{
+	Att_List *list;
+	Att_Node *node;
+	struct read_startup *startup;
+
+	// Rescan source?
+	if (handle->func_parameters.flags & FUNCF_RESCAN_SOURCE)
+	{
+		PathNode *path = function_path_current(&handle->source_paths);
+		if (path)
+			path->flags |= LISTNF_RESCAN;
+	}
+
+	// Rescan destination?
+	if (handle->func_parameters.flags & FUNCF_RESCAN_DEST)
+	{
+		PathNode *path = function_path_current(&handle->dest_paths);
+		if (path)
+			path->flags |= LISTNF_RESCAN;
+	}
+
+	// View temporary file (if any)
+	if (!handle->temp_name[0])
+		return;
+
+	// Create list
+	if ((list = Att_NewList(0)))
+	{
+		// Add node with filename
+		if ((node = Att_NewNode(list, handle->temp_name, 0, 0)))
+		{
+			// Set flag to indicate delete file
+			node->node.ln_Pri = 1;
+
+			// Allocate startup
+			if ((startup = AllocVec(sizeof(struct read_startup), MEMF_CLEAR)))
+			{
+				// Read file
+				startup->files = (struct List *)list;
+				startup->wheel_scroll_lines = environment->env->env_wheel_scroll_lines;
+				if (misc_startup("dopus_read", FUNC_READ, 0, startup, FALSE))
+				{
+					handle->temp_name[0] = 0;
+					return;
+				}
+				FreeVec(startup);
+			}
+		}
+
+		// Failed
+		Att_RemList(list, 0);
+	}
+
+	// Failed to read; delete file
+	DeleteFile(handle->temp_name);
+	handle->temp_name[0] = 0;
+}
+
+#ifdef DOPUS_AXRT
+// Runs the script of the Linux shell: in a terminal with output window (or
+// output to a file when run async, as with the AmigaDOS script), which stays
+// open with wait for close; otherwise in the background. Unless run async
+// DOpus waits for its end, then reads the listers again and shows the
+// output written to a file
+static void function_run_shell(FunctionHandle *handle, int run_okay)
+{
+	ULONG flags = handle->func_parameters.flags;
+	char *buf, *script, *source, *dest, *vars[3], program[80];
+	BOOL terminal, wait, keep_open;
+	int err = 1;
+
+	CloseBuf(handle->shell_file);
+	handle->shell_file = 0;
+	if (run_okay && (buf = AllocVec(1024 * 5 + 64, MEMF_CLEAR)))
+	{
+		script = buf;
+		source = buf + 1024;
+		dest = buf + 2048;
+		if (linux_host_name(handle->shell_name, script, 1024))
+		{
+			if (!handle->source_path[0] || !linux_host_name(handle->source_path, source, 1024))
+				source[0] = 0;
+			if (!handle->dest_path[0] || !linux_host_name(handle->dest_path, dest, 1024))
+				dest[0] = 0;
+			linux_command_vars(vars, buf + 3072, source, dest);
+			terminal = (flags & FUNCF_OUTPUT_WINDOW) || ((flags & FUNCF_OUTPUT_FILE) && (flags & FUNCF_RUN_ASYNC));
+			wait = !(flags & FUNCF_RUN_ASYNC);
+			// the terminal of the settings; wait for close keeps it open
+			linux_terminal_setting(program, sizeof(program), &keep_open);
+			if (!(err = launchhost_script(program, script, vars, terminal, (flags & FUNCF_WAIT_CLOSE) != 0, wait)) &&
+				wait)
+			{
+				// The output written to a file goes to the reader
+				if ((flags & FUNCF_OUTPUT_FILE) && !terminal)
+					lsprintf(handle->temp_name, "%s-out", handle->shell_name);
+				else
+					handle->temp_name[0] = 0;
+				function_script_finished(handle);
+			}
+		}
+		FreeVec(buf);
+	}
+
+	// Not started: the script did not remove itself
+	if (err)
+	{
+		DeleteFile(handle->shell_name);
+		if (run_okay)
+			DisplayBeep(GUI->screen_pointer);
+	}
+}
+#endif

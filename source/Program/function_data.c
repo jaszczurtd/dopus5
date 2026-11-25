@@ -236,7 +236,28 @@ CommandList commandlist_internal[] = {
 	 "NAME/F,WAIT/S",
 	 "f0"},
 
-	{{0, 0}, FUNC_LEAVEOUT, "LeaveOut", MSG_FUNC_DESC_LEAVEOUT, FUNCF_NEED_ENTRIES, {function_leaveout}, "NAME/F", "f0"},
+	{{0, 0},
+	 FUNC_LEAVEOUT,
+	 "LeaveOut",
+	 MSG_FUNC_DESC_LEAVEOUT,
+	 FUNCF_NEED_ENTRIES,
+	 {function_leaveout},
+	 "NAME/F",
+	 "f0"},
+
+#ifdef DOPUS_AXRT
+	// A command line of the Linux shell; the selected entries are its
+	// arguments, "$@", the source and destination directories are in
+	// $DOPUS_SOURCE and $DOPUS_DEST (linux_launch.c)
+	{{0, 0},
+	 FUNC_LINUX,
+	 "Linux",
+	 0,
+	 FUNCF_WANT_SOURCE | FUNCF_SINGLE_SOURCE | FUNCF_WANT_DEST | FUNCF_SINGLE_DEST | FUNCF_WANT_ENTRIES,
+	 {function_linux},
+	 "TERMINAL/S,COMMANDLINE/F",
+	 0},
+#endif
 
 	{{0, 0},
 	 FUNC_LOADBUTTONS,

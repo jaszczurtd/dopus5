@@ -1,6 +1,10 @@
 #include "config_lib.h"
 #include "config_environment.h"
 #include <proto/module.h>
+#include <stddef.h>
+#ifdef DOPUS_AXRT
+	#include <Program/linux_places.h>
+#endif
 
 // Fix font pens
 void _config_env_fix_font_pens(config_env_data *data)
@@ -54,6 +58,37 @@ unsigned char _env_map_font_colour(config_env_data *data, unsigned char col)
 
 	return col;
 }
+
+#ifdef DOPUS_AXRT
+// The mounted media, which the desktop shows as disks: the non-binding
+// assigns DOpus makes for the directories under /media, /run/media and /mnt
+// (Program/linux_places.c). The desktop hides them by these names.
+static void _config_env_add_media(Att_List *list)
+{
+	struct DosList *dos;
+
+	dos = LockDosList(LDF_ASSIGNS | LDF_READ);
+	while ((dos = NextDosEntry(dos, LDF_ASSIGNS)))
+	{
+		char name[PLACES_NAME_LEN + 1], linux_path[80];
+		const char *path = (const char *)dos->dol_misc.dol_assign.dol_AssignName;
+
+		// ROOT:media/... is /media/... of Linux (the start is enough)
+		if (dos->dol_Type != DLT_NONBINDING || !path || strnicmp(path, "ROOT:", 5))
+			continue;
+		linux_path[0] = '/';
+		stccpy(linux_path + 1, path + 5, sizeof(linux_path) - 1);
+		if (!places_media_dir(linux_path))
+			continue;
+
+		BtoCStr(dos->dol_Name, name, PLACES_NAME_LEN);
+		strcat(name, ":");
+		if (!FindNameI((struct List *)list, name))
+			Att_NewNode(list, name, 0, ADDNODE_SORT);
+	}
+	UnLockDosList(LDF_ASSIGNS | LDF_READ);
+}
+#endif
 
 // Build drives list
 void _config_env_build_drive_list(config_env_data *data, short which)
@@ -174,6 +209,10 @@ void _config_env_build_drive_list(config_env_data *data, short which)
 			Att_ChangeNodeName(node, entry);
 		}
 	}
+
+#ifdef DOPUS_AXRT
+	_config_env_add_media(list);
+#endif
 
 	// Go through secondary list
 	for (node = (Att_Node *)list2->list.lh_Head; node->node.ln_Succ; node = next)
@@ -315,7 +354,10 @@ BOOL _config_env_update_drives_list(config_env_data *data, short hide_type)
 				// Fill out desktop node
 				desk->data.dt_Type = hide_type;
 				desk->data.dt_Size = sizeof(CFG_DESK) + a;
-				strcpy((char *)&desk->data.dt_Data, devicename);
+				// The name runs on past dt_Data, into the memory allocated
+				// for it: copied through that field, a fortified strcpy()
+				// stops the program
+				strcpy((char *)desk + offsetof(Cfg_Desktop, data.dt_Data), devicename);
 
 				// Add to list
 				AddTail((struct List *)&data->env->desktop, (struct Node *)desk);

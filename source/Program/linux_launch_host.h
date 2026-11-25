@@ -33,4 +33,39 @@ int launchhost_spawn(const char *dir, char *const argv[]);
 char **launchhost_environ(void);
 void launchhost_environ_free(char **env);
 
+/* Runs a command line through /bin/sh -c in directory dir (the home
+   directory when dir is 0 or empty), as launchhost_spawn() does. args: 0, or
+   a list ending with 0 of the arguments of the command line ($1, $2 ...,
+   "$@"); they never pass through the shell as text. vars: 0, or a list
+   ending with 0 of variables ("NAME=value") to set for it. Returns 0, or
+   the errno of the failed start. */
+int launchhost_shell(const char *dir, const char *command, char *const args[], char *const vars[]);
+
+/* Opens a terminal in directory dir (as above): program is the terminal of
+   the settings, "<program> <option that runs a command>" (e.g. "xterm -e",
+   "gnome-terminal --"); 0, "" or "CON:" take the terminal of the desktop
+   (x-terminal-emulator, then xdg-terminal-exec and known terminals). With a
+   command, the terminal runs it through /bin/sh with args and vars (as
+   above); with keep_open it then shows the exit status and stays open until
+   Enter is pressed, also after a syntax error in the command. Returns 0,
+   ENOENT when there is no terminal, or the errno of the failed start. */
+int launchhost_terminal(const char *program,
+						const char *dir,
+						const char *command,
+						char *const args[],
+						char *const vars[],
+						int keep_open);
+
+/* Runs a shell script (/bin/sh <script>) with vars (as above): in the
+   background with stdin from /dev/null, or with terminal in a terminal (as
+   launchhost_terminal() with program and keep_open). With wait it returns
+   when the script (or the terminal program) has ended. Returns 0, ENOENT
+   when there is no terminal, or the errno of the failed start. */
+int launchhost_script(const char *program,
+					  const char *script,
+					  char *const vars[],
+					  int terminal,
+					  int keep_open,
+					  int wait);
+
 #endif

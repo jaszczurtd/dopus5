@@ -33,6 +33,21 @@ static void aros_image_debug_log(char *);
 static Image_Data *aros_read_image_fallback(char *, OpenImageInfo *);
 #endif
 
+#ifdef IMAGE_ARGB
+	#include <proto/datatypes.h>
+	#include <datatypes/pictureclass.h>
+
+// Largest true colour picture read as an image (pixels per side)
+	#define IMAGE_ARGB_MAX 1024
+
+static BOOL argb_target(struct BitMap *);
+static ULONG *read_dt_argb(char *, short *, short *);
+static ILBMHandle *argb_ilbm(ULONG *, short, short);
+static void icon_argb(struct DiskObject *, Image_Data *);
+static void
+render_argb(struct RastPort *, Image_Data *, short, short, short, struct Rectangle *, short, short, short, BOOL);
+#endif
+
 // Can image planes be drawn into this bitmap from any memory? Native bitmaps
 // are drawn by the blitter, which needs chip memory; RTG bitmaps are drawn by
 // the RTG driver. Only AmigaOS 3 keeps image data out of chip memory.
@@ -141,6 +156,257 @@ static void planar_write_row(struct BitMap *bm, short y, short width, UBYTE *pen
 		}
 	}
 }
+
+#ifdef IMAGE_ARGB
+// Can ARGB pixels be drawn with alpha into this bitmap?
+static BOOL argb_target(struct BitMap *bm)
+{
+	return (CyberGfxBase && bm && GetBitMapAttr(bm, BMA_DEPTH) > 8) ? TRUE : FALSE;
+}
+
+// ARGB pixels scaled to a new size; each pixel is the average of its area of
+// the source, the colours weighted by their alpha
+static ULONG *argb_scale(ULONG *src, short width, short height, short new_width, short new_height)
+{
+	ULONG *dest;
+	long x, y;
+
+	if (!(dest = AllocVec(new_width * new_height * 4, MEMF_ANY)))
+		return 0;
+
+	for (y = 0; y < new_height; y++)
+	{
+		long y0 = y * height / new_height, y1 = (y + 1) * height / new_height;
+
+		if (y1 <= y0)
+			y1 = y0 + 1;
+		for (x = 0; x < new_width; x++)
+		{
+			long x0 = x * width / new_width, x1 = (x + 1) * width / new_width, sx, sy;
+			ULONG a = 0, r = 0, g = 0, b = 0, count = 0;
+			UBYTE *pixel;
+
+			if (x1 <= x0)
+				x1 = x0 + 1;
+			for (sy = y0; sy < y1; sy++)
+			{
+				for (sx = x0; sx < x1; sx++)
+				{
+					pixel = (UBYTE *)&src[sy * width + sx];
+					a += pixel[0];
+					r += pixel[1] * pixel[0];
+					g += pixel[2] * pixel[0];
+					b += pixel[3] * pixel[0];
+					++count;
+				}
+			}
+			pixel = (UBYTE *)&dest[y * new_width + x];
+			pixel[0] = a / count;
+			pixel[1] = (a) ? r / a : 0;
+			pixel[2] = (a) ? g / a : 0;
+			pixel[3] = (a) ? b / a : 0;
+		}
+	}
+	return dest;
+}
+
+// Draw the ARGB pixels of an image (L_RenderImage on a true colour bitmap):
+// placed, scaled and cropped like planar images, the alpha channel blended
+// with what is under it
+static void render_argb(struct RastPort *rp,
+						Image_Data *image,
+						short state,
+						short left,
+						short top,
+						struct Rectangle *rect,
+						short clip_bound,
+						short erase,
+						short backfill,
+						BOOL scale)
+{
+	ULONG *src = (image->argb[state]) ? image->argb[state] : image->argb[0], *scaled = 0;
+	short width = image->width, s_x = 0, s_y = 0, s_w = image->width, s_h = image->height;
+
+	if (rect)
+	{
+		short rect_w = RECTWIDTH(rect), rect_h = RECTHEIGHT(rect);
+
+		// Scale down into the clip boundary?
+		if (scale && (s_w > rect_w - clip_bound || s_h > rect_h - clip_bound) && rect_w > clip_bound &&
+			rect_h > clip_bound)
+		{
+			short new_w = (s_w > rect_w - clip_bound) ? rect_w - clip_bound : s_w;
+			short new_h = (s_h > rect_h - clip_bound) ? rect_h - clip_bound : s_h;
+
+			if ((scaled = argb_scale(src, s_w, s_h, new_w, new_h)))
+			{
+				src = scaled;
+				width = s_w = new_w;
+				s_h = new_h;
+				left = rect->MinX + ((rect_w - new_w) >> 1);
+				top = rect->MinY + ((rect_h - new_h) >> 1);
+			}
+		}
+
+		// Otherwise show the middle of a picture larger than the boundary
+		if (!scaled)
+		{
+			if (s_w > rect_w - clip_bound)
+			{
+				s_x = (s_w - (rect_w - clip_bound)) >> 1;
+				s_w = rect_w - clip_bound;
+				left = rect->MinX + (clip_bound >> 1);
+			}
+			if (s_h > rect_h - clip_bound)
+			{
+				s_y = (s_h - (rect_h - clip_bound)) >> 1;
+				s_h = rect_h - clip_bound;
+				top = rect->MinY + (clip_bound >> 1);
+			}
+		}
+
+		// Erase the whole rectangle: the image is blended with what is under it
+		if (erase != -1)
+		{
+			SetAPen(rp, erase);
+			if (backfill)
+				EraseRect(rp, rect->MinX, rect->MinY, rect->MaxX, rect->MaxY);
+			else
+				RectFill(rp, rect->MinX, rect->MinY, rect->MaxX, rect->MaxY);
+		}
+	}
+
+	if (s_w > 0 && s_h > 0)
+		WritePixelArrayAlpha(src, s_x, s_y, width * 4, rp, left, top, s_w, s_h, 0xffffffff);
+	FreeVec(scaled);
+}
+
+// Read a picture that datatypes know (PNG, JPEG ...) as ARGB pixels
+static ULONG *read_dt_argb(char *name, short *width, short *height)
+{
+	struct Process *proc = (struct Process *)FindTask(0);
+	APTR window = proc->pr_WindowPtr;
+	struct BitMapHeader *bmh = 0;
+	ULONG *argb = 0;
+	Object *obj;
+
+	if (!DataTypesBase || !name || !name[0])
+		return 0;
+
+	// A name that is no picture brings up no requester
+	proc->pr_WindowPtr = (APTR)-1;
+	obj = NewDTObject(name, DTA_GroupID, GID_PICTURE, PDTA_DestMode, PMODE_V43, PDTA_Remap, FALSE, TAG_END);
+	proc->pr_WindowPtr = window;
+	if (!obj)
+		return 0;
+
+	GetDTAttrs(obj, PDTA_BitMapHeader, &bmh, TAG_END);
+	if (bmh && bmh->bmh_Width > 0 && bmh->bmh_Height > 0 && bmh->bmh_Width <= IMAGE_ARGB_MAX &&
+		bmh->bmh_Height <= IMAGE_ARGB_MAX && (argb = AllocVec(bmh->bmh_Width * bmh->bmh_Height * 4, MEMF_ANY)))
+	{
+		if (DoMethod(obj,
+					 PDTM_READPIXELARRAY,
+					 (IPTR)argb,
+					 PBPAFMT_ARGB,
+					 bmh->bmh_Width * 4,
+					 0,
+					 0,
+					 bmh->bmh_Width,
+					 bmh->bmh_Height))
+		{
+			*width = bmh->bmh_Width;
+			*height = bmh->bmh_Height;
+		}
+		else
+		{
+			FreeVec(argb);
+			argb = 0;
+		}
+	}
+	DisposeDTObject(obj);
+	return argb;
+}
+
+// Planar copy of ARGB pixels for screens with a palette: pen 0 for pixels
+// less than half opaque (the mask of a planar image), pens 1 to 216 a colour
+// cube of six levels per gun
+static ILBMHandle *argb_ilbm(ULONG *argb, short width, short height)
+{
+	ULONG palette[1 + 217 * 3 + 1];
+	long planesize = RASSIZE(width, height), row = RASSIZE(width, 1), x, y;
+	UBYTE *planes;
+	ILBMHandle *ilbm;
+	short pen, plane;
+
+	// The palette as LoadRGB32() takes it
+	palette[0] = 217 << 16;
+	palette[1] = palette[2] = palette[3] = 0;
+	for (pen = 0; pen < 216; pen++)
+	{
+		palette[4 + pen * 3] = (pen / 36) * 51 * 0x01010101;
+		palette[5 + pen * 3] = ((pen / 6) % 6) * 51 * 0x01010101;
+		palette[6 + pen * 3] = (pen % 6) * 51 * 0x01010101;
+	}
+	palette[1 + 217 * 3] = 0;
+
+	if (!(planes = AllocVec(planesize * 8, MEMF_CLEAR)))
+		return 0;
+	for (y = 0; y < height; y++)
+	{
+		for (x = 0; x < width; x++)
+		{
+			UBYTE *pixel = (UBYTE *)&argb[y * width + x];
+
+			if (pixel[0] < 128)
+				continue;
+			pen = 1 + ((pixel[1] * 5 + 127) / 255) * 36 + ((pixel[2] * 5 + 127) / 255) * 6 + (pixel[3] * 5 + 127) / 255;
+			for (plane = 0; plane < 8; plane++)
+			{
+				if (pen & (1 << plane))
+					planes[plane * planesize + y * row + (x >> 3)] |= 0x80 >> (x & 7);
+			}
+		}
+	}
+
+	ilbm = L_FakeILBM((UWORD *)planes, palette, width, height, 8, ILBMF_GET_PLANES);
+	FreeVec(planes);
+	if (ilbm && !(ilbm->flags & ILBMF_GOT_PLANES))
+	{
+		L_FreeILBM(ilbm);
+		ilbm = 0;
+	}
+	return ilbm;
+}
+
+// Keep the ARGB imagery of a true colour icon (icon.library V44) whose planar
+// stand-in the image was made from
+static void icon_argb(struct DiskObject *obj, Image_Data *data)
+{
+	ULONG *argb[2] = {0, 0};
+	IPTR width = 0, height = 0;
+	short state;
+
+	IconControl(obj,
+				ICONCTRLA_GetARGBImageData1,
+				(IPTR)&argb[0],
+				ICONCTRLA_GetARGBImageData2,
+				(IPTR)&argb[1],
+				ICONCTRLA_GetWidth,
+				(IPTR)&width,
+				ICONCTRLA_GetHeight,
+				(IPTR)&height,
+				TAG_DONE);
+	if (!argb[0] || width != data->width || height != data->height)
+		return;
+
+	for (state = 0; state < 2; state++)
+	{
+		if (argb[state] && (state == 0 || data->flags & IMAGEF_SEL_IMAGE) &&
+			(data->argb[state] = AllocVec(width * height * 4, MEMF_ANY)))
+			CopyMem((char *)argb[state], (char *)data->argb[state], width * height * 4);
+	}
+}
+#endif
 
 // Open an image
 APTR LIBFUNC L_OpenImage(REG(a0, char *name), REG(a1, OpenImageInfo *info))
@@ -365,6 +631,16 @@ short LIBFUNC L_RenderImage(REG(a0, struct RastPort *rp),
 	// Scale?
 	if (GetTagData(IM_Scale, 0, tags))
 		scale = 1;
+
+#ifdef IMAGE_ARGB
+	// True colour image on a true colour screen: its own pixels, the alpha
+	// channel taking the place of the mask
+	if (image->argb[0] && argb_target(rp->BitMap))
+	{
+		render_argb(rp, image, state, left, top, rect, clip_bound, erase, backfill, scale);
+		return ret;
+	}
+#endif
 
 	// Initialise bitmap
 	InitBitMap(&bitmap, rp->BitMap->Depth, image->width, image->height);
@@ -816,6 +1092,10 @@ Image_Data *read_image(char *name, OpenImageInfo *info)
 	short len = 0;
 	Image_Data *data = 0;
 	ILBMHandle *ilbm;
+#ifdef IMAGE_ARGB
+	ULONG *argb = 0;
+	short argb_width = 0, argb_height = 0;
+#endif
 
 	// Is image an icon?
 	if (name)
@@ -976,6 +1256,13 @@ Image_Data *read_image(char *name, OpenImageInfo *info)
 
 						// Set icon flag
 						data->flags |= IMAGEF_ICON_IMAGE;
+
+#ifdef IMAGE_ARGB
+						// A true colour icon (PNG) comes with a planar stand-in;
+						// keep its ARGB imagery for true colour screens
+						if (data && IconBase->lib_Version >= 44)
+							icon_argb(obj, data);
+#endif
 					}
 
 					// Free icon
@@ -1009,6 +1296,16 @@ Image_Data *read_image(char *name, OpenImageInfo *info)
 	else
 		ilbm = L_ReadILBM(name, ILBMF_GET_PLANES | ILBMF_ANIM_ONE_ONLY);
 
+#ifdef IMAGE_ARGB
+	// Otherwise a picture of another format, kept as ARGB with a planar copy
+	if (!ilbm && !info && (argb = read_dt_argb(name, &argb_width, &argb_height)) &&
+		!(ilbm = argb_ilbm(argb, argb_width, argb_height)))
+	{
+		FreeVec(argb);
+		argb = 0;
+	}
+#endif
+
 	// Got ILBM handle?
 	if (ilbm)
 	{
@@ -1034,6 +1331,12 @@ Image_Data *read_image(char *name, OpenImageInfo *info)
 					// Set flag
 					data->flags |= IMAGEF_CHIP;
 				}
+
+#ifdef IMAGE_ARGB
+				// Picture read through datatypes: its own pixels
+				data->argb[0] = argb;
+				argb = 0;
+#endif
 
 				// Do we have an animation frame?
 				if (ilbm->flags & ILBMF_IS_ANIM_BRUSH && ilbm->anim->frame_count > 0)
@@ -1163,6 +1466,9 @@ Image_Data *read_image(char *name, OpenImageInfo *info)
 		L_FreeILBM(ilbm);
 	}
 
+#ifdef IMAGE_ARGB
+	FreeVec(argb);
+#endif
 	return 0;
 }
 
@@ -1299,6 +1605,11 @@ void free_image(Image_Data *image)
 	// Valid image?
 	if (image)
 	{
+#ifdef IMAGE_ARGB
+		FreeVec(image->argb[0]);
+		FreeVec(image->argb[1]);
+#endif
+
 		// handle OS 3.5 icons
 		if (IconBase->lib_Version >= 44 && image->new_diskobj)
 		{
@@ -1631,6 +1942,12 @@ BOOL LIBFUNC L_RemapImage(REG(a0, Image_Data *image), REG(a1, struct Screen *scr
 	// Only works under OS39
 	if (!image || ((struct Library *)GfxBase)->lib_Version < 39)
 		return 0;
+
+#ifdef IMAGE_ARGB
+	// A true colour image needs no pens on a true colour screen
+	if (image->argb[0] && argb_target(screen->RastPort.BitMap))
+		return 1;
+#endif
 
 	// Is image a new icon?
 	if (image->new_diskobj)

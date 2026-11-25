@@ -3,7 +3,7 @@
 # lister, copies a file and a drawer (dates kept), deletes a file and a
 # drawer with Delete All, makes a drawer, extracts a tar archive with the
 # xadopus module, opens the type-ahead field of a lister and closes it by
-# activating the other lister.
+# activating the other lister, extracts an LHA archive with xadopus.
 # shellcheck source=lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 M=$TEST_WORK/scenario
@@ -73,5 +73,23 @@ read -r other _ <<< "$(lister_window right)" || true
 [[ -n $other ]] && xd windowfocus "$other"
 pause 2
 alive; step "type-ahead field closed by another window" $?
+
+# an LHA archive (User Menu: View archive and Extract archive go to XAD;
+# tests/lha.py writes it, as Linux systems seldom have an LHA packer)
+L=$M/lha
+rm -rf "$L" "$M/xadlha"; mkdir -p "$L/files" "$M/xadlha"
+printf 'archived file\n' > "$L/files/one.txt"; printf 'second file\n' > "$L/files/two words.txt"
+binary_file "$L/files/blob.bin" 3000
+python3 "$(dirname "${BASH_SOURCE[0]}")/lha.py" "$L/test.lha" "$L/files"/*
+pause 1
+setpath right "$(aros_path "$M/xadlha")/" && setpath left "$(aros_path "$L")/"
+wait_screen "$(scaled 20)" 1
+# rows: files, test.lha
+click_row "$ROW2"
+dopus_cmd "+XADExtract"
+lha_extracted() { diff -r "$L/files" "$M/xadlha"; }
+r=1; wait_until "$(scaled 20)" lha_extracted && r=0
+pause 2
+step "xadopus extract lha" $r
 
 finish gui-scenario

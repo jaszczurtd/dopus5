@@ -94,7 +94,7 @@ short function_run(FunctionHandle *handle)
 	handle->func_parameters.flags |= handle->func_additional_flags;
 
 	// Initialise output handle
-	strcpy(handle->output_handle, environment->env->output_device);
+	strcpy(handle->output_handle, environment_output_device());
 	StrConcat(handle->output_handle, environment->env->output_window, sizeof(handle->output_handle) - 1);
 	StrConcat(handle->output_handle, "/AUTO/SCREEN ", sizeof(handle->output_handle) - 1);
 	StrConcat(handle->output_handle,

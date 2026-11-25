@@ -1,0 +1,83 @@
+#!/usr/bin/env python3
+"""linuxconfig.py <file>...: the AmigaDOS instructions of the stock button
+banks and filetypes of DOpus (basedata.lha) for Linux. On Linux an AmigaDOS
+instruction is a command line of the Linux shell (Program/function_script.c),
+so the stock ones that call Amiga programs become their Linux counterparts:
+
+  Ed (edit)            the text editor of the desktop (default for text/plain)
+  MultiView            xdg-open, the program of the desktop for the type
+  Version FILE FULL    file
+  newshell             the internal command Linux TERMINAL
+
+Only instructions with exactly the stock text change, so those a user wrote
+stay; files that are no button bank or filetype (IFF FORM with FUNC chunks,
+layout in usermenu.py) stay as they are. Prints the number of changed
+instructions per changed file."""
+import os
+import struct
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from usermenu import chunks  # noqa: E402
+
+INST_COMMAND, INST_AMIGADOS = 0, 1
+EDITOR = 'gtk-launch "$(xdg-mime query default text/plain)"'
+NEW_FILE = 'f="%s"; touch -- "$f" && ' + EDITOR + ' "$f"'
+LINUX = {
+    "Ed {F}": (INST_AMIGADOS, 'set -- {F}; ' + EDITOR + ' "$@" || xdg-open "$1"'),
+    "Ed {f}": (INST_AMIGADOS, 'f={f}; ' + EDITOR + ' "$f" || xdg-open "$f"'),
+    "Ed {RsEnter filename to create new file:Untitled}":
+        (INST_AMIGADOS, NEW_FILE % "{RsEnter filename to create new file:Untitled}"),
+    "Ed {Rs Enter filename for the new file}":
+        (INST_AMIGADOS, NEW_FILE % "{Rs Enter filename for the new file}"),
+    "SYS:Utilities/MultiView {f} PUBSCREEN {Qs}": (INST_AMIGADOS, "xdg-open {f}"),
+    "Version FILE FULL {f}": (INST_AMIGADOS, "file -- {f}"),
+    "newshell": (INST_COMMAND, "Linux TERMINAL"),
+}
+FUNC_HEAD = 22  # CFG_FUNC before the instructions
+
+
+def convert_func(chunk):
+    """the FUNC chunk with stock instructions replaced, and their number"""
+    out, pos, changed = bytearray(chunk[:FUNC_HEAD]), FUNC_HEAD, 0
+    while pos < len(chunk):
+        end = chunk.find(b"\0", pos)
+        if end < 0 or end + 3 > len(chunk):
+            return chunk, 0  # not the layout expected: leave it
+        text, itype = chunk[pos:end], struct.unpack(">h", chunk[end + 1:end + 3])[0]
+        new = LINUX.get(text.decode("latin-1")) if itype == INST_AMIGADOS else None
+        if new:
+            itype, text = new[0], new[1].encode("latin-1")
+            changed += 1
+        out += text + b"\0" + struct.pack(">h", itype)
+        pos = end + 3
+    return bytes(out), changed
+
+
+def convert(path):
+    data = open(path, "rb").read()
+    if data[:4] != b"FORM" or len(data) < 12:
+        return 0
+    items, changed = chunks(data), 0
+    body = data[8:12]
+    for cid, chunk in items:
+        if cid == b"FUNC":
+            chunk, n = convert_func(chunk)
+            changed += n
+        body += cid + struct.pack(">I", len(chunk)) + chunk + (b"\0" if len(chunk) & 1 else b"")
+    if changed:
+        open(path, "wb").write(b"FORM" + struct.pack(">I", len(body)) + body)
+        print("linuxconfig.py: %s: %d instructions for Linux" % (path, changed))
+    return changed
+
+
+def main(paths):
+    if not paths:
+        sys.exit(__doc__)
+    for path in paths:
+        if os.path.isfile(path):
+            convert(path)
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

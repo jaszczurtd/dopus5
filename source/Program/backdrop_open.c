@@ -226,6 +226,13 @@ void backdrop_object_open(BackdropInfo *info,
 				// And ignore execute for fake icons
 				else if (!got_icon && stricmp(FilePart(default_tool), "execute") == 0)
 					default_tool = 0;
+#ifdef DOPUS_AXRT
+				// A file without an icon of its own opens as in a lister (its
+				// filetype, then the Linux desktop): the tool of the stand-in
+				// icon is an Amiga program, which the runtime mostly lacks
+				else if (!got_icon)
+					default_tool = 0;
+#endif
 			}
 
 			// No default tool?
@@ -399,7 +406,7 @@ void backdrop_object_open(BackdropInfo *info,
 						// Open output
 						lsprintf(output,
 								 "%s%s/AUTO/CLOSE/WAIT/SCREEN %s",
-								 environment->env->output_device,
+								 environment_output_device(),
 								 environment->env->output_window,
 								 get_our_pubscreen());
 						if (!(out = Open(output, MODE_OLDFILE)))

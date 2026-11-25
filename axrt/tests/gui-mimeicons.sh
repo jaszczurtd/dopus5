@@ -78,4 +78,35 @@ xwd -root -silent > "$shot"
 left=$(python3 "$T/theme.py" count "$shot" | awk '$2 > 0 { printf " %s:%s", $1, $2 }')
 step "icon lister closed" "$([[ -z $left ]] && alive && echo 0 || echo 1)" "(theme icons still shown:$left)"
 
+
+# Long names break into lines under the icon (on Linux the label splitting of
+# the desktop settings is on), as in the icon view of a Linux file manager:
+# one line of this name would be about 190 pixels wide, the icon is 48. The
+# width of the icon and its label is that of the pixels in the lister that
+# differ from its background
+L=$TEST_WORK/labels
+rm -rf "$L"; mkdir -p "$L"; echo text > "$L/config-6.14.0-37-generic"
+before=$(xd search --onlyvisible --name "" 2>/dev/null | sort)
+win=""
+dopus_cmd "+ScanDir $(aros_path "$L")/ NEW MODE=ICON SHOWALL"
+wait_until "$(scaled 30)" new_lister
+new_lister
+wait_screen 60 2
+width=""
+if [[ -n $win ]]; then
+    width=$(xwd -silent -id "$win" 2>/dev/null | xwdtopnm 2>/dev/null | python3 -c 'import re, sys
+from collections import Counter
+d = sys.stdin.buffer.read(); m = re.match(rb"P6\s+(\d+)\s+(\d+)\s+\d+\s", d)
+w, h, px = int(m.group(1)), int(m.group(2)), d[m.end():]
+# inside the borders, title, toolbar and status lines
+x0, x1, y0, y1 = 12, w - 30, 80, h - 50
+pix = lambda x, y: px[(y * w + x) * 3:(y * w + x) * 3 + 3]
+bg = Counter(pix(x, y) for y in range(y0, y1, 4) for x in range(x0, x1, 4)).most_common(1)[0][0]
+xs = [x for y in range(y0, y1) for x in range(x0, x1) if pix(x, y) != bg]
+print(max(xs) - min(xs) + 1 if xs else 0)')
+    xd mousemove $((wx + 16)) $((wy + 16)) click 1; pause 2
+fi
+r=1; [[ -n $width && $width -gt 30 && $width -le 100 ]] && r=0
+step "a long name breaks into lines under its icon" $r "(icon and label ${width:-?} pixels wide)"
+
 finish gui-mimeicons

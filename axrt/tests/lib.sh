@@ -13,6 +13,7 @@
 #   DOPUS_LOG    output of that process
 #   GUI_WAIT     factor for the waits after actions (default 1; larger for
 #                sanitizer and Valgrind runs)
+#   SHOT_DIR     directory for a screenshot of each failing step (optional)
 
 export LC_ALL=C.UTF-8
 : "${TEST_WORK:?TEST_WORK is not set}" "${DOPUS_PID:?DOPUS_PID is not set}"
@@ -64,16 +65,42 @@ setpath() {
     xd key ctrl+x; xd type --delay 40 "$2"; xd key Return; pause 0.8
 }
 
-# dopus_cmd <text>: run a DOpus command through Settings/Execute Command
-dopus_cmd() {
+# lister_title <left|right>: the window title of that lister; it names the
+# drawer once the lister has read it ("ROOT:..open")
+lister_title() { xd getwindowname "$(lister_window "$1" | cut -d' ' -f1)" 2>/dev/null; }
+
+# showing <left|right> <end of the title>: the lister has read that drawer
+showing() { [[ $(lister_title "$1") == *"$2" ]]; }
+
+# goto_dir <left|right> <host path>: show the drawer in that lister and wait
+# until its title names it. A lister that reads its drawer again (after a
+# change in it, or after its drawer was deleted) ignores the click into its
+# path field: then once more
+goto_dir() {
+    local n
+    for n in 1 2 3; do
+        wait_screen "$(scaled 20)" 1
+        setpath "$1" "$(aros_path "$2")" || return 1
+        wait_until "$(scaled 10)" showing "$1" "${2##*/}" && return 0
+    done
+    return 1
+}
+
+# execute_command <button x> <text>: Opus/Execute Command with that text,
+# then a button of its requester (OK 558, Terminal 628, Cancel 720)
+execute_command() {
     xd mousemove 150 700 click 1; pause 0.4
     xd mousedown 3; sleep 0.3; xd mousemove 15 15; sleep 0.3; xd mousemove 95 68; sleep 0.3; xd mouseup 3
     wait_until "$(scaled 20)" requester_window; pause 1
     xd mousemove 639 421 click 1; pause 0.3
     guard || return 1
-    xd key ctrl+x; xd type --delay 40 "$1"; xd mousemove 558 444 click 1
-    wait_until "$(scaled 20)" no_requester; pause 2.5
+    xd key ctrl+x; [[ -n $2 ]] && xd type --delay 40 "$2"
+    xd mousemove "$1" 444 click 1
+    wait_until "$(scaled 20)" no_requester
 }
+
+# dopus_cmd <text>: run a DOpus command ("+...") through Execute Command
+dopus_cmd() { execute_command 558 "$1"; pause 2.5; }
 
 # binary_file <path> <size>: binary data that no type of the MIME database
 # claims, the same every time (random bytes may look like a type: a % at the
@@ -108,7 +135,18 @@ step() {
     else
         echo "FAIL $1${3:+ $3}"
         fails=$((fails + 1))
+        shot
     fi
+}
+
+# shot: the screen as SHOT_DIR/[memcheck-]<test>-<failure number>.png
+shot() {
+    [[ -n ${SHOT_DIR:-} ]] || return 0
+    local name=${GUI_PREFIX:-}
+    name=${name%%:*}
+    name=${name:+$name-}$(basename "$0" .sh)-$fails
+    mkdir -p "$SHOT_DIR" &&
+        xwd -silent -root 2>/dev/null | xwdtopnm 2>/dev/null | pnmtopng > "$SHOT_DIR/$name.png" 2>/dev/null
 }
 
 # wait_stable <limit s> <stable s> <command...>: wait until the output of the
@@ -155,6 +193,28 @@ xwd_sum() {
     read -r -a h <<< "$(head -c 80 "$f" | od -An -tu4 --endian=big -w80)"
     tail -c +$((h[0] + h[19] * 12 + 1)) "$f" | md5sum
     rm -f "$f"
+}
+
+# screen_part <left> <top> <width> <height>: that part of the screen as a
+# binary PPM (P6), as pnmcut writes it
+screen_part() {
+    xwd -root -silent 2>/dev/null | xwdtopnm 2>/dev/null |
+        pnmcut -left "$1" -top "$2" -width "$3" -height "$4" 2>/dev/null
+}
+
+# changed_centre <a.pnm> <b.pnm>: "x y", the middle of the pixels that differ
+# between two pictures of the same size from screen_part (from their top
+# left corner); nothing when they are the same
+changed_centre() {
+    python3 -c 'import re
+import sys
+def ppm(name):  # width, height, RGB bytes
+    d = open(name, "rb").read(); m = re.match(rb"P6\s+(\d+)\s+(\d+)\s+\d+\s", d)
+    return int(m.group(1)), int(m.group(2)), d[m.end():]
+w, h, a = ppm(sys.argv[1]); _, _, b = ppm(sys.argv[2])
+diff = [i // 3 for i in range(0, w * h * 3, 3) if a[i:i + 3] != b[i:i + 3]]
+xs = [i % w for i in diff]; ys = [i // w for i in diff]
+print((min(xs) + max(xs)) // 2, (min(ys) + max(ys)) // 2) if diff else None' "$1" "$2"
 }
 
 # wait_screen <limit s> <stable s>: until the screen stops changing (DOpus

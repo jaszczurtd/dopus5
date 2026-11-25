@@ -94,6 +94,23 @@ static void devlist_lock_name(BPTR lock, char *buffer, long len)
 #endif
 }
 
+#ifdef DOPUS_AXRT
+	// The places of the device list are non-binding assigns (linux_places.c)
+	#define DEVLIST_PLACE(type) ((type) == DLT_NONBINDING)
+#else
+	#define DEVLIST_PLACE(type) 0
+#endif
+
+// Full name of the target of an assign of the DOS list for the FULL list
+static void devlist_entry_name(struct DosList *entry, char *buffer, long len)
+{
+	// a non-binding assign has its path, no lock
+	if (DEVLIST_PLACE(entry->dol_Type))
+		stccpy(buffer, (char *)entry->dol_misc.dol_assign.dol_AssignName, len);
+	else
+		devlist_lock_name(entry->dol_Lock, buffer, len);
+}
+
 // DEVICELIST internal function
 DOPUS_FUNC(function_devicelist)
 {
@@ -317,7 +334,8 @@ DOPUS_FUNC(function_devicelist)
 			while ((list_entry = NextDosEntry(list_entry, type_order[type])))
 			{
 				// Valid device?
-				if (list_entry->dol_Type == DLT_DIRECTORY || list_entry->dol_Task)
+				if (list_entry->dol_Type == DLT_DIRECTORY || list_entry->dol_Task ||
+					DEVLIST_PLACE(list_entry->dol_Type))
 				{
 					// Convert name
 					BtoCStr(list_entry->dol_Name, device_name, 32);
@@ -329,7 +347,7 @@ DOPUS_FUNC(function_devicelist)
 
 					// Get pathname
 					if (full)
-						devlist_lock_name(list_entry->dol_Lock, handle->work_buffer, 256);
+						devlist_entry_name(list_entry, handle->work_buffer, 256);
 					else
 						handle->work_buffer[0] = 0;
 
@@ -753,22 +771,23 @@ DOPUS_FUNC(function_devicelist)
 				}
 
 				// Create an entry for this node
-				last_entry = add_file_entry(
-					lister->cur_buffer,
-					create_file_entry(
-						lister->cur_buffer,
-						0,
-						(char *)(node + 1),
-						(node->ln_Type == DLT_DIRECTORY || node->ln_Type == 255) ? DLT_DIRECTORY : DLT_DEVICE,
-						ENTRY_DEVICE,
-						date,
-						comment,
-						0,
-						(node->ln_Type == 255) ? SUBENTRY_BUFFER : 0,
-						handle->work_buffer,
-						0,
-						0),
-					(node->ln_Type == 255 && last_entry) ? last_entry : add_after);
+				last_entry = add_file_entry(lister->cur_buffer,
+											create_file_entry(lister->cur_buffer,
+															  0,
+															  (char *)(node + 1),
+															  (node->ln_Type == DLT_DIRECTORY || node->ln_Type == 255 ||
+															   DEVLIST_PLACE(node->ln_Type))
+																  ? DLT_DIRECTORY
+																  : DLT_DEVICE,
+															  ENTRY_DEVICE,
+															  date,
+															  comment,
+															  0,
+															  (node->ln_Type == 255) ? SUBENTRY_BUFFER : 0,
+															  handle->work_buffer,
+															  0,
+															  0),
+											(node->ln_Type == 255 && last_entry) ? last_entry : add_after);
 			}
 
 			// Find entry at the end of the list

@@ -465,6 +465,9 @@ enum {
 	GAD_SETTINGS_VOLUME_SLIDER,
 	GAD_FILETYPES_UP_ICON_MENU,
 	GAD_FILETYPES_DOWN_ICON_MENU,
+#ifdef DOPUS_AXRT
+	GAD_ENVIRONMENT_TERMINAL_KEEP,	// Linux: the terminal stays open after a command
+#endif
 };
 
 enum {

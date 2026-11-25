@@ -4,7 +4,8 @@
 # window carries its title and the program name, follows a change of the
 # title, takes the focus and comes to the front on a click, is drawn again
 # after the other window covered it, comes back from the minimised state,
-# and Alt+Tab switches between it and the other window. The borderless
+# and Alt+Tab switches between it and the other window, after which text
+# typed into the lister comes without Alt. The borderless
 # button bank is an ordinary window (below an active xlogo) that stays off
 # the panel and the pager, like a tool palette, while an Intuition menu stays
 # a dock.
@@ -110,6 +111,13 @@ pause 0.5
 xd key alt+Tab
 wait_until "$(scaled 5)" active_is "$lw"
 step "Alt+Tab returns to the lister" $?
+
+# the window manager grabs the keyboard after the press of Alt went to the
+# lister and gets its release: text typed into the lister afterwards comes
+# without Alt (AxRT kept Alt down, and the path came out as Alt characters)
+setpath left "$(aros_path "$M/win_one")/"
+wait_until "$(scaled 10)" title_has win_one
+step "text typed after Alt+Tab reaches the lister without Alt" $? "($(prop "$lw" _NET_WM_NAME))"
 
 # the borderless button bank: an ordinary window of the session, a tool
 # palette (the window manager keeps the skip states it asked for)

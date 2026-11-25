@@ -83,6 +83,18 @@
    fun:X11Cl__Root__New
 }
 
+# The busy pointer (the watch of the cursor theme), which the X11 driver
+# creates at the first busy window and keeps for the run, with libXcursor's
+# data for its display: one record each, however often windows get busy.
+{
+   axrt-x11-busy-pointer
+   Memcheck:Leak
+   match-leak-kinds: definite
+   ...
+   fun:XCreateFontCursor
+   fun:X11Cl__Hidd_Gfx__SetCursorShape
+}
+
 # The name of the X11 driver object, which lives for the whole run.
 {
    axrt-x11-driver-name

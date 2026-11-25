@@ -25,7 +25,13 @@ For more information on Directory Opus for Windows please see:
 
 const ModuleInfo module_info = {1, "about.module", 0, 0, 0};
 
+#ifdef DOPUS_AXRT
+// The proportional fonts of the Linux desktop run wider than their nominal
+// width, which cut the header lines
+const ConfigWindow about_window = {{POS_CENTER, POS_CENTER, 62, 8}, {0, 0, 22 + logo_width, 26 + logo_height}};
+#else
 const ConfigWindow about_window = {{POS_CENTER, POS_CENTER, 50, 8}, {0, 0, 22 + logo_width, 26 + logo_height}};
+#endif
 
 const struct TagItem copyright_tags[] = {{GTCustom_LayoutRel, GAD_ABOUT_COPYRIGHT}, {TAG_END}},
 

@@ -140,7 +140,7 @@ DOPUS_FUNC(function_runprog)
 			output = handle->work_buffer + 904;
 			lsprintf(output,
 					 "%s%s/AUTO/CLOSE/WAIT/SCREEN %s",
-					 environment->env->output_device,
+					 environment_output_device(),
 					 environment->env->output_window,
 					 get_our_pubscreen());
 

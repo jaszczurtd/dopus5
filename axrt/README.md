@@ -74,6 +74,9 @@ one hour early). The features and fixes of the port that need the runtime:
   waits for the application's reply without the Workbench lock;
 - commodity hotkeys with Control, Alt or Amiga that also work while
   another X11 program has the focus (grabbed on the X root window);
+- keys whose release went to another X11 program are released on the next
+  focus change (after Alt+Tab of the window manager, Alt stayed held and
+  letters came out as Alt characters);
 - `RAM:` as an emul-handler volume "RAM Disk" on a directory of the host
   that the AxRT programs of the user share (`AXRT_RAM_DIR`, else
   `/dev/shm/axrt-ram-<uid>`; `ram-handler` when the directory is not safe
@@ -241,8 +244,8 @@ doubled `/`, or a `..` component) are neither listed nor extracted.
 ## Tests
 
 `run-tests.sh` tests an existing build (from `build-all.sh` or the
-incremental make): runtime probes, GUI tests driven with `xdotool`, and
-DOpus under Valgrind's memcheck. `build-all.sh --test` installs the extra
+incremental make): runtime probes, GUI tests driven with `xdotool`, quitting
+during the start, and DOpus under Valgrind's memcheck. `build-all.sh --test` installs the extra
 packages with the others (`xvfb`, `xdotool`, `x11-apps`, `x11-utils`,
 `procps`, `shared-mime-info`) and runs the tests after the build.
 
@@ -250,8 +253,13 @@ packages with the others (`xvfb`, `xdotool`, `x11-apps`, `x11-utils`,
 axrt/run-tests.sh                            # all parts, own Xvfb display
 axrt/run-tests.sh --axrt-work /path/to/work --only probes,gui
 axrt/run-tests.sh --only gui --wm marco      # GUI tests under marco
+axrt/run-tests.sh --only gui --gui-tests scenario,mimeicons
 axrt/build-all.sh --install-deps --axrt-patch /tmp/axrt.patch --test
 ```
+
+`--gui-tests` picks GUI tests by the name of `tests/gui-<name>.sh` for the
+GUI and memcheck parts. Every failing GUI step leaves a screenshot in
+`logs/shots` of the work directory.
 
 `--wm marco` starts marco, the window manager of the MATE session, on the
 test display; the GUI tests then run with window management and keyboard
@@ -260,7 +268,8 @@ the X class `AxRT_Window`. With a window manager `tests/gui-windows.sh`
 runs too: a lister next to `xlogo` carries its title and the program name
 in its X window, takes the focus and comes to the front on a click, is
 drawn again after `xlogo` covered it, comes back after being minimised, and
-Alt+Tab switches between the two. The borderless button bank is an ordinary
+Alt+Tab switches between the two; a path typed into the lister afterwards
+arrives without Alt. The borderless button bank is an ordinary
 window that an active `xlogo` covers and that stays off the panel and the
 pager, while an Intuition menu stays a dock.
 
@@ -272,7 +281,10 @@ pager, while an Intuition menu stays a dock.
   without a change notification for its drawer, the read protection of a
   file and a drawer the user may not read, `MODE_NEWFILE` on a file the
   user may not write, the task count, re-laying
-  out a PNG icon. `probes/ramdisk.c` checks `RAM:` on the directory of the
+  out a PNG icon, the picture datatypes on a PNG with and without alpha and
+  a JPEG (the size from `DTM_FRAMEBOX` with a FrameInfo alone, as Show asks,
+  and the ARGB pixels), and starting a process whose parent's current
+  directory was deleted. `probes/ramdisk.c` checks `RAM:` on the directory of the
   run (`AXRT_RAM_DIR`): files written through AmigaDOS, the host and C
   stdio, links inside it and to `ROOT:`, and the clipboard. `run-tests.sh`
   also starts its roles as separate programs: a file of one program in
@@ -294,7 +306,8 @@ pager, while an Intuition menu stays a dock.
   directory of
   `Program/linux_places_host.c`.
 - GUI tests (`tests/gui-*.sh`) on a fresh run directory: copy with dates,
-  Delete All, makedir, `+XADExtract`, the type-ahead field of a lister
+  Delete All, makedir, `+XADExtract` on a tar and an LHA archive (written
+  by `tests/lha.py`), the type-ahead field of a lister
   closed by another window, scrolling 400 entries, a lister
   window moved over another, theme icons in icon mode, a background copy of
   968 files while shell commands change both directories, and the device
@@ -312,7 +325,41 @@ pager, while an Intuition menu stays a dock.
   list of all applications for a file of no known type, the entry the
   application then gets in the Open With menu, and the list for plain text
   with its default. `gui-desktop.sh` copies a file into the
-  XDG desktop directory and back out and watches its icon on the desktop.
+  XDG desktop directory and back out, watches its icon on the desktop and
+  double-clicks it (the file has no icon of its own, so it opens as in a
+  lister, through `xdg-open`). `gui-media.sh` mounts a medium under `/mnt`
+  (`tests/mountns.py`; `run-tests.sh` starts DOpus in a user and mount
+  namespace of its own when the system gives one to a user, otherwise the
+  test does not run), watches its disk icon on the desktop, hides it from
+  the hidden list of the Desktop page and with a right-click and Shift,
+  takes it off the list again and unmounts it while DOpus runs.
+  `gui-images.sh` checks pictures in other
+  formats than IFF ILBM: before DOpus starts, `run-tests.sh` puts the
+  pictures of `tests/pictures.py` into the lister toolbar (a PNG with an
+  alpha channel, a JPEG and a PNG icon); the test finds each on the screen
+  in full colour, the transparent pixels showing the toolbar and the
+  partly transparent ones blended with it, opens the PNG and the JPEG with
+  Show and compares the window with the picture, and finds a PNG icon of
+  a file in a lister in icon mode. `gui-gone.sh` deletes the directory a
+  lister shows and waits for the lister to show the directory above it.
+  `gui-shell.sh` loads a button bank of `tests/bank.py` with AmigaDOS
+  instructions and checks the shell lines they make: names and paths with
+  characters of the shell, `{s}`, `{d}`, `{o-}`, a terminal with wait for
+  close, CD destination, output to a file.
+  `gui-environment.sh`, last, sets a terminal of its own and keep open off
+  on the Terminal page of the Environment editor, checks that Execute
+  Command's Terminal button uses it, opens Information on a file, saves
+  the environment from the Settings menu and reads the WBPattern option in
+  the file.
+  `gui-execute.sh` runs a command line through Execute Command (it must
+  run in the directory of the source lister), then one with the Terminal
+  button (also with a syntax error in the line), the Linux command on files
+  and a directory whose names hold characters of the shell (they must
+  arrive unchanged, nothing may run from them), User Menu Pack tar.gz on
+  the same files and NewShell. The terminal is a recording
+  `x-terminal-emulator` first in `PATH` that runs the command it gets.
+  The icon test also checks that a long name breaks into lines under its
+  icon.
   `gui-drag.sh` drags a file into the other lister, onto a
   Linux program's window and from a Linux program onto a lister; the Linux
   side is `tests/xdnd-peer.c`, a host program that acts as XDND target (an
@@ -326,7 +373,11 @@ pager, while an Intuition menu stays a dock.
   the fixture icons on the screen. AxRT still takes `HOME:` from the user's
   passwd entry, so two runs of the same user must not overlap. At the end
   `SIGTERM` has to make DOpus quit with status 0.
-- memcheck: the scenario, the icon test and the drag test under `valgrind --tool=memcheck`
+- quit: 50 starts of DOpus that get `SIGTERM` at a random moment of their
+  first 2.5 s, as at a logout right after the login; every one has to end
+  within 60 s.
+- memcheck: the scenario, the icon test, the drag test and the picture
+  test (Show closes its own screen) under `valgrind --tool=memcheck`
   with `--fair-sched=yes` (otherwise a thread spinning on a runtime
   spinlock can hold up the others for seconds), quit through `SIGTERM`,
   leak check. `tests/memcheck.supp` holds the
@@ -402,6 +453,14 @@ Places where AxRT needs different code than AROS, guarded by `DOPUS_AXRT`:
   Processes" semaphore until `IPC_Free()`, so the main process waits for
   them at exit instead of sleeping; `IPC_Free()` drops its ports under
   `Forbid()`; `DOPUS_IPC_WATCHDOG` (see Diagnostics).
+- `Library/images.c`, `Library/images.h`: a button image that is no IFF
+  ILBM is read through datatypes (PNG, JPEG and the other picture types of
+  the runtime), and a true colour icon (`.info` with PNG imagery) keeps its
+  ARGB pixels besides the planar stand-in of icon.library. On a screen
+  deeper than 8 bits these images are drawn with their alpha channel
+  (`WritePixelArrayAlpha()`), scaled and cropped like planar images; a
+  screen with a palette gets a planar copy (a colour cube of six levels per
+  gun, transparent pixels as pen 0).
 - `Library/launcher.c`, `Library/wb.c`: an `AppEntry` is freed after all
   receivers replied to its removal, not after five seconds.
 - `Program/linux_places.c`, `Program/function_devicelist.c`,
@@ -412,7 +471,17 @@ Places where AxRT needs different code than AROS, guarded by `DOPUS_AXRT`:
   emul-handler, like `ROOT:`). The runtime's devices (`EMU:`, `RAM:`) and
   assigns (`C:`, `LIBS:` ...) stay hidden, and so does a `RAM Disk:` that is
   memory of the DOpus process. Assign paths in the full list are shown by
-  volume (`ROOT:...`).
+  volume (`ROOT:...`). The assigns are non-binding (`AssignPath()`): an
+  assign to a lock keeps its directory open in emul-handler, and the
+  kernel would refuse to unmount the medium while DOpus runs. The hidden
+  list of the desktop (Desktop page of the Environment editor, or a
+  right-click with Shift on a selected disk icon) hides media too.
+- `Program/desktop.c`, `Modules/configopus/config_environment_desktop.c`:
+  the name of a hidden disk is copied through a pointer into its
+  allocation, not through the 4-byte field it runs past (a fortified
+  `strcpy()` stopped DOpus when a disk was hidden). A disk hidden with a
+  right-click and Shift gets the size of its data, not of the list node
+  too, and the list changes under an exclusive lock.
 - `Program/linux_launch.c`, `Program/linux_places_host.c`: the host path of
   a file of `RAM Disk:` for Linux programs (opening, drag and drop) comes
   from `AXRT_RAM_MOUNT`, which the runtime sets while `RAM:` is on a
@@ -452,14 +521,110 @@ Places where AxRT needs different code than AROS, guarded by `DOPUS_AXRT`:
   programs. Changes that arrive while the lister is busy are read once it
   is free. A function started during either reread still takes that lister
   as its source or destination (`lister_busy_for_function()`), waits for
-  the reread and then runs, instead of finding no lister.
+  the reread and then runs, instead of finding no lister. When the
+  directory is gone (deleted or moved by another program), the lister shows
+  the nearest directory above it that exists and makes that its current
+  directory, so the functions it starts can run.
 - `Include/libraries/dopus5.h`, `Library/64bit.c`: file sizes above 2 GiB
   come from the runtime's 64-bit examine data; `join` uses 64-bit sizes.
 - `Modules/play/play_host.c`: playback through `pw-play`.
 - `Library/config_open.c`: the default lister format hides dot files.
 - `Program/environment.c`, `Program/linux_places_host.c`: the first time on
-  Linux the desktop folder becomes the XDG desktop directory
-  (`env_pad_15` records it, so a later choice of the user stays).
+  Linux the desktop folder becomes the XDG desktop directory, then long
+  icon labels break into lines under the icon, also inside a word
+  (Environment, Desktop: split and force split labels), as in the icon
+  view of a Linux file manager, and the WBPattern prefs go off, so that the
+  background pictures of DOpus show (the runtime has neither those prefs
+  nor their editor). `env_pad_15` records each step, so a later choice of
+  the user stays.
+- `Program/misc_proc.c`, `Program/linux_launch.c`,
+  `Program/linux_launch_host.c`: Execute Command takes command lines of the
+  Linux shell (`/bin/sh -c`) and runs them in the directory of the source
+  lister (the home directory without a source lister; nothing when the
+  source lister shows no host directory, such as an FTP site): OK in the
+  background, the Terminal button (instead of CLI) in the terminal of the
+  desktop, which shows the exit status and stays open until Enter, also
+  after a syntax error. A line that starts with `+` stays a DOpus command.
+  NewShell opens the terminal of the desktop there: `x-terminal-emulator`
+  (which Debian-based systems point to the desktop's terminal), else
+  `xdg-terminal-exec` or a known terminal.
+- `Modules/configopus/config_environment_data.c`,
+  `Modules/configopus/string_data.c`, `Program/linux_launch.c`: the
+  Environment page CLI Launching is the page Terminal: a terminal command
+  of its own (a program and its option that runs a command, such as
+  `xterm -e` or `gnome-terminal --`; empty for the terminal of the
+  desktop), whether the terminal stays open after a command, and the
+  maximum length of a command line. Every terminal of the Linux commands
+  uses it; the output windows of AmigaDOS programs stay `CON:`, so the
+  settings of the CON: window and the stack are gone from the page. The
+  editor's texts for Linux replace the built-in ones of the same numbers
+  (`string_data.c`, with new numbers in `config_linux.h`).
+- `Modules/configopus/config_environment*.c`, `Library/libinit.c`: the
+  Environment editor shows no options without a meaning on Linux. The
+  page WB Emulation is gone (its two options for Linux, Prefer Datatypes
+  for Showing Pictures and 'Create Shortcut' in desktop icon menus, are on
+  the page Desktop), and so are DOS patches (listers follow every change of
+  their directory; the library never installs the patches), Hide Bad Disks,
+  the hidden list of bad disks, NewIcons (icon.library reads them) and the
+  WBPattern prefs. The page Display is gone too: DOpus is always on the
+  Linux desktop (an own screen of the runtime looked the same), and
+  Information always opens the information window of DOpus (the
+  Workbench information of the runtime opened nothing); `environment.c`
+  sets both at every load. The palette has no presets for the system pens
+  of an own screen. The options about positions in `.info` files and the
+  More tool have Linux descriptions, the hidden list of the Desktop page
+  lists the mounted media with the disks, and the editor window is wider
+  for the fonts of the desktop.
+- `Program/function_data.c`, `Program/linux_launch.c`: the internal
+  command `Linux [TERMINAL] <command line>` runs a command line of the
+  Linux shell in the source directory, in the background or (`TERMINAL`)
+  in the terminal of the desktop. The selected files are the arguments of
+  the command line: `"$@"` for all of them, `"$1"` for the first, by their
+  names in that directory (`./` before a name that starts with `-`), and
+  `$DOPUS_SOURCE` and `$DOPUS_DEST` hold the host directories of the
+  source and the destination (Execute Command sets them too). So no file
+  or directory name passes through the shell as text, whatever characters
+  it has. DOpus codes such as `{f}`, `{O}`, `{s}` or `{d}` in the line put
+  in host paths and names quoted for the shell, as in the AmigaDOS
+  instructions below. `axrt/usermenu.py`, which `prepare-run.sh`
+  runs, gives the stock User Menu archive entries for Linux: View archive
+  and Extract archive through XAD (which reads LHA and LZX too), Pack
+  tar.gz, tar.xz, zip, 7z and lha with `Linux TERMINAL ... "$@"` (the
+  archive goes into the source directory under the name asked for); the
+  AmigaDOS `lha` and `lzx` entries go, as Linux has no LZX packer.
+- `Program/function_parse.c`, `Program/function_script.c`,
+  `Program/linux_launch.c`: an AmigaDOS instruction of a button, a menu,
+  a hotkey or a filetype is a command line of the Linux shell. Its codes
+  put in host paths (`{f}`, `{F}`, `{s}`, `{d}` ...) and names (`{o}`,
+  `{O}`, `./` before a leading `-`), each quoted for the shell where it
+  lands, outside quotes, in `'...'` or in `"..."`, and within a command
+  substitution (`$(...)`, backquotes) as outside quotes again, so no name
+  runs as code. A path names a soft link itself, not its target. `{o-}`
+  strips the suffix inside the quotes, and a file chosen in a requester
+  goes in as its host path, while typed text stays as it is. A name
+  without a host path (RAM Disk: in memory, FTP), a name alone in a
+  directory without one, or a line that does not fit the maximum line
+  length runs none of the function's lines, with a beep. The lines of a
+  function go to a
+  shell script in the temporary directory of Linux, which removes itself;
+  the flags of the function choose its directory (CD destination, else the
+  source), a terminal (output window; wait for close keeps it open with the
+  exit status), whether DOpus waits for its end (not run async: then the
+  listers are read again and output to a file goes to the text viewer).
+  Workbench, script and ARexx instructions stay with AmigaDOS.
+  `axrt/linuxconfig.py`, which `prepare-run.sh` runs, gives the stock
+  banks and filetypes Linux counterparts of the Amiga programs they call:
+  Ed becomes the desktop's text editor, MultiView `xdg-open`, Version
+  `file`, newshell `Linux TERMINAL`.
+- `Program/about.c`, `Modules/about/about.c`, `Modules/about/about_data.c`,
+  `Include/dopus/version.h`: the About window names the program Linux Opus
+  (`[Linux-x86_64]`), the author of the Linux port and the port's
+  repository, and is wider, so that the header lines fit in the
+  proportional fonts of the desktop.
+- `Program/backdrop_open.c`: a double-click on a desktop icon of a file
+  without an icon of its own opens the file as a double-click in a lister
+  does (its filetype, then the Linux desktop), not with the default tool of
+  the stand-in icon.
 - `Program/backdrop_leftout.c`: a desktop shortcut links to the volume
   name of its target (`ROOT:...`), which AxRT stores as the host path, so
   that Linux programs can follow it too.

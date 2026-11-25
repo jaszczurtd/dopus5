@@ -150,7 +150,7 @@ BOOL file_launch(char *name, short wb, char *curdir)
 	// Output window
 	lsprintf(output,
 			 "%s%s/AUTO/CLOSE/WAIT/SCREEN %s",
-			 environment->env->output_device,
+			 environment_output_device(),
 			 environment->env->output_window,
 			 get_our_pubscreen());
 

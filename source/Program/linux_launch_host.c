@@ -27,6 +27,7 @@ modify it under the terms of the AROS Public License version 1.1.
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <sys/wait.h>
@@ -267,7 +268,51 @@ static void *reaper(void *arg)
 	return 0;
 }
 
-int launchhost_spawn(const char *dir, char *const argv[])
+/* launchhost_environ() with vars ("NAME=value", a list ending with 0, or 0)
+   set in it, in place of variables of the same names */
+static char **environ_with(char *const vars[])
+{
+	char **env, **out;
+	size_t count = 0, extra = 0, n = 0, i;
+
+	if (!(env = launchhost_environ()))
+		return 0;
+	if (!vars || !vars[0])
+		return env;
+	while (env[count])
+		count++;
+	while (vars[extra])
+		extra++;
+	if (!(out = calloc(count + extra + 1, sizeof(char *))))
+	{
+		launchhost_environ_free(env);
+		return 0;
+	}
+	for (i = 0; i < count; i++)
+	{
+		size_t len = strcspn(env[i], "="), v;
+		int set = 0;
+
+		for (v = 0; v < extra && !set; v++)
+			set = env_is(vars[v], env[i], len);
+		if (set)
+			free(env[i]);
+		else
+			out[n++] = env[i];
+	}
+	free(env);
+	for (i = 0; i < extra; i++)
+		if (!(out[n++] = strdup(vars[i])))
+		{
+			launchhost_environ_free(out);
+			return 0;
+		}
+	return out;
+}
+
+/* launchhost_spawn() with vars set in the environment of the program; with
+   wait, returns when the program has ended */
+static int spawn_env(const char *dir, char *const argv[], char *const vars[], int wait)
 {
 	posix_spawn_file_actions_t fa;
 	posix_spawnattr_t attr;
@@ -278,7 +323,7 @@ int launchhost_spawn(const char *dir, char *const argv[])
 	pid_t pid;
 	int err;
 
-	if (!(env = launchhost_environ()))
+	if (!(env = environ_with(vars)))
 		return ENOMEM;
 
 	// A DOpus task may block signals; the program starts with none blocked,
@@ -306,6 +351,14 @@ int launchhost_spawn(const char *dir, char *const argv[])
 	launchhost_environ_free(env);
 	if (err)
 		return err;
+	if (wait)
+	{
+		int status;
+
+		while (waitpid(pid, &status, 0) < 0 && errno == EINTR)
+			;
+		return 0;
+	}
 
 	// A thread collects the exit status, so that no zombie stays behind;
 	// without the thread it stays until DOpus quits
@@ -315,4 +368,219 @@ int launchhost_spawn(const char *dir, char *const argv[])
 	(void)pthread_create(&thread, &tattr, reaper, (void *)(intptr_t)pid);
 	pthread_attr_destroy(&tattr);
 	return 0;
+}
+
+int launchhost_spawn(const char *dir, char *const argv[])
+{
+	return spawn_env(dir, argv, 0, 0);
+}
+
+/************************************ Shell and terminal ************************************/
+
+// Directory for a command: the given one, else the home directory
+static const char *start_dir(const char *dir)
+{
+	const char *home;
+
+	if (dir && *dir)
+		return dir;
+	return ((home = getenv("HOME")) && *home) ? home : "/";
+}
+
+// Is the program in PATH and executable? full receives its path
+static int in_path(const char *name, char *full, size_t len)
+{
+	const char *path = getenv("PATH"), *p, *end;
+
+	for (p = (path && *path) ? path : "/usr/local/bin:/usr/bin:/bin"; *p; p = end + (*end ? 1 : 0))
+	{
+		size_t n;
+
+		end = strchr(p, ':');
+		if (!end)
+			end = p + strlen(p);
+		n = (size_t)(end - p);
+		if (n && n + 1 + strlen(name) < len)
+		{
+			memcpy(full, p, n);
+			full[n] = '/';
+			strcpy(full + n + 1, name);
+			if (access(full, X_OK) == 0)
+				return 1;
+		}
+	}
+	return 0;
+}
+
+// The terminal of the desktop: x-terminal-emulator, which Debian-based
+// systems (Ubuntu, Mint) point to the terminal of the desktop, then
+// xdg-terminal-exec, then known terminals. 0 when there is none
+static const char *terminal_program(char *full, size_t len)
+{
+	static const char *const names[] = {"x-terminal-emulator",
+										"xdg-terminal-exec",
+										"mate-terminal",
+										"gnome-terminal",
+										"xfce4-terminal",
+										"konsole",
+										"lxterminal",
+										"xterm",
+										0};
+	int i;
+
+	for (i = 0; names[i]; i++)
+		if (in_path(names[i], full, len))
+			return names[i];
+	return 0;
+}
+
+// argv[0..n-1], then args (0, or a list ending with 0); free() the result
+static char **with_args(char *const head[], int n, char *const args[])
+{
+	char **argv;
+	int count = 0, i;
+
+	while (args && args[count])
+		count++;
+	if (!(argv = malloc(sizeof(char *) * (n + count + 1))))
+		return 0;
+	for (i = 0; i < n; i++)
+		argv[i] = head[i];
+	if (count)
+		memcpy(argv + i, args, sizeof(char *) * count);
+	argv[n + count] = 0;
+	return argv;
+}
+
+int launchhost_shell(const char *dir, const char *command, char *const args[], char *const vars[])
+{
+	char *const head[] = {"/bin/sh", "-c", (char *)command, "sh"};
+	char **argv;
+	int err;
+
+	if (!(argv = with_args(head, 4, args)))
+		return ENOMEM;
+	err = spawn_env(start_dir(dir), argv, vars, 0);
+	free(argv);
+	return err;
+}
+
+/* The terminal with a command (or a shell without one): program, the
+   terminal of the settings ("<program> <option that runs a command>", e.g.
+   "xterm -e"; 0, "" or "CON:" for the terminal of the desktop). With
+   keep_open it shows the exit status and stays open until Enter is pressed,
+   with wait it returns when the terminal program has ended */
+static int terminal_run(const char *program,
+						const char *dir,
+						const char *command,
+						char *const args[],
+						char *const vars[],
+						int keep_open,
+						int wait)
+{
+	// The command line runs in a shell of its own, so that the end runs
+	// also when the line has a syntax error
+	static char keep[] =
+		"l=$1; shift; /bin/sh -c \"$l\" sh \"$@\"; status=$?; echo; "
+		"printf '[%d] Press Enter to close ' \"$status\"; read _";
+	static char run[] = "l=$1; shift; exec /bin/sh -c \"$l\" sh \"$@\"";
+	// (the setting has at most 79 characters: 40 words; the command adds 6)
+	char full[1024], *copy = 0, *word, *save, *head[48], **argv;
+	const char *name = 0;
+	int i = 0, n = 0, err;
+
+	if (program && *program && strcasecmp(program, "CON:"))
+	{
+		// The words of the settings; without a command, not the option that
+		// runs one
+		if (!(copy = strdup(program)))
+			return ENOMEM;
+		for (word = strtok_r(copy, " \t", &save); word && n < 40; word = strtok_r(0, " \t", &save))
+			head[n++] = word;
+		if (!(command && *command) && n > 1 && head[n - 1][0] == '-')
+			n--;
+		i = n;
+	}
+	if (!i)
+	{
+		if (!(name = terminal_program(full, sizeof(full))))
+		{
+			free(copy);
+			return ENOENT;
+		}
+		head[i++] = full;
+	}
+	if (command && *command)
+	{
+		// How each terminal of the desktop takes a command with arguments
+		if (name && !strcmp(name, "gnome-terminal"))
+			head[i++] = "--";
+		else if (name && (!strcmp(name, "xfce4-terminal") || !strcmp(name, "mate-terminal")))
+			head[i++] = "-x";
+		else if (name && strcmp(name, "xdg-terminal-exec"))
+			head[i++] = "-e";
+		head[i++] = "/bin/sh";
+		head[i++] = "-c";
+		head[i++] = (keep_open) ? keep : run;
+		head[i++] = "sh";
+		head[i++] = (char *)command;
+	}
+	else
+		args = 0;
+	if (!(argv = with_args(head, i, args)))
+		err = ENOMEM;
+	else
+	{
+		err = spawn_env(start_dir(dir), argv, vars, wait);
+		free(argv);
+	}
+	free(copy);
+	return err;
+}
+
+int launchhost_terminal(const char *program,
+						const char *dir,
+						const char *command,
+						char *const args[],
+						char *const vars[],
+						int keep_open)
+{
+	return terminal_run(program, dir, command, args, vars, keep_open, 0);
+}
+
+int launchhost_script(const char *program,
+					  const char *script,
+					  char *const vars[],
+					  int terminal,
+					  int keep_open,
+					  int wait)
+{
+	char *line, *argv[] = {"/bin/sh", (char *)script, 0};
+	const char *p;
+	size_t n = 0;
+	int err;
+
+	if (!terminal)
+		return spawn_env(0, argv, vars, wait);
+
+	// "/bin/sh '<script>'" for the terminal's shell, the name quoted
+	for (p = script; *p; p++)
+		n += (*p == '\'') ? 4 : 1;
+	if (!(line = malloc(n + 12)))
+		return ENOMEM;
+	strcpy(line, "/bin/sh '");
+	for (p = script, n = strlen(line); *p; p++)
+	{
+		if (*p == '\'')
+		{
+			memcpy(line + n, "'\\''", 4);
+			n += 4;
+		}
+		else
+			line[n++] = *p;
+	}
+	strcpy(line + n, "'");
+	err = terminal_run(program, 0, line, 0, vars, keep_open, wait);
+	free(line);
+	return err;
 }

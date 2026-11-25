@@ -19,7 +19,8 @@ modify it under the terms of the AROS Public License version 1.1.
  * shared by the AxRT programs of the user. When the runtime could not use
  * that directory, RAM Disk: is memory of this process that no Linux program
  * sees, and stays hidden. The XDG directories and the media are made assigns
- * here, so that the rest of DOpus can use them like any other device.
+ * here, so that the rest of DOpus can use them like any other device:
+ * non-binding assigns, which keep no directory open.
  */
 
 #include "dopus.h"
@@ -157,7 +158,7 @@ static void places_read_mounts(Place *list, short *count)
 		*end = 0;
 		places_unescape(point);
 
-		if (strncmp(point, "/media/", 7) && strncmp(point, "/run/media/", 11) && strncmp(point, "/mnt/", 5))
+		if (!places_media_dir(point))
 			continue;
 
 		lsprintf(path, "ROOT:%s", point + 1);
@@ -245,7 +246,10 @@ void places_sync(void)
 
 	ObtainSemaphore(&places_sync_lock);
 
-	// Make or refresh our assigns (the table only changes below, by us)
+	// Make or refresh our assigns (the table only changes below, by us).
+	// Non-binding: an assign to a lock keeps its directory open in
+	// emul-handler (opendir()), and the kernel then refuses to unmount the
+	// medium (EBUSY) as long as DOpus runs
 	for (num = 0; num < count; num++)
 	{
 		BPTR lock;
@@ -254,11 +258,9 @@ void places_sync(void)
 			continue;
 		if (!(lock = Lock(list[num].path, ACCESS_READ)))
 			continue;
-		if (!AssignLock(list[num].name, lock))
-		{
-			UnLock(lock);
+		UnLock(lock);
+		if (!AssignPath(list[num].name, list[num].path))
 			continue;
-		}
 		made_media[done] = list[num].media;
 		strcpy(made[done++], list[num].name);
 	}

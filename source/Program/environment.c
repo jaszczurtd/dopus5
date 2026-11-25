@@ -403,17 +403,35 @@ static BOOL environment_has_old_aros_workbench_look(CFG_ENVR *cfg)
 }
 
 	#ifdef DOPUS_AXRT
+// Long icon labels break into lines under the icon, at spaces and
+// punctuation and, failing those, inside a word, as in the icon view of a
+// Linux file manager (Environment, Desktop: split and force split labels)
+static void environment_linux_split_labels(CFG_ENVR *cfg)
+{
+	cfg->desktop_flags |= DESKTOPF_SPLIT_LABELS | DESKTOPF_FORCE_SPLIT;
+}
+
+// The backgrounds of DOpus instead of the WBPattern prefs, which the runtime
+// has neither as a file nor as an editor (with the option on, DOpus ignored
+// its own background pictures)
+static void environment_linux_no_wbpattern(CFG_ENVR *cfg)
+{
+	cfg->display_options &= ~DISPOPTF_USE_WBPATTERN;
+}
+
 // First use on Linux: the desktop shows the XDG desktop directory, as the
 // desktop of a Linux session does, unless the user chose another desktop
 // folder. env_pad_15 records it, so a later choice of the user stays; while
-// the directory does not exist yet (a new account), the next start tries again.
+// the directory does not exist yet (a new account), the next start tries
+// again, and the steps after this one are done meanwhile (ENV_AXRT_NO_DESKTOP)
 static void environment_linux_desktop(Cfg_Environment *env)
 {
 	CFG_ENVR *cfg = env->env;
 	char host[sizeof(cfg->desktop_location)], path[sizeof(cfg->desktop_location)];
 	BPTR lock;
 
-	if (cfg->env_pad_15 == ENV_AXRT_DESKTOP)
+	if (cfg->env_pad_15 == ENV_AXRT_DESKTOP || cfg->env_pad_15 == ENV_AXRT_LABELS ||
+		cfg->env_pad_15 == ENV_AXRT_WBPATTERN)
 		return;
 
 	// The Linux root is the volume ROOT:
@@ -424,11 +442,52 @@ static void environment_linux_desktop(Cfg_Environment *env)
 		if (path[strlen(path) - 1] != '/')
 			strcat(path, "/");
 		if (!(lock = Lock(path, ACCESS_READ)))
+		{
+			if (cfg->env_pad_15 != ENV_AXRT_NO_DESKTOP)
+			{
+				environment_linux_split_labels(cfg);
+				environment_linux_no_wbpattern(cfg);
+				cfg->env_pad_15 = ENV_AXRT_NO_DESKTOP;
+			}
 			return;
+		}
 		UnLock(lock);
 		strcpy(cfg->desktop_location, path);
 	}
-	cfg->env_pad_15 = ENV_AXRT_DESKTOP;
+	cfg->env_pad_15 = (cfg->env_pad_15 == ENV_AXRT_NO_DESKTOP) ? ENV_AXRT_WBPATTERN : ENV_AXRT_DESKTOP;
+}
+
+// Then, once: long icon labels split (environment_linux_split_labels())
+static void environment_linux_labels(Cfg_Environment *env)
+{
+	CFG_ENVR *cfg = env->env;
+
+	if (cfg->env_pad_15 != ENV_AXRT_DESKTOP)
+		return;
+	environment_linux_split_labels(cfg);
+	cfg->env_pad_15 = ENV_AXRT_LABELS;
+}
+
+// Settings with one meaning on Linux, at every load (the editor has no page
+// for them there): DOpus on the Linux desktop (an own screen of the runtime
+// looks the same: another X window on the desktop), and Information in the
+// window of DOpus (the WBInfo() of the runtime opens WANDERER:Tools/Info,
+// which it does not have: nothing opened)
+static void environment_linux_fixed(Cfg_Environment *env)
+{
+	env->env->screen_mode = MODE_WORKBENCHUSE;
+	env->env->display_options &= ~DISPOPTF_USE_WBINFO;
+}
+
+// Then, once: the WBPattern prefs off (environment_linux_no_wbpattern())
+static void environment_linux_wbpattern(Cfg_Environment *env)
+{
+	CFG_ENVR *cfg = env->env;
+
+	if (cfg->env_pad_15 != ENV_AXRT_LABELS)
+		return;
+	environment_linux_no_wbpattern(cfg);
+	cfg->env_pad_15 = ENV_AXRT_WBPATTERN;
 }
 	#endif
 
@@ -440,6 +499,13 @@ static void environment_harmonise_default_look(Cfg_Environment *env, char *name,
 		return;
 
 	cfg = env->env;
+
+	// Once for an environment: a later choice of the user (an option of the
+	// look turned off and saved) stays at the next load
+	if (cfg->env_flags & ENVF_LOOK_HARMONISED)
+		return;
+	cfg->env_flags |= ENVF_LOOK_HARMONISED;
+
 	if (!environment_has_old_aros_default_look(cfg) && !environment_has_old_aros_workbench_look(cfg) &&
 		(cfg->display_options & DISPOPTF_ICON_POS) && (cfg->display_options & DISPOPTF_REALTIME_SCROLL) &&
 		(cfg->display_options & DISPOPTF_THIN_BORDERS) && (cfg->env_flags & ENVF_BACKDROP) &&
@@ -450,7 +516,11 @@ static void environment_harmonise_default_look(Cfg_Environment *env, char *name,
 
 	cfg->display_options &= ~DISPOPTF_NO_BACKDROP;
 	cfg->display_options |= DISPOPTF_SHOW_APPICONS | DISPOPTF_SHOW_TOOLS | DISPOPTF_ICON_POS |
-							DISPOPTF_USE_WBPATTERN | DISPOPTF_REALTIME_SCROLL | DISPOPTF_THIN_BORDERS;
+							DISPOPTF_REALTIME_SCROLL | DISPOPTF_THIN_BORDERS;
+	#ifndef DOPUS_AXRT
+	// AxRT has no WBPattern prefs (environment_linux_wbpattern())
+	cfg->display_options |= DISPOPTF_USE_WBPATTERN;
+	#endif
 	cfg->env_flags |= ENVF_BACKDROP;
 	cfg->desktop_flags |= DESKTOPF_NO_BORDERS;
 	cfg->lister_options |= LISTEROPTF_2XCLICK | LISTEROPTF_TITLES | LISTEROPTF_POPUP | LISTEROPTF_EDIT_BOTH;
@@ -466,6 +536,15 @@ static void environment_harmonise_default_look(Cfg_Environment *env, char *name,
 }
 
 #endif
+
+char *environment_output_device(void)
+{
+#ifdef DOPUS_AXRT
+	return (char *)"CON:";
+#else
+	return environment->env->output_device;
+#endif
+}
 
 // Read an environment
 BOOL environment_open(Cfg_Environment *env, char *name, BOOL first, APTR prog)
@@ -514,6 +593,9 @@ BOOL environment_open(Cfg_Environment *env, char *name, BOOL first, APTR prog)
 #endif
 #ifdef DOPUS_AXRT
 		environment_linux_desktop(env);
+		environment_linux_labels(env);
+		environment_linux_wbpattern(env);
+		environment_linux_fixed(env);
 #endif
 
 		// Get maximum filename length

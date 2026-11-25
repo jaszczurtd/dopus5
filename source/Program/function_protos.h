@@ -48,6 +48,9 @@ DOPUS_FUNC(function_disk);
 DOPUS_FUNC(function_loadbuttons);
 DOPUS_FUNC(function_leaveout);
 DOPUS_FUNC(function_runprog);
+#ifdef DOPUS_AXRT
+DOPUS_FUNC(function_linux);
+#endif
 DOPUS_FUNC(function_addicon);
 DOPUS_FUNC(function_search);
 DOPUS_FUNC(function_bufferlist);

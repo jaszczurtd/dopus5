@@ -22,6 +22,9 @@ For more information on Directory Opus for Windows please see:
 */
 
 #include "dopus.h"
+#ifdef DOPUS_AXRT
+	#include "linux_launch.h"
+#endif
 
 #define MAXPARSEDEPTH 10
 
@@ -907,6 +910,69 @@ static int function_prepare_dest_entries(FunctionHandle *handle, PathNode **dest
 	return handle->dest_entry_count;
 }
 
+// A command line of the Linux shell that function_build_instruction() builds:
+// an AmigaDOS instruction (function_script.c) or the Linux command
+typedef struct
+{
+	BOOL on;		// the line is one
+	BOOL relative;	// names alone may go in: the line runs in a host directory
+	BOOL full;		// a name did not fit, or has no host path
+	short start;	// where the text of the last name begins (0x7fff: none)
+	BOOL closed;	// a closing quote follows it
+} ShellLine;
+
+// The quotes of a code: its modifier (FUNC_QUOTES, FUNC_NO_QUOTES) or the
+// default of the function; none in a command line of the Linux shell, which
+// quotes each name for the shell instead (function_add_name())
+static short function_code_quotes(unsigned char modifier, short quote_extra, BOOL shell)
+{
+	if (shell)
+		return 0;
+	if (modifier == FUNC_QUOTES)
+		return 2;
+	if (modifier == FUNC_NO_QUOTES)
+		return 0;
+	return quote_extra;
+}
+
+// A name of a code into the function string: function_add_filename(), or in
+// a command line of the Linux shell its host path, quoted (linux_shell_add();
+// -1: it does not fit within max, -2: it has no host path)
+static int function_add_name(char *buf, short max, char *path, char *name, int no_quote, short slash, ShellLine *shell)
+{
+#ifdef DOPUS_AXRT
+	if (shell->on)
+	{
+		int added;
+
+		// A name alone is relative to the directory the line runs in
+		if (!path && name && !strchr(name, ':') && !shell->relative)
+		{
+			shell->full = TRUE;
+			return -2;
+		}
+		added = linux_shell_add(buf, max, path, name, slash, &shell->start, &shell->closed);
+
+		if (added == -2)
+			shell->full = TRUE;
+		return added;
+	}
+#endif
+	return function_add_filename(buf, path, name, no_quote, slash);
+}
+
+// function_add_name() for a single name: one that does not go in makes the
+// instruction invalid
+static int function_add_one(char *buf, short max, char *path, char *name, int no_quote, short slash, ShellLine *shell)
+{
+	int added = function_add_name(buf, max, path, name, no_quote, slash, shell);
+
+	if (added >= 0)
+		return added;
+	shell->full = TRUE;
+	return 0;
+}
+
 // Build a function string with arguments and everything
 int function_build_instruction(FunctionHandle *handle,
 							   InstructionParsed *ins,
@@ -919,9 +985,11 @@ int function_build_instruction(FunctionHandle *handle,
 	PathNode *source_path_node, *dest_path_node;
 	FunctionEntry *entry = 0;
 	short len, source_len, dest_len, cont_flag = PARSE_END, max_len, limit;
+	int added;
 	UBYTE ch;
 	BOOL okay;
 	BOOL quote_flag = 0, wb_func = 0;
+	ShellLine shell = {FALSE, FALSE, FALSE, 0x7fff, FALSE};
 
 	// Inintialise some buffers
 	function_buf[0] = 0;
@@ -933,6 +1001,28 @@ int function_build_instruction(FunctionHandle *handle,
 	// If quoting filenames, this is a convenient way to know about it
 	if (!(handle->func_parameters.flags & FUNCF_NO_QUOTES))
 		quote_extra = 2;
+
+#ifdef DOPUS_AXRT
+	// An AmigaDOS instruction (function_script.c) and the arguments of the
+	// Linux command (linux_launch.c) are command lines of the Linux shell:
+	// names and paths go in as host paths, each quoted for the shell where it
+	// lands, instead of the quotes of DOpus. A name alone goes in only when
+	// the line runs in a host directory: the one of the script
+	// (function_shell_dir()), the source for the Linux command
+	if (ins && (ins->type == INST_AMIGADOS ||
+				(ins->type == INST_COMMAND && ins->command && ins->command->function == FUNC_LINUX)))
+	{
+		char *dir = (ins->type == INST_AMIGADOS) ? function_shell_dir(handle) : handle->source_path, *host;
+
+		shell.on = TRUE;
+		quote_extra = 0;
+		if (dir[0] && (host = AllocVec(1024, 0)))
+		{
+			shell.relative = linux_host_name(dir, host, 1024);
+			FreeVec(host);
+		}
+	}
+#endif
 
 	// Get instruction pointer
 	if (!instruction && ins)
@@ -1009,6 +1099,23 @@ int function_build_instruction(FunctionHandle *handle,
 		case FUNC_STRIP_SUFFIX: {
 			short cp, quote = 0;
 
+			// A shell line: within the last name, before its closing quote
+			if (shell.on)
+			{
+				for (cp = func_pos - 1 - ((shell.closed) ? 1 : 0); cp >= shell.start && function_buf[cp] != '/'; cp--)
+				{
+					if (function_buf[cp] == '.')
+					{
+						if (shell.closed)
+							function_buf[cp++] = '\'';
+						function_buf[cp] = 0;
+						func_pos = cp;
+						break;
+					}
+				}
+				break;
+			}
+
 			// Go backwards through string
 			for (cp = func_pos; cp >= 0; cp--)
 			{
@@ -1051,13 +1158,7 @@ int function_build_instruction(FunctionHandle *handle,
 		case FUNC_ONE_FILE:
 
 			// Quotes?
-			++pos;
-			if (instruction[pos] == FUNC_QUOTES)
-				quote_value = 2;
-			else if (instruction[pos] == FUNC_NO_QUOTES)
-				quote_value = 0;
-			else
-				quote_value = quote_extra;
+			quote_value = function_code_quotes(instruction[++pos], quote_extra, shell.on);
 
 			// Get next entry to use
 			if ((entry = function_get_entry(handle)))
@@ -1072,11 +1173,13 @@ int function_build_instruction(FunctionHandle *handle,
 				}
 
 				// Add name to string
-				func_pos += function_add_filename(function_buf,
-												  (entry->type != ENTRY_DEVICE) ? path_str : 0,
-												  entry->name,
-												  1,
-												  (wb_func && entry->type > ENTRY_DEVICE));
+				func_pos += function_add_one(function_buf,
+											 (shell.on) ? max_len : limit,
+											 (entry->type != ENTRY_DEVICE) ? path_str : 0,
+											 entry->name,
+											 1,
+											 (wb_func && entry->type > ENTRY_DEVICE),
+											 &shell);
 
 				// Store name
 				strcpy(handle->last_filename, handle->source_path);
@@ -1106,13 +1209,7 @@ int function_build_instruction(FunctionHandle *handle,
 		case FUNC_LAST_FILE:
 
 			// Quotes?
-			++pos;
-			if (instruction[pos] == FUNC_QUOTES)
-				quote_value = 2;
-			else if (instruction[pos] == FUNC_NO_QUOTES)
-				quote_value = 0;
-			else
-				quote_value = quote_extra;
+			quote_value = function_code_quotes(instruction[++pos], quote_extra, shell.on);
 
 			// Are quotes ok?
 			if (quote_value && !quote_flag && (func_pos == 0 || function_buf[func_pos - 1] == ' '))
@@ -1123,13 +1220,14 @@ int function_build_instruction(FunctionHandle *handle,
 				quote_flag = 1;
 			}
 
-			// Add filename
-			func_pos += function_add_filename(
-				function_buf,
-				(ch == FUNC_LAST_PATH) ? (char *)handle->last_filename : (char *)FilePart(handle->last_filename),
-				0,
-				1,
-				(wb_func && entry->type > ENTRY_DEVICE));
+			// Add filename (the name of the last file alone stays relative)
+			func_pos += function_add_one(function_buf,
+										 (shell.on) ? max_len : limit,
+										 (ch == FUNC_LAST_PATH) ? (char *)handle->last_filename : 0,
+										 (ch == FUNC_LAST_PATH) ? 0 : (char *)FilePart(handle->last_filename),
+										 1,
+										 (wb_func && entry->type > ENTRY_DEVICE),
+										 &shell);
 			break;
 
 		// All selected paths
@@ -1141,13 +1239,7 @@ int function_build_instruction(FunctionHandle *handle,
 		case FUNC_ALL_FILES:
 
 			// Quotes?
-			++pos;
-			if (instruction[pos] == FUNC_QUOTES)
-				quote_value = 2;
-			else if (instruction[pos] == FUNC_NO_QUOTES)
-				quote_value = 0;
-			else
-				quote_value = quote_extra;
+			quote_value = function_code_quotes(instruction[++pos], quote_extra, shell.on);
 
 			// Don't have cont flag set?
 			if (cont_flag)
@@ -1171,8 +1263,9 @@ int function_build_instruction(FunctionHandle *handle,
 					// Set okay flag
 					okay = 1;
 
-					// See if this would fill the buffer
-					if ((len + strlen(entry->name) + path_len + quote_value) >= max_len)
+					// See if this would fill the buffer (a shell line knows when it
+					// adds the name, quoted)
+					if (!shell.on && (len + strlen(entry->name) + path_len + quote_value) >= max_len)
 						break;
 
 					// Need a preceeding space?
@@ -1184,11 +1277,23 @@ int function_build_instruction(FunctionHandle *handle,
 					}
 
 					// Add name to function
-					len += function_add_filename(function_buf,
-												 (entry->type != ENTRY_DEVICE) ? path_str : 0,
-												 entry->name,
-												 (quote_value) ? 0 : FUNCF_NO_QUOTES,
-												 (wb_func && entry->type > ENTRY_DEVICE));
+					if ((added = function_add_name(function_buf,
+												   max_len,
+												   (entry->type != ENTRY_DEVICE) ? path_str : 0,
+												   entry->name,
+												   (quote_value) ? 0 : FUNCF_NO_QUOTES,
+												   (wb_func && entry->type > ENTRY_DEVICE),
+												   &shell)) < 0)
+					{
+						// A shell line: the next line takes it, unless it does not
+						// fit even alone or has no host path (shell.full)
+						if (first_space)
+							function_buf[--len] = 0;
+						else
+							shell.full = TRUE;
+						break;
+					}
+					len += added;
 
 					// Reload file?
 					if (handle->func_parameters.flags & FUNCF_RELOAD_FILES && entry->entry &&
@@ -1232,13 +1337,7 @@ int function_build_instruction(FunctionHandle *handle,
 		case FUNC_DEST_ONE_FILE:
 
 			// Quotes?
-			++pos;
-			if (instruction[pos] == FUNC_QUOTES)
-				quote_value = 2;
-			else if (instruction[pos] == FUNC_NO_QUOTES)
-				quote_value = 0;
-			else
-				quote_value = quote_extra;
+			quote_value = function_code_quotes(instruction[++pos], quote_extra, shell.on);
 
 			// Make sure destination entries are available
 			function_prepare_dest_entries(handle, &dest_path_node, ins);
@@ -1256,8 +1355,13 @@ int function_build_instruction(FunctionHandle *handle,
 				}
 
 				// Add name to string
-				func_pos += function_add_filename(
-					function_buf, (entry->type != ENTRY_DEVICE) ? path_str : 0, entry->name, 1, 0);
+				func_pos += function_add_one(function_buf,
+											 (shell.on) ? max_len : limit,
+											 (entry->type != ENTRY_DEVICE) ? path_str : 0,
+											 entry->name,
+											 1,
+											 0,
+											 &shell);
 
 				// Store name
 				strcpy(handle->dest_last_filename, handle->dest_path);
@@ -1277,13 +1381,7 @@ int function_build_instruction(FunctionHandle *handle,
 		case FUNC_DEST_LAST_FILE:
 
 			// Quotes?
-			++pos;
-			if (instruction[pos] == FUNC_QUOTES)
-				quote_value = 2;
-			else if (instruction[pos] == FUNC_NO_QUOTES)
-				quote_value = 0;
-			else
-				quote_value = quote_extra;
+			quote_value = function_code_quotes(instruction[++pos], quote_extra, shell.on);
 
 			// Are quotes ok?
 			if (quote_value && !quote_flag && (func_pos == 0 || function_buf[func_pos - 1] == ' '))
@@ -1297,13 +1395,14 @@ int function_build_instruction(FunctionHandle *handle,
 			// Add filename
 			if (handle->dest_last_filename[0])
 			{
-				func_pos += function_add_filename(function_buf,
-												  (ch == FUNC_DEST_LAST_PATH)
-													  ? (char *)handle->dest_last_filename
-													  : (char *)FilePart(handle->dest_last_filename),
-												  0,
-												  1,
-												  0);
+				func_pos +=
+					function_add_one(function_buf,
+									 (shell.on) ? max_len : limit,
+									 (ch == FUNC_DEST_LAST_PATH) ? (char *)handle->dest_last_filename : 0,
+									 (ch == FUNC_DEST_LAST_PATH) ? 0 : (char *)FilePart(handle->dest_last_filename),
+									 1,
+									 0,
+									 &shell);
 			}
 			break;
 
@@ -1315,13 +1414,7 @@ int function_build_instruction(FunctionHandle *handle,
 		case FUNC_DEST_ALL_FILES:
 
 			// Quotes?
-			++pos;
-			if (instruction[pos] == FUNC_QUOTES)
-				quote_value = 2;
-			else if (instruction[pos] == FUNC_NO_QUOTES)
-				quote_value = 0;
-			else
-				quote_value = quote_extra;
+			quote_value = function_code_quotes(instruction[++pos], quote_extra, shell.on);
 
 			// Don't have cont flag set?
 			if (cont_flag)
@@ -1351,8 +1444,9 @@ int function_build_instruction(FunctionHandle *handle,
 					// Set okay flag
 					okay = 1;
 
-					// See if this would fill the buffer
-					if ((len + strlen(entry->name) + path_len + quote_value) >= max_len)
+					// See if this would fill the buffer (a shell line knows when it
+					// adds the name, quoted)
+					if (!shell.on && (len + strlen(entry->name) + path_len + quote_value) >= max_len)
 						break;
 
 					// Need a preceeding space?
@@ -1364,11 +1458,23 @@ int function_build_instruction(FunctionHandle *handle,
 					}
 
 					// Add name to function
-					len += function_add_filename(function_buf,
-												 (entry->type != ENTRY_DEVICE) ? path_str : 0,
-												 entry->name,
-												 (quote_value) ? 0 : FUNCF_NO_QUOTES,
-												 0);
+					if ((added = function_add_name(function_buf,
+												   max_len,
+												   (entry->type != ENTRY_DEVICE) ? path_str : 0,
+												   entry->name,
+												   (quote_value) ? 0 : FUNCF_NO_QUOTES,
+												   0,
+												   &shell)) < 0)
+					{
+						// A shell line: the next line takes it, unless it does not
+						// fit even alone or has no host path (shell.full)
+						if (first_space)
+							function_buf[--len] = 0;
+						else
+							shell.full = TRUE;
+						break;
+					}
+					len += added;
 
 					// Done with this destination entry
 					function_end_dest_entry(handle, entry);
@@ -1409,8 +1515,13 @@ int function_build_instruction(FunctionHandle *handle,
 			}
 
 			// Add on path to function
-			StrConcat(function_buf, handle->source_path, max_len);
-			func_pos += strlen(handle->source_path);
+			if (shell.on)
+				func_pos += function_add_one(function_buf, max_len, handle->source_path, 0, 0, 0, &shell);
+			else
+			{
+				StrConcat(function_buf, handle->source_path, max_len);
+				func_pos += strlen(handle->source_path);
+			}
 			break;
 
 		// Destination directory
@@ -1426,8 +1537,13 @@ int function_build_instruction(FunctionHandle *handle,
 			}
 
 			// Add on path to function
-			StrConcat(function_buf, handle->dest_path, max_len);
-			func_pos += strlen(handle->dest_path);
+			if (shell.on)
+				func_pos += function_add_one(function_buf, max_len, handle->dest_path, 0, 0, 0, &shell);
+			else
+			{
+				StrConcat(function_buf, handle->dest_path, max_len);
+				func_pos += strlen(handle->dest_path);
+			}
 			break;
 
 		// Query info
@@ -1524,7 +1640,8 @@ int function_build_instruction(FunctionHandle *handle,
 
 		// Request arguments
 		case FUNC_REQUESTER: {
-			short ret;
+			short ret, at = strlen(function_buf);
+			unsigned char type = instruction[pos + 1];
 
 			// Handle requester
 			ret = func_requester(handle, instruction, function_buf, max_len, func_len, &pos);
@@ -1538,7 +1655,43 @@ int function_build_instruction(FunctionHandle *handle,
 
 			// Update position
 			else
+			{
 				func_pos += ret;
+
+				// A shell line: what the requester gave must be there in full
+				// (func_requester() cuts it at max_len, and returns its whole
+				// length); a file or drawer chosen goes in as its host path,
+				// quoted; typed text stays as it is
+				if (shell.on && ret > 0)
+				{
+					short got = (short)strlen(function_buf);
+
+					if (got < at || got - at < ret)
+					{
+						shell.full = TRUE;
+						func_pos = got;
+					}
+					else if (type == 'f' || type == 'F' || type == 'd')
+					{
+						char *chosen;
+
+						if ((chosen = AllocVec(ret + 1, 0)))
+						{
+							CopyMem(function_buf + at, chosen, ret);
+							chosen[ret] = 0;
+							function_buf[at] = 0;
+							func_pos = at + function_add_one(function_buf, max_len, chosen, 0, 0, 0, &shell);
+							FreeVec(chosen);
+						}
+						else
+						{
+							shell.full = TRUE;
+							function_buf[at] = 0;
+							func_pos = at;
+						}
+					}
+				}
+			}
 		}
 		break;
 
@@ -1572,6 +1725,19 @@ int function_build_instruction(FunctionHandle *handle,
 
 	// Check function is null-terminated
 	function_buf[limit] = 0;
+
+	// A shell line runs nothing when a name did not go in, or the line did
+	// not fit (the loop stops at limit, the rest left out); the script of the
+	// function then runs none of its lines (function_close_script())
+	if (shell.on && pos < func_len && cont_flag != PARSE_ABORT)
+		shell.full = TRUE;
+	if (shell.full && cont_flag != PARSE_ABORT)
+	{
+#ifdef DOPUS_AXRT
+		handle->shell_refused = TRUE;
+#endif
+		return PARSE_INVALID;
+	}
 
 	// Return flag indicates whether we need to repeat this line
 	return cont_flag;

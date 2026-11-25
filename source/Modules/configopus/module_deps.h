@@ -13,6 +13,7 @@ extern ModuleInfo module_info;
 	 IEQUALIFIER_LALT | IEQUALIFIER_RALT)
 
 void init_locale_data(struct DOpusLocale *);
+void free_locale_data(struct DOpusLocale *);
 
 #define userlibname "configopus.module"
 #define textsegmentname "\0$VER: configopus.module " LIB_STRING

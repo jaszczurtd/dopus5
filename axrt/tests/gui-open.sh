@@ -50,9 +50,7 @@ echo "not for reading" > "$M/g-noread"
 chmod 200 "$M/g-noread"
 
 setpath left "$(aros_path "$M")/"
-# the lister's title names the drawer once it has read it ("ROOT:..open")
-showing() { local g; read -r -a g <<< "$(lister_window left)" && [[ $(xd getwindowname "${g[0]}") == *..open ]]; }
-wait_until "$(scaled 30)" showing
+wait_until "$(scaled 30)" showing left ..open
 wait_screen "$(scaled 20)" 1
 # rows: a-doc.txt, b-pic.png, c-prog, d-script.sh, e-noexec.sh
 for y in "$ROW1" "$ROW2" "$ROW3" "$ROW4" $((ROW4 + 8)); do
@@ -170,7 +168,19 @@ step "Abort closes it, nothing opens" $r
 # submenu): its entry starts it on the text file, Other... lists the
 # applications for plain text with the default one selected.
 launched() { grep -qxF "$M|launch $APPS/dopus-test-viewer.desktop $M/$1" "$GIO"; }
-popup() { xd mousemove "$LIST_X" "$1"; pause 0.3; xd mousedown 3; pause 0.8; xd mousemove $((LIST_X + 52)) $(($1 + 22)); pause 0.8; }
+# popup <row y>: holds the right button on a row of the left lister, waits
+# for the popup menu (a window of its own), then moves to Open With. The menu
+# opens at the pointer: moved before the menu shows (a slow DOpus late in a
+# run), the pointer takes the menu with it, and the release hit another item
+windows_now() { xd search --onlyvisible --class '^AxRT_Window$' 2>/dev/null | sort; }
+popup() {
+    local before
+    before=$(windows_now)
+    menu_shown() { [[ -n $(comm -13 <(printf '%s\n' "$before") <(windows_now)) ]]; }
+    xd mousemove "$LIST_X" "$1"; pause 0.3; xd mousedown 3
+    wait_until "$(scaled 5)" menu_shown; pause 0.5
+    xd mousemove $((LIST_X + 52)) $(($1 + 22)); pause 0.8
+}
 
 popup "$ROW6"; xd mouseup 3
 r=1; wait_until "$(scaled 10)" openwith_list && r=0
@@ -193,8 +203,13 @@ failed() {
 [[ $r == 0 ]] || failed launch
 
 # the Open With submenu: the application's entry, then Other...
-popup "$ROW1"; xd mousemove $((LIST_X + 164)) $((ROW1 + 25)); pause 0.5; xd mouseup 3
+popup "$ROW1"; xd mousemove $((LIST_X + 164)) $((ROW1 + 25)); pause 0.5
+# the screen with the submenu open, kept for a failure (the screenshot of a
+# failing step comes seconds later)
+xwd -root -silent > "$TEST_WORK/gui-open-submenu.xwd" 2>/dev/null; xd mouseup 3
 r=1; wait_until "$(scaled 10)" launched a-doc.txt && r=0
+[[ $r == 0 || -z ${SHOT_DIR:-} ]] || { mkdir -p "$SHOT_DIR" &&
+    xwdtopnm < "$TEST_WORK/gui-open-submenu.xwd" 2>/dev/null | pnmtopng > "$SHOT_DIR/gui-open-submenu.png" 2>/dev/null; }
 step "its entry in the Open With menu starts it again" $r "$(tr '\n' ' ' 2>/dev/null < "$GIO")"
 : > "$GIO"
 popup "$ROW1"; xd mousemove $((LIST_X + 164)) $((ROW1 + 47)); pause 0.5; xd mouseup 3

@@ -300,6 +300,11 @@ typedef struct _FunctionHandle
 
 	APTR script_file;		// External script file
 	char script_name[80];	// Script file name
+#ifdef DOPUS_AXRT
+	APTR shell_file;	  // Script of the Linux shell (AmigaDOS instructions)
+	char shell_name[80];  // Its file name
+	BOOL shell_refused;	  // A command line of the shell could not be built
+#endif
 	char temp_buffer[256];	// Temporary buffer
 	char temp_name[80];		// Temporary file name
 
@@ -531,6 +536,9 @@ int function_external_command(FunctionHandle *, InstructionParsed *);
 int function_open_script(FunctionHandle *);
 int function_write_script(FunctionHandle *, char *, short);
 void function_close_script(FunctionHandle *, int);
+#ifdef DOPUS_AXRT
+char *function_shell_dir(FunctionHandle *);
+#endif
 
 short function_check_same_path(char *, char *);
 int check_file_destination(FunctionHandle *handle, FunctionEntry *entry, char *destination, short *confirm_each);

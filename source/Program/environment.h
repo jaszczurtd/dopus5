@@ -25,6 +25,11 @@ For more information on Directory Opus for Windows please see:
 #define DOPUS_ENVIRONMENT
 
 Cfg_Environment *environment_new(void);
+
+// The device of the output windows of AmigaDOS programs (CON:): on Linux
+// the setting holds the terminal of the Linux commands (Environment,
+// Terminal), and the windows stay CON:
+char *environment_output_device(void);
 void environment_free(Cfg_Environment *env);
 BOOL environment_open(Cfg_Environment *env, char *name, BOOL, APTR);
 int environment_save(Cfg_Environment *env, char *name, short, CFG_ENVR *);

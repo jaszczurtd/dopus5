@@ -34,6 +34,9 @@
 		#define PLATFORM [OS4dev]
 	#elif defined(__MORPHOS__)
 		#define PLATFORM [MOSdev]
+	#elif defined(DOPUS_AXRT)
+		#undef x86_64
+		#define PLATFORM [Linuxdev-x86_64]
 	#elif defined(__AROS__)
 		#if defined(__aarch64__)
 			#define PLATFORM [AROSdev-aarch64]
@@ -57,6 +60,9 @@
 		#define PLATFORM [OS4]
 	#elif defined(__MORPHOS__)
 		#define PLATFORM [MOS]
+	#elif defined(DOPUS_AXRT)
+		#undef x86_64
+		#define PLATFORM [Linux-x86_64]
 	#elif defined(__AROS__)
 		#undef AROS
 		#if defined(__aarch64__)

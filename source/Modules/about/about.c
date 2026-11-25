@@ -235,7 +235,11 @@ int LIBFUNC L_Module_Entry(REG(a0, struct List *files),
 			// Fill out new window
 			newwin.parent = screen;
 			newwin.dims = &dims;
+#ifdef DOPUS_AXRT
+			newwin.title = "About Linux Opus";
+#else
 			newwin.title = "About Directory Opus";
+#endif
 			newwin.locale = 0;
 			newwin.port = 0;
 			newwin.flags = WINDOW_VISITOR | WINDOW_AUTO_KEYS | WINDOW_REQ_FILL | WINDOW_SCREEN_PARENT;

@@ -219,6 +219,35 @@ static BOOL lister_host_busy_waiting(Lister *lister, BOOL abort)
 	return found;
 }
 
+// The nearest directory at or above a path that exists: the shown directory
+// may have been deleted or moved away by another program. The path keeps the
+// form of a lister path (ends with / or with the : of a volume)
+static void lister_existing_dir(char *path)
+{
+	struct Process *proc = (struct Process *)FindTask(0);
+	APTR window = proc->pr_WindowPtr;
+	BPTR lock = 0;
+	char *part;
+	int len;
+
+	// No requester for a volume that is gone
+	proc->pr_WindowPtr = (APTR)-1;
+	while (path[0] && !(lock = Lock(path, ACCESS_READ)))
+	{
+		// Up one level, unless this is the volume
+		if ((len = strlen(path)) > 0 && path[len - 1] == '/')
+			path[len - 1] = 0;
+		if (!(part = PathPart(path)) || part == path || (part[-1] == ':' && !part[0]))
+			break;
+		*part = 0;
+		if (path[strlen(path) - 1] != ':')
+			strcat(path, "/");
+	}
+	if (lock)
+		UnLock(lock);
+	proc->pr_WindowPtr = window;
+}
+
 // Notification arrived: reply at once and reread a moment later, so that a
 // burst of changes costs one reread
 static void lister_host_notify_check(Lister *lister)
@@ -250,8 +279,28 @@ static void lister_host_notify_check(Lister *lister)
 		// function that waits for it)
 		if (!(lister->flags & LISTERF_LOCK) && !lister->host_notify_reading && !lister_host_busy_waiting(lister, FALSE))
 		{
+			char path[sizeof(lister->host_notify_path)];
+
+			// A directory that is gone shows the nearest one above it, as in
+			// a Linux file manager; reading it again would leave its files
+			// on the screen, and functions would find none of them
+			stccpy(path, lister->cur_buffer->buf_Path, sizeof(path));
+			lister_existing_dir(path);
 			lister->host_notify_reading = 1;
-			read_directory(lister, lister->cur_buffer->buf_Path, GETDIRF_RESELECT);
+			if (!strcmp(path, lister->cur_buffer->buf_Path))
+				read_directory(lister, path, GETDIRF_RESELECT);
+			else
+			{
+				BPTR lock;
+
+				// The current directory of this process is the one that is
+				// gone, and a new process (the function that reads) gets a copy
+				// of it: the runtime cannot copy a lock on a deleted directory,
+				// so the function would not start
+				if ((lock = Lock(path, ACCESS_READ)))
+					UnLock(CurrentDir(lock));
+				read_directory(lister, path, GETDIRF_CANCHECKBUFS | GETDIRF_CANMOVEEMPTY);
+			}
 		}
 		else
 		{
@@ -623,7 +672,9 @@ IPC_EntryCode(lister_code)
 		// Commands
 		if (!lister->down_gadget)
 		{
-			while ((lmsg = (IPCMessage *)GetMsg(lister->ipc->command_port)) && !quit_flag)
+			// Test the quit flag first: a message taken from the port after the
+			// quit would be lost, unanswered (IPC_Free() answers what stays there)
+			while (!quit_flag && (lmsg = (IPCMessage *)GetMsg(lister->ipc->command_port)))
 			{
 				IPTR flags;
 				APTR data;

@@ -66,6 +66,216 @@ BOOL linux_host_path(const char *name, char *out, LONG len)
 	return ok;
 }
 
+// Host path of a DOpus name: the host path of its drawer and its own name.
+// A lock follows a soft link to its target, so the name of a link stays the
+// link (rm on it removes the link), and a name that does not exist (yet) has
+// one too. A name that ends with "/" keeps it; a volume or an assign alone
+// is its host directory. No requester for a volume that is not there
+BOOL linux_host_name(const char *name, char *out, LONG len)
+{
+	struct Process *proc = (struct Process *)FindTask(0);
+	APTR window = proc->pr_WindowPtr;
+	char *buf, *leaf;
+	LONG n;
+	BOOL ok, slash;
+
+	if (!*name || !(buf = AllocVec(LAUNCH_PATH_LEN, 0)))
+		return FALSE;
+	stccpy(buf, name, LAUNCH_PATH_LEN);
+	n = strlen(buf);
+	slash = (n > 1 && buf[n - 1] == '/');
+	if (slash)
+		buf[--n] = 0;
+	proc->pr_WindowPtr = (APTR)-1;
+	leaf = (char *)FilePart(buf);
+	if (leaf > buf && *leaf)
+	{
+		char keep = *leaf;
+
+		*leaf = 0;
+		ok = linux_host_path(buf, out, len);
+		*leaf = keep;
+		if (ok && strlen(out) + strlen(leaf) + 2 < (size_t)len)
+		{
+			if (out[strlen(out) - 1] != '/')
+				strcat(out, "/");
+			strcat(out, leaf);
+		}
+		else
+			ok = FALSE;
+	}
+	else
+		ok = linux_host_path(buf, out, len);
+	proc->pr_WindowPtr = window;
+	if (ok && slash && out[strlen(out) - 1] != '/' && strlen(out) + 2 < (size_t)len)
+		strcat(out, "/");
+	FreeVec(buf);
+	return ok;
+}
+
+#define SHELL_NESTING 32
+
+// Where a command line of the shell is at its end: outside quotes (0), in
+// '...' or in "...". A command substitution, $(...) or `...`, starts outside
+// quotes again, also within "..."; so does a subshell within one, (...).
+// Deeper nesting than SHELL_NESTING counts as outside quotes, where a name
+// gets '...' and stays one word in any context but "..."
+static short linux_shell_context(const char *line)
+{
+	char outer[SHELL_NESTING], close[SHELL_NESTING];
+	short context = 0, depth = 0, lost = 0;
+
+	for (; *line; line++)
+	{
+		if (context == '\'')
+		{
+			if (*line == '\'')
+				context = 0;
+		}
+		else if (*line == '\\' && line[1])
+			line++;
+		else if ((*line == '$' && line[1] == '(') || *line == '`' || (context == 0 && *line == '('))
+		{
+			// the end of a `...` that is open
+			if (*line == '`' && context == 0 && depth && close[depth - 1] == '`')
+			{
+				context = outer[--depth];
+				continue;
+			}
+			if (depth < SHELL_NESTING)
+			{
+				outer[depth] = (char)context;
+				close[depth++] = (*line == '`') ? '`' : ')';
+			}
+			else
+				lost++;
+			if (*line == '$')
+				line++;
+			context = 0;
+		}
+		else if (context == 0 && *line == ')' && (lost || (depth && close[depth - 1] == ')')))
+		{
+			if (lost)
+				lost--;
+			else
+				context = outer[--depth];
+		}
+		else if (context == '"')
+		{
+			if (*line == '"')
+				context = 0;
+		}
+		else if (*line == '\'' || *line == '"')
+			context = *line;
+	}
+	return (lost) ? 0 : context;
+}
+
+int linux_shell_quote(char *buf, int max, const char *text, short *start, BOOL *closed)
+{
+	short context = linux_shell_context(buf);
+	const char *p;
+	int o, begin;
+
+	begin = o = strlen(buf);
+	if (context == 0)
+	{
+		if (o >= max)
+			goto full;
+		buf[o++] = '\'';
+	}
+	*start = o;
+	for (p = text; *p; p++)
+	{
+		if (context == '"' ? (*p == '"' || *p == '\\' || *p == '$' || *p == '`') : (*p == '\''))
+		{
+			// "\x" in "..."; in '...' a ' closes, \' adds it, ' opens again
+			if (context == '"')
+			{
+				if (o + 2 > max)
+					goto full;
+				buf[o++] = '\\';
+			}
+			else
+			{
+				if (o + 4 > max)
+					goto full;
+				buf[o++] = '\'';
+				buf[o++] = '\\';
+				buf[o++] = '\'';
+			}
+		}
+		if (o + 1 > max)
+			goto full;
+		buf[o++] = *p;
+	}
+	*closed = (context == 0);
+	if (context == 0)
+	{
+		if (o + 1 > max)
+			goto full;
+		buf[o++] = '\'';
+	}
+	buf[o] = 0;
+	return o - begin;
+
+full:
+	buf[begin] = 0;
+	return -1;
+}
+
+int linux_shell_add(char *buf, int max, const char *path, const char *name, BOOL slash, short *start, BOOL *closed)
+{
+	char *dopus, *host;
+	const char *text;
+	int n, added;
+
+	if (!(dopus = AllocVec(LAUNCH_PATH_LEN * 2, MEMF_CLEAR)))
+		return -2;
+	host = dopus + LAUNCH_PATH_LEN;
+
+	// The DOpus name
+	if (path)
+		stccpy(dopus, path, LAUNCH_PATH_LEN);
+	if (name && strlen(dopus) + strlen(name) + 2 < LAUNCH_PATH_LEN)
+		strcat(dopus, name);
+	n = strlen(dopus);
+	if (slash && n && dopus[n - 1] != '/' && dopus[n - 1] != ':')
+		strcpy(dopus + n, "/");
+
+	// With a drawer or a volume: the host path; a name alone stays relative,
+	// with "./" before a "-" that would make it an option. Nothing (an empty
+	// path) is no name: a lock on "" is the current directory
+	text = dopus;
+	if (!*dopus)
+	{
+		FreeVec(dopus);
+		return -2;
+	}
+	if (path || strchr(dopus, ':'))
+	{
+		if (!linux_host_name(dopus, host, LAUNCH_PATH_LEN))
+		{
+			FreeVec(dopus);
+			return -2;
+		}
+		text = host;
+	}
+	else if (dopus[0] == '-')
+	{
+		if (strlen(dopus) + 3 > LAUNCH_PATH_LEN)
+		{
+			FreeVec(dopus);
+			return -1;
+		}
+		lsprintf(host, "./%s", dopus);
+		text = host;
+	}
+	added = linux_shell_quote(buf, max, text, start, closed);
+	FreeVec(dopus);
+	return added;
+}
+
 // Drawer of a host path ("/" for a file in the root)
 static void host_drawer(const char *path, char *dir)
 {
@@ -130,6 +340,232 @@ short linux_open_file(const char *name)
 BOOL linux_run_native(const char *name)
 {
 	return linux_launch(name, FALSE) == LINUX_OPEN_STARTED;
+}
+
+// Results of linux_lister_dir()
+#define LISTER_DIR_NONE 0	  // no such lister: the home directory serves
+#define LISTER_DIR_HOST 1	  // dir is its directory on the host
+#define LISTER_DIR_NO_HOST 2  // it shows something without a host path
+
+// Host directory of the source (flag LISTERF_SOURCE) or destination lister,
+// also of one that a function keeps busy
+static short linux_lister_dir(ULONG flag, char *dir, LONG len)
+{
+	char *path;
+	Lister *lister, *found = 0;
+	IPCData *ipc;
+	short result = LISTER_DIR_NONE;
+
+	dir[0] = 0;
+	if (!(path = AllocVec(LAUNCH_PATH_LEN, MEMF_CLEAR)))
+		return LISTER_DIR_NO_HOST;
+
+	// The lister may close meanwhile: take its path while it is listed
+	lock_listlock(&GUI->lister_list, FALSE);
+	if (!(found = lister_default(flag, 0)))
+	{
+		for (ipc = (IPCData *)GUI->lister_list.list.lh_Head; ipc->node.mln_Succ && !found;
+			 ipc = (IPCData *)ipc->node.mln_Succ)
+		{
+			lister = IPCDATA(ipc);
+			if (lister->flags & flag && !lister_dual_is_side(lister))
+				found = lister;
+		}
+	}
+	if (found)
+	{
+		result = LISTER_DIR_NO_HOST;
+		if (found->cur_buffer && found->cur_buffer->buf_Path[0] && !found->cur_buffer->buf_CustomHandler[0])
+			stccpy(path, found->cur_buffer->buf_Path, LAUNCH_PATH_LEN);
+	}
+	unlock_listlock(&GUI->lister_list);
+
+	if (path[0] && linux_host_path(path, dir, len))
+		result = LISTER_DIR_HOST;
+	FreeVec(path);
+	return result;
+}
+
+// Variables of a command line: DOPUS_SOURCE and DOPUS_DEST, the host
+// directories of the source and the destination ("" without one). vars
+// gets the list, ending with 0; buf holds the texts (2 * LAUNCH_PATH_LEN + 32)
+void linux_command_vars(char **vars, char *buf, const char *source, const char *dest)
+{
+	vars[0] = buf;
+	lsprintf(vars[0], "DOPUS_SOURCE=%s", source);
+	vars[1] = vars[0] + strlen(vars[0]) + 1;
+	lsprintf(vars[1], "DOPUS_DEST=%s", dest);
+	vars[2] = 0;
+}
+
+void linux_terminal_setting(char *program, LONG len, BOOL *keep_open)
+{
+	stccpy(program, environment->env->output_device, len);
+	*keep_open = !(environment->env->env_flags & ENVF_TERMINAL_CLOSE);
+}
+
+BOOL linux_execute(const char *command, BOOL terminal)
+{
+	char *dir, *dest, *buf, *vars[3], program[80];
+	BOOL keep_open;
+	int err = 1;
+
+	if (!(dir = AllocVec(LAUNCH_PATH_LEN * 4 + 32, MEMF_CLEAR)))
+		return FALSE;
+	dest = dir + LAUNCH_PATH_LEN;
+	buf = dest + LAUNCH_PATH_LEN;
+	linux_terminal_setting(program, sizeof(program), &keep_open);
+
+	// A source lister that shows no host directory (a RAM Disk: in memory,
+	// an FTP site) runs nothing: the command must not run elsewhere
+	if (linux_lister_dir(LISTERF_SOURCE, dir, LAUNCH_PATH_LEN) != LISTER_DIR_NO_HOST)
+	{
+		if (linux_lister_dir(LISTERF_DEST, dest, LAUNCH_PATH_LEN) != LISTER_DIR_HOST)
+			dest[0] = 0;
+		linux_command_vars(vars, buf, dir, dest);
+		err = (terminal) ? launchhost_terminal(program, dir, command, 0, vars, keep_open)
+						 : launchhost_shell(dir, command, 0, vars);
+	}
+	FreeVec(dir);
+	if (err)
+		DisplayBeep(GUI->screen_pointer);
+	return (BOOL)(err == 0);
+}
+
+BOOL linux_new_shell(void)
+{
+	return linux_execute(0, TRUE);
+}
+
+// Frees a list of arguments of linux_entry_args()
+static void linux_free_args(char **args)
+{
+	char **a;
+
+	if (!args)
+		return;
+	for (a = args; *a; a++)
+		FreeVec(*a);
+	FreeVec(args);
+}
+
+// The selected entries of the function as arguments of a command line that
+// runs in the source directory: their names there, "./" before a name that
+// starts with "-" (no option), the host path of a device. A list ending
+// with 0 (empty without entries); relative is set when a name needs the
+// source directory. 0 when out of memory or a device has no host path:
+// then the command must not run with part of the files
+static char **linux_entry_args(FunctionHandle *handle, BOOL *relative)
+{
+	FunctionEntry *entry;
+	char **args, *arg;
+	int count = 0, max = 16;
+	BOOL failed = FALSE;
+
+	*relative = FALSE;
+	if (!(args = AllocVec(sizeof(char *) * (max + 1), MEMF_CLEAR)))
+		return 0;
+	while (!failed && (entry = function_get_entry(handle)))
+	{
+		if (count == max)
+		{
+			char **more;
+
+			if (!(more = AllocVec(sizeof(char *) * (max * 2 + 1), MEMF_CLEAR)))
+				failed = TRUE;
+			else
+			{
+				CopyMem(args, more, sizeof(char *) * count);
+				FreeVec(args);
+				args = more;
+				max *= 2;
+			}
+		}
+		if (failed)
+			arg = 0;
+		else if (entry->type == ENTRY_DEVICE)
+		{
+			if ((arg = AllocVec(LAUNCH_PATH_LEN, 0)) && !linux_host_path(entry->name, arg, LAUNCH_PATH_LEN))
+			{
+				FreeVec(arg);
+				arg = 0;
+			}
+		}
+		else if ((arg = AllocVec(strlen(entry->name) + 3, 0)))
+		{
+			lsprintf(arg, "%s%s", (entry->name[0] == '-') ? "./" : "", entry->name);
+			*relative = TRUE;
+		}
+		if (!arg)
+			failed = TRUE;
+		else
+			args[count++] = arg;
+		function_end_entry(handle, entry, !failed);
+	}
+	if (failed)
+	{
+		linux_free_args(args);
+		return 0;
+	}
+	return args;
+}
+
+// Linux internal command: [TERMINAL] <command line of the Linux shell>. It
+// runs in the source directory, in the background, or with TERMINAL in a
+// terminal that shows its output. The selected entries are the arguments of
+// the command line, "$@" (or $1, $2 ...), and the host directories of the
+// source and the destination are in $DOPUS_SOURCE and $DOPUS_DEST: no file
+// or directory name reaches the shell as text, whatever characters it has.
+// The line goes to the shell as DOpus gives it in args, with its codes
+// replaced: names and host paths quoted for the shell, as in an AmigaDOS
+// instruction (function_build_instruction()); the ReadArgs arguments keep
+// them
+DOPUS_FUNC(function_linux)
+{
+	char *text = args, *dir, *dest, *buf, *vars[3], **files, program[80];
+	BOOL terminal = FALSE, relative, keep_open;
+	int err = 1;
+
+	// TERMINAL/S comes before the command line, as with ReadArgs
+	while (*text == ' ')
+		text++;
+	if (!strnicmp(text, "TERMINAL", 8) && (text[8] == ' ' || !text[8]))
+	{
+		terminal = TRUE;
+		for (text += 8; *text == ' '; text++)
+			;
+	}
+	if (!*text && !terminal)
+		return 1;
+
+	if (!(dir = AllocVec(LAUNCH_PATH_LEN * 4 + 32, MEMF_CLEAR)))
+		return 0;
+	dest = dir + LAUNCH_PATH_LEN;
+	buf = dest + LAUNCH_PATH_LEN;
+
+	// A source that shows no host directory runs nothing (checked before
+	// the entries, which stay selected then); without a source (a device
+	// list) only devices, whose host paths are absolute, can be arguments
+	if (!handle->source_path[0] || linux_host_path(handle->source_path, dir, LAUNCH_PATH_LEN))
+	{
+		if (!handle->dest_path[0] || !linux_host_path(handle->dest_path, dest, LAUNCH_PATH_LEN))
+			dest[0] = 0;
+		if ((files = linux_entry_args(handle, &relative)))
+		{
+			if (!relative || dir[0])
+			{
+				linux_command_vars(vars, buf, dir, dest);
+				linux_terminal_setting(program, sizeof(program), &keep_open);
+				err = (terminal) ? launchhost_terminal(program, dir, text, files, vars, keep_open)
+								 : launchhost_shell(dir, text, files, vars);
+			}
+			linux_free_args(files);
+		}
+	}
+	FreeVec(dir);
+	if (err)
+		DisplayBeep(GUI->screen_pointer);
+	return 1;
 }
 
 // Is the entry in the Open With list?

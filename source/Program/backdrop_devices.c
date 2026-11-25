@@ -229,6 +229,12 @@ short backdrop_get_devices(BackdropInfo *info)
 			struct List *search = &info->objects.list;
 
 			lsprintf(device_name, "%s:", (IPTR)media[num]);
+
+			// Hidden (Desktop page of the Environment editor): an icon
+			// already shown goes below, as it is not marked
+			if (desktop_find_hidden(device_name, FALSE))
+				continue;
+
 			while ((object = (BackdropObject *)FindName(search, media[num])))
 			{
 				if (object->type == BDO_DISK && object->device_name && !stricmp(object->device_name, device_name))

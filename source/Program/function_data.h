@@ -122,6 +122,9 @@ enum {
 	FUNC_LOADFONTS,
 	FUNC_STOPSNIFF,
 	FUNC_MAKEFILE,
+#ifdef DOPUS_AXRT
+	FUNC_LINUX,
+#endif
 };
 
 #ifndef __amigaos3__

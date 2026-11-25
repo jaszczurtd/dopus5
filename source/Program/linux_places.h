@@ -20,6 +20,15 @@ void places_sync(void);
 
 #define PLACES_NAME_LEN 32
 
+// Is this directory of the Linux file system (an absolute path) where the
+// desktop mounts removable and extra media: under /media, /run/media or
+// /mnt? Also used by the Environment editor (configopus), which lists the
+// media assigns for the hidden list of the desktop.
+static inline BOOL places_media_dir(const char *path)
+{
+	return !strncmp(path, "/media/", 7) || !strncmp(path, "/run/media/", 11) || !strncmp(path, "/mnt/", 5);
+}
+
 // Names (without colon) of the assigns made for mounted media, at most max;
 // the desktop shows them as disks (backdrop_devices.c)
 short places_media(char names[][PLACES_NAME_LEN], short max);

@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
-# Tests of the AxRT build: runtime probes, GUI tests and a memcheck run.
+# Tests of the AxRT build: runtime probes, GUI tests, quitting during the
+# start and a memcheck run.
 #
 #   run-tests.sh [--axrt-work <dir>] [--work <dir>] [--display <:n>]
-#                [--wm marco] [--only <list>] [--copy-rounds <n>]
-#                [--sanitize <kind>]
+#                [--wm marco] [--only <list>] [--gui-tests <list>]
+#                [--copy-rounds <n>] [--sanitize <kind>]
 #
 #   --axrt-work    AxRT work directory with the runtime build (default
 #                  ~/axrt-work, as build-all.sh leaves it)
@@ -14,7 +15,11 @@
 #   --wm           window manager started on the display for the GUI tests
 #                  (marco, as in the MATE session), which adds
 #                  gui-windows.sh; default: none
-#   --only         comma-separated parts: probes, gui, memcheck (default all)
+#   --only         comma-separated parts: probes, gui, quit, memcheck (default
+#                  all)
+#   --gui-tests    comma-separated GUI tests of the gui and memcheck parts, by
+#                  the name of tests/gui-<name>.sh, e.g. scenario,mimeicons
+#                  (default all); the tests run in their usual order
 #   --copy-rounds  rounds of gui-copy-stress.sh (default 1)
 #   --sanitize     thread or address: the GUI tests on that diagnostic build
 #                  (make ... SANITIZE=<kind>); its reports count as failures.
@@ -34,7 +39,8 @@ tests=$repo/axrt/tests
 axrt_work=$HOME/axrt-work
 work=${TMPDIR:-/tmp}/dopus5-axrt-tests
 display=
-only=probes,gui,memcheck
+only=probes,gui,quit,memcheck
+gui_tests=
 copy_rounds=1
 sanitize=
 wm=
@@ -45,6 +51,7 @@ while [[ $# -gt 0 ]]; do
     --work) work=$(realpath -m "$2"); shift 2 ;;
     --display) display=$2; shift 2 ;;
     --only) only=$2; shift 2 ;;
+    --gui-tests) gui_tests=$2; shift 2 ;;
     --copy-rounds) copy_rounds=$2; shift 2 ;;
     --sanitize) sanitize=$2; shift 2 ;;
     --wm) wm=$2; shift 2 ;;
@@ -52,6 +59,9 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 want() { [[ ,$only, == *,$1,* ]]; }
+for name in ${gui_tests//,/ }; do
+    [[ -f $repo/axrt/tests/gui-$name.sh ]] || { echo "run-tests: no GUI test gui-$name.sh" >&2; exit 2; }
+done
 case $sanitize in
     '') ;;
     thread|address)
@@ -105,6 +115,28 @@ else
     echo "run-tests: unexpected default hotkey bank, gui-hotkey.sh will fail" >&2
 fi
 
+# Pictures of gui-images.sh (pictures.py): the lister toolbar shows a PNG
+# with an alpha channel (Parent), a JPEG (All) and a PNG icon (both Root
+# buttons, as RootX.info: a name of the same length keeps the button bank a
+# valid IFF file)
+export PICTURES=$work/pictures
+mkdir -p "$PICTURES"
+toolbar=$run/DOpus5/Buttons/Toolbar
+if python3 "$tests/pictures.py" make "$PICTURES" &&
+    pnmtojpeg -quality=100 -sample=1x1 "$PICTURES/photo.ppm" > "$PICTURES/photo.jpg" 2> /dev/null &&
+    jpegtopnm "$PICTURES/photo.jpg" > "$PICTURES/photo-decoded.ppm" 2> /dev/null &&
+    python3 -c 'import sys
+s = open(sys.argv[1], "rb").read()
+if s.count(b"dopus5:images/Root.small") != 2:
+    sys.exit(1)
+open(sys.argv[1], "wb").write(s.replace(b"dopus5:images/Root.small", b"dopus5:images/RootX.info"))' "$toolbar"; then
+    cp "$PICTURES/alpha.png" "$run/DOpus5/Images/Parent.small"
+    cp "$PICTURES/photo.jpg" "$run/DOpus5/Images/All.small"
+    cp "$PICTURES/icon.png" "$run/DOpus5/Images/RootX.info"
+else
+    echo "run-tests: pictures for gui-images.sh not made, gui-images.sh will fail" >&2
+fi
+
 # Icon theme fixture and the environment of DOpus and of the tests
 python3 "$tests/theme.py" make "$work/xdg"
 real_home=$HOME
@@ -116,20 +148,28 @@ host_data_dirs=${XDG_DATA_DIRS:-/usr/local/share:/usr/share}
 export HOME=$work/home XDG_CONFIG_HOME=$work/home/.config XDG_CACHE_HOME=$work/home/.cache
 export XDG_DATA_HOME=$work/home/.local/share XDG_DATA_DIRS=$work/xdg
 export TEST_WORK=$work/files
+# a failing GUI step leaves a screenshot here (lib.sh)
+export SHOT_DIR=$logs/shots
 # RAM: of the AxRT programs of the tests (probes, DOpus), apart from the one
 # of the session: the runtime takes a directory of the user with mode 0700
 export AXRT_RAM_DIR=$work/ram
 mkdir -m 700 "$AXRT_RAM_DIR"
 # the XDG desktop directory, which the desktop of DOpus shows (gui-desktop.sh)
 mkdir -p "$HOME/Desktop"
-# xdg-open and gio that only record what DOpus hands to the desktop
-# (gui-open.sh): "<working directory>|<arguments>" in $TEST_WORK/<name>.log
+# xdg-open, gio and the terminal of the desktop that only record what DOpus
+# hands to the desktop (gui-open.sh, gui-execute.sh): "<working
+# directory>|<arguments>" in $TEST_WORK/<name>.log
 mkdir -p "$work/bin"
-for fake in xdg-open gio; do
+for fake in xdg-open gio x-terminal-emulator; do
     # shellcheck disable=SC2016 # $PWD and $* belong to the fake script
     printf '#!/bin/sh\nprintf "%%s|%%s\\n" "$PWD" "$*" >> "$TEST_WORK/%s.log"\n' "$fake" > "$work/bin/$fake"
     chmod +x "$work/bin/$fake"
 done
+# the terminal also runs what it gets after -e, as a terminal does, with
+# its output in $TEST_WORK/x-terminal-emulator.out (its input is /dev/null:
+# "Press Enter" ends at once)
+# shellcheck disable=SC2016 # $1, $@ and $TEST_WORK belong to the fake script
+printf '[ "$1" = -e ] && shift && exec "$@" >> "$TEST_WORK/x-terminal-emulator.out" 2>&1\n' >> "$work/bin/x-terminal-emulator"
 export PATH=$work/bin:$PATH
 # the one desktop application of the run, for plain text and PNG pictures:
 # a double-click hands such files to xdg-open (gui-open.sh, gui-ramdisk.sh),
@@ -189,6 +229,14 @@ fi
 # shellcheck source=tests/windows.sh
 . "$tests/windows.sh"
 
+# The GUI tests run DOpus in a user and mount namespace of its own when the
+# system gives one to a user (not in the container), which adds
+# gui-media.sh: it mounts a medium there (tests/mountns.py)
+mount_ns=()
+if unshare --user --map-current-user --mount true 2> /dev/null; then
+    mount_ns=(unshare --user --map-current-user --mount --)
+fi
+
 # start_dopus <log> <command...>: starts DOpus from the run directory and
 # waits until its lister window is on the screen (left of the middle; the
 # start-up picture comes first); sets dopus_pid
@@ -226,8 +274,10 @@ stop_dopus() {
 # gui_test <log> <script> [args...]; in the background, so that a signal
 # to this script does not wait for the test to end
 gui_test() {
-    local log=$1 script=$2 status
+    local log=$1 script=$2 status name
     shift 2
+    name=${script#gui-}; name=${name%.sh}
+    [[ -z $gui_tests || ,$gui_tests, == *,$name,* ]] || return 0
     DOPUS_PID=$dopus_pid DOPUS_LOG=$log "$tests/$script" "$@" > >(tee -a "$logs/gui.log") 2>&1 &
     test_pid=$!
     wait "$test_pid"
@@ -254,7 +304,7 @@ if want probes; then
             continue
         fi
         (cd "$run" && LD_LIBRARY_PATH=$run/lib META_DIR=ROOT:${TEST_WORK#/}/meta \
-            ICON_A=ROOT:${TEST_WORK#/}/icons/a ICON_B=ROOT:${TEST_WORK#/}/icons/b \
+            ICON_A=ROOT:${TEST_WORK#/}/icons/a ICON_B=ROOT:${TEST_WORK#/}/icons/b PICTURES_DIR=ROOT:${PICTURES#/} \
             timeout 180 "$work/probes/$name") > "$logs/probe-$name.log" 2>&1 < /dev/null
         grep -q "^result: PASS" "$logs/probe-$name.log"
         status=$?
@@ -385,7 +435,7 @@ if want gui; then
     else
         start_cmd=(./DOpus5/DirectoryOpus)
     fi
-    if start_dopus "$log" "${start_cmd[@]}"; then
+    if start_dopus "$log" "${mount_ns[@]}" "${start_cmd[@]}"; then
         gui_test "$log" gui-scenario.sh
         gui_test "$log" gui-stress.sh
         gui_test "$log" gui-mimeicons.sh
@@ -394,10 +444,17 @@ if want gui; then
         gui_test "$log" gui-open.sh
         gui_test "$log" gui-ramdisk.sh
         gui_test "$log" gui-desktop.sh
+        [[ ${#mount_ns[@]} -gt 0 ]] && gui_test "$log" gui-media.sh
+        gui_test "$log" gui-images.sh
+        gui_test "$log" gui-gone.sh
+        gui_test "$log" gui-execute.sh
+        gui_test "$log" gui-shell.sh
         gui_test "$log" gui-drag.sh
         gui_test "$log" gui-hotkey.sh
         # windows next to a Linux program: needs the window manager
         [[ -n $wm ]] && gui_test "$log" gui-windows.sh
+        # saves the environment: last
+        gui_test "$log" gui-environment.sh
         stop_dopus gui 120
     else
         record "gui: DOpus start" 1
@@ -410,6 +467,32 @@ if want gui; then
         grep -h "^SUMMARY: " "$logs"/sanitizer/r.* 2>/dev/null | sort | uniq -c
         record "$sanitize sanitizer: no reports ($reports files)" "$([[ $reports == 0 ]] && echo 0 || echo 1)"
     fi
+fi
+
+# SIGTERM at a random moment of the start, as at a logout right after the
+# login: DOpus must quit every time (a lister used to drop a message that
+# came after its quit, and a function then waited for the answer forever)
+if want quit; then
+    echo "== quit during the start"
+    quit_starts=${QUIT_STARTS:-50}
+    hung=0
+    for ((n = 1; n <= quit_starts; n++)); do
+        (cd "$run" && LD_LIBRARY_PATH=$run/lib exec ./DOpus5/DirectoryOpus) > "$logs/dopus-quit.log" 2>&1 < /dev/null &
+        dopus_pid=$!
+        sleep "$(awk -v r="$RANDOM" 'BEGIN { printf "%.2f", 2.5 * r / 32767 }')"
+        kill -TERM "$dopus_pid" 2>/dev/null
+        for ((i = 0; i < 120; i++)); do
+            running "$dopus_pid" || break
+            sleep 0.5
+        done
+        if running "$dopus_pid"; then
+            hung=$((hung + 1))
+            cp "$logs/dopus-quit.log" "$logs/dopus-quit-hung-$n.log"
+            kill -KILL "$dopus_pid" 2>/dev/null
+        fi
+        wait "$dopus_pid" 2>/dev/null
+    done
+    record "quit: DOpus quits on SIGTERM at any moment of its start ($quit_starts starts, $hung still running after 60 s)" "$hung"
 fi
 
 if want memcheck; then
@@ -428,6 +511,8 @@ if want memcheck; then
         GUI_WAIT=6 GUI_PREFIX="memcheck: " gui_test "$log" gui-scenario.sh
         GUI_WAIT=6 GUI_PREFIX="memcheck: " gui_test "$log" gui-mimeicons.sh
         GUI_WAIT=6 GUI_PREFIX="memcheck: " gui_test "$log" gui-drag.sh
+        # Show closes its own screen: the pointer the screen had must outlive it
+        GUI_WAIT=6 GUI_PREFIX="memcheck: " gui_test "$log" gui-images.sh
         cp "/proc/$dopus_pid/maps" "$logs/memcheck.maps" 2>/dev/null
         stop_dopus memcheck 600
     else

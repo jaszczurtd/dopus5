@@ -81,7 +81,7 @@ static void cli_build_window_name(char *buffer, int buffer_size)
 	cli_ulong_to_string(top_edge, top, sizeof(top));
 
 	buffer[0] = 0;
-	StrConcat(buffer, environment->env->output_device, buffer_size);
+	StrConcat(buffer, environment_output_device(), buffer_size);
 	StrConcat(buffer, "0/", buffer_size);
 	StrConcat(buffer, top, buffer_size);
 	StrConcat(buffer, "/512/150/DOpus 5 CLI/CLOSE/SCREEN ", buffer_size);

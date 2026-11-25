@@ -1,8 +1,14 @@
 #include "config_lib.h"
 #include "config_environment.h"
+#include "config_linux.h"
 
-// environment window dimensions
+// environment window dimensions (wider on Linux: the fonts of the desktop
+// are wider than their nominal size, the page names and labels did not fit)
+#ifdef DOPUS_AXRT
+const ConfigWindow _config_environment_window = {{POS_CENTER, POS_CENTER, 86, 14}, {0, 0, 36, 64}};
+#else
 const ConfigWindow _config_environment_window = {{POS_CENTER, POS_CENTER, 68, 14}, {0, 0, 36, 64}};
+#endif
 
 // Palette slider callback hook
 #if defined(__MORPHOS__)
@@ -40,7 +46,12 @@ const UWORD _environment_listeredit_labels[] = {MSG_LISTEREDIT_DISABLED,
 												MSG_LISTEREDIT_BOTH,
 												0},
 
+#ifdef DOPUS_AXRT
+			// (no bad disks on Linux: DOS devices are not on its desktop)
+	_environment_hidden_labels[] = {MSG_ENVIRONMENT_HIDDEN_DRIVES, 0},
+#else
 			_environment_hidden_labels[] = {MSG_ENVIRONMENT_HIDDEN_DRIVES, MSG_ENVIRONMENT_HIDDEN_BAD_DRIVES, 0},
+#endif
 
 			_environment_default_labels[] = {MSG_ENVIRONMENT_DEFAULT_NONE,
 											 MSG_ENVIRONMENT_DEFAULT_LEFTOUT,
@@ -122,13 +133,15 @@ const static struct TagItem
 	// Lister colour items
 	_environment_lister_colour_taglist[] = {{DLV_ShowSelected, 0}, {TAG_MORE, (IPTR)_environment_relative_taglist}},
 
-	// Backdrop preferences
+#ifndef DOPUS_AXRT
+	// Backdrop preferences (WBPattern, not on Linux)
 	_environment_buttons[] = {{GTCustom_Control, GAD_ENVIRONMENT_MAIN_WINDOW_FIELD},
 							  {DFB_DefPath, (IPTR) "env:sys/WBPattern.prefs"},
 							  {TAG_MORE, (IPTR)_environment_relative_taglist}},
 
 	// Backdrop prefs file
 	_environment_buttons_field[] = {{GTST_MaxChars, 80}, {TAG_MORE, (IPTR)_environment_relative_taglist}},
+#endif
 
 	// Themes preferences
 	_environment_themes_location[] = {{GTCustom_Control, GAD_ENVIRONMENT_THEMES_FIELD},
@@ -141,8 +154,10 @@ const static struct TagItem
 	// Set output window name
 	_environment_output_name_tags[] = {{GTST_MaxChars, 60}, {TAG_MORE, (IPTR)_environment_relative_taglist}},
 
-	// Set default stack
+#ifndef DOPUS_AXRT
+	// Set default stack (not on Linux)
 	_environment_stack_tags[] = {{GTIN_MaxChars, 7}, {TAG_MORE, (IPTR)_environment_relative_taglist}},
+#endif
 
 	// Command line length
 	_environment_cll_tags[] = {{GTIN_MaxChars, 4}, {TAG_MORE, (IPTR)_environment_relative_taglist}},
@@ -201,8 +216,10 @@ const static struct TagItem
 	_environment_desktop_default[] = {{GTCustom_LocaleLabels, (IPTR)_environment_default_labels},
 									  {TAG_MORE, (IPTR)_environment_relative_taglist}},
 
-	// Precision
+#ifndef DOPUS_AXRT
+	// Precision (NewIcons, not on Linux)
 	_environment_precision_taglist[] = {{GTIN_MaxChars, 3}, {TAG_MORE, (IPTR)_environment_relative_taglist}},
+#endif
 
 	// Desktop picture
 	_environment_desktop_picture[] = {{GTCustom_Control, GAD_ENVIRONMENT_PICTURE_DESK_FIELD},
@@ -290,7 +307,11 @@ const ObjectDef _config_environment_objects[] =
 		// Config item lister
 		{OD_GADGET,
 		 MY_LISTVIEW_KIND,
+#ifdef DOPUS_AXRT
+		 {0, 0, 26, 13},
+#else
 		 {0, 0, 18, 13},
+#endif
 		 {2, 2, 4, 52},
 		 0,
 		 LISTVIEWFLAG_CURSOR_KEYS,
@@ -300,7 +321,11 @@ const ObjectDef _config_environment_objects[] =
 		// Edit area
 		{OD_AREA,
 		 0,
+#ifdef DOPUS_AXRT
+		 {26, 0, SIZE_MAXIMUM, 13},
+#else
 		 {18, 0, SIZE_MAXIMUM, 13},
+#endif
 		 {8, 2, -2, 52},
 		 0,
 		 AREAFLAG_RECESSED | AREAFLAG_ERASE,
@@ -507,6 +532,8 @@ const ObjectDef _config_environment_objects[] =
 						 GAD_ENVIRONMENT_PALETTE_RESET,
 						 _environment_relative_taglist},
 
+#ifndef DOPUS_AXRT
+						// (not on Linux: the system pens are those of the desktop screen)
 						// Presets
 						{OD_GADGET,
 						 BUTTON_KIND,
@@ -526,6 +553,7 @@ const ObjectDef _config_environment_objects[] =
 						 0,
 						 GAD_ENVIRONMENT_PALETTE_LOAD,
 						 _environment_relative_taglist},
+#endif
 
 						{OD_END}},
 
@@ -612,6 +640,9 @@ const ObjectDef _config_environment_objects[] =
 						 GAD_ENVIRONMENT_HIDE_PADLOCK,
 						 _environment_relative_taglist},
 
+#ifndef DOPUS_AXRT
+						// (not on Linux: listers follow every change of their
+						// directory through inotify, Program/lister_proc.c)
 						// DOS patches: live folder updates (bound to dopus/DOSPatch
 						// ENVARC: var; behavioural toggle whose effect is most
 						// visible in lister auto-refresh, hence on this tab next
@@ -624,6 +655,7 @@ const ObjectDef _config_environment_objects[] =
 						 PLACETEXT_RIGHT,
 						 GAD_ENVIRONMENT_DOS_PATCH,
 						 _environment_relative_taglist},
+#endif
 
 						// Open new listers in dual mode
 						{OD_GADGET,
@@ -752,11 +784,14 @@ const ObjectDef _config_environment_objects[] =
 
 						{OD_END}},
 
-				// Output window
+// Output window
+#ifdef DOPUS_AXRT
+				// Linux: the terminal of the Linux commands (output windows of the
+	// AmigaDOS programs stay CON:, without settings here)
 	_environment_output_window[] =
 		{
 
-			// Output window label
+			// Terminal label
 			{OD_TEXT,
 			 TEXTPEN,
 			 {2, 2, 0, 1},
@@ -766,87 +801,143 @@ const ObjectDef _config_environment_objects[] =
 			 0,
 			 _environment_relative_taglist},
 
-			// Name
+			// Terminal command (output_device)
 			{OD_GADGET,
 			 STRING_KIND,
-			 {12, 3, SIZE_MAX_LESS - 2, 1},
+			 {14, 3, SIZE_MAX_LESS - 2, 1},
 			 {0, 4, -8, 6},
-			 MSG_ENVIRONMENT_OUTPUT_NAME,
-			 PLACETEXT_LEFT,
-			 GAD_ENVIRONMENT_OUTPUT_NAME,
-			 _environment_output_name_tags},
-
-			// Handler
-			{OD_GADGET,
-			 STRING_KIND,
-			 {12, 4, SIZE_MAX_LESS - 2, 1},
-			 {0, 12, -8, 6},
 			 MSG_ENVIRONMENT_OUTPUT_DEVICE,
 			 PLACETEXT_LEFT,
 			 GAD_ENVIRONMENT_OUTPUT_DEVICE,
 			 _environment_output_name_tags},
 
-			// Dimensions text
+			// What an empty command means
 			{OD_TEXT,
 			 TEXTPEN,
-			 {11, 5, 0, 1},
-			 {0, 27, 0, 0},
-			 MSG_ENVIRONMENT_OUTPUT_DIMENSIONS,
-			 TEXTFLAG_RIGHT_JUSTIFY,
+			 {14, 4, 0, 1},
+			 {0, 12, 0, 0},
+			 MSG_LINUX_TERMINAL_HINT,
+			 0,
 			 0,
 			 _environment_relative_taglist},
 
-			// Position display
-			{OD_AREA,
-			 TEXTPEN,
-			 {12, 5, SIZE_MAX_LESS - 2, 1},
-			 {0, 24, -8, 6},
-			 0,
-			 AREAFLAG_RECESSED | AREAFLAG_OPTIM | AREAFLAG_ERASE | TEXTFLAG_CENTER | AREAFLAG_FILL_COLOUR,
-			 GAD_ENVIRONMENT_OUTPUT_DIMENSIONS,
-			 _environment_relative_taglist},
-
-			// Set
+			// Keep the terminal open after a command
 			{OD_GADGET,
-			 BUTTON_KIND,
-			 {12, 6, SIZE_MAX_LESS - 2, 1},
-			 {0, 30, -8, 6},
-			 MSG_ENVIRONMENT_OUTPUT_SET,
-			 0,
-			 GAD_ENVIRONMENT_OUTPUT_SET,
+			 CHECKBOX_KIND,
+			 {14, 5, 0, 1},
+			 {0, 22, 26, 4},
+			 MSG_LINUX_TERMINAL_KEEP,
+			 PLACETEXT_RIGHT,
+			 GAD_ENVIRONMENT_TERMINAL_KEEP,
 			 _environment_relative_taglist},
-
-			// AmigaDOS label
-			{OD_TEXT,
-			 TEXTPEN,
-			 {2, 8, 0, 1},
-			 {0, 40, 0, 0},
-			 MSG_ENVIRONMENT_AMIGADOS,
-			 0,
-			 0,
-			 _environment_relative_taglist},
-
-			// Default stack
-			{OD_GADGET,
-			 INTEGER_KIND,
-			 {12, 9, 8, 1},
-			 {0, 44, 4, 6},
-			 MSG_ENVIRONMENT_STACK,
-			 PLACETEXT_LEFT,
-			 GAD_ENVIRONMENT_STACK,
-			 _environment_stack_tags},
 
 			// Command line length
 			{OD_GADGET,
 			 INTEGER_KIND,
-			 {12, 10, 8, 1},
-			 {0, 52, 4, 6},
+			 {14, 7, 8, 1},
+			 {0, 36, 4, 6},
 			 MSG_ENVIRONMENT_CLL,
-			 PLACETEXT_LEFT,
+			 PLACETEXT_RIGHT,
 			 GAD_ENVIRONMENT_CLL,
 			 _environment_cll_tags},
 
 			{OD_END}},
+#else
+				_environment_output_window[] =
+					{
+
+						// Output window label
+						{OD_TEXT,
+						 TEXTPEN,
+						 {2, 2, 0, 1},
+						 {0, 0, 0, 0},
+						 MSG_ENVIRONMENT_OUTPUT_WINDOW,
+						 0,
+						 0,
+						 _environment_relative_taglist},
+
+						// Name
+						{OD_GADGET,
+						 STRING_KIND,
+						 {12, 3, SIZE_MAX_LESS - 2, 1},
+						 {0, 4, -8, 6},
+						 MSG_ENVIRONMENT_OUTPUT_NAME,
+						 PLACETEXT_LEFT,
+						 GAD_ENVIRONMENT_OUTPUT_NAME,
+						 _environment_output_name_tags},
+
+						// Handler
+						{OD_GADGET,
+						 STRING_KIND,
+						 {12, 4, SIZE_MAX_LESS - 2, 1},
+						 {0, 12, -8, 6},
+						 MSG_ENVIRONMENT_OUTPUT_DEVICE,
+						 PLACETEXT_LEFT,
+						 GAD_ENVIRONMENT_OUTPUT_DEVICE,
+						 _environment_output_name_tags},
+
+						// Dimensions text
+						{OD_TEXT,
+						 TEXTPEN,
+						 {11, 5, 0, 1},
+						 {0, 27, 0, 0},
+						 MSG_ENVIRONMENT_OUTPUT_DIMENSIONS,
+						 TEXTFLAG_RIGHT_JUSTIFY,
+						 0,
+						 _environment_relative_taglist},
+
+						// Position display
+						{OD_AREA,
+						 TEXTPEN,
+						 {12, 5, SIZE_MAX_LESS - 2, 1},
+						 {0, 24, -8, 6},
+						 0,
+						 AREAFLAG_RECESSED | AREAFLAG_OPTIM | AREAFLAG_ERASE | TEXTFLAG_CENTER | AREAFLAG_FILL_COLOUR,
+						 GAD_ENVIRONMENT_OUTPUT_DIMENSIONS,
+						 _environment_relative_taglist},
+
+						// Set
+						{OD_GADGET,
+						 BUTTON_KIND,
+						 {12, 6, SIZE_MAX_LESS - 2, 1},
+						 {0, 30, -8, 6},
+						 MSG_ENVIRONMENT_OUTPUT_SET,
+						 0,
+						 GAD_ENVIRONMENT_OUTPUT_SET,
+						 _environment_relative_taglist},
+
+						// AmigaDOS label
+						{OD_TEXT,
+						 TEXTPEN,
+						 {2, 8, 0, 1},
+						 {0, 40, 0, 0},
+						 MSG_ENVIRONMENT_AMIGADOS,
+						 0,
+						 0,
+						 _environment_relative_taglist},
+
+						// Default stack
+						{OD_GADGET,
+						 INTEGER_KIND,
+						 {12, 9, 8, 1},
+						 {0, 44, 4, 6},
+						 MSG_ENVIRONMENT_STACK,
+						 PLACETEXT_LEFT,
+						 GAD_ENVIRONMENT_STACK,
+						 _environment_stack_tags},
+
+						// Command line length
+						{OD_GADGET,
+						 INTEGER_KIND,
+						 {12, 10, 8, 1},
+						 {0, 52, 4, 6},
+						 MSG_ENVIRONMENT_CLL,
+						 PLACETEXT_LEFT,
+						 GAD_ENVIRONMENT_CLL,
+						 _environment_cll_tags},
+
+						{OD_END}},
+#endif
 
 				// Lister options
 	_environment_listeroptions[] =
@@ -1044,15 +1135,43 @@ const ObjectDef _config_environment_objects[] =
 			 GAD_ENVIRONMENT_HIDDEN_DRIVES_CYCLE,
 			 _environment_hidden_drives_cycle},
 
-			// Hidden drives
+			// Hidden drives (on Linux two rows less, for the options of the
+			// page WB Emulation, which is not there)
 			{OD_GADGET,
 			 MY_LISTVIEW_KIND,
+#ifdef DOPUS_AXRT
+			 {2, 2, SIZE_MAX_LESS - 2, SIZE_MAX_LESS - 6},
+			 {8, 12, -8, -44},
+#else
 			 {2, 2, SIZE_MAX_LESS - 2, SIZE_MAX_LESS - 4},
 			 {8, 12, -8, -28},
+#endif
 			 0,
 			 0,
 			 GAD_ENVIRONMENT_HIDDEN_DRIVES,
 			 _environment_hidden_drives},
+
+#ifdef DOPUS_AXRT
+			// Prefer datatypes for showing pictures (WB Emulation elsewhere)
+			{OD_GADGET,
+			 CHECKBOX_KIND,
+			 {2, POS_RIGHT_JUSTIFY - 5, 0, 1},
+			 {8, -36, 26, 6},
+			 MSG_ENVIRONMENT_OPTIONS_SHOW_DT_FIRST,
+			 PLACETEXT_RIGHT,
+			 GAD_ENVIRONMENT_OPTIONS_SHOW_DT_FIRST,
+			 _environment_relative_taglist},
+
+			// Create Shortcut in the menus of desktop icons
+			{OD_GADGET,
+			 CHECKBOX_KIND,
+			 {2, POS_RIGHT_JUSTIFY - 4, 0, 1},
+			 {8, -28, 26, 6},
+			 MSG_ENVIRONMENT_OPTIONS_ENABLE_SHORTCUTS,
+			 PLACETEXT_RIGHT,
+			 GAD_ENVIRONMENT_OPTIONS_ENABLE_SHORTCUTS,
+			 _environment_relative_taglist},
+#endif
 
 			// Folder popup
 			{OD_GADGET,
@@ -1216,6 +1335,9 @@ const ObjectDef _config_environment_objects[] =
 				_environment_icon_colours[] =
 					{
 
+#ifndef DOPUS_AXRT
+						// (not on Linux: icon.library 44.8 reads NewIcons and PNG icons
+						// itself, newicon.library is never opened)
 						// NewIcons heading
 						{OD_TEXT,
 						 TEXTPEN,
@@ -1275,6 +1397,7 @@ const ObjectDef _config_environment_objects[] =
 						 PLACETEXT_RIGHT,
 						 GAD_ENVIRONMENT_NEWICONS_PRECISION,
 						 _environment_precision_taglist},
+#endif
 
 						// Icon settings
 						{OD_TEXT,
@@ -1411,6 +1534,9 @@ const ObjectDef _config_environment_objects[] =
 						 GAD_ENVIRONMENT_PICTURE_REQ_PREFS,
 						 _environment_relative_taglist},
 
+#ifndef DOPUS_AXRT
+						// WBPattern (not on Linux: the runtime has neither the prefs nor
+						// their editor)
 						// WBPattern title
 						{OD_TEXT,
 						 TEXTPEN,
@@ -1460,6 +1586,8 @@ const ObjectDef _config_environment_objects[] =
 						 TEXTFLAG_TEXT_STRING,
 						 GAD_ENVIRONMENT_EDIT_PATTERN,
 						 _environment_relative_taglist},
+
+#endif
 
 						// Theme folder title
 						{OD_TEXT,
@@ -1722,93 +1850,93 @@ const ObjectDef _config_environment_objects[] =
 					{
 
 						// Date format...
-							{OD_TEXT,
-							 TEXTPEN,
-							 {1, 0, 0, 0},
-							 {5, 2, 0, 0},
-							 MSG_SETTINGS_DATE_FORMAT,
-							 0,
-							 0,
+						{OD_TEXT,
+						 TEXTPEN,
+						 {1, 0, 0, 0},
+						 {5, 2, 0, 0},
+						 MSG_SETTINGS_DATE_FORMAT,
+						 0,
+						 0,
 						 _environment_relative_taglist},
 
 						// Date format gadget
-							{OD_GADGET,
-							 MX_KIND,
-							 {4, 1, 1, 1},
-							 {5, 6, 7, 1},
-							 0,
-							 PLACETEXT_RIGHT,
-							 GAD_SETTINGS_DATE_FORMAT,
+						{OD_GADGET,
+						 MX_KIND,
+						 {4, 1, 1, 1},
+						 {5, 6, 7, 1},
+						 0,
+						 PLACETEXT_RIGHT,
+						 GAD_SETTINGS_DATE_FORMAT,
 						 _environment_dateformat_taglist},
 
 						// Misc. flags...
-							{OD_TEXT,
-							 TEXTPEN,
-							 {1, 6, 0, 0},
-							 {5, 10, 0, 0},
-							 MSG_SETTINGS_MISC,
-							 0,
-							 0,
+						{OD_TEXT,
+						 TEXTPEN,
+						 {1, 6, 0, 0},
+						 {5, 10, 0, 0},
+						 MSG_SETTINGS_MISC,
+						 0,
+						 0,
 						 _environment_relative_taglist},
 
 						// Name substitution
-							{OD_GADGET,
-							 CHECKBOX_KIND,
-							 {4, 7, 0, 1},
-							 {5, 14, 26, 4},
-							 MSG_SETTINGS_NAME_SUBSTITUTION,
-							 PLACETEXT_RIGHT,
-							 GAD_SETTINGS_DATE_NAMESUB,
+						{OD_GADGET,
+						 CHECKBOX_KIND,
+						 {4, 7, 0, 1},
+						 {5, 14, 26, 4},
+						 MSG_SETTINGS_NAME_SUBSTITUTION,
+						 PLACETEXT_RIGHT,
+						 GAD_SETTINGS_DATE_NAMESUB,
 						 _environment_relative_taglist},
 
 						// 12 hour clock
-							{OD_GADGET,
-							 CHECKBOX_KIND,
-							 {4, 8, 0, 1},
-							 {5, 19, 26, 4},
-							 MSG_SETTINGS_12_HOUR_CLOCK,
-							 PLACETEXT_RIGHT,
-							 GAD_SETTINGS_DATE_12HOUR,
+						{OD_GADGET,
+						 CHECKBOX_KIND,
+						 {4, 8, 0, 1},
+						 {5, 19, 26, 4},
+						 MSG_SETTINGS_12_HOUR_CLOCK,
+						 PLACETEXT_RIGHT,
+						 GAD_SETTINGS_DATE_12HOUR,
 						 _environment_relative_taglist},
 
 						// Thousands separator
-							{OD_GADGET,
-							 CHECKBOX_KIND,
-							 {4, 9, 0, 1},
-							 {5, 24, 26, 4},
-							 MSG_SETTINGS_THOUSANDS_SEPS,
-							 PLACETEXT_RIGHT,
-							 GAD_SETTINGS_THOUSANDS_SEPS,
+						{OD_GADGET,
+						 CHECKBOX_KIND,
+						 {4, 9, 0, 1},
+						 {5, 24, 26, 4},
+						 MSG_SETTINGS_THOUSANDS_SEPS,
+						 PLACETEXT_RIGHT,
+						 GAD_SETTINGS_THOUSANDS_SEPS,
 						 _environment_relative_taglist},
 
 						// Clock format label
-							{OD_TEXT,
-							 TEXTPEN,
-							 {1, 11, 0, 0},
-							 {5, 29, 0, 0},
-							 MSG_ENVIRONMENT_CLOCK_FORMAT,
-							 0,
-							 0,
+						{OD_TEXT,
+						 TEXTPEN,
+						 {1, 11, 0, 0},
+						 {5, 29, 0, 0},
+						 MSG_ENVIRONMENT_CLOCK_FORMAT,
+						 0,
+						 0,
 						 _environment_relative_taglist},
 
 						// Clock format popup
-							{OD_GADGET,
-							 FILE_BUTTON_KIND,
-							 {4, 12, 0, 1},
-							 {5, 35, 28, 6},
-							 0,
-							 0,
-							 GAD_ENVIRONMENT_CLOCK_FORMAT_LIST,
+						{OD_GADGET,
+						 FILE_BUTTON_KIND,
+						 {4, 12, 0, 1},
+						 {5, 35, 28, 6},
+						 0,
+						 0,
+						 GAD_ENVIRONMENT_CLOCK_FORMAT_LIST,
 						 _environment_relative_taglist},
 
 						// Clock format text
-							{OD_GADGET,
-							 STRING_KIND,
-							 {4, 12, SIZE_MAX_LESS - 2, 1},
-							 {33, 35, -8, 6},
-							 0,
-							 0,
-							 GAD_ENVIRONMENT_CLOCK_FORMAT,
+						{OD_GADGET,
+						 STRING_KIND,
+						 {4, 12, SIZE_MAX_LESS - 2, 1},
+						 {33, 35, -8, 6},
+						 0,
+						 0,
+						 GAD_ENVIRONMENT_CLOCK_FORMAT,
 						 _environment_clock_format_taglist},
 
 						{OD_END}},
@@ -2189,10 +2317,17 @@ const ObjectDef _config_environment_objects[] =
 
 // Sub options
 const SubOptionHandle _environment_options[] = {
+#ifndef DOPUS_AXRT
+	// (not on Linux: DOpus is on the Linux desktop, Program/environment.c)
 	{ENVIRONMENT_DISPLAY, MSG_ENVIRONMENT_SUB_DISPLAY, _environment_display_gadgets},
+#endif
 	{ENVIRONMENT_PALETTE, MSG_ENVIRONMENT_SUB_PALETTE, _environment_palette_gadgets},
 	{ENVIRONMENT_LISTER_DISPLAY, MSG_ENVIRONMENT_SUB_LISTER_DISPLAY, _environment_lister_gadgets},
+#ifndef DOPUS_AXRT
+	// (not on Linux: two of its options are on the page Desktop, the others
+	// are about Workbench, which Linux does not have)
 	{ENVIRONMENT_DISPLAY_OPTIONS, MSG_ENVIRONMENT_SUB_WBEMULATION, _environment_options_gadgets},
+#endif
 	{ENVIRONMENT_OUTPUT_WINDOW, MSG_ENVIRONMENT_SUB_LAUNCHING, _environment_output_window},
 	{ENVIRONMENT_LISTER_OPTIONS, MSG_ENVIRONMENT_SUB_LISTER_OPTIONS, _environment_listeroptions},
 	{ENVIRONMENT_LISTER_SIZE, MSG_ENVIRONMENT_SUB_LISTER_DEFAULT, _environment_listersize},

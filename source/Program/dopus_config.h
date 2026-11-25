@@ -496,6 +496,11 @@ typedef struct
 #if defined(DOPUS_AXRT) && !defined(ENV_AXRT_DEFAULTS)
 	#define ENV_AXRT_DEFAULTS 0x4C58  // env_pad_15: Linux defaults applied (config_open.c)
 	#define ENV_AXRT_DESKTOP 0x4C59	  // env_pad_15: and the XDG desktop folder (environment.c)
+	#define ENV_AXRT_LABELS 0x4C5A	  // env_pad_15: and long icon labels split (environment.c)
+	#define ENV_AXRT_WBPATTERN 0x4C5B	// env_pad_15: and WBPattern prefs off (environment.c)
+	#define ENV_AXRT_NO_DESKTOP 0x4C5C	// env_pad_15: labels and WBPattern done, no XDG desktop folder yet
+	// env_pad_15 of an environment that had the Linux defaults (config_open.c)
+	#define ENV_AXRT_MARKED(v) ((v) >= ENV_AXRT_DEFAULTS && (v) <= ENV_AXRT_NO_DESKTOP)
 #endif
 
 	// Promoted in CONFIG_VERSION_16. Steals 4 reserved bytes so the on-disk
@@ -567,6 +572,10 @@ typedef struct
 #define ENVF_BENIFY (1 << 5)		  // Drop on Desktop saves position permanently (was dopus/ReturnOfBenify)
 #define ENVF_ENABLE_SHORTCUTS (1 << 6) // Extra desktop popup keyboard shortcuts (was dopus/EnableShortcuts)
 #define ENVF_STRIPED_ROWS (1 << 7)	   // Alternate lister rows use the stripe colour
+#define ENVF_LOOK_HARMONISED (1 << 8)  // AROS: the default look was applied once (environment.c)
+#ifdef DOPUS_AXRT
+	#define ENVF_TERMINAL_CLOSE (1 << 30)  // Linux: the terminal closes when its command ends
+#endif
 
 #define ENVNIF_ENABLE (1 << 0)
 #define ENVNIF_DISCOURAGE (1 << 1)
