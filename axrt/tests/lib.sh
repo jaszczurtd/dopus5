@@ -124,6 +124,45 @@ execute_command() {
 # dopus_cmd <text>: run a DOpus command ("+...") through Execute Command
 dopus_cmd() { execute_command 558 "$1"; pause 2.5; }
 
+# Test banks: load_bank <bank file> <name> <button>... writes a bank of
+# tests/bank.py (one column at the top right, with the window flags of the
+# Vertical bank of the run directory: in a bank of several buttons button n
+# from 0 is 13 + 12 * n below the window's top; a bank of one button is
+# wider than tall, with its drag bar on the left) and opens it with
+# LoadButtons; it succeeds once the window is up. test_bank_window <name> gives
+# the geometry of that window
+# (getwindowgeometry --shell); close_bank <bank file> <name> closes the bank
+# with CloseButtons and waits until the window is gone. The function codes
+# of the buttons ({f}, {Rd} ...) are expanded; Execute Command passes its
+# line as it is
+load_bank() {
+    local file=$1 name=$2
+    shift 2
+    python3 "$(dirname "${BASH_SOURCE[0]}")/bank.py" "$TEST_WORK/../run/DOpus5/Buttons/Vertical" \
+        "$file" "$name" 1000 60 140 "$@" || return 1
+    dopus_cmd "+LoadButtons $(aros_path "$file")"
+    wait_until "$(scaled 20)" test_bank_window "$name"
+}
+test_bank_window() {
+    local w
+    w=$(xd search --onlyvisible --name "^$1\$" 2>/dev/null | head -n 1)
+    [[ -n $w ]] && xd getwindowgeometry --shell "$w" 2>/dev/null
+}
+no_test_bank_window() { ! test_bank_window "$1" > /dev/null; }
+close_bank() {
+    dopus_cmd "+CloseButtons $(basename "$1")"
+    wait_until "$(scaled 10)" no_test_bank_window "$2"
+}
+
+# activate_lister <left|right>: a click on the lister's title bar; the
+# functions of a bank then take it as the source
+activate_lister() {
+    local g
+    read -r -a g <<< "$(lister_window "$1")" || true
+    [[ ${#g[@]} == 5 ]] || return 1
+    xd mousemove $((g[1] + 200)) $((g[2] + 10)) click 1; pause 1
+}
+
 # binary_file <path> <size>: binary data that no type of the MIME database
 # claims, the same every time (random bytes may look like a type: a % at the
 # start makes MATLAB code, a kind of plain text)

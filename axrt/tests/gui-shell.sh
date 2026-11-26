@@ -14,7 +14,6 @@
 # x-terminal-emulator first in PATH, which runs what it gets after -e.
 # shellcheck source=lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
-T=$(dirname "${BASH_SOURCE[0]}")
 W=$TEST_WORK/shell
 S="$W/sel \$(touch pwned)"
 D=$W/dest
@@ -26,9 +25,14 @@ echo x > "$D/target.txt"; ln -s "$D/target.txt" "$S/zlink"
 nothing_ran() { [[ -z $(find "$W" -name 'pwned*') ]]; }
 LONG=$(printf 'x%.0s' $(seq 1 560))
 
+# a destination lister on the right, the source on the left
+lister_window right > /dev/null || { xd mousemove 1100 600 click --repeat 2 --delay 200 1; pause 2; }
+goto_dir right "$D"
+goto_dir left "$S"
 # the bank: one column at the top right
 BANK=$W/shell.bank
-python3 "$T/bank.py" "$TEST_WORK/../run/DOpus5/Buttons/Vertical" "$BANK" "Shell test" 1000 60 140 \
+r=1
+load_bank "$BANK" "Shell test" \
     "args|0|1|printf '<%s>' {O} > args.txt" \
     "paths|0|1|printf '<%s>' {f} {s} {d} > paths.txt" \
     "strip|0|1|printf '<%s>' {o-} > strip.txt" \
@@ -38,26 +42,13 @@ python3 "$T/bank.py" "$TEST_WORK/../run/DOpus5/Buttons/Vertical" "$BANK" "Shell 
     "long|0|1|printf '<%s>' {f} > long.txt # $LONG" \
     "term|65537|1|echo terminal-\$((40 + 2))" \
     "dest|64|1|pwd > pwd.txt" \
-    "file|2|1|echo output-to-file"
-
-# a destination lister on the right, the source on the left
-lister_window right > /dev/null || { xd mousemove 1100 600 click --repeat 2 --delay 200 1; pause 2; }
-goto_dir right "$D"
-goto_dir left "$S"
-dopus_cmd "+LoadButtons $(aros_path "$BANK")"
-bank() {
-    local w
-    w=$(xd search --onlyvisible --name '^Shell test$' 2>/dev/null | head -n 1)
-    [[ -n $w ]] && xd getwindowgeometry --shell "$w" 2>/dev/null
-}
-r=1; wait_until "$(scaled 20)" bank && r=0
+    "file|2|1|echo output-to-file" && r=0
 step "the test bank opens" $r
-eval "$(bank)"
+eval "$(test_bank_window "Shell test")"
 bx=$((X + WIDTH / 2)) by=$((Y + 13))
 # press <button number>: the left lister is the source, all of it selected
 press() {
-    read -r -a g <<< "$(lister_window left)"
-    xd mousemove $((g[1] + 200)) $((g[2] + 10)) click 1; pause 1
+    activate_lister left
     click "$BUTTON_ALL"; pause 1
     xd mousemove "$bx" $((by + 12 * $1)) click 1
 }
@@ -120,9 +111,7 @@ r=1; wait_until "$(scaled 10)" no_reader && r=0
 step "the text viewer closes" $r
 
 # the other tests need the screen as it was
-dopus_cmd "+CloseButtons shell.bank"
-no_bank() { ! bank > /dev/null; }
-r=1; wait_until "$(scaled 10)" no_bank && r=0
+r=1; close_bank "$BANK" "Shell test" && r=0
 step "the test bank closes" $r
 
 finish gui-shell

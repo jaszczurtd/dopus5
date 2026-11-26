@@ -84,7 +84,7 @@ for t in "${tools[@]}"; do
 done
 [[ -f $sdk/lib/axrt.specs ]] || { echo "run-tests: no AxRT build in $axrt_work" >&2; exit 2; }
 case $work in
-    /|"$HOME"|"$repo"*) echo "run-tests: refusing work directory $work" >&2; exit 2 ;;
+    /|"$HOME"|"$repo"|"$repo"/*) echo "run-tests: refusing work directory $work" >&2; exit 2 ;;
 esac
 
 results=()

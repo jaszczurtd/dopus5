@@ -12,13 +12,28 @@
 # is). Earlier tests leave a destination lister on the right (gui-shell),
 # which would take the copy without a requester; the test turns it off and
 # leaves it so (the later tests do not use a destination). A requester left
-# open is closed, so that the later tests find the lister free.
+# open is closed, so that the later tests find the lister free. {Rd} in a
+# button asks for a drawer in a requester for drawers only
+# (Program/function_parse.c): Return in its Drawer field reads the drawer
+# typed there and the requester stays open; OK gives the drawer to the
+# command (AxRT 068: that requester has no File field, and Return took an
+# unset pointer for its text, which crashed DOpus).
 # shellcheck source=lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 editor() { xd search --onlyvisible --name '^Environment$' 2>/dev/null | head -n 1; }
 no_editor() { [[ -z $(editor) ]]; }
 opened() { [[ -n $(new_windows "$1") ]]; }
+# req_closed: the window $req is gone
+req_closed() { ! windows_now | grep -qx "$req"; }
+# close_req <x> <y>: Cancel or Abort at that point, then Escape (the
+# requester of DOpus takes it), until $req is gone
+close_req() {
+    req_closed && return 0
+    xd mousemove "$1" "$2" click 1
+    wait_until "$(scaled 5)" req_closed || xd key Escape
+    wait_until "$(scaled 5)" req_closed
+}
 
 # Settings/Environment..., the Backgrounds page (first in the list, scrolled
 # to its top), the file button of the Desktop picture
@@ -101,17 +116,47 @@ if goto_dir left "$F"; then
         pause 0.5
         xd mousemove $((X + 40)) $((Y + HEIGHT - 41)) click 1
         wait_until "$(scaled 20)" copied && r=0
-        # a requester still open keeps the lister busy for the later tests:
-        # Cancel or Abort, then Escape (the requester of DOpus takes it)
-        req_closed() { ! new_windows "$before" | grep -qx "$req"; }
-        if ! req_closed; then
-            xd mousemove $((X + WIDTH - 40)) $((Y + HEIGHT - 41)) click 1
-            wait_until "$(scaled 5)" req_closed || xd key Escape
-            wait_until "$(scaled 5)" req_closed
-        fi
+        # a requester still open keeps the lister busy for the later tests
+        close_req $((X + WIDTH - 40)) $((Y + HEIGHT - 41))
     fi
 fi
 step "a requester without a drawer starts in the home directory (copy in ~/$D, requester $size)" $r
 pause 1
 rm -rf "${home:?}/$D"
+
+# {Rd} in a button of a test bank (the left lister its source): the drawer
+# typed into the Drawer field, Return, then OK (offsets as above: the
+# requester for drawers only of the Copy destination)
+P=$TEST_WORK/filereq-rd; rm -rf "$P"; mkdir -p "$P/pick"
+BANK=$P/rd.bank
+wrote() { [[ -s $P/out.txt ]]; }
+r=1 size='no requester' kept=no
+if load_bank "$BANK" "Rd test" "rd|0|1|printf '%s' {Rd} > $P/out.txt"; then
+    # a bank of one button is wider than tall: its drag bar on the left
+    # (28x12 for "rd"); three quarters across and down is the button with
+    # the drag bar on the left or on top
+    eval "$(test_bank_window "Rd test")"
+    bx=$((X + WIDTH * 3 / 4)) by=$((Y + HEIGHT * 3 / 4))
+    activate_lister left
+    before=$(windows_now)
+    xd mousemove "$bx" "$by" click 1
+    if wait_until "$(scaled 20)" opened "$before"; then
+        pause 1.5
+        req=$(new_windows "$before" | head -n 1)
+        eval "$(xd getwindowgeometry --shell "$req" 2>/dev/null)"
+        size="${WIDTH}x$HEIGHT"
+        xd mousemove $((X + WIDTH / 2)) $((Y + HEIGHT - 65)) click 1; pause 0.4
+        guard && xd key ctrl+x && xd type --delay 40 "$(aros_path "$P/pick")" && xd key Return
+        pause 2
+        alive && ! req_closed && kept=yes
+        xd mousemove $((X + 40)) $((Y + HEIGHT - 41)) click 1
+        wait_until "$(scaled 10)" wrote && [[ $kept == yes && $(cat "$P/out.txt") == *filereq-rd/pick* ]] && r=0
+        close_req $((X + WIDTH - 40)) $((Y + HEIGHT - 41))
+    fi
+fi
+step "Return in the Drawer field of a requester for drawers only reads that drawer (requester $size, open after Return: $kept)" $r \
+    "($(cat "$P/out.txt" 2>/dev/null))"
+# the other tests need the screen as it was
+r=1; alive && close_bank "$BANK" "Rd test" && r=0
+step "the test bank of {Rd} closes" $r
 finish gui-filereq
