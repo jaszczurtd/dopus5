@@ -3,7 +3,8 @@
 # session ($HOME/Desktop in the test environment; run-tests.sh creates it), as
 # the desktop of a Linux session does: a file copied there by another
 # program appears as an icon, and goes when the file is deleted. Compares the
-# strip of the screen above the listers, where new desktop icons go.
+# strip of the screen above the listers, where new desktop icons go. GetSizes
+# on a drawer selected there runs without a source lister.
 # shellcheck source=lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 D=$HOME/Desktop
@@ -49,5 +50,35 @@ fi
 rm -f "$F"
 r=1; wait_until "$(scaled 30)" same && r=0
 step "the icon goes when the file is deleted" $r
+
+# GetSizes (button 19 of the Vertical bank) on a drawer selected on the
+# desktop: the source is then the desktop directory, without a lister, and
+# GetSizes took the block size from the directory of a lister that is not
+# there (DOpus went down on the bad pointer)
+G=$D/dopus-desktop-sizes
+mkdir -p "$G"
+head -c 300000 /dev/zero > "$G/data.bin"
+r=1 ix=
+if wait_until "$(scaled 30)" changed; then
+    pause 2
+    grab "$TEST_WORK/desktop-drawer.pnm"
+    read -r ix iy <<< "$(changed_centre "$TEST_WORK/desktop-drawer.pnm" "$TEST_WORK/desktop-empty.pnm")"
+fi
+if [[ -n $ix ]]; then
+    ix=$((ix + 60))
+    xd mousemove "$ix" "$iy" click 1; pause 1
+    read -r -a g <<< "$(named_window '^Vertical$')"
+    if [[ ${#g[@]} == 5 ]]; then
+        xd mousemove $((g[1] + g[3] / 2)) $((g[2] + 13 + 12 * 19)) click 1
+        # DOpus went down some seconds after the click
+        gone() { ! alive; }
+        wait_until "$(scaled 10)" gone || r=0
+    fi
+fi
+step "GetSizes on a drawer selected on the desktop, without a source lister, leaves DOpus running" $r \
+    "(icon at ${ix:-?},${iy:-?})"
+rm -rf "$G"
+r=1; wait_until "$(scaled 30)" same && r=0
+step "the drawer icon goes when the drawer is deleted" $r
 
 finish gui-desktop

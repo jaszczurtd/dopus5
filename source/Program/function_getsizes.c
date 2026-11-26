@@ -39,14 +39,17 @@ DOPUS_FUNC(function_getsizes)
 	Lister *lister;
 	DirBuffer *buffer = 0;
 	BPTR slock;
+	char *source;
 	D_S(struct InfoData, sinfo)
 
-	// Get current lister
+	// Get current lister (none when the source is icons on the desktop)
 	if ((lister = function_lister_current(&handle->source_paths)))
 		buffer = function_path_buffer(handle->source_paths.current);
 
-	// Get source lister block size
-	if ((slock = Lock(buffer->buf_Path, ACCESS_READ)))
+	// Get source block size: of the directory of the lister, otherwise of
+	// the source path
+	source = (buffer) ? buffer->buf_Path : handle->source_path;
+	if (*source && (slock = Lock(source, ACCESS_READ)))
 	{
 		// Get info
 		Info(slock, sinfo);
