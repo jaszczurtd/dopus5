@@ -78,6 +78,7 @@ esac
 sdk=$axrt_work/alt-runtimelinux-x86_64-d/bin/runtimelinux-x86_64/AROS/Development
 tools=(gcc python3 xdotool xwd)
 want memcheck && tools+=(valgrind)
+want probes && tools+=(xlogo xprop)
 [[ -z $display ]] && tools+=(Xvfb)
 [[ -n $wm ]] && tools+=("$wm" xprop xlogo)
 for t in "${tools[@]}"; do
@@ -116,6 +117,23 @@ if [[ $(dd if="$hotkeys" bs=1 skip=$((0x98)) count=4 2> /dev/null) == BUTN &&
 else
     echo "run-tests: unexpected default hotkey bank, gui-hotkey.sh will fail" >&2
 fi
+
+# The GUI tests click where the fonts of the default environment (topaz)
+# put things, so the fonts of the Linux desktop stay off for them: DOpus
+# turns them on once in a new environment (Program/environment.c), and both
+# environments get that done with the option off; the fonts part turns them
+# on itself
+for env_file in "$run/DOpus5/Environment/default" "$run/DOpus5/Environment/workbench"; do
+    [[ -f $env_file ]] || continue
+    python3 -B "$tests/envflags.py" "$env_file" +LINUX_FONTS_SET -LINUX_FONTS ||
+        echo "run-tests: unexpected environment $env_file, the GUI tests will fail" >&2
+done
+# and so do the screen and system fonts: the sanitizer runs start DOpus
+# through run-dopus, whose linuxfonts.py takes those of the desktop unless
+# dopus/LinuxFonts is 0 (DOpus keeps it at 0 with the option off)
+fonts_switch=$run/USERSYS/Prefs/Env-Archive/dopus/LinuxFonts
+mkdir -p "${fonts_switch%/*}"
+echo 0 > "$fonts_switch"
 
 # Pictures of gui-images.sh (pictures.py): the lister toolbar shows a PNG
 # with an alpha channel (Parent), a JPEG (All) and a PNG icon (both Root
@@ -288,6 +306,13 @@ gui_test() {
     record "${GUI_PREFIX:-}$script" "$status"
 }
 
+# build_xwdlines: the line counter for screenshots (tests/xwdlines.c), a
+# host program, unless it is there already; sets XWDLINES
+build_xwdlines() {
+    export XWDLINES=$work/xwdlines
+    [[ -x $XWDLINES ]] || gcc -O2 -Wall -o "$XWDLINES" "$tests/xwdlines.c" > "$logs/xwdlines-build.log" 2>&1
+}
+
 # build_probe <name>: tests/probes/<name>.c for AxRT into the work directory
 build_probe() {
     gcc -specs="$sdk/lib/axrt.specs" -I"$sdk/include" -fPIC -O2 -g -Wall -Wno-pointer-sign "$tests/probes/$1.c" \
@@ -309,6 +334,7 @@ if want probes; then
             record "probe $name (build)" 1
             continue
         fi
+        [[ $name == windowbox ]] && continue # below, measured on the X server
         (cd "$run" && LD_LIBRARY_PATH=$run/lib META_DIR=ROOT:${TEST_WORK#/}/meta \
             ICON_A=ROOT:${TEST_WORK#/}/icons/a ICON_B=ROOT:${TEST_WORK#/}/icons/b PICTURES_DIR=ROOT:${PICTURES#/} \
             timeout 180 "$work/probes/$name") > "$logs/probe-$name.log" 2>&1 < /dev/null
@@ -317,6 +343,52 @@ if want probes; then
         record "probe $name" $status
         echo "$([[ $status == 0 ]] && echo PASS || echo FAIL) probe $name"
     done
+    # windowbox_probe <log name>: probes/windowbox.c keeps its window open
+    # until xdotool has measured it; prints the X window as "<w>x<h> at <x>,<y>"
+    # (or none), followed by ", probe FAIL" when the probe itself failed
+    windowbox_probe() {
+        local log=$logs/probe-windowbox-$1.log pid window box=none
+        rm -f "$work/windowbox-done"
+        (cd "$run" && LD_LIBRARY_PATH=$run/lib WINDOWBOX_DONE=ROOT:${work#/}/windowbox-done \
+            timeout 120 "$work/probes/windowbox") > "$log" 2>&1 < /dev/null &
+        pid=$!
+        for _ in $(seq 600); do
+            grep -q '^ready' "$log" && break
+            kill -0 "$pid" 2>/dev/null || break
+            sleep 0.1
+        done
+        window=$(xdotool search --name '^windowbox probe$' 2>/dev/null | head -n 1)
+        [[ -n $window ]] &&
+            box=$(eval "$(xdotool getwindowgeometry --shell "$window" 2>/dev/null)" && echo "${WIDTH}x$HEIGHT at $X,$Y")
+        touch "$work/windowbox-done"
+        wait "$pid"
+        rm -f "$work/windowbox-done"
+        grep -q "^result: PASS" "$log" || box="$box, probe FAIL"
+        echo "$box"
+    }
+    if [[ -x $work/probes/windowbox ]]; then
+        # ChangeWindowBox() moves and resizes the X window too (AxRT 069)
+        box=$(windowbox_probe plain)
+        status=1; [[ $box == "240x160 at 60,50" ]] && status=0
+        record "probe windowbox: ChangeWindowBox() moves and resizes the X window (X window $box)" $status
+        echo "$([[ $status == 0 ]] && echo PASS || echo FAIL) probe windowbox (X window $box)"
+        # The same with the atoms of a window manager on the display and none
+        # running, as after it quit (AxRT 070). xlogo holds the display, else
+        # the X server resets when xprop leaves and forgets the atom
+        xlogo -geometry 20x20+1200+700 > /dev/null 2>&1 &
+        holder=$!
+        for _ in $(seq 50); do
+            xdotool search --class '^XLogo$' > /dev/null 2>&1 && break
+            sleep 0.1
+        done
+        xprop -root -f _DOPUS_TESTS 32a -set _DOPUS_TESTS _NET_MOVERESIZE_WINDOW
+        box=$(windowbox_probe atoms)
+        grep -q "WSL workaround" "$logs/probe-windowbox-atoms.log" && box="$box, no atoms"
+        kill "$holder"; wait "$holder" 2>/dev/null
+        status=1; [[ $box == "240x160 at 60,50" ]] && status=0
+        record "probe windowbox: the same with the atoms of a window manager that quit (X window $box)" $status
+        echo "$([[ $status == 0 ]] && echo PASS || echo FAIL) probe windowbox, atoms without a window manager (X window $box)"
+    fi
     # RAM: across programs (roles of probes/ramdisk.c, separate processes):
     # a file of one AxRT program reaches a later one and Linux; two programs
     # take turns on the clipboard, and write and read it at the same time;
@@ -426,10 +498,7 @@ fi
 if want gui; then
     echo "== GUI tests${sanitize:+ ($sanitize sanitizer)}"
     log=$logs/dopus-gui.log
-    # line counter for screenshots (gui-devlist.sh), a host program
-    export XWDLINES=$work/xwdlines
-    gcc -O2 -Wall -o "$XWDLINES" "$tests/xwdlines.c" > "$logs/xwdlines-build.log" 2>&1 ||
-        record "gui: xwdlines build" 1
+    build_xwdlines || record "gui: xwdlines build" 1
     if [[ -n $sanitize ]]; then
         # the sanitizers make DOpus several times slower; run-dopus preloads
         # the runtime, one report file per process
@@ -584,16 +653,42 @@ printf 'Xft.dpi:\t96\n'
 EOF
     chmod +x "$stubs/gsettings" "$stubs/fc-match" "$stubs/xrdb"
     build_probe fonts || record "fonts: probe fonts (build)" 1
-    switch=$run/USERSYS/Prefs/Env-Archive/dopus/LinuxFonts
+    build_xwdlines || record "fonts: xwdlines build" 1
+    switch=$fonts_switch
+    env_file=$run/DOpus5/Environment/default
+    # six rows in the lister (RAM Disk:): topaz puts all of them into a band
+    # of 52 pixels under the column titles, a font of the desktop at most
+    # four
+    for n in 1 2 3 4 5; do echo "$n" > "$AXRT_RAM_DIR/fonts-row-$n.txt"; done
+    declare -A bank_height=([linux]=0 [axrt]=0)
     for mode in linux axrt; do
         if [[ $mode == linux ]]; then
+            # a new environment: DOpus turns the fonts of the desktop on once
             rm -f "$switch"
+            python3 -B "$tests/envflags.py" "$env_file" -LINUX_FONTS_SET -LINUX_FONTS
         else
-            mkdir -p "${switch%/*}"
             echo 0 > "$switch"
+            python3 -B "$tests/envflags.py" "$env_file" +LINUX_FONTS_SET -LINUX_FONTS
         fi
         log=$logs/dopus-fonts-$mode.log
         if start_dopus "$log" env PATH="$stubs:$PATH" ./run-dopus; then
+            want_var=$([[ $mode == linux ]] && echo 1 || echo 0)
+            var=$(cat "$switch" 2>/dev/null)
+            status=1; [[ $var == "$want_var" ]] && status=0
+            record "fonts ($mode): DOpus tells the next start through dopus/LinuxFonts ($var)" $status
+            read -r _ _ _ _ bank_h <<< "$(named_window '^Vertical$')"
+            bank_height[$mode]=${bank_h:-0}
+            read -r -a g <<< "$(lister_window left)"
+            rows=0
+            if [[ ${#g[@]} == 5 ]] && xwd -root -silent > "$work/fonts-$mode.xwd"; then
+                rows=$("$XWDLINES" "$work/fonts-$mode.xwd" $((g[1] + 6)) $((g[2] + 95)) 190 52 2>/dev/null)
+            fi
+            if [[ $mode == linux ]]; then
+                status=1; ((${rows:-0} >= 1 && ${rows:-0} <= 4)) && status=0
+            else
+                status=1; ((${rows:-0} >= 6)) && status=0
+            fi
+            record "fonts ($mode): rows of the lister in its band of 52 pixels ($rows)" $status
             stop_dopus "fonts ($mode): DOpus started through run-dopus" 30
         else
             record "fonts ($mode): DOpus start through run-dopus" 1
@@ -606,7 +701,13 @@ EOF
         grep '^FAIL' "$logs/probe-fonts-$mode.log"
         record "fonts ($mode): the fonts a program of the runtime gets" $status
     done
-    rm -f "$switch"
+    # the buttons of a bank in the font of the desktop (Open Sans 10, about
+    # twice the rows of topaz 8)
+    status=1; ((bank_height[linux] * 10 >= bank_height[axrt] * 13 && bank_height[axrt] > 0)) && status=0
+    record "fonts: the button bank is higher in the font of the desktop (${bank_height[linux]}, topaz ${bank_height[axrt]})" $status
+    echo 0 > "$switch"
+    rm -f "$AXRT_RAM_DIR"/fonts-row-*.txt
+    python3 -B "$tests/envflags.py" "$env_file" +LINUX_FONTS_SET -LINUX_FONTS
 fi
 
 echo

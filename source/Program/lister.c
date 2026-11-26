@@ -76,8 +76,7 @@ Lister *lister_new(Cfg_Lister *cfg_lister)
 	// Initialise lister
 	lister->format = environment->env->list_format;
 	lister->user_format = environment->env->list_format;
-	strcpy(lister->font_name, environment->env->font_name[FONT_DIRS]);
-	lister->font_size = environment->env->font_size[FONT_DIRS];
+	environment_font(FONT_DIRS, lister->font_name, sizeof(lister->font_name), &lister->font_size);
 	lister->toolbar = GUI->toolbar;
 	strcpy(lister->toolbar_path, environment->toolbar_path);
 	lister->abort_signal = -1;
@@ -305,8 +304,7 @@ void listers_update(BOOL close, BOOL reopen)
 		lister = IPCDATA(ipc);
 
 		// Copy font into this lister
-		strcpy(lister->font_name, environment->env->font_name[FONT_DIRS]);
-		lister->font_size = environment->env->font_size[FONT_DIRS];
+		environment_font(FONT_DIRS, lister->font_name, sizeof(lister->font_name), &lister->font_size);
 
 		// Update font definition
 		lister->lister_font.ta_Name = lister->font_name;

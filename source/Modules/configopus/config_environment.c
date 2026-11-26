@@ -11,6 +11,9 @@ BOOL config_env_popkey(config_env_data *);
 void config_env_load(config_env_data *, UWORD);
 BOOL config_env_save(config_env_data *, short);
 char *strstri(char *string, char *substring);
+#ifdef DOPUS_AXRT
+static void _config_env_linux_fonts(config_env_data *data, BOOL on);
+#endif
 
 unsigned long LIBFUNC L_Config_Environment(REG(a0, Cfg_Environment *env),
 										   REG(a1, struct Screen *screen),
@@ -984,6 +987,17 @@ unsigned long LIBFUNC L_Config_Environment(REG(a0, Cfg_Environment *env),
 							data->option_list, GAD_ENVIRONMENT_HIDDEN_DRIVES, data->desktop_drives[msg_copy.Code]);
 						break;
 
+	#ifdef DOPUS_AXRT
+					// The fonts of the Linux desktop on or off
+					case GAD_ENVIRONMENT_LINUX_FONTS:
+						_config_env_linux_fonts(data, (BOOL)(msg_copy.Code != 0));
+						if (msg_copy.Code)
+							data->config->env_flags |= ENVF_LINUX_FONTS;
+						else
+							data->config->env_flags &= ~ENVF_LINUX_FONTS;
+						break;
+	#endif
+
 					// Desktop popup enable/disable
 					case GAD_ENVIRONMENT_DESKTOP_ENABLE:
 
@@ -1297,6 +1311,14 @@ unsigned long LIBFUNC L_Config_Environment(REG(a0, Cfg_Environment *env),
 		// Has the number of user colours changed
 		if (data->config->palette_count != env->env->palette_count)
 			change_flags[0] |= CONFIG_CHANGE_PALETTE;
+
+	#ifdef DOPUS_AXRT
+		// The fonts of the Linux desktop turned on or off: listers, icons and
+		// banks take another font (Program/main_reset.c)
+		if ((data->config->env_flags ^ env->env->env_flags) & ENVF_LINUX_FONTS)
+			change_flags[0] |= CONFIG_CHANGE_LIST_DISPLAY | CONFIG_CHANGE_LIST_FONT | CONFIG_CHANGE_ICON_FONT |
+							   CONFIG_CHANGE_ICON_FONT_WINDOWS;
+	#endif
 
 		// Lister font changed?
 		if (stricmp(data->config->font_name[FONT_DIRS], env->env->font_name[FONT_DIRS]) != 0 ||
@@ -1872,6 +1894,17 @@ void _config_env_cleanup(config_env_data *data)
 	}
 }
 
+#ifdef DOPUS_AXRT
+// The font gadgets of the lister page stay unused while listers, icons and
+// banks take the font of the Linux desktop
+static void _config_env_linux_fonts(config_env_data *data, BOOL on)
+{
+	DisableObject(data->option_list, GAD_ENVIRONMENT_LISTER_FONT, on);
+	DisableObject(data->option_list, GAD_ENVIRONMENT_LISTER_FONTNAME, on);
+	DisableObject(data->option_list, GAD_ENVIRONMENT_LISTER_FONTSIZE, on);
+}
+#endif
+
 // Set initial gadget values
 void _config_env_set(config_env_data *data, short option)
 {
@@ -1937,6 +1970,13 @@ void _config_env_set(config_env_data *data, short option)
 		// Font
 		SetGadgetValue(data->option_list, GAD_ENVIRONMENT_LISTER_FONTNAME, (IPTR)data->config->font_name[FONT_DIRS]);
 		SetGadgetValue(data->option_list, GAD_ENVIRONMENT_LISTER_FONTSIZE, (ULONG)data->config->font_size[FONT_DIRS]);
+
+#ifdef DOPUS_AXRT
+		// The fonts of the Linux desktop
+		SetGadgetValue(
+			data->option_list, GAD_ENVIRONMENT_LINUX_FONTS, (data->config->env_flags & ENVF_LINUX_FONTS) ? 1 : 0);
+		_config_env_linux_fonts(data, (data->config->env_flags & ENVF_LINUX_FONTS) ? TRUE : FALSE);
+#endif
 
 		// Field titles
 		SetGadgetValue(
@@ -2452,6 +2492,14 @@ void _config_env_store(config_env_data *data, short option)
 			!strstri(data->config->font_name[FONT_DIRS], ".font"))
 			strcat(data->config->font_name[FONT_DIRS], ".font");
 		data->config->font_size[FONT_DIRS] = GetGadgetValue(data->option_list, GAD_ENVIRONMENT_LISTER_FONTSIZE);
+
+#ifdef DOPUS_AXRT
+		// The fonts of the Linux desktop
+		if (GetGadgetValue(data->option_list, GAD_ENVIRONMENT_LINUX_FONTS))
+			data->config->env_flags |= ENVF_LINUX_FONTS;
+		else
+			data->config->env_flags &= ~ENVF_LINUX_FONTS;
+#endif
 
 		// Field titles
 		if (GetGadgetValue(data->option_list, GAD_ENVIRONMENT_FIELD_TITLES))

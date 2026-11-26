@@ -1131,6 +1131,8 @@ void backdrop_get_font(BackdropInfo *info)
 {
 	char name[60];
 	short which;
+	UBYTE size;
+	BOOL valid;
 
 	// No window?
 	if (!info->window)
@@ -1139,8 +1141,9 @@ void backdrop_get_font(BackdropInfo *info)
 	// Get which font
 	which = (info->flags & BDIF_MAIN_DESKTOP) ? 0 : 1;
 
-	// Get font name
-	strcpy(name, environment->env->font_name[FONT_ICONS + which]);
+	// Get font name and size (on Linux possibly the font of the desktop)
+	environment_font(FONT_ICONS + which, name, sizeof(name) - 5, &size);
+	valid = (BOOL)(name[0] != 0);
 
 	// Add .font if necessary
 	if (!(strstri(name, ".font")))
@@ -1148,8 +1151,7 @@ void backdrop_get_font(BackdropInfo *info)
 
 	// Check font is different from current one
 	if (info->rp.Font && info->rp.Font->tf_Message.mn_Node.ln_Name &&
-		stricmp(name, info->rp.Font->tf_Message.mn_Node.ln_Name) == 0 &&
-		info->rp.Font->tf_YSize == environment->env->font_size[FONT_ICONS + which])
+		stricmp(name, info->rp.Font->tf_Message.mn_Node.ln_Name) == 0 && info->rp.Font->tf_YSize == size)
 	{
 		// It's the same
 		return;
@@ -1166,13 +1168,13 @@ void backdrop_get_font(BackdropInfo *info)
 	}
 
 	// Valid font name?
-	if (environment->env->font_name[FONT_ICONS + which][0])
+	if (valid)
 	{
 		struct TextAttr attr;
 
 		// Fill in TextAttr
 		attr.ta_Name = name;
-		attr.ta_YSize = environment->env->font_size[FONT_ICONS + which];
+		attr.ta_YSize = size;
 		attr.ta_Style = 0;
 		attr.ta_Flags = 0;
 

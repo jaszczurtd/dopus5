@@ -42,9 +42,13 @@ void buttons_refresh(Buttons *buttons, ULONG type)
 	// Font reset
 	if (type & BUTREFRESH_FONT)
 	{
+		char name[80];
+		UWORD size;
+
 		// See if font has changed
-		if ((strcmp(buttons->window->RPort->Font->tf_Message.mn_Node.ln_Name, buttons->bank->window.font_name)) != 0 ||
-			buttons->window->RPort->Font->tf_YSize != buttons->bank->window.font_size)
+		buttons_font_of(buttons, name, sizeof(name), &size);
+		if ((strcmp(buttons->window->RPort->Font->tf_Message.mn_Node.ln_Name, name)) != 0 ||
+			buttons->window->RPort->Font->tf_YSize != size)
 		{
 			// Get new font
 			buttons_get_font(buttons);

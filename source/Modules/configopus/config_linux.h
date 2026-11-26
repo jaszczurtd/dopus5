@@ -16,6 +16,7 @@ modify it under the terms of the AROS Public License version 1.1.
 	// adds them to the built-in texts
 	#define MSG_LINUX_TERMINAL_HINT 9000  // Environment, Terminal: empty command
 	#define MSG_LINUX_TERMINAL_KEEP 9001  // Environment, Terminal: keep open
+	#define MSG_LINUX_DESKTOP_FONTS 9002  // Environment, Lister Display: the fonts of the desktop
 #endif
 
 #endif

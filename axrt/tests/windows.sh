@@ -40,6 +40,18 @@ bank_window() {
     return 1
 }
 
+# named_window <pattern>: the first visible X window of DOpus whose name
+# matches that regular expression, as "<id> <x> <y> <w> <h>"
+named_window() {
+    local w X Y WIDTH HEIGHT SCREEN WINDOW
+    # one pattern per search (--name and --class only say what it matches)
+    w=$(comm -12 <(xd search --onlyvisible --name "$1" 2>/dev/null | sort) \
+        <(xd search --onlyvisible --class '^AxRT_Window$' 2>/dev/null | sort) | head -n 1)
+    [[ -n $w ]] || return 1
+    eval "$(xd getwindowgeometry --shell "$w" 2>/dev/null)"
+    echo "$w $X $Y $WIDTH $HEIGHT"
+}
+
 # requester_window: an open DOpus requester, as "<id> <x> <y> <w> <h>";
 # no_requester: none
 requester_window() {

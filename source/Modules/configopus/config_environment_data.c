@@ -655,6 +655,18 @@ const ObjectDef _config_environment_objects[] =
 						 PLACETEXT_RIGHT,
 						 GAD_ENVIRONMENT_DOS_PATCH,
 						 _environment_relative_taglist},
+#else
+						// Linux: listers, icons and button banks in the font of
+						// the desktop, which run-dopus makes the screen font
+						// (Program/environment.c); the font above then stays unused
+						{OD_GADGET,
+						 CHECKBOX_KIND,
+						 {14, 9, 0, 1},
+						 {5, 36, 26, 6},
+						 MSG_LINUX_DESKTOP_FONTS,
+						 PLACETEXT_RIGHT,
+						 GAD_ENVIRONMENT_LINUX_FONTS,
+						 _environment_relative_taglist},
 #endif
 
 						// Open new listers in dual mode

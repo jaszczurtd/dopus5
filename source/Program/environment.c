@@ -489,6 +489,18 @@ static void environment_linux_wbpattern(Cfg_Environment *env)
 	environment_linux_no_wbpattern(cfg);
 	cfg->env_pad_15 = ENV_AXRT_WBPATTERN;
 }
+
+// Once: listers, icons and button banks in the font of the Linux desktop,
+// the setting of a new environment on Linux (environment_desktop_font());
+// a later choice of the user stays
+static void environment_linux_fonts(Cfg_Environment *env)
+{
+	CFG_ENVR *cfg = env->env;
+
+	if (cfg->env_flags & ENVF_LINUX_FONTS_SET)
+		return;
+	cfg->env_flags |= ENVF_LINUX_FONTS | ENVF_LINUX_FONTS_SET;
+}
 	#endif
 
 static void environment_harmonise_default_look(Cfg_Environment *env, char *name, BOOL first)
@@ -535,6 +547,62 @@ static void environment_harmonise_default_look(Cfg_Environment *env, char *name,
 	cfg->volumes_col[1] = 2;
 }
 
+#endif
+
+// The font of a kind of the environment (FONT_DIRS, FONT_ICONS,
+// FONT_WINDOW_ICONS) into name (len bytes) and size; on Linux with the
+// fonts of the desktop on, the font of the desktop
+void environment_font(short which, char *name, short len, UBYTE *size)
+{
+#ifdef DOPUS_AXRT
+	UWORD ysize;
+
+	if (environment_desktop_font(name, len, &ysize))
+	{
+		*size = (ysize > 255) ? 255 : (UBYTE)ysize;
+		return;
+	}
+#endif
+	stccpy(name, environment->env->font_name[which], len);
+	*size = environment->env->font_size[which];
+}
+
+#ifdef DOPUS_AXRT
+// The font of the Linux desktop (ENVF_LINUX_FONTS): the font of the screen,
+// which run-dopus makes the interface font of the desktop
+// (axrt/linuxfonts.py). DOpus is on the Workbench screen on Linux; before
+// its display is open (listers are made first), that screen tells the font.
+// TRUE with its name (len bytes) and size; FALSE when the option is off
+BOOL environment_desktop_font(char *name, short len, UWORD *size)
+{
+	struct Screen *screen;
+	BOOL ok = FALSE, locked = FALSE;
+
+	if (!environment || !(environment->env->env_flags & ENVF_LINUX_FONTS))
+		return FALSE;
+	if (!(screen = GUI->screen_pointer) && (screen = LockPubScreen(0)))
+		locked = TRUE;
+	if (screen)
+	{
+		if (screen->Font && screen->Font->ta_Name)
+		{
+			stccpy(name, (char *)screen->Font->ta_Name, len);
+			*size = screen->Font->ta_YSize;
+			ok = TRUE;
+		}
+		if (locked)
+			UnlockPubScreen(0, screen);
+	}
+	return ok;
+}
+
+// The variable dopus/LinuxFonts (ENVARC:) tells linuxfonts.py at the next
+// start whether the fonts of the runtime become those of the desktop: "1"
+// with ENVF_LINUX_FONTS, "0" without
+void environment_linux_fonts_var(Cfg_Environment *env)
+{
+	SetEnv("dopus/LinuxFonts", (env->env->env_flags & ENVF_LINUX_FONTS) ? "1" : "0", TRUE);
+}
 #endif
 
 char *environment_output_device(void)
@@ -596,6 +664,8 @@ BOOL environment_open(Cfg_Environment *env, char *name, BOOL first, APTR prog)
 		environment_linux_labels(env);
 		environment_linux_wbpattern(env);
 		environment_linux_fixed(env);
+		environment_linux_fonts(env);
+		environment_linux_fonts_var(env);
 #endif
 
 		// Get maximum filename length

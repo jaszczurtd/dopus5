@@ -30,6 +30,11 @@ Cfg_Environment *environment_new(void);
 // the setting holds the terminal of the Linux commands (Environment,
 // Terminal), and the windows stay CON:
 char *environment_output_device(void);
+void environment_font(short which, char *name, short len, UBYTE *size);
+#ifdef DOPUS_AXRT
+BOOL environment_desktop_font(char *name, short len, UWORD *size);
+void environment_linux_fonts_var(Cfg_Environment *env);
+#endif
 void environment_free(Cfg_Environment *env);
 BOOL environment_open(Cfg_Environment *env, char *name, BOOL, APTR);
 int environment_save(Cfg_Environment *env, char *name, short, CFG_ENVR *);

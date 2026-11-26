@@ -57,6 +57,10 @@ one hour early). The features and fixes of the port that need the runtime:
   AROS, `Forbid()`/`Permit()` as a global lock with waiters ordered by
   priority, task fixes, the allocator lock;
 - `WhichLayer()` on a screen's LayerInfo through X11 (drop targets);
+- `ChangeWindowBox()` that moves and sizes the X window through the window
+  manager, as `MoveWindow()` does (a button bank grows with a larger font),
+  and moves, resizes and closes that go straight to the X server when no
+  window manager runs;
 - emul-handler notifications through inotify, file comments and Amiga
   protection bits in extended attributes, dates with ticks, 64-bit file
   sizes and `Seek64()`/`SetFileSize64()`;
@@ -159,11 +163,19 @@ them: Linux Desktop for the title bars, menus, requesters and the bars of
 the listers, Linux Monospace as the system font. The size follows the point
 size of the desktop at its DPI, a variable font comes in the named instance
 the desktop asks for, and the glyphs map through ISO-8859-2, so the Polish
-letters show. A change of the desktop fonts applies at the next start. To
-keep the fonts of AxRT, set the variable `dopus/LinuxFonts` to 0 (in the run
-directory: `echo 0 > USERSYS/Prefs/Env-Archive/dopus/LinuxFonts`). The file
-list, the icons and the button banks use the fonts of the DOpus
-configuration.
+letters show. A change of the desktop fonts applies at the next start.
+
+The file list, the icons, the button banks and the Start menus follow
+**Fonts of the Linux Desktop** on the Lister Display page of the
+Environment editor. A new configuration has it on (DOpus turns it on once
+for an environment): they write with the screen font, Linux Desktop, and
+the fonts the configuration names for them wait for the option to go off.
+A change applies after Use or Save, to the Start menus when they open
+again (at the latest at the next start). DOpus keeps the variable
+`dopus/LinuxFonts` (`USERSYS/Prefs/Env-Archive/dopus/LinuxFonts` in the run
+directory) at 1 or 0 with the option, and `run-dopus` reads it: with the
+option off, the next start keeps the fonts of AxRT for the title bars, menus
+and requesters too.
 
 DOpus quits as after **Quit** (without the requester) on `SIGTERM`, on
 `SIGINT` (Ctrl-C in the terminal that started it) and on `SIGHUP`. File
@@ -313,7 +325,12 @@ pager, while an Intuition menu stays a dock.
   out a PNG icon, the picture datatypes on a PNG with and without alpha and
   a JPEG (the size from `DTM_FRAMEBOX` with a FrameInfo alone, as Show asks,
   and the ARGB pixels), and starting a process whose parent's current
-  directory was deleted. `probes/ramdisk.c` checks `RAM:` on the directory of the
+  directory was deleted. `probes/windowbox.c` moves and resizes a
+  borderless window without a size gadget with `ChangeWindowBox()`, as
+  DOpus does with its button banks, and keeps it open while `run-tests.sh`
+  measures the X window: on the bare display and once more with the atoms
+  of a window manager on it but none running, as after one quit (`xlogo`
+  holds the display, `xprop` creates the atom). `probes/ramdisk.c` checks `RAM:` on the directory of the
   run (`AXRT_RAM_DIR`): files written through AmigaDOS, the host and C
   stdio, links inside it and to `ROOT:`, and the clipboard. `run-tests.sh`
   also starts its roles as separate programs: a file of one program in
@@ -381,9 +398,11 @@ pager, while an Intuition menu stays a dock.
   directory.
   `gui-environment.sh`, last, sets a terminal of its own and keep open off
   on the Terminal page of the Environment editor, checks that Execute
-  Command's Terminal button uses it, opens Information on a file, saves
-  the environment from the Settings menu and reads the WBPattern option in
-  the file.
+  Command's Terminal button uses it, opens Information on a file, turns
+  Fonts of the Linux Desktop on and off again on the Lister Display page
+  (the button bank must grow with the screen font and shrink back, and
+  `dopus/LinuxFonts` follow), saves the environment from the Settings menu
+  and reads the WBPattern option in the file.
   `gui-execute.sh` runs a command line through Execute Command (it must
   run in the directory of the source lister), then one with the Terminal
   button (also with a syntax error in the line), the Linux command on files
@@ -434,17 +453,26 @@ pager, while an Intuition menu stays a dock.
   what a program of the runtime gets: the system and screen fonts the
   preferences name, at their sizes, fixed cells in the one, a nominal width
   near the mean letter in the other, glyph 0xA1 as the capital A with
-  ogonek and capitals of the right height. The same with `dopus/LinuxFonts`
-  set to 0 must give the fonts of AxRT. The part runs last, as it changes
-  the font preferences of the run directory.
+  ogonek and capitals of the right height. DOpus starts there with an
+  environment that has never had Fonts of the Linux Desktop: it must turn
+  the option on and set `dopus/LinuxFonts` to 1, the file list must show
+  one to four rows of text in a band where the fonts of AxRT give at least
+  six, and
+  the button bank must be at least 1.3 times as high (`tests/xwdlines.c`
+  counts the rows on a screenshot). With the option off and the variable
+  at 0 the program must get the fonts of AxRT. The part runs last, as it
+  changes the font preferences of the run directory.
 
 `--sanitize thread` (or `address`) with `--only gui` runs the GUI tests on
 the sanitizer build of the same name (see Diagnostics); any sanitizer report
 fails the run.
 
 The GUI tests click at fixed positions of the default environment on a
-1280x800 screen. They start DOpus directly, not through `run-dopus`, so they
-run with the fonts of AxRT. After a click they wait for the requester window or the
+1280x800 screen, so they run with the fonts of AxRT: the script turns Fonts
+of the Linux Desktop off in the environments it gives them
+(`tests/envflags.py` reads and sets the flags of an environment file) and
+sets `dopus/LinuxFonts` to 0, as under a sanitizer DOpus starts through
+`run-dopus`. After a click they wait for the requester window or the
 result on disk instead of a fixed pause: a command that arrives while a
 lister rereads its directory runs only after that reread. Without
 `--display` the script starts Xvfb with that size;

@@ -575,6 +575,8 @@ typedef struct
 #define ENVF_LOOK_HARMONISED (1 << 8)  // AROS: the default look was applied once (environment.c)
 #ifdef DOPUS_AXRT
 	#define ENVF_TERMINAL_CLOSE (1 << 30)  // Linux: the terminal closes when its command ends
+	#define ENVF_LINUX_FONTS (1 << 29)	   // Linux: listers, icons and button banks in the font of the desktop
+	#define ENVF_LINUX_FONTS_SET (1 << 28)	// Linux: ENVF_LINUX_FONTS turned on once (environment.c)
 #endif
 
 #define ENVNIF_ENABLE (1 << 0)

@@ -32,6 +32,11 @@ void main_handle_reset(ULONG *flags, APTR data)
 	if (!(GUI->flags & GUIF_DONE_STARTUP))
 		return;
 
+#ifdef DOPUS_AXRT
+	// The next start of the runtime takes the fonts of the desktop or not
+	environment_linux_fonts_var(environment);
+#endif
+
 	// Set busy pointer
 	if (GUI->window)
 		SetBusyPointer(GUI->window);
@@ -118,6 +123,12 @@ void main_handle_reset(ULONG *flags, APTR data)
 			listers_update((BOOL)(flags[0] & CONFIG_CHANGE_LIST_FONT), (BOOL)(flags[0] & CONFIG_CHANGE_LIST_FONT));
 			done_listers = 1;
 		}
+
+#ifdef DOPUS_AXRT
+		// The fonts of the Linux desktop turned on or off change the banks too
+		if (flags[0] & CONFIG_CHANGE_LIST_FONT)
+			IPC_ListCommand(&GUI->buttons_list, BUTTONEDIT_REDRAW, BUTREDRAW_FONT, 0, FALSE);
+#endif
 
 		// Lister toolbar changed?
 		if (flags[0] & CONFIG_CHANGE_LIST_TOOLBAR)

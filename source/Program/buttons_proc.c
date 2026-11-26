@@ -424,9 +424,11 @@ IPC_EntryCode(buttons_code)
 			// Redraw the bank
 			case BUTTONEDIT_REDRAW:
 
-				// Refresh display
+				// Refresh display, with the font if it may have changed
 				if (buttons->window)
-					buttons_refresh(buttons, BUTREFRESH_REFRESH);
+					buttons_refresh(
+						buttons,
+						(lmsg->flags & BUTREDRAW_FONT) ? BUTREFRESH_FONT | BUTREFRESH_REFRESH : BUTREFRESH_REFRESH);
 				break;
 
 			// New bank pointer supplied

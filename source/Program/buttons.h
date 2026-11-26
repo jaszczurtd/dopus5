@@ -29,6 +29,10 @@ For more information on Directory Opus for Windows please see:
 #define BUTREFRESH_RESIZE (1 << 2)
 #define BUTREFRESH_REFRESH (1 << 3)
 
+// flags of BUTTONEDIT_REDRAW: the font may have changed too (the fonts of the
+// Linux desktop turned on or off, main_reset.c)
+#define BUTREDRAW_FONT 1
+
 #define DRAG_GADGET 1000
 
 enum {
@@ -196,6 +200,7 @@ extern MenuData button_toolbar_menu[];
 Buttons *buttons_new(char *, Cfg_ButtonBank *, struct IBox *, short, ULONG);
 ULONG buttons_command(Buttons *, ULONG, ULONG, APTR, APTR, struct MsgPort *);
 void buttons_update(Buttons *buttons);
+void buttons_font_of(Buttons *buttons, char *name, short len, UWORD *size);
 void buttons_get_font(Buttons *buttons);
 BOOL buttons_iconify(Buttons *buttons);
 

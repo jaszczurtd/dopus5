@@ -144,9 +144,9 @@ load_bank() {
     wait_until "$(scaled 20)" test_bank_window "$name"
 }
 test_bank_window() {
-    local w
-    w=$(xd search --onlyvisible --name "^$1\$" 2>/dev/null | head -n 1)
-    [[ -n $w ]] && xd getwindowgeometry --shell "$w" 2>/dev/null
+    local g
+    read -r -a g <<< "$(named_window "^$1\$")"
+    [[ ${#g[@]} == 5 ]] && printf 'WINDOW=%s\nX=%s\nY=%s\nWIDTH=%s\nHEIGHT=%s\n' "${g[@]}"
 }
 no_test_bank_window() { ! test_bank_window "$1" > /dev/null; }
 close_bank() {

@@ -3,7 +3,9 @@
 # Environment editor (Settings menu) sets the terminal of the Linux
 # commands: a command of its own and whether it stays open after a command,
 # which Execute Command's Terminal button then uses. Information on a file
-# opens the window of DOpus. An option of the look the AROS port applies,
+# opens the window of DOpus. Fonts of the Linux Desktop (Lister Display)
+# turned on and off change the font of the button bank at once and tell the
+# next start (dopus/LinuxFonts). An option of the look the AROS port applies,
 # turned off, stays off after LoadEnvironment (the look is applied once per
 # environment, ENVF_LOOK_HARMONISED). Settings/Save
 # Environment writes the environment of the run directory, which has the
@@ -44,13 +46,17 @@ chmod +x "$TEST_WORK/../bin/dopus-test-term"
 # positions from the top left corner of the editor window
 editor() { xd search --onlyvisible --name '^Environment$' 2>/dev/null | head -n 1; }
 no_editor() { [[ -z $(editor) ]]; }
-xd mousemove 150 700 click 1; pause 0.4
-xd mousedown 3; sleep 0.3; xd mousemove 15 15; sleep 0.3; xd mousemove 158 16; sleep 0.3
-xd mousemove 186 128; sleep 0.3; xd mouseup 3
-r=1
-if wait_until "$(scaled 20)" editor; then
+# open_editor: Settings/Environment...; X and Y of its window
+open_editor() {
+    xd mousemove 150 700 click 1; pause 0.4
+    xd mousedown 3; sleep 0.3; xd mousemove 15 15; sleep 0.3; xd mousemove 158 16; sleep 0.3
+    xd mousemove 186 128; sleep 0.3; xd mouseup 3
+    wait_until "$(scaled 20)" editor || return 1
     pause 2
     eval "$(xd getwindowgeometry --shell "$(editor)" 2>/dev/null)"
+}
+r=1
+if open_editor; then
     for _ in 1 2 3 4 5 6 7 8 9 10; do xd mousemove $((X + 131)) $((Y + 285)) click 1; sleep 0.2; done
     pause 1
     xd mousemove $((X + 33)) $((Y + 282)) click 1; pause 1.5
@@ -100,6 +106,33 @@ if [[ $r == 0 ]]; then
     gone_info() { ! windows_now | grep -qx "$info_window"; }
     wait_until "$(scaled 10)" gone_info
 fi
+
+# Fonts of the Linux Desktop on the Lister Display page (page 11 of the list
+# at its top), then Use: the button bank takes the font of the screen, which
+# run-dopus makes the font of the desktop (here the runtime's own), and DOpus
+# tells the next start through dopus/LinuxFonts; off again, the fonts of the
+# environment come back. The run directory has the option off (run-tests.sh)
+FONTS_VAR=$(realpath -m "$TEST_WORK/../run/USERSYS/Prefs/Env-Archive/dopus/LinuxFonts")
+bank_height() { local g; read -r -a g <<< "$(named_window '^Vertical$')"; echo "${g[4]:-0}"; }
+var_is() { [[ $(cat "$FONTS_VAR" 2>/dev/null) == "$1" ]]; }
+linux_fonts_option() {
+    open_editor || return 1
+    for _ in 1 2 3 4 5 6 7 8 9 10; do xd mousemove $((X + 131)) $((Y + 270)) click 1; sleep 0.2; done
+    pause 1
+    xd mousemove $((X + 33)) $((Y + 42 + 16 * 11)) click 1; pause 1.5
+    xd mousemove $((X + 233)) $((Y + 224)) click 1; pause 0.5
+    xd mousemove $((X + 239)) $((Y + 305)) click 1
+    wait_until "$(scaled 20)" no_editor
+}
+h0=$(bank_height)
+taller() { (($(bank_height) * 10 >= h0 * 13)); }
+r=1; linux_fonts_option && wait_until "$(scaled 20)" taller && wait_until "$(scaled 5)" var_is 1 && r=0
+step "Fonts of the Linux Desktop on: the button bank in the font of the screen, dopus/LinuxFonts 1" $r \
+    "(bank $h0 -> $(bank_height) pixels, variable $(cat "$FONTS_VAR" 2>/dev/null))"
+back() { [[ $(bank_height) == "$h0" ]]; }
+r=1; linux_fonts_option && wait_until "$(scaled 20)" back && wait_until "$(scaled 5)" var_is 0 && r=0
+step "Fonts of the Linux Desktop off again: the button bank as before, dopus/LinuxFonts 0" $r \
+    "(bank $(bank_height) pixels, variable $(cat "$FONTS_VAR" 2>/dev/null))"
 
 # The saved environment again (LoadEnvironment): the AROS port applies its
 # look once, so Real-time icon scrolling stays off

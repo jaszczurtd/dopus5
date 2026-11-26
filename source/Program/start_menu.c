@@ -441,6 +441,11 @@ void start_show(StartMenu *menu, struct Screen *screen)
 	short width = 0, height = 0;
 	struct TagItem tags[3];
 	struct TextAttr font;
+	BOOL desktop_font = FALSE;
+#ifdef DOPUS_AXRT
+	char desktop_name[80];
+	UWORD desktop_size;
+#endif
 
 	// Already visible?
 	if (menu->window)
@@ -470,9 +475,17 @@ void start_show(StartMenu *menu, struct Screen *screen)
 	else if (!menu->data.label[0])
 		strcpy(menu->data.label, "Start");
 
-	// Fill out font structure for main font
+	// Fill out font structure for main font; on Linux with the fonts of the
+	// desktop on, the font of the desktop for the menu and its label
 	font.ta_Name = menu->bank->window.font_name;
 	font.ta_YSize = menu->bank->window.font_size;
+#ifdef DOPUS_AXRT
+	if ((desktop_font = environment_desktop_font(desktop_name, sizeof(desktop_name), &desktop_size)))
+	{
+		font.ta_Name = desktop_name;
+		font.ta_YSize = desktop_size;
+	}
+#endif
 	font.ta_Style = 0;
 	font.ta_Flags = 0;
 
@@ -493,7 +506,7 @@ void start_show(StartMenu *menu, struct Screen *screen)
 		menu->menu->ph_Menu.font = (menu->font) ? menu->font : screen->RastPort.Font;
 
 	// Label font?
-	if (menu->data.label_fontname[0])
+	if (menu->data.label_fontname[0] && !desktop_font)
 	{
 		// Fill out font structure for label font
 		font.ta_Name = menu->data.label_fontname;

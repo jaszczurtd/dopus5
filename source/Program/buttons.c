@@ -113,11 +113,25 @@ void buttons_update(Buttons *buttons)
 	}
 }
 
+// The font a bank shows its buttons in, into name (len bytes) and size: on
+// Linux with the fonts of the desktop on, the font of the desktop
+// (environment_desktop_font()), otherwise the font of the bank
+void buttons_font_of(Buttons *buttons, char *name, short len, UWORD *size)
+{
+#ifdef DOPUS_AXRT
+	if (environment_desktop_font(name, len, size))
+		return;
+#endif
+	stccpy(name, buttons->bank->window.font_name, len);
+	*size = buttons->bank->window.font_size;
+}
+
 // Get button font
 void buttons_get_font(Buttons *buttons)
 {
 	struct TextAttr attr;
 	char name[80];
+	UWORD size;
 
 	// Close existing font
 	if (buttons->font)
@@ -127,9 +141,9 @@ void buttons_get_font(Buttons *buttons)
 	GetSemaphore(&buttons->bank->lock, SEMF_SHARED, 0);
 
 	// Fill out attr
-	strcpy(name, buttons->bank->window.font_name);
+	buttons_font_of(buttons, name, sizeof(name), &size);
 	attr.ta_Name = name;
-	attr.ta_YSize = buttons->bank->window.font_size;
+	attr.ta_YSize = size;
 	attr.ta_Style = 0;
 	attr.ta_Flags = 0;
 
