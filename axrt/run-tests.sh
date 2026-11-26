@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Tests of the AxRT build: runtime probes, GUI tests, quitting with
-# requesters open and during the start, and a memcheck run.
+# requesters open and during the start, a memcheck run, and the fonts of the
+# Linux desktop.
 #
 #   run-tests.sh [--axrt-work <dir>] [--work <dir>] [--display <:n>]
 #                [--wm marco] [--only <list>] [--gui-tests <list>]
@@ -15,8 +16,8 @@
 #   --wm           window manager started on the display for the GUI tests
 #                  (marco, as in the MATE session), which adds
 #                  gui-windows.sh; default: none
-#   --only         comma-separated parts: probes, gui, quit, memcheck (default
-#                  all)
+#   --only         comma-separated parts: probes, gui, quit, memcheck, fonts
+#                  (default all)
 #   --gui-tests    comma-separated GUI tests of the gui, quit and memcheck
 #                  parts, by the name of tests/gui-<name>.sh, e.g.
 #                  scenario,mimeicons (default all); the tests run in their
@@ -40,7 +41,7 @@ tests=$repo/axrt/tests
 axrt_work=$HOME/axrt-work
 work=${TMPDIR:-/tmp}/dopus5-axrt-tests
 display=
-only=probes,gui,quit,memcheck
+only=probes,gui,quit,memcheck,fonts
 gui_tests=
 copy_rounds=1
 sanitize=
@@ -287,6 +288,12 @@ gui_test() {
     record "${GUI_PREFIX:-}$script" "$status"
 }
 
+# build_probe <name>: tests/probes/<name>.c for AxRT into the work directory
+build_probe() {
+    gcc -specs="$sdk/lib/axrt.specs" -I"$sdk/include" -fPIC -O2 -g -Wall -Wno-pointer-sign "$tests/probes/$1.c" \
+        "$sdk/lib/axrt.ld" -L"$sdk/lib" -shared -o "$work/probes/$1" > "$logs/probe-$1-build.log" 2>&1
+}
+
 if want probes; then
     echo "== probes"
     # T: is the /tmp of the host; Execute's temporary scripts (Startup-Sequence
@@ -298,9 +305,7 @@ if want probes; then
     cp "$work/xdg/icons/hicolor/48x48/mimetypes/image-x-generic.png" "$TEST_WORK/icons/b.info"
     for src in "$tests"/probes/*.c; do
         name=$(basename "$src" .c)
-        if ! gcc -specs="$sdk/lib/axrt.specs" -I"$sdk/include" -fPIC -O2 -g -Wall -Wno-pointer-sign "$src" "$sdk/lib/axrt.ld" \
-            -L"$sdk/lib" -shared -o "$work/probes/$name" \
-            > "$logs/probe-$name-build.log" 2>&1; then
+        if ! build_probe "$name"; then
             record "probe $name (build)" 1
             continue
         fi
@@ -537,6 +542,71 @@ if want memcheck; then
     status=$?
     cat "$logs/memcheck-report.txt"
     record "memcheck: no errors and no definite leaks" $status
+fi
+
+# The fonts of the Linux desktop (linuxfonts.py, which run-dopus runs before
+# the runtime): its checks, then DOpus started through run-dopus with
+# gsettings, fc-match and xrdb answering Open Sans 10 (from the runtime's
+# AXRTSYS:Fonts, it has the Polish letters) and Bitstream Vera Sans Mono 10
+# (USERSYS:Fonts) at 96 DPI, so the fonts of the host do not matter, and
+# the fonts probe on what a program of the runtime gets; then the same with
+# dopus/LinuxFonts 0, which brings back the fonts of AxRT. Last, as it
+# changes the font preferences of the run directory.
+if want fonts; then
+    echo "== fonts of the Linux desktop"
+    python3 -B "$tests/linuxfonts-test.py" "$run" > "$logs/linuxfonts-test.log" 2>&1
+    status=$?
+    grep '^FAIL' "$logs/linuxfonts-test.log"
+    record "fonts: checks of linuxfonts.py" $status
+    stubs=$work/font-stubs
+    tt=$run/USERSYS/Fonts/TrueType
+    mkdir -p "$stubs"
+    cat > "$stubs/gsettings" << 'EOF'
+#!/bin/sh
+case "$3" in
+font-name) echo "'Open Sans 10'" ;;
+monospace-font-name) echo "'Bitstream Vera Sans Mono 10'" ;;
+*) exit 1 ;;
+esac
+EOF
+    cat > "$stubs/fc-match" << EOF
+#!/bin/sh
+for p; do :; done
+case "\$p" in
+"Bitstream Vera Sans Mono"*) printf '%s\\n0\\n100\\n' "$tt/VeraMono.ttf" ;;
+"Open Sans"*) printf '%s\\n0\\n\\n' "$run/AXRTSYS/Fonts/TrueType/OpenSans-Regular.ttf" ;;
+*) exit 1 ;;
+esac
+EOF
+    cat > "$stubs/xrdb" << 'EOF'
+#!/bin/sh
+printf 'Xft.dpi:\t96\n'
+EOF
+    chmod +x "$stubs/gsettings" "$stubs/fc-match" "$stubs/xrdb"
+    build_probe fonts || record "fonts: probe fonts (build)" 1
+    switch=$run/USERSYS/Prefs/Env-Archive/dopus/LinuxFonts
+    for mode in linux axrt; do
+        if [[ $mode == linux ]]; then
+            rm -f "$switch"
+        else
+            mkdir -p "${switch%/*}"
+            echo 0 > "$switch"
+        fi
+        log=$logs/dopus-fonts-$mode.log
+        if start_dopus "$log" env PATH="$stubs:$PATH" ./run-dopus; then
+            stop_dopus "fonts ($mode): DOpus started through run-dopus" 30
+        else
+            record "fonts ($mode): DOpus start through run-dopus" 1
+            kill -KILL "$dopus_pid" 2>/dev/null
+        fi
+        (cd "$run" && LD_LIBRARY_PATH=$run/lib FONTS_EXPECT=$mode FONTS_EM=13 timeout 120 "$work/probes/fonts") \
+            > "$logs/probe-fonts-$mode.log" 2>&1 < /dev/null
+        grep -q "^result: PASS" "$logs/probe-fonts-$mode.log"
+        status=$?
+        grep '^FAIL' "$logs/probe-fonts-$mode.log"
+        record "fonts ($mode): the fonts a program of the runtime gets" $status
+    done
+    rm -f "$switch"
 fi
 
 echo

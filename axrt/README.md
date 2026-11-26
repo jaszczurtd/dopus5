@@ -148,6 +148,23 @@ cp "$HOME/dopus-axrt/dopus5-axrt.desktop" "$HOME/.config/autostart/"
 Regenerate the desktop file if you move the directory. Remove the copied
 file to disable autostart.
 
+DOpus writes with the fonts of the Linux desktop. Before the runtime
+starts, `run-dopus` runs `linuxfonts.py`: it reads the interface font and
+the fixed-width font of the desktop (gsettings of Cinnamon, MATE or GNOME,
+otherwise fontconfig's `Sans` and `Monospace`), finds their files with
+`fc-match` and writes AxRT outline fonts for them into the run directory,
+`USERSYS/Fonts/Linux Desktop.font` and `Linux Monospace.font`, which point
+at the font files of the host. The font preferences of the runtime then name
+them: Linux Desktop for the title bars, menus, requesters and the bars of
+the listers, Linux Monospace as the system font. The size follows the point
+size of the desktop at its DPI, a variable font comes in the named instance
+the desktop asks for, and the glyphs map through ISO-8859-2, so the Polish
+letters show. A change of the desktop fonts applies at the next start. To
+keep the fonts of AxRT, set the variable `dopus/LinuxFonts` to 0 (in the run
+directory: `echo 0 > USERSYS/Prefs/Env-Archive/dopus/LinuxFonts`). The file
+list, the icons and the button banks use the fonts of the DOpus
+configuration.
+
 DOpus quits as after **Quit** (without the requester) on `SIGTERM`, on
 `SIGINT` (Ctrl-C in the terminal that started it) and on `SIGHUP`. File
 requesters still open then end as with Cancel, and no new one opens, since
@@ -256,7 +273,8 @@ doubled `/`, or a `..` component) are neither listed nor extracted.
 
 `run-tests.sh` tests an existing build (from `build-all.sh` or the
 incremental make): runtime probes, GUI tests driven with `xdotool`, quitting
-during the start, and DOpus under Valgrind's memcheck. `build-all.sh --test` installs the extra
+during the start, DOpus under Valgrind's memcheck, and the fonts of the
+Linux desktop. `build-all.sh --test` installs the extra
 packages with the others (`xvfb`, `xdotool`, `x11-apps`, `x11-utils`,
 `procps`, `shared-mime-info`) and runs the tests after the build.
 
@@ -405,13 +423,28 @@ pager, while an Intuition menu stays a dock.
   frames Valgrind could not resolve it resolves with the process maps saved
   during the run. The part passes when Valgrind counts no errors, definite
   leaks included.
+- fonts: `tests/linuxfonts-test.py` checks `linuxfonts.py` with stand-ins
+  for gsettings, fontconfig and xrdb: Pango descriptions, the schemas of each
+  desktop, the face and instance from `fc-match`, the size for the em of the
+  desktop, the nominal width, the tags of the `.otag` file, the changed
+  `font.prefs` and the switch. Then DOpus starts through `run-dopus` with
+  `gsettings`, `fc-match` and `xrdb` scripts first in `PATH` that answer
+  Open Sans and Bitstream Vera Sans Mono 10 at 96 DPI, both from the run
+  directory, so the fonts of the host do not matter; `probes/fonts.c` checks
+  what a program of the runtime gets: the system and screen fonts the
+  preferences name, at their sizes, fixed cells in the one, a nominal width
+  near the mean letter in the other, glyph 0xA1 as the capital A with
+  ogonek and capitals of the right height. The same with `dopus/LinuxFonts`
+  set to 0 must give the fonts of AxRT. The part runs last, as it changes
+  the font preferences of the run directory.
 
 `--sanitize thread` (or `address`) with `--only gui` runs the GUI tests on
 the sanitizer build of the same name (see Diagnostics); any sanitizer report
 fails the run.
 
 The GUI tests click at fixed positions of the default environment on a
-1280x800 screen. After a click they wait for the requester window or the
+1280x800 screen. They start DOpus directly, not through `run-dopus`, so they
+run with the fonts of AxRT. After a click they wait for the requester window or the
 result on disk instead of a fixed pause: a command that arrives while a
 lister rereads its directory runs only after that reread. Without
 `--display` the script starts Xvfb with that size;

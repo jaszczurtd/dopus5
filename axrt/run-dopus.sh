@@ -3,6 +3,12 @@
 set -euo pipefail
 bundle=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
 cd "$bundle"
+# The fonts of the Linux desktop go into USERSYS before the runtime reads its
+# font preferences (linuxfonts.py, with the session's environment); if that
+# fails, the fonts of AxRT stay
+if [[ -f linuxfonts.py ]]; then
+    python3 linuxfonts.py "$bundle" || echo "run-dopus: linuxfonts.py failed, the fonts of AxRT stay" >&2
+fi
 # Linux programs started from DOpus get the session's values of the variables
 # changed here back (Program/linux_launch_host.c): "+value", or "-" if unset
 for name in LD_LIBRARY_PATH LC_ALL LD_PRELOAD TSAN_OPTIONS ASAN_OPTIONS; do
