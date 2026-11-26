@@ -16,9 +16,11 @@ void session_init_signals(void);
 
 /* Starts the task that turns them into a quit command and changes of the
    mount table into a refresh of places and desktop disks (after the IPC
-   set-up); a signal that came before waits for it */
+   set-up); a signal that came before waits for it. Patches AslRequest(), so
+   that after a signal no ASL requester keeps a process from quitting. */
 void session_init(void);
 
+/* Ends the task and removes the patch (before asl.library closes) */
 void session_cleanup(void);
 
 #endif

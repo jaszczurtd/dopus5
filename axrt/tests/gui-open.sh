@@ -172,11 +172,10 @@ launched() { grep -qxF "$M|launch $APPS/dopus-test-viewer.desktop $M/$1" "$GIO";
 # for the popup menu (a window of its own), then moves to Open With. The menu
 # opens at the pointer: moved before the menu shows (a slow DOpus late in a
 # run), the pointer takes the menu with it, and the release hit another item
-windows_now() { xd search --onlyvisible --class '^AxRT_Window$' 2>/dev/null | sort; }
 popup() {
     local before
     before=$(windows_now)
-    menu_shown() { [[ -n $(comm -13 <(printf '%s\n' "$before") <(windows_now)) ]]; }
+    menu_shown() { [[ -n $(new_windows "$before") ]]; }
     xd mousemove "$LIST_X" "$1"; pause 0.3; xd mousedown 3
     wait_until "$(scaled 5)" menu_shown; pause 0.5
     xd mousemove $((LIST_X + 52)) $(($1 + 22)); pause 0.8

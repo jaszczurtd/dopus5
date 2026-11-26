@@ -82,8 +82,7 @@ step "Execute Command's Terminal button runs the terminal of the settings, which
 # runtime, WANDERER:Tools/Info, opened nothing)
 I=$TEST_WORK/info; rm -rf "$I"; mkdir -p "$I"; echo text > "$I/file.txt"
 goto_dir left "$I"
-windows_now() { xd search --onlyvisible --class '^AxRT_Window$' 2>/dev/null | sort; }
-new_window() { comm -13 <(printf '%s\n' "$before_info") <(windows_now) | head -n 1; }
+new_window() { new_windows "$before_info" | head -n 1; }
 shown() { [[ -n $(new_window) ]]; }
 before_info=$(windows_now)
 xd mousemove "$LIST_X" "$ROW1"; pause 0.3; xd mousedown 3

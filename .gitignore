@@ -20,3 +20,4 @@ notes/
 source/Modules/ftp/third_party/libssh2/build/
 __pycache__/
 catalogs/bin/
+/tests/

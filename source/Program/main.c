@@ -48,6 +48,9 @@ ULONG __oslibversion = 36;
 #define INIT_STEPS 15
 
 static struct Library *main_open_library(char *lib, short ver);
+#ifdef DOPUS_AXRT
+static void startup_home_dir(void);
+#endif
 
 #define PROG(x) main_bump_progress(main_status, (x), TRUE)
 
@@ -71,6 +74,9 @@ int main(int argc, char **argv)
 	startup_init_gui();							 // Create a global memory pool and GUI structure
 	startup_init_environment();					 // Initialise environment structure
 	startup_process_args(argc, argv);			 // Get startup parameters
+#ifdef DOPUS_AXRT
+	startup_home_dir();	 // Work in the home directory
+#endif
 	startup_show_startup_picture(&startup_pic);	 // Show startup picture
 
 	/******** Startup Stuff that happens after the progress bar is displayed ********/
@@ -760,6 +766,24 @@ void startup_init_gui()
 	// Default CX priority
 	GUI->cx_pri = 100;
 }
+
+#ifdef DOPUS_AXRT
+// The current directory DOpus starts in is the run directory: the runtime
+// finds AXRTSYS there, and it holds the runtime's own files. DOpus works in
+// the home directory instead, like a Linux file manager, and so do the
+// processes it starts, which take a copy of it: a file requester without a
+// drawer opens there. quit() goes back to the old one (old_current_dir).
+static void startup_home_dir(void)
+{
+	BPTR lock;
+
+	// Started from Workbench with a directory: that one
+	if (old_current_dir)
+		return;
+	if ((lock = Lock("HOME:", ACCESS_READ)))
+		old_current_dir = CurrentDir(lock);
+}
+#endif
 
 // Process arguments
 void startup_process_args(int argc, char **argv)

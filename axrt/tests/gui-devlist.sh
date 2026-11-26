@@ -8,30 +8,10 @@
 # shellcheck source=lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
-# DOpus takes HOME: and the XDG directories from the user's passwd entry
-home=$(getent passwd "$(id -u)" | cut -d: -f6)
-
-expected_rows() {
-    local line dir names=()
-    names+=(ROOT HOME "RAM Disk")
-    if [[ -r $home/.config/user-dirs.dirs ]]; then
-        while IFS= read -r line; do
-            [[ $line =~ ^XDG_[A-Z_]+_DIR=\"(.+)\" ]] || continue
-            dir=${BASH_REMATCH[1]/#\$HOME/$home}
-            dir=${dir%/}
-            [[ $dir == "$home" || ! -d $dir ]] || names+=("$(basename "$dir")")
-        done < "$home/.config/user-dirs.dirs"
-    fi
-    while read -r _ dir _; do
-        [[ $dir =~ ^/(media|run/media|mnt)/ ]] && names+=("$(basename "$(printf '%b' "$dir")")")
-    done < /proc/self/mounts
-    printf '%s\n' "${names[@]}" | sort -fu | wc -l
-}
-
 dopus_cmd "+DeviceList"
 read -r -a g <<< "$(lister_window left)" || true
 shot=$TEST_WORK/devlist.xwd
-want=$(expected_rows)
+want=$(places_count)
 # the list starts below the toolbar and ends above the path field
 devlist_rows() {
     xwd -root -silent > "$shot" &&

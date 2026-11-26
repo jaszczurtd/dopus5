@@ -53,3 +53,8 @@ requester_window() {
     return 1
 }
 no_requester() { ! requester_window > /dev/null; }
+
+# windows_now: the AxRT windows on the display, sorted; new_windows <list>:
+# those that opened since windows_now gave that list
+windows_now() { xd search --onlyvisible --class '^AxRT_Window$' 2>/dev/null | sort; }
+new_windows() { comm -13 <(printf '%s\n' "$1") <(windows_now); }

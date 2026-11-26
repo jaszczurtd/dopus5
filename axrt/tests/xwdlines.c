@@ -1,8 +1,9 @@
-/* xwdlines <file.xwd> <x> <y> <w> <h>: prints the number of text lines in a
-   rectangle of an X window dump with 32 bits per pixel. A pixel row holds
-   text when one of its pixels differs from white and from the most common
-   colour of the rectangle (the lister background); a line is a run of such
-   rows. Built and run on the host by run-tests.sh. */
+/* xwdlines <file.xwd> <x> <y> <w> <h> [all]: prints the number of text
+   lines in a rectangle of an X window dump with 32 bits per pixel. A pixel
+   row holds text when one of its pixels differs from white and from the most
+   common colour of the rectangle (the lister background); with "all" white
+   is text too (a file requester draws some names in white). A line is a run
+   of such rows. Built and run on the host by run-tests.sh. */
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -54,14 +55,15 @@ int main(int argc, char **argv)
 	uint32_t *rgb, *sorted, header_size, width, height, order, bpp, bpl, rmask, gmask, bmask, ncolors;
 	uint32_t common = 0;
 	long size, x0, y0, w, h, x, y, best = 0, run = 0, lines = 0, i;
-	int rs, gs, bs, in_line = 0;
+	int rs, gs, bs, in_line = 0, white_ink;
 	FILE *file;
 
-	if (argc != 6)
+	if ((argc != 6 && argc != 7) || (argc == 7 && strcmp(argv[6], "all")))
 	{
-		fprintf(stderr, "usage: xwdlines <file.xwd> <x> <y> <w> <h>\n");
+		fprintf(stderr, "usage: xwdlines <file.xwd> <x> <y> <w> <h> [all]\n");
 		return 2;
 	}
+	white_ink = (argc == 7);
 	if (!(file = fopen(argv[1], "rb")) || fseek(file, 0, SEEK_END) || (size = ftell(file)) < 100 ||
 		fseek(file, 0, SEEK_SET) || !(data = malloc(size)) || fread(data, 1, size, file) != (size_t)size)
 	{
@@ -136,7 +138,7 @@ int main(int argc, char **argv)
 		for (x = 0; x < w && !ink; x++)
 		{
 			uint32_t v = rgb[y * w + x];
-			ink = channel_diff(v, 0xffffff) > INK_DIFF && channel_diff(v, common) > INK_DIFF;
+			ink = (white_ink || channel_diff(v, 0xffffff) > INK_DIFF) && channel_diff(v, common) > INK_DIFF;
 		}
 		if (ink && !in_line)
 			lines++;

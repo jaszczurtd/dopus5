@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Tests of the AxRT build: runtime probes, GUI tests, quitting during the
-# start and a memcheck run.
+# Tests of the AxRT build: runtime probes, GUI tests, quitting with
+# requesters open and during the start, and a memcheck run.
 #
 #   run-tests.sh [--axrt-work <dir>] [--work <dir>] [--display <:n>]
 #                [--wm marco] [--only <list>] [--gui-tests <list>]
@@ -17,9 +17,10 @@
 #                  gui-windows.sh; default: none
 #   --only         comma-separated parts: probes, gui, quit, memcheck (default
 #                  all)
-#   --gui-tests    comma-separated GUI tests of the gui and memcheck parts, by
-#                  the name of tests/gui-<name>.sh, e.g. scenario,mimeicons
-#                  (default all); the tests run in their usual order
+#   --gui-tests    comma-separated GUI tests of the gui, quit and memcheck
+#                  parts, by the name of tests/gui-<name>.sh, e.g.
+#                  scenario,mimeicons (default all); the tests run in their
+#                  usual order
 #   --copy-rounds  rounds of gui-copy-stress.sh (default 1)
 #   --sanitize     thread or address: the GUI tests on that diagnostic build
 #                  (make ... SANITIZE=<kind>); its reports count as failures.
@@ -449,6 +450,7 @@ if want gui; then
         gui_test "$log" gui-gone.sh
         gui_test "$log" gui-execute.sh
         gui_test "$log" gui-shell.sh
+        gui_test "$log" gui-filereq.sh
         gui_test "$log" gui-drag.sh
         gui_test "$log" gui-hotkey.sh
         # windows next to a Linux program: needs the window manager
@@ -469,10 +471,21 @@ if want gui; then
     fi
 fi
 
-# SIGTERM at a random moment of the start, as at a logout right after the
-# login: DOpus must quit every time (a lister used to drop a message that
-# came after its quit, and a function then waited for the answer forever)
+# SIGTERM with ASL requesters open (gui-quit.sh), then at a random moment of
+# the start, as at a logout right after the login: DOpus must quit every time
+# (a process in an ASL requester did not read its quit message; a lister used
+# to drop a message that came after its quit, and a function then waited for
+# the answer forever)
 if want quit; then
+    echo "== quit with requesters open"
+    log=$logs/dopus-quit-requesters.log
+    if start_dopus "$log" "${mount_ns[@]}" ./DOpus5/DirectoryOpus; then
+        gui_test "$log" gui-quit.sh
+        stop_dopus "quit with requesters open" 30
+    else
+        record "quit with requesters open: DOpus start" 1
+        kill -KILL "$dopus_pid" 2>/dev/null
+    fi
     echo "== quit during the start"
     quit_starts=${QUIT_STARTS:-50}
     hung=0

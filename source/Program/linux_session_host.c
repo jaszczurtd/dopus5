@@ -58,20 +58,23 @@ int session_host_init(void)
 	return 0;
 }
 
-int session_host_wait(void)
+int session_host_wait(int timeout_ms)
 {
 	unsigned char b;
 
 	for (;;)
 	{
 		struct pollfd p[2] = {{fds[0], POLLIN, 0}, {mounts_fd, POLLPRI, 0}};
+		int ready = poll(p, (mounts_fd >= 0) ? 2 : 1, timeout_ms);
 
-		if (poll(p, (mounts_fd >= 0) ? 2 : 1, -1) < 0)
+		if (ready < 0)
 		{
 			if (errno == EINTR)
 				continue;
 			return 0;
 		}
+		if (ready == 0)
+			return SESSION_HOST_TIMEOUT;
 		if (p[0].revents)
 		{
 			ssize_t r = read(fds[0], &b, 1);

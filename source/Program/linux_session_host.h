@@ -15,12 +15,15 @@ modify it under the terms of the AROS Public License version 1.1.
    when the signals are caught */
 int session_host_init(void);
 
-/* session_host_wait() for a change of the mount table */
+/* session_host_wait() for a change of the mount table, and for the end of
+   its time */
 #define SESSION_HOST_MOUNTS 256
+#define SESSION_HOST_TIMEOUT 257
 
-/* Waits for a signal or a change of the mount table; returns the signal
-   number, SESSION_HOST_MOUNTS, or 0 after session_host_stop() */
-int session_host_wait(void);
+/* Waits for a signal or a change of the mount table, at most timeout_ms
+   milliseconds (-1 for no limit); returns the signal number,
+   SESSION_HOST_MOUNTS, SESSION_HOST_TIMEOUT, or 0 after session_host_stop() */
+int session_host_wait(int timeout_ms);
 
 /* Ends a session_host_wait() without a signal */
 void session_host_stop(void);

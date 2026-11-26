@@ -31,6 +31,28 @@ BUTTON_COPY="754 92"
 BUTTON_DELETE="754 128"
 BUTTON_MAKEDIR="754 224"
 
+# places_count: the number of places DOpus shows (device list) and file
+# requesters list (Volumes): ROOT:, HOME:, RAM Disk: (the runtime puts it on a
+# directory of the host, run-tests.sh: AXRT_RAM_DIR), the existing XDG user
+# directories and the media mounted under /media, /run/media or /mnt. HOME:
+# and the XDG directories come from the user's passwd entry, as in AxRT
+places_count() {
+    local home line dir names=(ROOT HOME "RAM Disk")
+    home=$(getent passwd "$(id -u)" | cut -d: -f6)
+    if [[ -r $home/.config/user-dirs.dirs ]]; then
+        while IFS= read -r line; do
+            [[ $line =~ ^XDG_[A-Z_]+_DIR=\"(.+)\" ]] || continue
+            dir=${BASH_REMATCH[1]/#\$HOME/$home}
+            dir=${dir%/}
+            [[ $dir == "$home" || ! -d $dir ]] || names+=("$(basename "$dir")")
+        done < "$home/.config/user-dirs.dirs"
+    fi
+    while read -r _ dir _; do
+        [[ $dir =~ ^/(media|run/media|mnt)/ ]] && names+=("$(basename "$(printf '%b' "$dir")")")
+    done < /proc/self/mounts
+    printf '%s\n' "${names[@]}" | sort -fu | wc -l
+}
+
 # pause <seconds>: wait, longer in slow runs
 pause() { sleep "$(awk -v s="$1" -v f="$GUI_WAIT" 'BEGIN { printf "%.2f", s * f }')"; }
 

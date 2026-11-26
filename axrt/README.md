@@ -77,6 +77,10 @@ one hour early). The features and fixes of the port that need the runtime:
 - keys whose release went to another X11 program are released on the next
   focus change (after Alt+Tab of the window manager, Alt stayed held and
   letters came out as Alt characters);
+- the Volumes list of a file requester shows the places a Linux file
+  manager shows: the volumes (ROOT:, RAM Disk), HOME: and the non-binding
+  assigns DOpus makes for the XDG user directories and the media, not the
+  assigns of the runtime (C:, LIBS:, DEVS: ...);
 - `RAM:` as an emul-handler volume "RAM Disk" on a directory of the host
   that the AxRT programs of the user share (`AXRT_RAM_DIR`, else
   `/dev/shm/axrt-ram-<uid>`; `ram-handler` when the directory is not safe
@@ -145,7 +149,9 @@ Regenerate the desktop file if you move the directory. Remove the copied
 file to disable autostart.
 
 DOpus quits as after **Quit** (without the requester) on `SIGTERM`, on
-`SIGINT` (Ctrl-C in the terminal that started it) and on `SIGHUP`. Started
+`SIGINT` (Ctrl-C in the terminal that started it) and on `SIGHUP`. File
+requesters still open then end as with Cancel, and no new one opens, since
+nobody can answer them at a logout. Started
 from the autostart, `run-dopus` runs DOpus through `session-client.py`,
 which registers with the session manager over D-Bus
 (`org.gnome.SessionManager`, provided by mate-session and gnome-session;
@@ -180,6 +186,11 @@ users cannot change (or one with the sticky bit, as `/dev/shm`), and makes
 it when it is missing; otherwise `RAM:` stays memory of each program and the
 device list and the desktop hide it. With the default `RemoveIPC=yes` of
 systemd-logind, logging out of the last session of the user empties it too.
+DOpus works in your home directory: a file requester that has no drawer of
+its own opens there (the directory DOpus starts in holds the files of the
+runtime). Its Volumes list shows the same places as the device list of a
+lister.
+
 For the main menu, activate an empty area of the DOpus backdrop and hold the
 right mouse button. Select **Opus > Execute Command** to run an internal
 command prefixed with `+`.
@@ -345,7 +356,11 @@ pager, while an Intuition menu stays a dock.
   `gui-shell.sh` loads a button bank of `tests/bank.py` with AmigaDOS
   instructions and checks the shell lines they make: names and paths with
   characters of the shell, `{s}`, `{d}`, `{o-}`, a terminal with wait for
-  close, CD destination, output to a file.
+  close, CD destination, output to a file. `gui-filereq.sh` counts the
+  rows of the Volumes list in the file requester of the Environment editor
+  (the places, as the device list) and copies a file through Copy's
+  requester into a drawer typed by name, which has to be in the home
+  directory.
   `gui-environment.sh`, last, sets a terminal of its own and keep open off
   on the Terminal page of the Environment editor, checks that Execute
   Command's Terminal button uses it, opens Information on a file, saves
@@ -373,9 +388,12 @@ pager, while an Intuition menu stays a dock.
   the fixture icons on the screen. AxRT still takes `HOME:` from the user's
   passwd entry, so two runs of the same user must not overlap. At the end
   `SIGTERM` has to make DOpus quit with status 0.
-- quit: 50 starts of DOpus that get `SIGTERM` at a random moment of their
-  first 2.5 s, as at a logout right after the login; every one has to end
-  within 60 s.
+- quit: `tests/gui-quit.sh` leaves three file requesters open, of the
+  Environment editor, of Copy without a destination lister (its source
+  lister busy) and of Settings/Buttons/Load..., and `SIGTERM` then has to
+  make DOpus quit within 30 s; then 50 starts of DOpus that get `SIGTERM`
+  at a random moment of their first 2.5 s, as at a logout right after the
+  login; every one has to end within 60 s.
 - memcheck: the scenario, the icon test, the drag test and the picture
   test (Show closes its own screen) under `valgrind --tool=memcheck`
   with `--fair-sched=yes` (otherwise a thread spinning on a runtime
@@ -494,9 +512,13 @@ Places where AxRT needs different code than AROS, guarded by `DOPUS_AXRT`:
   read after a change of the theme use the new one.
 - `Program/linux_session.c`, `Program/linux_session_host.c`: `SIGTERM`,
   `SIGINT` and `SIGHUP` reach a DOpus task through a pipe, and the task
-  sends the main process the quit command. The same task waits for changes
-  of the mount table (`/proc/self/mounts`) and then updates the places and
-  the disks on the desktop.
+  sends the main process the quit command. A process waiting in an ASL
+  requester does not read its quit message, and the main process waits for
+  each one: a patch of `AslRequest()` lists the requesters while they are
+  up, and after the signal the task ends them with `AbortAslRequest()`
+  every 20 ms until DOpus has quit. The same task waits for changes of the
+  mount table (`/proc/self/mounts`) and then updates the places and the
+  disks on the desktop.
 - `Program/buttons_window.c`, `Program/buttons_proc.c`: a borderless button
   bank opens with its drag gadget and the bank name as window title. AxRT
   makes a borderless window with a drag gadget an ordinary X window that
