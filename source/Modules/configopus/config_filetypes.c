@@ -53,8 +53,8 @@ short LIBFUNC L_Config_Filetypes(REG(a0, struct Screen *screen),
 	data->newwin.dims = &dims;
 	data->newwin.title = GetString(locale, MSG_FILETYPES_TITLE);
 	data->newwin.locale = locale;
-	data->newwin.flags =
-		WINDOW_SCREEN_PARENT | WINDOW_VISITOR | WINDOW_REQ_FILL | WINDOW_AUTO_KEYS | WINDOW_SIZE_BOTTOM;
+	data->newwin.flags = WINDOW_SCREEN_PARENT | WINDOW_VISITOR | WINDOW_REQ_FILL | WINDOW_AUTO_KEYS |
+						 WINDOW_SIZE_BOTTOM | WINDOW_HOST_FRAME;
 
 	// Get default size
 	dims = _config_filetypes_window;

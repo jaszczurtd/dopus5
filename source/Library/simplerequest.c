@@ -247,6 +247,16 @@ short LIBFUNC L_DoSimpleRequest(REG(a0, struct Window *parent),
 							break_flag = 1;
 						}
 					}
+#ifdef DOPUS_AXRT
+					// Closed from the panel or the window manager of Linux, though
+					// the requester has no close gadget: as Escape, the last
+					// button
+					else if (copy_msg.Class == IDCMP_CLOSEWINDOW)
+					{
+						gadgetid = 0;
+						break_flag = 1;
+					}
+#endif
 				}
 			}
 

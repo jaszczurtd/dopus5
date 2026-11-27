@@ -3,7 +3,8 @@
 # Environment editor (Settings menu) sets the terminal of the Linux
 # commands: a command of its own and whether it stays open after a command,
 # which Execute Command's Terminal button then uses. Information on a file
-# opens the window of DOpus. Fonts of the Linux Desktop (Lister Display)
+# opens the window of DOpus. A file type cancelled in its editor (Settings/
+# File Types) leaves DOpus running. Fonts of the Linux Desktop (Lister Display)
 # turned on and off change the font of the button bank at once and tell the
 # next start (dopus/LinuxFonts). An option of the look the AROS port applies,
 # turned off, stays off after LoadEnvironment (the look is applied once per
@@ -44,19 +45,8 @@ chmod +x "$TEST_WORK/../bin/dopus-test-term"
 
 # Settings/Environment..., the Terminal page (last in the page list):
 # positions from the top left corner of the editor window
-editor() { xd search --onlyvisible --name '^Environment$' 2>/dev/null | head -n 1; }
-no_editor() { [[ -z $(editor) ]]; }
-# open_editor: Settings/Environment...; X and Y of its window
-open_editor() {
-    xd mousemove 150 700 click 1; pause 0.4
-    xd mousedown 3; sleep 0.3; xd mousemove 15 15; sleep 0.3; xd mousemove 158 16; sleep 0.3
-    xd mousemove 186 128; sleep 0.3; xd mouseup 3
-    wait_until "$(scaled 20)" editor || return 1
-    pause 2
-    eval "$(xd getwindowgeometry --shell "$(editor)" 2>/dev/null)"
-}
 r=1
-if open_editor; then
+if open_env_editor; then
     for _ in 1 2 3 4 5 6 7 8 9 10; do xd mousemove $((X + 131)) $((Y + 285)) click 1; sleep 0.2; done
     pause 1
     xd mousemove $((X + 33)) $((Y + 282)) click 1; pause 1.5
@@ -73,7 +63,7 @@ if open_editor; then
     xd mousemove $((X + 244)) $((Y + 210)) click 1; pause 0.5
     # Save
     xd mousemove $((X + 49)) $((Y + 305)) click 1
-    wait_until "$(scaled 20)" no_editor && r=0
+    wait_until "$(scaled 20)" no_env_editor && r=0
 fi
 step "the Terminal page of the Environment editor takes a terminal and keep open off" $r
 pause 2
@@ -100,11 +90,45 @@ wait_until "$(scaled 5)" popup_gone
 r=1; wait_until "$(scaled 15)" shown && r=0
 step "Information on a file opens the information window of DOpus" $r
 if [[ $r == 0 ]]; then
-    eval "$(xd getwindowgeometry --shell "$(new_window)" 2>/dev/null)"
+    eval "$(window_shell "$(new_window)")"
     info_window=$(new_window)
     xd mousemove $((X + 16)) $((Y + 16)) click 1
     gone_info() { ! windows_now | grep -qx "$info_window"; }
     wait_until "$(scaled 10)" gone_info
+fi
+
+# Settings/File Types (Settings menu at x 158, File Types at y 146): a file
+# type opened in its editor and cancelled. The editor says goodbye with the
+# node of its file type (IPC_Goodbye); with the flags of that call 32 bits
+# wide the list wrote through a pointer cut to its low half and DOpus died.
+# The same file type opens again afterwards: the list cleared its editor
+ft_list() { xd search --onlyvisible --name '^File Types$' 2>/dev/null | head -n 1; }
+ft_editor() { xd search --onlyvisible --name '^All, Directories$' 2>/dev/null | head -n 1; }
+no_ft_list() { [[ -z $(ft_list) ]]; }
+no_ft_editor() { [[ -z $(ft_editor) ]]; }
+# edit_filetype: the second file type of the list (All, Directories) into
+# its editor, then the editor's Cancel; positions from the window corners
+edit_filetype() {
+    eval "$(window_shell "$(ft_list)")"
+    xd mousemove $((X + 46)) $((Y + 58)) click 1; pause 0.5
+    xd mousemove $((X + WIDTH - 40)) $((Y + 89)) click 1
+    wait_until "$(scaled 20)" ft_editor || return 1
+    pause 2
+    eval "$(window_shell "$(ft_editor)")"
+    xd mousemove $((X + WIDTH - 39)) $((Y + HEIGHT - 19)) click 1
+    wait_until "$(scaled 20)" no_ft_editor && pause 2 && alive && wait_until "$(scaled 10)" ft_list
+}
+screen_menu 158 186 146
+r=1
+if wait_until "$(scaled 20)" ft_list; then
+    pause 2
+    edit_filetype && edit_filetype && r=0
+fi
+step "Settings/File Types: a file type cancelled in its editor, twice, and DOpus keeps running" $r
+if [[ -n $(ft_list) ]]; then
+    eval "$(window_shell "$(ft_list)")"
+    xd mousemove $((X + WIDTH - 40)) $((Y + HEIGHT - 37)) click 1
+    wait_until "$(scaled 10)" no_ft_list
 fi
 
 # Fonts of the Linux Desktop on the Lister Display page (page 11 of the list
@@ -115,15 +139,7 @@ fi
 FONTS_VAR=$(realpath -m "$TEST_WORK/../run/USERSYS/Prefs/Env-Archive/dopus/LinuxFonts")
 bank_height() { local g; read -r -a g <<< "$(named_window '^Vertical$')"; echo "${g[4]:-0}"; }
 var_is() { [[ $(cat "$FONTS_VAR" 2>/dev/null) == "$1" ]]; }
-linux_fonts_option() {
-    open_editor || return 1
-    for _ in 1 2 3 4 5 6 7 8 9 10; do xd mousemove $((X + 131)) $((Y + 270)) click 1; sleep 0.2; done
-    pause 1
-    xd mousemove $((X + 33)) $((Y + 42 + 16 * 11)) click 1; pause 1.5
-    xd mousemove $((X + 233)) $((Y + 224)) click 1; pause 0.5
-    xd mousemove $((X + 239)) $((Y + 305)) click 1
-    wait_until "$(scaled 20)" no_editor
-}
+linux_fonts_option() { env_option "$ENV_LISTER_PAGE" "${ENV_LINUX_FONTS[@]}"; }
 h0=$(bank_height)
 taller() { (($(bank_height) * 10 >= h0 * 13)); }
 r=1; linux_fonts_option && wait_until "$(scaled 20)" taller && wait_until "$(scaled 5)" var_is 1 && r=0
@@ -142,9 +158,7 @@ wait_screen "$(scaled 30)" 2
 before=$(stat -c %Y "$ENV_FILE" 2>/dev/null)
 sleep 1.1
 # Settings menu at x 158, Save Environment at y 297
-xd mousemove 150 700 click 1; pause 0.4
-xd mousedown 3; sleep 0.3; xd mousemove 15 15; sleep 0.3; xd mousemove 158 16; sleep 0.3
-xd mousemove 196 297; sleep 0.3; xd mouseup 3
+screen_menu 158 196 297
 r=1; wait_until "$(scaled 20)" saved && r=0
 pause 1
 step "Settings/Save Environment writes the environment" $r

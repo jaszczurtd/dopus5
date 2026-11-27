@@ -996,6 +996,14 @@ unsigned long LIBFUNC L_Config_Environment(REG(a0, Cfg_Environment *env),
 						else
 							data->config->env_flags &= ~ENVF_LINUX_FONTS;
 						break;
+
+					// The window frames of the Linux desktop on or off
+					case GAD_ENVIRONMENT_LINUX_FRAMES:
+						if (msg_copy.Code)
+							data->config->env_flags |= ENVF_LINUX_FRAMES;
+						else
+							data->config->env_flags &= ~ENVF_LINUX_FRAMES;
+						break;
 	#endif
 
 					// Desktop popup enable/disable
@@ -1318,6 +1326,12 @@ unsigned long LIBFUNC L_Config_Environment(REG(a0, Cfg_Environment *env),
 		if ((data->config->env_flags ^ env->env->env_flags) & ENVF_LINUX_FONTS)
 			change_flags[0] |= CONFIG_CHANGE_LIST_DISPLAY | CONFIG_CHANGE_LIST_FONT | CONFIG_CHANGE_ICON_FONT |
 							   CONFIG_CHANGE_ICON_FONT_WINDOWS;
+
+		// The window frames of the Linux desktop turned on or off: the
+		// listers open their windows again (listers_update() in
+		// Program/main_reset.c), the editors take them when they open next
+		if ((data->config->env_flags ^ env->env->env_flags) & ENVF_LINUX_FRAMES)
+			change_flags[0] |= CONFIG_CHANGE_LIST_DISPLAY | CONFIG_CHANGE_LIST_FONT;
 	#endif
 
 		// Lister font changed?
@@ -1674,7 +1688,7 @@ BOOL _config_env_open(config_env_data *data, struct Screen *screen)
 	data->newwin.dims = &_config_environment_window;
 	data->newwin.title = GetString(locale, MSG_ENVIRONMENT_TITLE);
 	data->newwin.locale = locale;
-	data->newwin.flags = WINDOW_SCREEN_PARENT | WINDOW_VISITOR | WINDOW_AUTO_KEYS | WINDOW_REQ_FILL;
+	data->newwin.flags = WINDOW_SCREEN_PARENT | WINDOW_VISITOR | WINDOW_AUTO_KEYS | WINDOW_REQ_FILL | WINDOW_HOST_FRAME;
 	if (!(data->window = OpenConfigWindow(&data->newwin)))
 		return 0;
 
@@ -1976,6 +1990,10 @@ void _config_env_set(config_env_data *data, short option)
 		SetGadgetValue(
 			data->option_list, GAD_ENVIRONMENT_LINUX_FONTS, (data->config->env_flags & ENVF_LINUX_FONTS) ? 1 : 0);
 		_config_env_linux_fonts(data, (data->config->env_flags & ENVF_LINUX_FONTS) ? TRUE : FALSE);
+
+		// The window frames of the Linux desktop
+		SetGadgetValue(
+			data->option_list, GAD_ENVIRONMENT_LINUX_FRAMES, (data->config->env_flags & ENVF_LINUX_FRAMES) ? 1 : 0);
 #endif
 
 		// Field titles
@@ -2499,6 +2517,12 @@ void _config_env_store(config_env_data *data, short option)
 			data->config->env_flags |= ENVF_LINUX_FONTS;
 		else
 			data->config->env_flags &= ~ENVF_LINUX_FONTS;
+
+		// The window frames of the Linux desktop
+		if (GetGadgetValue(data->option_list, GAD_ENVIRONMENT_LINUX_FRAMES))
+			data->config->env_flags |= ENVF_LINUX_FRAMES;
+		else
+			data->config->env_flags &= ~ENVF_LINUX_FRAMES;
 #endif
 
 		// Field titles

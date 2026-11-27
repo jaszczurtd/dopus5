@@ -63,9 +63,7 @@ step "the Linux command gets the selected files and the source directory unchang
 # tar.gz at y 207
 : > "$TERM_LOG"; : > "$TERM_OUT"
 click "$BUTTON_ALL"; pause 1
-xd mousemove 150 700 click 1; pause 0.4
-xd mousedown 3; sleep 0.3; xd mousemove 15 15; sleep 0.3; xd mousemove 224 16; sleep 0.3
-xd mousemove 234 207; sleep 0.3; xd mouseup 3
+screen_menu 224 234 207
 A="$S/Bob's pack.tar.gz"
 r=1
 if wait_until "$(scaled 20)" requester_window; then
@@ -85,8 +83,7 @@ step "User Menu Pack tar.gz packs the selected files in a terminal" $r "($(tar -
 
 # NewShell (Opus menu): the terminal alone, in that directory
 : > "$TERM_LOG"
-xd mousemove 150 700 click 1; pause 0.4
-xd mousedown 3; sleep 0.3; xd mousemove 15 15; sleep 0.3; xd mousemove 60 84; sleep 0.3; xd mouseup 3
+screen_menu 15 60 84
 termed() { grep -qF "$1" "$TERM_LOG" 2>/dev/null; }
 r=1; wait_until "$(scaled 10)" termed "$S|" && [[ $(tail -n 1 "$TERM_LOG") == "$S|" ]] && r=0
 step "NewShell opens the terminal of the desktop" $r "($(tail -n 1 "$TERM_LOG" 2>/dev/null))"

@@ -9,6 +9,21 @@ REQUESTER_NAME="Directory Opus Request"
 
 xd() { "$XDOTOOL" "$@"; }
 
+# window_shell <id>: WINDOW, X, Y (on the screen), WIDTH and HEIGHT of an X
+# window as shell assignments, as from xdotool getwindowgeometry --shell.
+# xdotool adds the place of the window inside the frame of the window
+# manager once more: nothing for the frames of Intuition, but for the frame
+# of the window manager (AxRT WA_HostDecoration) its title bar and borders;
+# xwininfo tells where the window is on the screen. Without a window id
+# xwininfo waits for a click on a window, so an empty id ends here
+window_shell() {
+    [[ $1 =~ ^(0x[0-9a-fA-F]+|[0-9]+)$ ]] || return 1
+    xwininfo -id "$1" 2>/dev/null | awk -v id="$1" '
+        /Absolute upper-left X:/ { x = $4 } /Absolute upper-left Y:/ { y = $4 }
+        /^  Width:/ { w = $2 } /^  Height:/ { h = $2 }
+        END { if (w != "") printf "WINDOW=%s\nX=%s\nY=%s\nWIDTH=%s\nHEIGHT=%s\n", id, x, y, w, h }'
+}
+
 # lister_window <left|right>: X window of a lister (400 to 500 pixels wide,
 # higher than 300, not a requester; the start-up picture and the button bank
 # are smaller), as "<id> <x> <y> <w> <h>"
@@ -16,7 +31,7 @@ lister_window() {
     local w X Y WIDTH HEIGHT SCREEN WINDOW
     for w in $(xd search --onlyvisible --class '^AxRT_Window$' 2>/dev/null); do
         [[ $(xd getwindowname "$w" 2>/dev/null) == "$REQUESTER_NAME" ]] && continue
-        eval "$(xd getwindowgeometry --shell "$w" 2>/dev/null)"
+        eval "$(window_shell "$w")"
         [[ ${WIDTH:-0} -ge 400 && ${WIDTH:-0} -le 500 && ${HEIGHT:-0} -gt 300 ]] || continue
         if [[ $1 == left && $X -lt 640 || $1 == right && $X -ge 640 ]]; then
             echo "$w $X $Y $WIDTH $HEIGHT"
@@ -32,7 +47,7 @@ bank_window() {
     local w X Y WIDTH HEIGHT SCREEN WINDOW px py
     read -r px py <<< "$1"
     for w in $(xd search --onlyvisible --class '^AxRT_Window$' 2>/dev/null); do
-        eval "$(xd getwindowgeometry --shell "$w" 2>/dev/null)"
+        eval "$(window_shell "$w")"
         (( ${WIDTH:-0} < 200 && X <= px && px < X + WIDTH && Y <= py && py < Y + HEIGHT )) || continue
         echo "$w $X $Y $WIDTH $HEIGHT"
         return 0
@@ -48,17 +63,17 @@ named_window() {
     w=$(comm -12 <(xd search --onlyvisible --name "$1" 2>/dev/null | sort) \
         <(xd search --onlyvisible --class '^AxRT_Window$' 2>/dev/null | sort) | head -n 1)
     [[ -n $w ]] || return 1
-    eval "$(xd getwindowgeometry --shell "$w" 2>/dev/null)"
+    eval "$(window_shell "$w")"
     echo "$w $X $Y $WIDTH $HEIGHT"
 }
 
 # requester_window: an open DOpus requester, as "<id> <x> <y> <w> <h>";
 # no_requester: none
 requester_window() {
-    # shellcheck disable=SC2034 # SCREEN and WINDOW come from getwindowgeometry
+    # shellcheck disable=SC2034 # WINDOW comes from window_shell
     local w X Y WIDTH HEIGHT SCREEN WINDOW
     for w in $(xd search --onlyvisible --name "^$REQUESTER_NAME\$" 2>/dev/null); do
-        eval "$(xd getwindowgeometry --shell "$w" 2>/dev/null)"
+        eval "$(window_shell "$w")"
         echo "$w $X $Y $WIDTH $HEIGHT"
         return 0
     done

@@ -565,6 +565,12 @@ _Static_assert(offsetof(Lister, more_flags) % 4 == 0, "Lister.more_flags not ali
 #define LISTERF_NO_ACTIVE (1 << 6)	   // Don't activate lister
 #define LISTERF_TITLEBARRED (1 << 7)   // Shrunk to title bar
 #define LISTERF_NEED_RECALC (1 << 8)   // Contents changed, needs recalc
+#ifdef DOPUS_AXRT
+	#define LISTERF_HOST_FRAME (1 << 9)	 // Linux: window in the frame of the window manager
+	#define lister_host_frame(l) ((l)->more_flags & LISTERF_HOST_FRAME)
+#else
+	#define lister_host_frame(l) 0
+#endif
 
 #define EDITF_REFRESH (1 << 0)	  // Refresh needed
 #define EDITF_CANCEL (1 << 1)	  // Cancel

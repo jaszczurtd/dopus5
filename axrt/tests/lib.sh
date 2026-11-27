@@ -108,11 +108,52 @@ goto_dir() {
     return 1
 }
 
+# screen_menu <menu x> [<item x> <item y>]: the menu strip of the screen
+# (the right button held over the desktop) at the title of that menu; with
+# an item, that item is chosen, otherwise the button stays down
+screen_menu() {
+    xd mousemove 150 700 click 1; pause 0.4
+    xd mousedown 3; sleep 0.3; xd mousemove 15 15; sleep 0.3; xd mousemove "$1" 16; sleep 0.3
+    [[ -n ${2:-} ]] || return 0
+    xd mousemove "$2" "$3"; sleep 0.3; xd mouseup 3
+}
+
+# The Environment editor (Settings/Environment...): env_editor gives its X
+# window, open_env_editor opens it and sets X, Y, WIDTH and HEIGHT of it.
+# env_click <x> <y> clicks from the top left corner of the editor; ENV_DY
+# moves the points up, for the editor in the frame of the window manager,
+# whose top border is that much thinner. env_page <n>: page n of the list
+# (scrolled to its top). env_option <page> <x> <y>: a click on that page,
+# then Use
+env_editor() { xd search --onlyvisible --name '^Environment$' 2>/dev/null | head -n 1; }
+no_env_editor() { [[ -z $(env_editor) ]]; }
+open_env_editor() {
+    screen_menu 158 186 128
+    wait_until "$(scaled 20)" env_editor || return 1
+    pause 2
+    eval "$(window_shell "$(env_editor)")"
+}
+env_click() { xd mousemove $((X + $1)) $((Y + $2 - ${ENV_DY:-0})) click 1; }
+env_page() {
+    local n
+    for n in 1 2 3 4 5 6 7 8 9 10; do env_click 131 270; sleep 0.2; done
+    pause 1
+    env_click 33 $((42 + 16 * $1)); pause 1.5
+}
+# The Lister Display page and its options of the Linux desktop
+ENV_LISTER_PAGE=11 ENV_LINUX_FONTS=(233 200) ENV_LINUX_FRAMES=(233 224)
+env_option() {
+    open_env_editor || return 1
+    env_page "$1"
+    env_click "$2" "$3"; pause 0.5
+    env_click 239 305
+    wait_until "$(scaled 20)" no_env_editor
+}
+
 # execute_command <button x> <text>: Opus/Execute Command with that text,
 # then a button of its requester (OK 558, Terminal 628, Cancel 720)
 execute_command() {
-    xd mousemove 150 700 click 1; pause 0.4
-    xd mousedown 3; sleep 0.3; xd mousemove 15 15; sleep 0.3; xd mousemove 95 68; sleep 0.3; xd mouseup 3
+    screen_menu 15 95 68
     wait_until "$(scaled 20)" requester_window; pause 1
     xd mousemove 639 421 click 1; pause 0.3
     guard || return 1
@@ -131,7 +172,7 @@ dopus_cmd() { execute_command 558 "$1"; pause 2.5; }
 # wider than tall, with its drag bar on the left) and opens it with
 # LoadButtons; it succeeds once the window is up. test_bank_window <name> gives
 # the geometry of that window
-# (getwindowgeometry --shell); close_bank <bank file> <name> closes the bank
+# (window_shell); close_bank <bank file> <name> closes the bank
 # with CloseButtons and waits until the window is gone. The function codes
 # of the buttons ({f}, {Rd} ...) are expanded; Execute Command passes its
 # line as it is

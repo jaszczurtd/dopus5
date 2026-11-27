@@ -353,6 +353,7 @@ typedef struct
 	#define ENVF_TERMINAL_CLOSE (1 << 30)  // Linux: the terminal closes when its command ends
 	#define ENVF_LINUX_FONTS (1 << 29)	   // Linux: listers, icons and button banks in the font of the desktop
 	#define ENVF_LINUX_FONTS_SET (1 << 28)	// Linux: ENVF_LINUX_FONTS turned on once (environment.c)
+	#define ENVF_LINUX_FRAMES (1 << 27)		// Linux: listers and editors in the window frames of the desktop
 #endif
 
 #define ENVNIF_ENABLE (1 << 0)
@@ -910,6 +911,11 @@ typedef struct _NewConfigWindow
 #define WINDOW_SIZE_RIGHT (1 << 11)	   // Size gadget, in right border
 #define WINDOW_SIZE_BOTTOM (1 << 12)   // Size gadget, in bottom border
 #define WINDOW_ICONIFY (1 << 13)	   // Iconify gadget
+#ifdef DOPUS_AXRT
+	#define WINDOW_HOST_FRAME (1 << 14)	 // Linux: the frame of the window manager when dopus/LinuxFrames is 1
+#else
+	#define WINDOW_HOST_FRAME 0
+#endif
 
 // Set by the system
 #define OPEN_USED_DEFAULT (1 << 16)	 // To open had to use default font

@@ -86,7 +86,8 @@ void display_build_user_menu(void)
 	}
 
 	// Showing Tools menu?
-	if (environment->env->display_options & DISPOPTF_SHOW_TOOLS && !(GUI->flags & GUIF_NO_TOOLS_MENU))
+	if (environment->env->display_options & DISPOPTF_SHOW_TOOLS &&
+		!(DOPUS_ATOMIC_LOAD(GUI->flags) & GUIF_NO_TOOLS_MENU))
 	{
 		// Lock AppList
 		appmenu = LockAppList();
@@ -421,7 +422,7 @@ void display_fix_menu(struct Window *window, long type, APTR spec)
 	// Create icons
 	if ((item = find_menu_item(menustrip, MENU_CREATE_ICONS)))
 	{
-		if (GUI->flags & GUIF_SAVE_ICONS)
+		if (DOPUS_ATOMIC_LOAD(GUI->flags) & GUIF_SAVE_ICONS)
 			item->Flags |= CHECKED;
 		else
 			item->Flags &= ~CHECKED;
@@ -430,7 +431,7 @@ void display_fix_menu(struct Window *window, long type, APTR spec)
 	// Clock item
 	if ((item = find_menu_item(menustrip, MENU_CLOCK)))
 	{
-		if (GUI->flags & GUIF_CLOCK)
+		if (DOPUS_ATOMIC_LOAD(GUI->flags) & GUIF_CLOCK)
 			item->Flags |= CHECKED;
 		else
 			item->Flags &= ~CHECKED;
@@ -439,7 +440,7 @@ void display_fix_menu(struct Window *window, long type, APTR spec)
 	// Filter
 	if ((item = find_menu_item(menustrip, MENU_FILTER)))
 	{
-		if (GUI->flags & GUIF_FILE_FILTER)
+		if (DOPUS_ATOMIC_LOAD(GUI->flags) & GUIF_FILE_FILTER)
 			item->Flags |= CHECKED;
 		else
 			item->Flags &= ~CHECKED;
@@ -448,7 +449,7 @@ void display_fix_menu(struct Window *window, long type, APTR spec)
 	// Def public screen
 	if ((item = find_menu_item(menustrip, MENU_DEFPUBSCR)))
 	{
-		if (GUI->flags & GUIF_DEFPUBSCR)
+		if (DOPUS_ATOMIC_LOAD(GUI->flags) & GUIF_DEFPUBSCR)
 			item->Flags |= CHECKED;
 		else
 			item->Flags &= ~CHECKED;
@@ -469,7 +470,7 @@ void display_fix_menu(struct Window *window, long type, APTR spec)
 		// Show as name
 		if ((item = find_menu_item(menustrip, MENU_LISTER_VIEW_NAME)))
 		{
-			if (GUI->flags & (GUIF_VIEW_ICONS | GUIF_ICON_ACTION))
+			if (DOPUS_ATOMIC_LOAD(GUI->flags) & (GUIF_VIEW_ICONS | GUIF_ICON_ACTION))
 				item->Flags &= ~CHECKED;
 			else
 				item->Flags |= CHECKED;
@@ -478,7 +479,7 @@ void display_fix_menu(struct Window *window, long type, APTR spec)
 		// Show as icon
 		if ((item = find_menu_item(menustrip, MENU_LISTER_VIEW_ICON)))
 		{
-			if (GUI->flags & GUIF_VIEW_ICONS)
+			if (DOPUS_ATOMIC_LOAD(GUI->flags) & GUIF_VIEW_ICONS)
 				item->Flags |= CHECKED;
 			else
 				item->Flags &= ~CHECKED;
@@ -487,7 +488,7 @@ void display_fix_menu(struct Window *window, long type, APTR spec)
 		// Icon action?
 		if ((item = find_menu_item(menustrip, MENU_LISTER_ICON_ACTION)))
 		{
-			if (GUI->flags & GUIF_ICON_ACTION)
+			if (DOPUS_ATOMIC_LOAD(GUI->flags) & GUIF_ICON_ACTION)
 				item->Flags |= CHECKED;
 			else
 				item->Flags &= ~CHECKED;
@@ -497,9 +498,9 @@ void display_fix_menu(struct Window *window, long type, APTR spec)
 		if ((item = find_menu_item(menustrip, MENU_LISTER_SHOW_ALL)))
 		{
 			item->Flags &= ~CHECKED;
-			if (GUI->flags & (GUIF_VIEW_ICONS | GUIF_ICON_ACTION))
+			if (DOPUS_ATOMIC_LOAD(GUI->flags) & (GUIF_VIEW_ICONS | GUIF_ICON_ACTION))
 			{
-				if (GUI->flags & GUIF_SHOW_ALL)
+				if (DOPUS_ATOMIC_LOAD(GUI->flags) & GUIF_SHOW_ALL)
 					item->Flags |= CHECKED;
 			}
 		}

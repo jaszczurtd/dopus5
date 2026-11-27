@@ -1198,7 +1198,7 @@ BOOL _config_buttons_open(config_buttons_data *data, struct Screen *screen)
 	data->newwin.dims = &data->win_dims;
 	data->newwin.title = GetString(locale, MSG_BUTTONS_TITLE);
 	data->newwin.locale = locale;
-	data->newwin.flags = WINDOW_SCREEN_PARENT | WINDOW_VISITOR | WINDOW_REQ_FILL | WINDOW_AUTO_KEYS;
+	data->newwin.flags = WINDOW_SCREEN_PARENT | WINDOW_VISITOR | WINDOW_REQ_FILL | WINDOW_AUTO_KEYS | WINDOW_HOST_FRAME;
 
 	// Initial position
 	data->win_dims = _config_buttons_window;
@@ -1271,7 +1271,7 @@ void config_buttons_show_clipboard(config_buttons_data *data)
 	// Fill in new window for clipboard
 	data->newwin.parent = data->window;
 	data->newwin.title = GetString(locale, MSG_BUTTONS_CLIPBOARD);
-	data->newwin.flags = WINDOW_VISITOR | WINDOW_REQ_FILL | WINDOW_AUTO_KEYS | WINDOW_NO_ACTIVATE;
+	data->newwin.flags = WINDOW_VISITOR | WINDOW_REQ_FILL | WINDOW_AUTO_KEYS | WINDOW_NO_ACTIVATE | WINDOW_HOST_FRAME;
 
 	// Initial position
 	data->win_dims = _config_buttons_clip_window;

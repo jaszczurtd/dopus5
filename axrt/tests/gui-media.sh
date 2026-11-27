@@ -29,19 +29,12 @@ shown=$(md5sum < "$TEST_WORK/media-shown.pnm")
 # hidden_row: Settings/Environment..., the Desktop page (fourth in the page
 # list), a click on the first row of the hidden list (the list is sorted:
 # DOpusTestMedia: comes before EMU: and RAM:), then Save
-editor() { xd search --onlyvisible --name '^Environment$' 2>/dev/null | head -n 1; }
-no_editor() { [[ -z $(editor) ]]; }
 hidden_row() {
-    xd mousemove 150 700 click 1; pause 0.4
-    xd mousedown 3; sleep 0.3; xd mousemove 15 15; sleep 0.3; xd mousemove 158 16; sleep 0.3
-    xd mousemove 186 128; sleep 0.3; xd mouseup 3
-    wait_until "$(scaled 20)" editor || return 1
-    pause 2
-    eval "$(xd getwindowgeometry --shell "$(editor)" 2>/dev/null)"
-    xd mousemove $((X + 33)) $((Y + 42 + 16 * 3)) click 1; pause 1.5
-    xd mousemove $((X + 250)) $((Y + 87)) click 1; pause 0.5
-    xd mousemove $((X + 49)) $((Y + 305)) click 1
-    wait_until "$(scaled 20)" no_editor
+    open_env_editor || return 1
+    env_click 33 $((42 + 16 * 3)); pause 1.5
+    env_click 250 87; pause 0.5
+    env_click 49 305
+    wait_until "$(scaled 20)" no_env_editor
 }
 
 # ROOT and RAM Disk stay: the strip is again the one before the mount

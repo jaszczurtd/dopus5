@@ -26,6 +26,13 @@ For more information on Directory Opus for Windows please see:
 #include <proto/diskfont.h>
 
 #include "dopus.h"
+#ifdef DOPUS_AXRT
+	#include <intuition/extensions.h>
+	// A runtime without the frame of the window manager ignores the tag
+	#ifndef WA_HostDecoration
+		#define WA_HostDecoration (WA_Dummy + 170)
+	#endif
+#endif
 
 struct Window *lister_open_window(Lister *, struct Screen *);
 void lister_close_window(Lister *, BOOL);
@@ -144,12 +151,24 @@ struct Window *lister_open_window(Lister *lister, struct Screen *screen)
 	// Initialise boopsi list
 	NewList(&lister->backdrop_info->boopsi_list);
 
+#ifdef DOPUS_AXRT
+	// The window frames of the Linux desktop: the window manager draws the
+	// title bar, so the lister has no gadgets of its own there; Iconify and
+	// Lock Format are in the lister menu (lister_listerpopup())
+	if (environment->env->env_flags & ENVF_LINUX_FRAMES)
+		DOPUS_ATOMIC_OR(lister->more_flags, LISTERF_HOST_FRAME);
+	else
+		DOPUS_ATOMIC_AND(lister->more_flags, ~LISTERF_HOST_FRAME);
+#endif
+
 	// Create iconify gadget
-	gadget = create_iconify_gadget(
-		screen, &lister->backdrop_info->boopsi_list, (lister->flags & LISTERF_LOCK_POS) ? TRUE : FALSE);
+	gadget = 0;
+	if (!lister_host_frame(lister))
+		gadget = create_iconify_gadget(
+			screen, &lister->backdrop_info->boopsi_list, (lister->flags & LISTERF_LOCK_POS) ? TRUE : FALSE);
 
 	// Create lock gadget
-	if (!(environment->env->lister_options & LISTEROPTF_NO_PADLOCK) &&
+	if (!(environment->env->lister_options & LISTEROPTF_NO_PADLOCK) && !lister_host_frame(lister) &&
 		(lock_gad = CreateTitleGadget(screen,
 									  &lister->backdrop_info->boopsi_list,
 									  (lister->flags & LISTERF_LOCK_POS) ? TRUE : FALSE,
@@ -230,6 +249,10 @@ struct Window *lister_open_window(Lister *lister, struct Screen *screen)
 							 (IPTR) "",
 							 WA_BackFill,
 							 (IPTR)&lister->pattern,
+#ifdef DOPUS_AXRT
+							 WA_HostDecoration,
+							 lister_host_frame(lister) ? TRUE : FALSE,
+#endif
 							 TAG_END)))
 		return 0;
 
@@ -275,6 +298,12 @@ struct Window *lister_open_window(Lister *lister, struct Screen *screen)
 	{
 		// Get font info
 		AskFont(lister->window->RPort, &lister->lister_font);
+
+		// The font of the window stands in, and it may be proportional
+		if (lister->window->RPort->Font && (lister->window->RPort->Font->tf_Flags & FPF_PROPORTIONAL))
+		{
+			DOPUS_ATOMIC_OR(lister->more_flags, LISTERF_PROP_FONT);
+		}
 	}
 
 	// Get DrawInfo

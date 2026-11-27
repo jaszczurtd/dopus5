@@ -33,7 +33,7 @@ char *environment_output_device(void);
 void environment_font(short which, char *name, short len, UBYTE *size);
 #ifdef DOPUS_AXRT
 BOOL environment_desktop_font(char *name, short len, UWORD *size);
-void environment_linux_fonts_var(Cfg_Environment *env);
+void environment_linux_vars(Cfg_Environment *env);
 #endif
 void environment_free(Cfg_Environment *env);
 BOOL environment_open(Cfg_Environment *env, char *name, BOOL, APTR);

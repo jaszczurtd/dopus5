@@ -137,7 +137,7 @@ IPC_StartupCode(_filetypeed_init, filetype_ed_data *, data)
 
 	// Fill in new window
 	data->new_win.title = data->type->type.name;
-	data->new_win.flags = WINDOW_VISITOR | WINDOW_REQ_FILL | WINDOW_AUTO_KEYS;
+	data->new_win.flags = WINDOW_VISITOR | WINDOW_REQ_FILL | WINDOW_AUTO_KEYS | WINDOW_HOST_FRAME;
 
 	// Create timer
 	if (!(data->drag.timer = AllocTimer(UNIT_VBLANK, 0)))
@@ -934,7 +934,7 @@ void filetypeed_edit_definition(filetype_ed_data *data)
 	startup->new_win.dims = data->class_win;
 	startup->new_win.title = data->type->type.name;
 	startup->new_win.locale = Locale;
-	startup->new_win.flags = WINDOW_VISITOR | WINDOW_REQ_FILL | WINDOW_AUTO_KEYS;
+	startup->new_win.flags = WINDOW_VISITOR | WINDOW_REQ_FILL | WINDOW_AUTO_KEYS | WINDOW_HOST_FRAME;
 
 	// Supply object pointers
 	startup->obj_def = data->class_obj;

@@ -33,8 +33,9 @@ void main_handle_reset(ULONG *flags, APTR data)
 		return;
 
 #ifdef DOPUS_AXRT
-	// The next start of the runtime takes the fonts of the desktop or not
-	environment_linux_fonts_var(environment);
+	// The next start of the runtime takes the fonts of the desktop or not;
+	// the editors open in the frames of the desktop or not
+	environment_linux_vars(environment);
 #endif
 
 	// Set busy pointer

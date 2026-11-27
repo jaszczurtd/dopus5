@@ -250,7 +250,7 @@ long LIBFUNC L_ShowPaletteBox(REG(a0, struct Window *parent),
 	data->newwin.dims = &dims;
 	data->newwin.title = GetString(locale, MSG_SELECT_COLOURS);
 	data->newwin.locale = locale;
-	data->newwin.flags = WINDOW_VISITOR | WINDOW_REQ_FILL | WINDOW_AUTO_KEYS;
+	data->newwin.flags = WINDOW_VISITOR | WINDOW_REQ_FILL | WINDOW_AUTO_KEYS | WINDOW_HOST_FRAME;
 
 	// Copy pen array
 	for (a = 0; a < 16; a++)

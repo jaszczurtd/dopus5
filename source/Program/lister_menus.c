@@ -294,6 +294,13 @@ UWORD lister_listerpopup(Lister *lister, UWORD code)
 		}
 	}
 
+#ifdef DOPUS_AXRT
+	// In the frame of the window manager the padlock of the title bar is here
+	if (lister_host_frame(lister) &&
+		(item = PopUpNewItem(menu, (IPTR) "Lock Format", MENU_LISTER_LOCK_FORMAT, POPUPF_STRING)))
+		item->flags |= POPUPF_CHECKIT | ((lister->more_flags & LISTERF_LOCK_FORMAT) ? POPUPF_CHECKED : 0);
+#endif
+
 	// View modes, so they don't need the menu strip (pointer outside the window)
 	PopUpSeparator(menu);
 	popup_lister_view_menu(lister, menu);

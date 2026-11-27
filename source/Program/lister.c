@@ -341,15 +341,30 @@ void listers_update(BOOL close, BOOL reopen)
 	}
 }
 
+// How far a new lister opens from the one it comes from: the height of the
+// title bar. In the frame of the window manager Intuition has a thin top
+// border only; the title bar Intuition would draw stands in for the one of
+// the window manager
+static short lister_cascade_offset(Lister *lister)
+{
+#ifdef DOPUS_AXRT
+	if (lister_host_frame(lister) && lister->window->WScreen->Font)
+		return lister->window->WScreen->WBorTop + lister->window->WScreen->Font->ta_YSize + 1;
+#endif
+	return lister->window->BorderTop;
+}
+
 // Initialise a new lister from an old one
 void lister_init_new(Cfg_Lister *cfg, Lister *lister)
 {
 	// Valid lister?
 	if (lister_valid_window(lister))
 	{
+		short offset = lister_cascade_offset(lister);
+
 		// Fill out lister
-		cfg->lister.pos[0].Left = lister->window->LeftEdge + lister->window->BorderTop;
-		cfg->lister.pos[0].Top = lister->window->TopEdge + lister->window->BorderTop;
+		cfg->lister.pos[0].Left = lister->window->LeftEdge + offset;
+		cfg->lister.pos[0].Top = lister->window->TopEdge + offset;
 		cfg->lister.pos[0].Width = lister->window->Width;
 		cfg->lister.pos[0].Height = lister->window->Height;
 		cfg->lister.format = lister->format;
@@ -834,8 +849,10 @@ void lister_zoom_window(Lister *lister)
 	}
 
 	// Ben Vost zoom mode? Dual listers keep panel gadgets in the window, so
-	// they always zoom normally
-	else if (environment->env->lister_options & LISTEROPTF_VOSTY_ZOOM && !lister_dual_one_window(lister))
+	// they always zoom normally; so do listers in the frame of the window
+	// manager, where Intuition has no title bar to shrink to
+	else if (environment->env->lister_options & LISTEROPTF_VOSTY_ZOOM && !lister_dual_one_window(lister) &&
+			 !lister_host_frame(lister))
 	{
 		// Save old dimensions
 		lister->restore_dims.Width = lister->window->Width;

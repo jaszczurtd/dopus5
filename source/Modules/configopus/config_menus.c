@@ -716,7 +716,7 @@ BOOL config_menus_open(config_menus_data *data, struct Screen *screen)
 	data->newwin.dims = &data->dims;
 	data->newwin.title = GetString(locale, config_menus_title[data->type << 1]);
 	data->newwin.locale = locale;
-	data->newwin.flags = WINDOW_VISITOR | WINDOW_SCREEN_PARENT | WINDOW_REQ_FILL | WINDOW_AUTO_KEYS;
+	data->newwin.flags = WINDOW_VISITOR | WINDOW_SCREEN_PARENT | WINDOW_REQ_FILL | WINDOW_AUTO_KEYS | WINDOW_HOST_FRAME;
 
 	// Initial dimensions
 	data->dims = (data->type == MENUTYPE_KEYS) ? config_menukeys_window : config_menu_window;

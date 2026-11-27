@@ -317,6 +317,16 @@ int lister_do_function(Lister *lister, IPTR func)
 		break;
 
 	// Lock position
+#ifdef DOPUS_AXRT
+	// Lock the format, as the padlock of the title bar does
+	case MENU_LISTER_LOCK_FORMAT:
+		if (lister->more_flags & LISTERF_LOCK_FORMAT)
+			DOPUS_ATOMIC_AND(lister->more_flags, ~LISTERF_LOCK_FORMAT);
+		else
+			DOPUS_ATOMIC_OR(lister->more_flags, LISTERF_LOCK_FORMAT);
+		break;
+#endif
+
 	case MENU_LISTER_LOCK_POS:
 
 		// Toggle state

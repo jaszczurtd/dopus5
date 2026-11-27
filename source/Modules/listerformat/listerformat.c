@@ -127,7 +127,7 @@ ULONG LIBFUNC L_Module_Entry(REG(a0, struct List *files),
 	data->newwin.dims = dims;
 	data->newwin.title = GetString(locale, MSG_LISTER_FORMAT_TITLE);
 	data->newwin.locale = locale;
-	data->newwin.flags = WINDOW_VISITOR | WINDOW_AUTO_KEYS | WINDOW_REQ_FILL;
+	data->newwin.flags = WINDOW_VISITOR | WINDOW_AUTO_KEYS | WINDOW_REQ_FILL | WINDOW_HOST_FRAME;
 	if (!(data->window = OpenConfigWindow(&data->newwin)) || !(data->objlist = AddObjectList(data->window, obj1)))
 	{
 		_config_lister_cleanup(data);

@@ -104,7 +104,7 @@ r=1; wait_until "$(scaled 15)" reader && r=0
 step "output to a file goes to the text viewer" $r
 # the viewer fills the screen: its close gadget in the top left corner
 if [[ $r == 0 ]]; then
-    eval "$(xd getwindowgeometry --shell "$(reader)" 2>/dev/null)"
+    eval "$(window_shell "$(reader)")"
     xd mousemove $((X + 16)) $((Y + 16)) click 1
 fi
 r=1; wait_until "$(scaled 10)" no_reader && r=0

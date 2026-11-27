@@ -598,10 +598,13 @@ BOOL environment_desktop_font(char *name, short len, UWORD *size)
 
 // The variable dopus/LinuxFonts (ENVARC:) tells linuxfonts.py at the next
 // start whether the fonts of the runtime become those of the desktop: "1"
-// with ENVF_LINUX_FONTS, "0" without
-void environment_linux_fonts_var(Cfg_Environment *env)
+// with ENVF_LINUX_FONTS, "0" without. dopus/LinuxFrames tells the editors
+// (OpenConfigWindow() with WINDOW_HOST_FRAME) whether they open in the
+// frame of the window manager: "1" with ENVF_LINUX_FRAMES
+void environment_linux_vars(Cfg_Environment *env)
 {
 	SetEnv("dopus/LinuxFonts", (env->env->env_flags & ENVF_LINUX_FONTS) ? "1" : "0", TRUE);
+	SetEnv("dopus/LinuxFrames", (env->env->env_flags & ENVF_LINUX_FRAMES) ? "1" : "0", TRUE);
 }
 #endif
 
@@ -665,7 +668,7 @@ BOOL environment_open(Cfg_Environment *env, char *name, BOOL first, APTR prog)
 		environment_linux_wbpattern(env);
 		environment_linux_fixed(env);
 		environment_linux_fonts(env);
-		environment_linux_fonts_var(env);
+		environment_linux_vars(env);
 #endif
 
 		// Get maximum filename length

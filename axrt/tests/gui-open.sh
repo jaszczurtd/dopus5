@@ -89,7 +89,7 @@ list_click() {
     # then may select an entry where the button will be
     wait_screen "$(scaled 10)" 1
     lw=$(openwith_list)
-    [[ -n $lw ]] && eval "$(xd getwindowgeometry --shell "$lw" 2>/dev/null)" || return 1
+    [[ -n $lw ]] && eval "$(window_shell "$lw")" || return 1
     if (( $2 < 0 )); then
         xd mousemove $((X + $1)) $((Y - $2)) click --repeat "${3:-1}" --delay 100 1
     else
@@ -117,23 +117,44 @@ r=1; ask 31 && wait_until "$(scaled 10)" named '^Filetype Finder$' && r=0
 f=$(named '^Filetype Finder$')
 if [[ -n $f ]]; then
     wait_screen "$(scaled 10)" 1
-    eval "$(xd getwindowgeometry --shell "$f")"
+    eval "$(window_shell "$f")"
     xd mousemove $((X + WIDTH - 43)) $((Y + HEIGHT - 19)) click 1   # its Cancel
     wait_until "$(scaled 10)" gone '^Filetype Finder$' || r=1
 fi
 step "Sniff! opens the Filetype Finder" $r
-# the text viewer covers the screen; it takes keys once clicked, Q closes it
-r=1; ask 192 && wait_until "$(scaled 10)" named '^f-data\.bin ' && r=0
-f=$(named '^f-data\.bin ')
-if [[ -n $f ]]; then
-    eval "$(xd getwindowgeometry --shell "$f")"
-    for _ in 1 2 3; do
-        pause 1
-        xd mousemove $((X + WIDTH / 2)) $((Y + HEIGHT / 2)) click 1; pause 0.8
-        guard && xd key q
-        wait_until "$(scaled 5)" gone '^f-data\.bin ' && break
+# the text viewer covers the screen; it takes keys once clicked, Q closes it.
+# While it reads the file (this one turns to hex) the viewer shows its
+# window more than once, under new ids, with moments of none: a single look
+# for its window found nothing and took the viewer for closed, and the
+# viewer then covered the next steps. It counts as closed after 3 seconds
+# without its window; each try looks it up again
+viewer() { named '^f-data\.bin '; }
+viewer_gone() {
+    local n
+    for n in 1 2 3; do
+        [[ -z $(viewer) ]] || return 1
+        sleep "$(scaled 1)"
     done
-    gone '^f-data\.bin ' || r=1
+}
+closed() { ! windows_now | grep -qx "$1"; }
+r=1; ask 192 && wait_until "$(scaled 10)" viewer && r=0
+for _ in 1 2 3 4 5; do
+    viewer_gone && break
+    wait_screen "$(scaled 10)" 1
+    f=$(viewer)
+    [[ -n $f ]] || continue
+    eval "$(window_shell "$f")"
+    xd mousemove $((X + WIDTH / 2)) $((Y + HEIGHT / 2)) click 1; pause 0.8
+    guard && xd key q
+    wait_until "$(scaled 5)" closed "$f"
+done
+viewer_gone || r=1
+# still open: its close gadget, so that the next steps see the lister
+f=$(viewer)
+if [[ -n $f ]]; then
+    eval "$(window_shell "$f")"
+    xd mousemove $((X + 16)) $((Y + 14)) click 1
+    wait_until "$(scaled 10)" viewer_gone
 fi
 step "Read shows the file in DOpus" $r
 r=1; ask 112 && wait_until "$(scaled 10)" openwith_list && r=0
@@ -195,14 +216,21 @@ step "a double-click starts the application on the file in its drawer" $r "$(tr 
 failed() {
     local w
     for w in $(xd search --onlyvisible --class '^AxRT_Window$' 2>/dev/null); do
-        echo "  window $w [$(xd getwindowname "$w" 2>/dev/null)] $(xd getwindowgeometry "$w" 2>/dev/null | tail -n 1)"
+        echo "  window $w [$(xd getwindowname "$w" 2>/dev/null)] $(window_shell "$w" | tr '\n' ' ')"
     done
     xwd -root -silent > "$TEST_WORK/gui-open-$1.xwd" 2>/dev/null
 }
 [[ $r == 0 ]] || failed launch
 
-# the Open With submenu: the application's entry, then Other...
-popup "$ROW1"; xd mousemove $((LIST_X + 164)) $((ROW1 + 25)); pause 0.5
+# the Open With submenu: the application's entry, then Other... A slow DOpus
+# (sanitizers) may still show the parent item highlighted after one move
+# into the submenu, and a release there starts nothing: a second small move
+# over the entry before the release
+submenu_item() { # submenu_item <y offset from the row>
+    xd mousemove $((LIST_X + 164)) $((ROW1 + $1)); pause 0.5
+    xd mousemove $((LIST_X + 170)) $((ROW1 + $1)); pause 0.5
+}
+popup "$ROW1"; submenu_item 25
 # the screen with the submenu open, kept for a failure (the screenshot of a
 # failing step comes seconds later)
 xwd -root -silent > "$TEST_WORK/gui-open-submenu.xwd" 2>/dev/null; xd mouseup 3
@@ -211,9 +239,12 @@ r=1; wait_until "$(scaled 10)" launched a-doc.txt && r=0
     xwdtopnm < "$TEST_WORK/gui-open-submenu.xwd" 2>/dev/null | pnmtopng > "$SHOT_DIR/gui-open-submenu.png" 2>/dev/null; }
 step "its entry in the Open With menu starts it again" $r "$(tr '\n' ' ' 2>/dev/null < "$GIO")"
 : > "$GIO"
-popup "$ROW1"; xd mousemove $((LIST_X + 164)) $((ROW1 + 47)); pause 0.5; xd mouseup 3
+popup "$ROW1"; submenu_item 47; xd mouseup 3
 r=1; wait_until "$(scaled 10)" openwith_list && r=0
 step "Other... lists the applications for plain text" $r
+# the list selects the default application once it has them all: OK before
+# that closes it with nothing chosen
+wait_screen "$(scaled 20)" 3
 for _ in 1 2 3; do
     list_click 40 39
     wait_until "$(scaled 3)" launched a-doc.txt && break

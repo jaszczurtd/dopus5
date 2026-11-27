@@ -350,7 +350,7 @@ BOOL config_paths_open(config_path_data *data, struct Screen *screen)
 	data->newwin.dims = &pathformat_window;
 	data->newwin.title = GetString(locale, MSG_PATHFORMAT_TITLE);
 	data->newwin.locale = locale;
-	data->newwin.flags = WINDOW_VISITOR | WINDOW_AUTO_KEYS | WINDOW_REQ_FILL | WINDOW_SCREEN_PARENT;
+	data->newwin.flags = WINDOW_VISITOR | WINDOW_AUTO_KEYS | WINDOW_REQ_FILL | WINDOW_SCREEN_PARENT | WINDOW_HOST_FRAME;
 	if (!(data->window = OpenConfigWindow(&data->newwin)) ||
 		!(data->objlist = AddObjectList(data->window, pathformat_objects)))
 	{

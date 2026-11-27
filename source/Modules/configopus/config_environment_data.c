@@ -2,6 +2,16 @@
 #include "config_environment.h"
 #include "config_linux.h"
 
+// Linux: the upper part of the Lister Display page sits a row higher, which
+// makes room for the window frames of the desktop under the fonts
+#ifdef DOPUS_AXRT
+	#define LISTER_PAGE_UP 1
+	#define LISTER_PAGE_FINE 8
+#else
+	#define LISTER_PAGE_UP 0
+	#define LISTER_PAGE_FINE 0
+#endif
+
 // environment window dimensions (wider on Linux: the fonts of the desktop
 // are wider than their nominal size, the page names and labels did not fit)
 #ifdef DOPUS_AXRT
@@ -563,8 +573,8 @@ const ObjectDef _config_environment_objects[] =
 						// Heading
 						{OD_TEXT,
 						 TEXTPEN,
-						 {4, 4, 0, 1},
-						 {0, 0, 0, 0},
+						 {4, 4 - LISTER_PAGE_UP, 0, 1},
+						 {0, 0 - LISTER_PAGE_FINE, 0, 0},
 						 MSG_ENVIRONMENT_LISTER_SETTINGS,
 						 0,
 						 0,
@@ -573,8 +583,8 @@ const ObjectDef _config_environment_objects[] =
 						// Font popup
 						{OD_GADGET,
 						 FONT_BUTTON_KIND,
-						 {14, 5, 0, 1},
-						 {5, 4, 28, 6},
+						 {14, 5 - LISTER_PAGE_UP, 0, 1},
+						 {5, 4 - LISTER_PAGE_FINE, 28, 6},
 						 MSG_ENVIRONMENT_SCREENMODE_FONT,
 						 PLACETEXT_LEFT,
 						 GAD_ENVIRONMENT_LISTER_FONT,
@@ -583,8 +593,8 @@ const ObjectDef _config_environment_objects[] =
 						// Font name
 						{OD_GADGET,
 						 STRING_KIND,
-						 {14, 5, SIZE_MAX_LESS - 2, 1},
-						 {33, 4, -36, 6},
+						 {14, 5 - LISTER_PAGE_UP, SIZE_MAX_LESS - 2, 1},
+						 {33, 4 - LISTER_PAGE_FINE, -36, 6},
 						 0,
 						 0,
 						 GAD_ENVIRONMENT_LISTER_FONTNAME,
@@ -593,8 +603,8 @@ const ObjectDef _config_environment_objects[] =
 						// Font size
 						{OD_GADGET,
 						 INTEGER_KIND,
-						 {POS_RIGHT_JUSTIFY - 2, 5, 0, 1},
-						 {-8, 4, 28, 6},
+						 {POS_RIGHT_JUSTIFY - 2, 5 - LISTER_PAGE_UP, 0, 1},
+						 {-8, 4 - LISTER_PAGE_FINE, 28, 6},
 						 0,
 						 0,
 						 GAD_ENVIRONMENT_LISTER_FONTSIZE,
@@ -603,8 +613,8 @@ const ObjectDef _config_environment_objects[] =
 						// Status text
 						{OD_GADGET,
 						 STRING_KIND,
-						 {14, 6, SIZE_MAX_LESS - 2, 1},
-						 {5, 12, -36, 6},
+						 {14, 6 - LISTER_PAGE_UP, SIZE_MAX_LESS - 2, 1},
+						 {5, 12 - LISTER_PAGE_FINE, -36, 6},
 						 MSG_ENVIRONMENT_LISTER_STATUS,
 						 0,
 						 GAD_ENVIRONMENT_LISTER_STATUS,
@@ -613,8 +623,8 @@ const ObjectDef _config_environment_objects[] =
 						// Status text popup
 						{OD_GADGET,
 						 FILE_BUTTON_KIND,
-						 {POS_RIGHT_JUSTIFY - 2, 6, 0, 1},
-						 {-8, 12, 28, 6},
+						 {POS_RIGHT_JUSTIFY - 2, 6 - LISTER_PAGE_UP, 0, 1},
+						 {-8, 12 - LISTER_PAGE_FINE, 28, 6},
 						 0,
 						 0,
 						 GAD_ENVIRONMENT_LISTER_STATUS_LIST,
@@ -623,8 +633,8 @@ const ObjectDef _config_environment_objects[] =
 						// Field titles
 						{OD_GADGET,
 						 CHECKBOX_KIND,
-						 {14, 7, 0, 1},
-						 {5, 20, 26, 6},
+						 {14, 7 - LISTER_PAGE_UP, 0, 1},
+						 {5, 20 - LISTER_PAGE_FINE, 26, 6},
 						 MSG_ENVIRONMENT_FIELD_TITLES,
 						 PLACETEXT_RIGHT,
 						 GAD_ENVIRONMENT_FIELD_TITLES,
@@ -633,8 +643,8 @@ const ObjectDef _config_environment_objects[] =
 						// Hide padlock gadget
 						{OD_GADGET,
 						 CHECKBOX_KIND,
-						 {14, 8, 0, 1},
-						 {5, 28, 26, 6},
+						 {14, 8 - LISTER_PAGE_UP, 0, 1},
+						 {5, 28 - LISTER_PAGE_FINE, 26, 6},
 						 MSG_ENVIRONMENT_HIDE_PADLOCK,
 						 PLACETEXT_RIGHT,
 						 GAD_ENVIRONMENT_HIDE_PADLOCK,
@@ -661,11 +671,22 @@ const ObjectDef _config_environment_objects[] =
 						// (Program/environment.c); the font above then stays unused
 						{OD_GADGET,
 						 CHECKBOX_KIND,
-						 {14, 9, 0, 1},
-						 {5, 36, 26, 6},
+						 {14, 9 - LISTER_PAGE_UP, 0, 1},
+						 {5, 36 - LISTER_PAGE_FINE, 26, 6},
 						 MSG_LINUX_DESKTOP_FONTS,
 						 PLACETEXT_RIGHT,
 						 GAD_ENVIRONMENT_LINUX_FONTS,
+						 _environment_relative_taglist},
+
+						// Linux: listers and editors in the frames of the window
+						// manager (Program/lister_window.c, OpenConfigWindow())
+						{OD_GADGET,
+						 CHECKBOX_KIND,
+						 {14, 9, 0, 1},
+						 {5, 36, 26, 6},
+						 MSG_LINUX_DESKTOP_FRAMES,
+						 PLACETEXT_RIGHT,
+						 GAD_ENVIRONMENT_LINUX_FRAMES,
 						 _environment_relative_taglist},
 #endif
 

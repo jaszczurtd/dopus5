@@ -25,6 +25,13 @@ For more information on Directory Opus for Windows please see:
 #include "layout_routines.h"
 #include "string_hook.h"
 #include <Program/pattern.h>
+#ifdef DOPUS_AXRT
+	#include <intuition/extensions.h>
+	// A runtime without the frame of the window manager ignores the tag
+	#ifndef WA_HostDecoration
+		#define WA_HostDecoration (WA_Dummy + 170)
+	#endif
+#endif
 
 /****************************************************************************
 						 Open a configuration window
@@ -48,6 +55,19 @@ struct Window *LIBFUNC L_OpenConfigWindow(REG(a0, NewConfigWindow *newwindow), R
 
 	// Get flags
 	flags = newwindow->flags;
+
+#ifdef DOPUS_AXRT
+	// The editors ask for the frame of the window manager; they get it while
+	// the environment has the window frames of the Linux desktop on, which
+	// DOpus tells through dopus/LinuxFrames (Program/environment.c)
+	if (flags & WINDOW_HOST_FRAME)
+	{
+		char var[4];
+
+		if (GetVar("dopus/LinuxFrames", var, sizeof(var), GVF_GLOBAL_ONLY) <= 0 || var[0] != '1')
+			flags &= ~WINDOW_HOST_FRAME;
+	}
+#endif
 
 	// If no parent supplied window, get default public screen
 	if (!newwindow->parent)
@@ -158,7 +178,11 @@ struct Window *LIBFUNC L_OpenConfigWindow(REG(a0, NewConfigWindow *newwindow), R
 	NewList(&data->boopsi_list);
 	NewList((struct List *)&data->object_list);
 
-	// Want iconify gadget?
+	// Want iconify gadget? (none in the title bar of the window manager)
+#ifdef DOPUS_AXRT
+	if (flags & WINDOW_HOST_FRAME)
+		flags &= ~WINDOW_ICONIFY;
+#endif
 	if (flags & WINDOW_ICONIFY && screen)
 	{
 		// Create iconify gadget
@@ -227,6 +251,10 @@ struct Window *LIBFUNC L_OpenConfigWindow(REG(a0, NewConfigWindow *newwindow), R
 								  gadget,
 								  (data->backfill) ? WA_BackFill : TAG_IGNORE,
 								  data->backfill,
+#ifdef DOPUS_AXRT
+								  WA_HostDecoration,
+								  (flags & WINDOW_HOST_FRAME) ? TRUE : FALSE,
+#endif
 								  TAG_DONE)))
 	{
 		// Release backfill hook
@@ -756,6 +784,13 @@ int LIBFUNC L_CalcWindowDims(REG(a0, struct Screen *screen),
 	height = screen->WBorTop + screen->WBorBottom;
 	if (!(flags & WINDOW_NO_BORDER))
 		height += screen->RastPort.TxHeight + 1;
+#ifdef DOPUS_AXRT
+	// Under the title bar of the window manager (OpenConfigWindow() keeps
+	// WINDOW_HOST_FRAME only then) AxRT makes the top border as thin as the
+	// side ones
+	if (flags & WINDOW_HOST_FRAME)
+		height = screen->WBorLeft + screen->WBorBottom;
+#endif
 
 	// Size gadget?
 	if (flags & (WINDOW_SIZE_BOTTOM | WINDOW_SIZE_RIGHT))

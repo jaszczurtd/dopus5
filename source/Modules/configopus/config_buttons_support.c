@@ -957,7 +957,7 @@ void palette_editor_init(PaletteBoxData *data)
 	data->newwin.dims = &_palette_box_window;
 	data->newwin.title = GetString(locale, MSG_SELECT_COLOURS);
 	data->newwin.locale = locale;
-	data->newwin.flags = WINDOW_VISITOR | WINDOW_REQ_FILL | WINDOW_AUTO_KEYS;
+	data->newwin.flags = WINDOW_VISITOR | WINDOW_REQ_FILL | WINDOW_AUTO_KEYS | WINDOW_HOST_FRAME;
 
 	// Palette box tags
 	data->stuff.stuff1.palette_tags[0].ti_Tag = GTPA_NumColors;

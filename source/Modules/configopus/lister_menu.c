@@ -697,8 +697,8 @@ BOOL lister_menu_open(lister_menu_data *data, struct Screen *screen)
 	data->newwin.dims = &data->dims;
 	data->newwin.title = data->title;
 	data->newwin.locale = locale;
-	data->newwin.flags =
-		WINDOW_VISITOR | WINDOW_SCREEN_PARENT | WINDOW_REQ_FILL | WINDOW_AUTO_KEYS | WINDOW_SIZE_BOTTOM;
+	data->newwin.flags = WINDOW_VISITOR | WINDOW_SCREEN_PARENT | WINDOW_REQ_FILL | WINDOW_AUTO_KEYS |
+						 WINDOW_SIZE_BOTTOM | WINDOW_HOST_FRAME;
 
 	// Initial dimensions
 	data->dims = (data->type == TYPE_HOTKEYS) ? hotkeys_window : scripts_window;

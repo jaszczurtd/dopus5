@@ -87,6 +87,11 @@ For more information on Directory Opus for Windows please see:
 #define WINDOW_SIZE_RIGHT (1 << 11)	   // Size gadget, in right border
 #define WINDOW_SIZE_BOTTOM (1 << 12)   // Size gadget, in bottom border
 #define WINDOW_ICONIFY (1 << 13)	   // Iconify gadget
+#ifdef DOPUS_AXRT
+	#define WINDOW_HOST_FRAME (1 << 14)	 // Linux: the frame of the window manager when dopus/LinuxFrames is 1
+#else
+	#define WINDOW_HOST_FRAME 0
+#endif
 
 // Set by the system
 #define OPEN_USED_DEFAULT (1 << 16)	 // To open had to use default font
@@ -1623,7 +1628,7 @@ void IPC_Flush(IPCData *);
 IPCData *IPC_ProcStartup(IPTR *, ULONG (*ASM)(REG(a0, IPCData *), REG(a1, APTR)));
 void IPC_Quit(IPCData *, ULONG, BOOL);
 void IPC_Hello(IPCData *, IPCData *);
-void IPC_Goodbye(IPCData *, IPCData *, ULONG);
+void IPC_Goodbye(IPCData *, IPCData *, IPTR);
 IPTR IPC_GetGoodbye(IPCMessage *);
 ULONG IPC_ListQuit(struct ListLock *list, IPCData *owner, ULONG quit_flags, BOOL wait);
 void IPC_ListCommand(struct ListLock *list, ULONG command, IPTR flags, IPTR data, BOOL wait);

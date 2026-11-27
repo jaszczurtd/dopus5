@@ -12,10 +12,8 @@
 
 # opened <list>: a window opened since that list of windows_now
 opened() { [[ -n $(new_windows "$1") ]]; }
-editor() { xd search --onlyvisible --name '^Environment$' 2>/dev/null | head -n 1; }
 settings_menu() { # settings_menu <x> <y> [<x> <y>]: an item, or one of a submenu
-    xd mousemove 150 700 click 1; pause 0.4
-    xd mousedown 3; sleep 0.3; xd mousemove 15 15; sleep 0.3; xd mousemove 158 16; sleep 0.3
+    screen_menu 158
     xd mousemove "$1" "$2"; sleep 0.5
     [[ -n ${3:-} ]] && { xd mousemove 300 "$2"; sleep 0.5; xd mousemove "$3" "$4"; sleep 0.5; }
     xd mouseup 3
@@ -25,9 +23,9 @@ settings_menu() { # settings_menu <x> <y> [<x> <y>]: an item, or one of a submen
 # to its top), the file button of the Desktop picture
 settings_menu 186 128
 r=1
-if wait_until "$(scaled 20)" editor; then
+if wait_until "$(scaled 20)" env_editor; then
     pause 2
-    eval "$(xd getwindowgeometry --shell "$(editor)" 2>/dev/null)"
+    eval "$(window_shell "$(env_editor)")"
     for _ in 1 2 3 4 5 6 7 8 9 10; do xd mousemove $((X + 131)) $((Y + 270)) click 1; sleep 0.2; done
     xd mousemove $((X + 33)) $((Y + 42)) click 1; pause 1.5
     before=$(windows_now)

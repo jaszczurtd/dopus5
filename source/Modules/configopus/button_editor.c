@@ -80,7 +80,7 @@ void ButtonEditor(void)
 	data->newwin.dims = startup->win_text_def;
 	data->newwin.locale = data->locale;
 	data->newwin.title = GetString(data->locale, MSG_BUTTONED_TITLE);
-	data->newwin.flags = WINDOW_VISITOR | WINDOW_REQ_FILL | WINDOW_AUTO_KEYS;
+	data->newwin.flags = WINDOW_VISITOR | WINDOW_REQ_FILL | WINDOW_AUTO_KEYS | WINDOW_HOST_FRAME;
 
 	// Build function list
 	buttoned_build_function_list(data);

@@ -29,7 +29,7 @@ done
 show_window() {
     local w X Y WIDTH HEIGHT SCREEN WINDOW
     for w in $(xd search --onlyvisible --class '^AxRT_Window$' 2>/dev/null); do
-        eval "$(xd getwindowgeometry --shell "$w" 2>/dev/null)"
+        eval "$(window_shell "$w")"
         [[ $X == 0 && $Y == 0 && ${WIDTH:-0} -lt 1280 && ${HEIGHT:-0} -lt 800 ]] && echo "$w" && return 0
     done
     return 1
@@ -64,7 +64,7 @@ new_lister() {
     local w X Y WIDTH HEIGHT SCREEN WINDOW
     for w in $(xd search --onlyvisible --name "" 2>/dev/null | sort); do
         grep -qx "$w" <<< "$before" && continue
-        eval "$(xd getwindowgeometry --shell "$w" 2>/dev/null)"
+        eval "$(window_shell "$w")"
         [[ ${WIDTH:-0} -gt 200 && ${HEIGHT:-0} -gt 200 ]] || continue
         win=$w wx=$X wy=$Y ww=$WIDTH wh=$HEIGHT
         return 0

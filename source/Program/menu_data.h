@@ -266,6 +266,9 @@ enum {
 	MENU_NEWSHELL,
 	MENU_ICON_ARRANGE,
 	MENU_ICON_EJECT,
+#ifdef DOPUS_AXRT
+	MENU_LISTER_LOCK_FORMAT,  // Linux: lock the format (the padlock of the title bar)
+#endif
 
 	MENU_OPEN_WITH_BASE = 7900,
 	MENU_OPEN_WITH_MAX = 7999,

@@ -84,7 +84,7 @@ void FunctionEditor(void)
 	newwin.title = (startup->title[0]) ? startup->title : (char *)GetString(startup->locale, MSG_FUNCED_TITLE);
 	newwin.locale = startup->locale;
 	newwin.port = 0;
-	newwin.flags = WINDOW_VISITOR | WINDOW_AUTO_KEYS | WINDOW_REQ_FILL;	 //|WINDOW_SIZE_BOTTOM;
+	newwin.flags = WINDOW_VISITOR | WINDOW_AUTO_KEYS | WINDOW_REQ_FILL | WINDOW_HOST_FRAME;	 //|WINDOW_SIZE_BOTTOM;
 	newwin.font = 0;
 
 	// Build flag list

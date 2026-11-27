@@ -31,7 +31,7 @@ new_lister() {
     local w X Y WIDTH HEIGHT
     for w in $(xd search --onlyvisible --name "" 2>/dev/null | sort); do
         grep -qx "$w" <<< "$before" && continue
-        eval "$(xd getwindowgeometry --shell "$w" 2>/dev/null)"
+        eval "$(window_shell "$w")"
         [[ ${WIDTH:-0} -gt 200 && ${HEIGHT:-0} -gt 200 ]] || continue
         win=$w wx=$X wy=$Y ww=$WIDTH wh=$HEIGHT
         return 0

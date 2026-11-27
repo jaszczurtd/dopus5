@@ -15,7 +15,8 @@
 #   --display      X display to use; default: a new Xvfb 1280x800 display
 #   --wm           window manager started on the display for the GUI tests
 #                  (marco, as in the MATE session), which adds
-#                  gui-windows.sh; default: none
+#                  gui-windows.sh, gui-frames.sh and the frame of the
+#                  window manager (frames_host); default: none
 #   --only         comma-separated parts: probes, gui, quit, memcheck, fonts
 #                  (default all)
 #   --gui-tests    comma-separated GUI tests of the gui, quit and memcheck
@@ -76,11 +77,11 @@ case $wm in
 esac
 
 sdk=$axrt_work/alt-runtimelinux-x86_64-d/bin/runtimelinux-x86_64/AROS/Development
-tools=(gcc python3 xdotool xwd)
+tools=(gcc python3 xdotool xwd xwininfo)
 want memcheck && tools+=(valgrind)
 want probes && tools+=(xlogo xprop)
 [[ -z $display ]] && tools+=(Xvfb)
-[[ -n $wm ]] && tools+=("$wm" xprop xlogo)
+[[ -n $wm ]] && tools+=("$wm" xprop xlogo wmctrl)
 for t in "${tools[@]}"; do
     command -v "$t" > /dev/null || { echo "run-tests: $t is missing" >&2; exit 2; }
 done
@@ -319,6 +320,158 @@ build_probe() {
         "$sdk/lib/axrt.ld" -L"$sdk/lib" -shared -o "$work/probes/$1" > "$logs/probe-$1-build.log" 2>&1
 }
 
+# frames_start <log name> [variable=value...]: starts probes/frames.c,
+# whose steps follow the files frames-step<n> (frames_step <n>); sets
+# frames_pid, and frames_window to the X window once the probe is ready.
+# frames_wait <log> <pattern> [limit s] waits for a line of the probe;
+# frames_end ends it. frame_sum <window> <rows>: checksum of the top rows
+# of an X window
+frames_step() { touch "$work/frames-step$1"; }
+frames_wait() {
+    local i
+    for ((i = 0; i < ${3:-20} * 10; i++)); do
+        grep -q "$2" "$1" && return 0
+        kill -0 "$frames_pid" 2>/dev/null || return 1
+        sleep 0.1
+    done
+    return 1
+}
+frames_start() {
+    local log=$logs/probe-frames-$1.log
+    shift
+    rm -f "$work"/frames-step*
+    (cd "$run" && LD_LIBRARY_PATH=$run/lib FRAMES_STEP=ROOT:${work#/}/frames-step env "$@" \
+        timeout 180 "$work/probes/frames") > "$log" 2>&1 < /dev/null &
+    frames_pid=$!
+    frames_window=
+    frames_wait "$log" '^ready' 60 &&
+        frames_window=$(xdotool search --name '^frames probe$' 2>/dev/null | head -n 1)
+    [[ -n $frames_window ]]
+}
+frames_end() { frames_step 9; wait "$frames_pid"; rm -f "$work"/frames-step*; }
+frame_sum() { xwd -silent -id "$1" 2>/dev/null | xwdtopnm 2>/dev/null | pnmcut -top 0 -height "$2" 2>/dev/null | md5sum; }
+# frame_extents <window>: _NET_FRAME_EXTENTS of a window as "l, r, t, b",
+# nothing without the property
+frame_extents() { xprop -id "$1" _NET_FRAME_EXTENTS 2>/dev/null | sed -n 's/.*= //p'; }
+
+# frames_host: the frame of the window manager (AxRT WA_HostDecoration),
+# under the window manager of --wm: probes/frames.c with FRAMES_HOST. The
+# window manager draws the title bar, so _NET_FRAME_EXTENTS has a top and
+# Intuition a thin top border, where the same window without the frame has
+# no frame of the window manager; the window stays at the place it asked
+# for; the actions of the frame follow the gadgets (no close without a close
+# gadget); closing from the window manager (as the panel does) sends
+# IDCMP_CLOSEWINDOW only with a close gadget; maximise and back resize the
+# window in Intuition; minimise and restore; a drag of the title bar of the
+# frame and of the size gadget of Intuition move and resize the window
+frames_host() {
+    local log plain_top top ext box actions r g
+    build_probe frames || { record "frames: probe build" 1; return; }
+    # without the frame; maximised from the window manager (a key), the
+    # window in Intuition takes the new place and size at once
+    log=$logs/probe-frames-wm-plain.log
+    r=1
+    box=
+    if frames_start wm-plain; then
+        sleep 1
+        read -r _ plain_top <<< "$(grep '^ready' "$log")"
+        # no extents at all, or all of them 0
+        ext=$(frame_extents "$frames_window")
+        [[ -z $ext || $ext == "0, 0, 0, 0" ]] && r=0
+        wmctrl -i -r "$frames_window" -b add,maximized_vert,maximized_horz
+        sleep 1.5
+        frames_step 2; sleep 1
+        box=$(grep '^box' "$log" | tail -n 1)
+    fi
+    frames_end
+    record "frames: a window of Intuition has no frame of the window manager (extents ${ext:-none})" $r
+    read -r _ bx by bw bh <<< "$box"
+    r=1; [[ $bx == 0 && $by == 0 && ${bw:-0} -gt 1000 && ${bh:-0} -gt 600 ]] && r=0
+    record "frames: maximised by the window manager, the window of Intuition moves and grows ($box)" $r
+    # with the frame
+    log=$logs/probe-frames-wm-host.log
+    if ! frames_start wm-host FRAMES_HOST=1; then
+        frames_end
+        record "frames: window with the frame of the window manager" 1
+        return
+    fi
+    sleep 1.5
+    read -r _ top <<< "$(grep '^ready' "$log")"
+    ext=$(frame_extents "$frames_window")
+    r=1; [[ $ext =~ ^[0-9]+,\ [0-9]+,\ ([0-9]+),\ [0-9]+$ ]] && ((BASH_REMATCH[1] > 0 && top < plain_top)) && r=0
+    record "frames: the window manager draws the title bar, Intuition a thin top border (extents ${ext:-none}, BorderTop $top, without the frame $plain_top)" $r
+    g=$(xwininfo -id "$frames_window" 2>/dev/null | awk '/Absolute upper-left [XY]/ { printf "%s ", $4 }')
+    r=1; [[ $g == "60 60 " ]] && r=0
+    record "frames: the window at the place it asked for, the frame around it (${g:-none})" $r
+    actions=$(xprop -id "$frames_window" _NET_WM_ALLOWED_ACTIONS 2>/dev/null)
+    r=0
+    for a in CLOSE MAXIMIZE_HORZ MAXIMIZE_VERT MINIMIZE MOVE RESIZE; do
+        [[ $actions == *_NET_WM_ACTION_$a* ]] || r=1
+    done
+    record "frames: the frame closes, maximises, minimises, moves and resizes" $r
+    wmctrl -i -c "$frames_window"
+    r=1; frames_wait "$log" '^event closewindow' 10 && r=0
+    record "frames: closing from the window manager sends IDCMP_CLOSEWINDOW" $r
+    wmctrl -i -r "$frames_window" -b add,maximized_vert,maximized_horz
+    r=1
+    if frames_wait "$log" '^event newsize' 10; then
+        sleep 1
+        frames_step 2
+        frames_wait "$log" '^box' 10 && box=$(grep '^box' "$log" | tail -n 1)
+        read -r _ _ _ bw bh <<< "$box"
+        ((${bw:-0} > 1000 && ${bh:-0} > 600)) && r=0
+    fi
+    record "frames: maximised from the window manager, the window in Intuition grows ($box)" $r
+    wmctrl -i -r "$frames_window" -b remove,maximized_vert,maximized_horz
+    sleep 1.5
+    frames_step 2; sleep 1
+    box=$(grep '^box' "$log" | tail -n 1)
+    r=1; [[ $box == "box 60 60 300 160" ]] && r=0
+    record "frames: back from maximised, the window as before ($box)" $r
+    xdotool windowminimize "$frames_window"
+    sleep 1
+    r=1; xprop -id "$frames_window" WM_STATE 2>/dev/null | grep -q 'Iconic' && r=0
+    wmctrl -i -a "$frames_window"; sleep 1
+    xprop -id "$frames_window" WM_STATE 2>/dev/null | grep -q 'Normal' || r=1
+    record "frames: minimised from the window manager and restored" $r
+    # a drag of the title bar of the frame, 80 to the right and 40 down
+    read -r _ _ etop _ <<< "${ext//,/}"
+    [[ $etop =~ ^[0-9]+$ ]] || etop=0
+    xdotool mousemove 160 $((60 - etop / 2)) mousedown 1 mousemove 200 $((80 - etop / 2)) mousemove 240 $((100 - etop / 2)) mouseup 1
+    sleep 1.5
+    frames_step 2; sleep 1
+    box=$(grep '^box' "$log" | tail -n 1)
+    r=1; [[ $box == "box 140 100 300 160" ]] && r=0
+    record "frames: a drag of the title bar of the window manager moves the window ($box)" $r
+    # the size gadget of Intuition, bottom right corner, 50 wider, 30 higher;
+    # Intuition follows a drag in steps (quick ones end it unchanged)
+    xdotool mousemove 434 254; sleep 0.5
+    xdotool mousedown 1; sleep 0.5
+    xdotool mousemove 450 264; sleep 0.4
+    xdotool mousemove 470 276; sleep 0.4
+    xdotool mousemove 484 284; sleep 0.5
+    xdotool mouseup 1
+    sleep 1.5
+    frames_step 2; sleep 1
+    box=$(grep '^box' "$log" | tail -n 1)
+    r=1; [[ $box == "box 140 100 350 190" ]] && r=0
+    record "frames: the size gadget of Intuition resizes the window in the frame ($box)" $r
+    frames_end
+    # without a close gadget: no close action, and a close from the window
+    # manager does not reach the window
+    log=$logs/probe-frames-wm-noclose.log
+    r=1
+    if frames_start wm-noclose FRAMES_HOST=1 FRAMES_NOCLOSE=1; then
+        sleep 1.5
+        actions=$(xprop -id "$frames_window" _NET_WM_ALLOWED_ACTIONS 2>/dev/null)
+        wmctrl -i -c "$frames_window"
+        sleep 2
+        [[ -n $actions && $actions != *_NET_WM_ACTION_CLOSE* ]] && ! grep -q '^event closewindow' "$log" && r=0
+    fi
+    frames_end
+    record "frames: without a close gadget the frame does not close the window" $r
+}
+
 if want probes; then
     echo "== probes"
     # T: is the /tmp of the host; Execute's temporary scripts (Startup-Sequence
@@ -334,7 +487,7 @@ if want probes; then
             record "probe $name (build)" 1
             continue
         fi
-        [[ $name == windowbox ]] && continue # below, measured on the X server
+        [[ $name == windowbox || $name == frames ]] && continue # below, measured on the X server
         (cd "$run" && LD_LIBRARY_PATH=$run/lib META_DIR=ROOT:${TEST_WORK#/}/meta \
             ICON_A=ROOT:${TEST_WORK#/}/icons/a ICON_B=ROOT:${TEST_WORK#/}/icons/b PICTURES_DIR=ROOT:${PICTURES#/} \
             timeout 180 "$work/probes/$name") > "$logs/probe-$name.log" 2>&1 < /dev/null
@@ -359,7 +512,7 @@ if want probes; then
         done
         window=$(xdotool search --name '^windowbox probe$' 2>/dev/null | head -n 1)
         [[ -n $window ]] &&
-            box=$(eval "$(xdotool getwindowgeometry --shell "$window" 2>/dev/null)" && echo "${WIDTH}x$HEIGHT at $X,$Y")
+            box=$(eval "$(window_shell "$window")" && echo "${WIDTH}x$HEIGHT at $X,$Y")
         touch "$work/windowbox-done"
         wait "$pid"
         rm -f "$work/windowbox-done"
@@ -388,6 +541,25 @@ if want probes; then
         status=1; [[ $box == "240x160 at 60,50" ]] && status=0
         record "probe windowbox: the same with the atoms of a window manager that quit (X window $box)" $status
         echo "$([[ $status == 0 ]] && echo PASS || echo FAIL) probe windowbox, atoms without a window manager (X window $box)"
+    fi
+    if [[ -x $work/probes/frames ]]; then
+        # A window opened active has its frame drawn without a window manager
+        # too (AxRT 072): ActivateWindow() only asks the window manager, and
+        # the frame waited for a focus that never came. The top rows of the X
+        # window right after the open are the same as after
+        # RefreshWindowFrame()
+        status=1
+        if frames_start plain; then
+            sleep 1
+            read -r _ top <<< "$(grep '^ready' "$logs/probe-frames-plain.log")"
+            before=$(frame_sum "$frames_window" "$top")
+            frames_step 1
+            frames_wait "$logs/probe-frames-plain.log" '^refreshed' && sleep 0.5 &&
+                [[ $(frame_sum "$frames_window" "$top") == "$before" ]] && status=0
+        fi
+        frames_end
+        record "probe frames: a window opened active has its frame drawn without a window manager" $status
+        echo "$([[ $status == 0 ]] && echo PASS || echo FAIL) probe frames, frame of an active window without a window manager"
     fi
     # RAM: across programs (roles of probes/ramdisk.c, separate processes):
     # a file of one AxRT program reaches a later one and Linux; two programs
@@ -510,6 +682,8 @@ if want gui; then
     else
         start_cmd=(./DOpus5/DirectoryOpus)
     fi
+    # the frame of the window manager: needs the window manager
+    [[ -n $wm ]] && frames_host
     if start_dopus "$log" "${mount_ns[@]}" "${start_cmd[@]}"; then
         gui_test "$log" gui-scenario.sh
         gui_test "$log" gui-stress.sh
@@ -529,6 +703,8 @@ if want gui; then
         gui_test "$log" gui-hotkey.sh
         # windows next to a Linux program: needs the window manager
         [[ -n $wm ]] && gui_test "$log" gui-windows.sh
+        # the window frames of the Linux desktop: needs the window manager
+        [[ -n $wm ]] && gui_test "$log" gui-frames.sh
         # saves the environment: last
         gui_test "$log" gui-environment.sh
         stop_dopus gui 120

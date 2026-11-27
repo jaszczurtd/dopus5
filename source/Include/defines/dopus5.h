@@ -1636,16 +1636,16 @@
 	AROS_LC1(IPTR, IPC_GetGoodbye, AROS_LCA(IPCMessage *, (___msg), A0), struct Library *, DOPUS_BASE_NAME, 99,  \
 			 /* s */)
 
-#define IPC_Goodbye(___ipc, ___owner, ___flags)   \
-	AROS_LC3NR(void,                                 \
-			 IPC_Goodbye,                         \
-			 AROS_LCA(IPCData *, (___ipc), A0),   \
-			 AROS_LCA(IPCData *, (___owner), A1), \
-			 AROS_LCA(ULONG, (___flags), D0),     \
-			 struct Library *,                    \
-			 DOPUS_BASE_NAME,                     \
-			 98,                                  \
-			 /* s */)
+#define IPC_Goodbye(___ipc, ___owner, ___flags)     \
+	AROS_LC3NR(void,                                \
+			   IPC_Goodbye,                         \
+			   AROS_LCA(IPCData *, (___ipc), A0),   \
+			   AROS_LCA(IPCData *, (___owner), A1), \
+			   AROS_LCA(IPTR, (___flags), D0),      \
+			   struct Library *,                    \
+			   DOPUS_BASE_NAME,                     \
+			   98,                                  \
+			   /* s */)
 
 #define IPC_Hello(___ipc, ___owner)               \
 	AROS_LC2NR(void,                                 \

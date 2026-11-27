@@ -21,8 +21,6 @@
 # shellcheck source=lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
-editor() { xd search --onlyvisible --name '^Environment$' 2>/dev/null | head -n 1; }
-no_editor() { [[ -z $(editor) ]]; }
 opened() { [[ -n $(new_windows "$1") ]]; }
 # req_closed: the window $req is gone
 req_closed() { ! windows_now | grep -qx "$req"; }
@@ -37,14 +35,12 @@ close_req() {
 
 # Settings/Environment..., the Backgrounds page (first in the list, scrolled
 # to its top), the file button of the Desktop picture
-xd mousemove 150 700 click 1; pause 0.4
-xd mousedown 3; sleep 0.3; xd mousemove 15 15; sleep 0.3; xd mousemove 158 16; sleep 0.3
-xd mousemove 186 128; sleep 0.3; xd mouseup 3
+screen_menu 158 186 128
 r=1 rows='?'
 want=$(places_count)
-if wait_until "$(scaled 20)" editor; then
+if wait_until "$(scaled 20)" env_editor; then
     pause 2
-    eval "$(xd getwindowgeometry --shell "$(editor)" 2>/dev/null)"
+    eval "$(window_shell "$(env_editor)")"
     ex=$X ey=$Y
     for _ in 1 2 3 4 5 6 7 8 9 10; do xd mousemove $((ex + 131)) $((ey + 270)) click 1; sleep 0.2; done
     xd mousemove $((ex + 33)) $((ey + 42)) click 1; pause 1.5
@@ -53,7 +49,7 @@ if wait_until "$(scaled 20)" editor; then
     if wait_until "$(scaled 20)" opened "$before"; then
         pause 1.5
         req=$(new_windows "$before" | head -n 1)
-        eval "$(xd getwindowgeometry --shell "$req" 2>/dev/null)"
+        eval "$(window_shell "$req")"
         rx=$X ry=$Y
         # Volumes, then the list: below the requester's top edge, above the
         # drawer field
@@ -69,10 +65,10 @@ if wait_until "$(scaled 20)" editor; then
         xd mousemove $((rx + 351)) $((ry + 459)) click 1; pause 1
     fi
     xd mousemove $((ex + 427)) $((ey + 305)) click 1
-    wait_until "$(scaled 20)" no_editor
+    wait_until "$(scaled 20)" no_env_editor
 fi
 step "file requester: Volumes lists only the places ($rows rows, expected $want)" $r
-step "the editor and its requester closed" "$([[ -z $(editor) ]] && echo 0 || echo 1)"
+step "the editor and its requester closed" "$(no_env_editor && echo 0 || echo 1)"
 
 # The drawer of the home directory (HOME: of AxRT comes from the passwd
 # entry), a name no other run uses
@@ -101,7 +97,7 @@ if goto_dir left "$F"; then
     if wait_until "$(scaled 20)" opened "$before"; then
         pause 1.5
         req=$(new_windows "$before" | head -n 1)
-        eval "$(xd getwindowgeometry --shell "$req" 2>/dev/null)"
+        eval "$(window_shell "$req")"
         size="${WIDTH}x$HEIGHT"
         # "Select Destination" is the ASL requester (400x500) when no other
         # lister could be the destination; otherwise (after gui-shell) it is
@@ -143,7 +139,7 @@ if load_bank "$BANK" "Rd test" "rd|0|1|printf '%s' {Rd} > $P/out.txt"; then
     if wait_until "$(scaled 20)" opened "$before"; then
         pause 1.5
         req=$(new_windows "$before" | head -n 1)
-        eval "$(xd getwindowgeometry --shell "$req" 2>/dev/null)"
+        eval "$(window_shell "$req")"
         size="${WIDTH}x$HEIGHT"
         xd mousemove $((X + WIDTH / 2)) $((Y + HEIGHT - 65)) click 1; pause 0.4
         guard && xd key ctrl+x && xd type --delay 40 "$(aros_path "$P/pick")" && xd key Return

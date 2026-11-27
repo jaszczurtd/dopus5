@@ -468,6 +468,7 @@ enum {
 #ifdef DOPUS_AXRT
 	GAD_ENVIRONMENT_TERMINAL_KEEP,	// Linux: the terminal stays open after a command
 	GAD_ENVIRONMENT_LINUX_FONTS,	// Linux: listers, icons and banks in the font of the desktop
+	GAD_ENVIRONMENT_LINUX_FRAMES,	// Linux: listers and editors in the frames of the window manager
 #endif
 };
 
