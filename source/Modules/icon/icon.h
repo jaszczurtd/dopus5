@@ -116,6 +116,10 @@ typedef struct
 	IPCData *main_ipc;
 
 	ULONG disktype;
+#ifdef DOPUS_AXRT
+	char linux_fstype[64];
+	char linux_created[32];
+#endif
 
 	struct DiskObject *new_icon;
 	ULONG icon_highlight;
@@ -195,7 +199,12 @@ void image_to_bitmap(icon_data *, struct Image *image, struct BitMap *bitmap, sh
 
 extern ConfigWindow *icon_windows[];
 extern ObjectDef icon_info_objects[], icon_info_next_object[], icon_file_info_objects[], icon_tool_objects[],
-	icon_project_objects[], icon_toolproj_objects[], icon_disk_objects[];
+	icon_project_objects[], icon_toolproj_objects[], icon_disk_objects[], icon_disk_created_objects[],
+	icon_disk_tool_objects[];
+#ifdef DOPUS_AXRT
+extern ConfigWindow icon_disk_compact_window;
+extern ObjectDef icon_disk_compact_tool_objects[];
+#endif
 
 enum {
 	GAD_BASE,

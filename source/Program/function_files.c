@@ -22,6 +22,33 @@ For more information on Directory Opus for Windows please see:
 */
 
 #include "dopus.h"
+#ifdef DOPUS_AXRT
+	#include "linux_launch.h"
+#endif
+
+// The name of the entry the recursion anchor is at, in the directory of
+// anchor_path. The runtime cuts a name in a FileInfoBlock at 107 characters:
+// on Linux a longer name comes back from that directory into full
+// (MAX_FILENAME_LEN bytes)
+static char *function_anchor_name(FunctionHandle *handle, char *full, BOOL entering)
+{
+	struct FileInfoBlock *fib = &handle->anchor->ap_Info;
+#ifdef DOPUS_AXRT
+	// MatchNext descends using the truncated FileInfoBlock name. If more
+	// than one directory entry matches, it cannot safely descend.
+	int match = linux_full_name(
+		0, handle->anchor_path, fib->fib_FileName, entering ? 0 : fib->fib_DiskKey, full, MAX_FILENAME_LEN);
+
+	if (match < 0)
+		return NULL;
+	if (match > 0)
+		return full;
+#else
+	(void)full;
+	(void)entering;
+#endif
+	return (char *)fib->fib_FileName;
+}
 
 /*********************************************************/
 
@@ -946,6 +973,7 @@ FunctionEntry *function_get_entry(FunctionHandle *handle)
 {
 	FunctionEntry *entry = 0;
 	ULONG flags = 0;
+	char full_name[MAX_FILENAME_LEN];
 	D_S(SoftLinkInfo, sinfo)
 
 	// If there's a recursively-collected entry waiting, return it
@@ -966,20 +994,6 @@ FunctionEntry *function_get_entry(FunctionHandle *handle)
 			// Copy entry info
 			handle->recurse_info = handle->anchor->ap_Info;
 
-			// Get info for file softlink
-			if (handle->anchor->ap_Info.fib_DirEntryType == ST_SOFTLINK)
-			{
-				if (ReadSoftLinkDopus(0, handle->anchor_path, handle->anchor->ap_Info.fib_FileName, sinfo))
-				{
-					// Check entry type from soft link
-					if (sinfo->sli_Fib.fib_DirEntryType < 0)
-					{
-						SETFIBSIZE(&handle->anchor->ap_Info, GETFIBSIZE(&sinfo->sli_Fib));
-						handle->anchor->ap_Info.fib_DirEntryType = ST_LINKFILE;
-					}
-				}
-			}
-
 			// Link?
 			if (handle->anchor->ap_Info.fib_DirEntryType == ST_LINKFILE ||
 				handle->anchor->ap_Info.fib_DirEntryType == ST_LINKDIR ||
@@ -991,9 +1005,24 @@ FunctionEntry *function_get_entry(FunctionHandle *handle)
 			// Is this a file or valid directory?
 			if (handle->anchor->ap_Info.fib_DirEntryType < 0 || !(handle->anchor->ap_Flags & APF_DIDDIR))
 			{
+				char *name = function_anchor_name(handle, full_name, handle->anchor->ap_Info.fib_DirEntryType > 0);
+
 				// Fill out path
 				strcpy(handle->recurse_path, handle->anchor_path + strlen(handle->source_path));
-				AddPart(handle->recurse_path, handle->anchor->ap_Info.fib_FileName, 256);
+				if (!name || !AddPart(handle->recurse_path, name, FUNC_PATH_LEN) ||
+					strlen(handle->source_path) + strlen(handle->recurse_path) >= FUNC_PATH_LEN)
+				{
+					function_error_text(handle, name ? ERROR_LINE_TOO_LONG : ERROR_OBJECT_NOT_FOUND);
+					handle->instruction_flags |= INSTF_ABORT_DIR;
+					continue;
+				}
+
+				if (handle->anchor->ap_Info.fib_DirEntryType == ST_SOFTLINK &&
+					ReadSoftLinkDopus(0, handle->anchor_path, name, sinfo) && sinfo->sli_Fib.fib_DirEntryType < 0)
+				{
+					SETFIBSIZE(&handle->anchor->ap_Info, GETFIBSIZE(&sinfo->sli_Fib));
+					handle->anchor->ap_Info.fib_DirEntryType = ST_LINKFILE;
+				}
 
 				// Do we want this entry?
 				if (handle->anchor->ap_Info.fib_DirEntryType < 0 || handle->instruction_flags & INSTF_WANT_DIRS)
@@ -1006,8 +1035,7 @@ FunctionEntry *function_get_entry(FunctionHandle *handle)
 					if (handle->anchor->ap_Info.fib_DirEntryType < 0)
 					{
 						// If we have a file filter, compare it
-						if (handle->got_filter == 2 &&
-							!(MatchPatternNoCase(handle->file_filter_parsed, handle->anchor->ap_Info.fib_FileName)))
+						if (handle->got_filter == 2 && !(MatchPatternNoCase(handle->file_filter_parsed, name)))
 						{
 							// Failed filter
 							handle->recurse_entry = 0;
@@ -1068,7 +1096,13 @@ FunctionEntry *function_get_entry(FunctionHandle *handle)
 					BPTR lock;
 
 					// Add filename to path
-					AddPart(handle->anchor_path, handle->anchor->ap_Info.fib_FileName, 256);
+					if (!AddPart(handle->anchor_path, name, FUNC_PATH_LEN))
+					{
+						handle->recurse_entry = 0;
+						function_error_text(handle, ERROR_LINE_TOO_LONG);
+						handle->instruction_flags |= INSTF_ABORT_DIR;
+						continue;
+					}
 
 					// Check path exists
 					if ((lock = Lock(handle->anchor_path, ACCESS_READ)))
@@ -1114,6 +1148,10 @@ FunctionEntry *function_get_entry(FunctionHandle *handle)
 				// Decrement depth count
 				--handle->recurse_depth;
 
+				// The full name was recorded when entering the directory.
+				if (handle->recurse_depth > 0 && (handle->instruction_flags & INSTF_WANT_DIRS_END))
+					strcpy(handle->recurse_path, handle->anchor_path + strlen(handle->source_path));
+
 				// Strip last path part
 				if ((ptr = PathPart(handle->anchor_path)))
 					*ptr = 0;
@@ -1125,10 +1163,6 @@ FunctionEntry *function_get_entry(FunctionHandle *handle)
 					if (handle->instruction_flags & INSTF_WANT_DIRS_END)
 					{
 						char *ptr;
-
-						// Fill out path
-						strcpy(handle->recurse_path, handle->anchor_path + strlen(handle->source_path));
-						AddPart(handle->recurse_path, handle->anchor->ap_Info.fib_FileName, 256);
 
 						// Point to dummy entry
 						handle->recurse_entry = handle->recurse_entry_data;
@@ -1317,8 +1351,9 @@ int function_end_entry(FunctionHandle *handle, FunctionEntry *entry, int deselec
 			handle->anchor->ap_Flags = 0;
 
 			// Get path to go into
-			strcpy(handle->work_buffer, handle->source_path);
-			AddPart(handle->work_buffer, entry->name, 512);
+			if (!function_build_source(handle, entry, handle->work_buffer))
+				return function_end_entry(handle, entry, 0);
+			strcpy(handle->anchor_path, handle->work_buffer);
 
 			// Lock directory
 			if ((lock = Lock(handle->work_buffer, ACCESS_READ)))
@@ -1341,19 +1376,17 @@ int function_end_entry(FunctionHandle *handle, FunctionEntry *entry, int deselec
 			else
 			{
 				// Path to go into
-				fix_literals(handle->work_buffer, handle->source_path);
-				fix_literals(handle->work_buffer + 300, entry->name);
-				AddPart(handle->work_buffer, handle->work_buffer + 300, 256);
-				AddPart(handle->work_buffer, "#?", 256);
+				if (!fix_literals(handle->work_buffer, sizeof(handle->work_buffer), handle->anchor_path) ||
+					!AddPart(handle->work_buffer, "#?", sizeof(handle->work_buffer)))
+				{
+					function_error_text(handle, ERROR_LINE_TOO_LONG);
+					return function_end_entry(handle, entry, 0);
+				}
 			}
 
 			// Recurse into it
 			handle->recurse_return = MatchFirst64(handle->work_buffer, handle->anchor);
 			handle->recurse_depth = 1;
-
-			// Initialise anchor path
-			strcpy(handle->anchor_path, handle->source_path);
-			AddPart(handle->anchor_path, entry->name, 256);
 		}
 
 		// Next entry

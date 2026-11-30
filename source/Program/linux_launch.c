@@ -22,16 +22,64 @@ modify it under the terms of the AROS Public License version 1.1.
 #include "dopus.h"
 #include "linux_launch.h"
 #include "linux_launch_host.h"
+#include "linux_places.h"
+#include <dopus/linux_mounts.h>
 #include "linux_apps_host.h"
 #include "linux_places_host.h"
 
-#define LAUNCH_PATH_LEN 1024
+#define LAUNCH_PATH_LEN DOPUS_PATH_SIZE
 #define OPENWITH_MAX 32
 #define OPENWITH_ALL 256
 #define OPENWITH_MORE "More applications..."
 
+// Host path of what a lock names (NameFromLock()): the Linux root is the
+// volume ROOT:, assigns resolve to it; RAM Disk: is a directory of the host
+// when the runtime shares it with Linux programs
+static BOOL linux_host_path_of_lock(BPTR lock, char *buf, char *out, LONG len)
+{
+	if (!NameFromLock(lock, buf, LAUNCH_PATH_LEN))
+		return FALSE;
+	if (!strnicmp(buf, "ROOT:", 5) && strlen(buf + 5) + 2 <= (size_t)len)
+	{
+		out[0] = '/';
+		strcpy(out + 1, buf + 5);
+		return TRUE;
+	}
+	if (!strnicmp(buf, "RAM Disk:", 9) && placeshost_ram_dir(out, len) &&
+		strlen(out) + 1 + strlen(buf + 9) < (size_t)len)
+	{
+		if (buf[9])
+			lsprintf(out + strlen(out), "/%s", buf + 9);
+		return TRUE;
+	}
+	return FALSE;
+}
+
+// A component of a path of exactly the length of a name in a FileInfoBlock:
+// perhaps a longer name of Linux, cut by the runtime
+static BOOL linux_cut_component(const char *path)
+{
+	while (*path)
+	{
+		size_t n = strcspn(path, "/");
+
+		if (n == MAXFILENAMELENGTH - 1)
+			return TRUE;
+		path += n;
+		if (*path)
+			path++;
+	}
+	return FALSE;
+}
+
+// Host path of an existing object, through NameFromLock(). That builds the
+// path from the names of FileInfoBlocks, which the runtime cuts at 107
+// characters, and the names of Linux are longer (up to 255 bytes): then the
+// volume or assign of the name goes through NameFromLock() and the rest of
+// the name stays as given
 BOOL linux_host_path(const char *name, char *out, LONG len)
 {
+	const char *colon = strchr(name, ':');
 	char *buf;
 	BPTR lock;
 	BOOL ok = FALSE;
@@ -39,33 +87,149 @@ BOOL linux_host_path(const char *name, char *out, LONG len)
 	if (!(buf = AllocVec(LAUNCH_PATH_LEN, 0)))
 		return FALSE;
 
-	// The Linux root is the volume ROOT:; assigns resolve to it. RAM Disk: is
-	// a directory of the host when the runtime shares it with Linux programs
 	if ((lock = Lock((STRPTR)name, ACCESS_READ)))
 	{
-		if (NameFromLock(lock, buf, LAUNCH_PATH_LEN))
+		ok = linux_host_path_of_lock(lock, buf, out, len);
+		UnLock(lock);
+
+		// A path below a volume or an assign, with a cut name
+		if (ok && linux_cut_component(out) && colon && colon[1] && colon - name + 1 < LAUNCH_PATH_LEN)
 		{
-			if (!strnicmp(buf, "ROOT:", 5) && strlen(buf + 5) + 2 <= (size_t)len)
+			BPTR root;
+
+			ok = FALSE;
+			memcpy(buf, name, colon - name + 1);
+			buf[colon - name + 1] = 0;
+			if ((root = Lock(buf, ACCESS_READ)))
 			{
-				out[0] = '/';
-				strcpy(out + 1, buf + 5);
-				ok = TRUE;
-			}
-			else if (!strnicmp(buf, "RAM Disk:", 9) && placeshost_ram_dir(out, len) &&
-					 strlen(out) + 1 + strlen(buf + 9) < (size_t)len)
-			{
-				if (buf[9])
-					lsprintf(out + strlen(out), "/%s", buf + 9);
-				ok = TRUE;
+				if (linux_host_path_of_lock(root, buf, out, len) && strlen(out) + 1 + strlen(colon + 1) < (size_t)len)
+				{
+					if (out[strlen(out) - 1] != '/')
+						strcat(out, "/");
+					strcat(out, colon + 1);
+					ok = TRUE;
+				}
+				UnLock(root);
 			}
 		}
-		UnLock(lock);
 	}
 
 	FreeVec(buf);
 	return ok;
 }
 
+int linux_full_name(BPTR dir, const char *dir_name, const char *name, IPTR position, char *out, LONG size)
+{
+	char *host, *buf;
+	int result = -1;
+
+	if (!name || strlen(name) != MAXFILENAMELENGTH - 1)
+		return 0;
+	if (!(host = AllocVec(LAUNCH_PATH_LEN * 2, 0)))
+		return -1;
+	buf = host + LAUNCH_PATH_LEN;
+
+	// The host directory: from its name (whole names, as DOpus keeps them),
+	// else from the lock
+	if ((dir_name && *dir_name && linux_host_path(dir_name, host, LAUNCH_PATH_LEN)) ||
+		(dir && NameFromLock(dir, buf, LAUNCH_PATH_LEN) && linux_host_path(buf, host, LAUNCH_PATH_LEN)))
+		result = launchhost_full_name(host, name, position, out, size);
+
+	FreeVec(host);
+	return result;
+}
+
+int linux_whole_path(char *path, LONG size)
+{
+	char *colon = strchr(path, ':'), *host, *buf, *out, *full, *comp;
+	BOOL ok = FALSE, slash;
+	BPTR root;
+
+	if (!colon || !linux_cut_component(colon + 1))
+		return 0;
+	if (!(host = AllocVec(LAUNCH_PATH_LEN * 4, 0)))
+		return -1;
+	buf = host + LAUNCH_PATH_LEN;
+	out = buf + LAUNCH_PATH_LEN;
+	full = out + LAUNCH_PATH_LEN;
+
+	// The host directory of the volume or assign
+	stccpy(out, path, colon - path + 2);
+	if ((root = Lock(out, ACCESS_READ)))
+	{
+		ok = linux_host_path_of_lock(root, buf, host, LAUNCH_PATH_LEN);
+		UnLock(root);
+	}
+
+	// Name by name: one of 107 characters as its longer entry on the host
+	slash = (colon[1] && path[strlen(path) - 1] == '/');
+	for (comp = colon + 1; ok && *comp;)
+	{
+		size_t n = strcspn(comp, "/");
+		char *name = full;
+
+		if (n == 0)
+		{
+			ok = FALSE;
+			break;
+		}
+		stccpy(full, comp, n + 1);
+		if (n == MAXFILENAMELENGTH - 1)
+		{
+			int match = launchhost_full_name(host, full, 0, buf, LAUNCH_PATH_LEN);
+
+			if (match < 0)
+			{
+				ok = FALSE;
+				break;
+			}
+			if (match > 0)
+				name = buf;
+		}
+		if (strlen(host) + strlen(name) + 2 > LAUNCH_PATH_LEN || strlen(out) + strlen(name) + 2 > LAUNCH_PATH_LEN)
+			ok = FALSE;
+		else
+		{
+			if (host[strlen(host) - 1] != '/')
+				strcat(host, "/");
+			strcat(host, name);
+			if (out[strlen(out) - 1] != ':')
+				strcat(out, "/");
+			strcat(out, name);
+		}
+		comp += n;
+		if (*comp)
+			comp++;
+	}
+	if (ok && slash)
+	{
+		if (strlen(out) + 2 > LAUNCH_PATH_LEN)
+			ok = FALSE;
+		else
+			strcat(out, "/");
+	}
+
+	if (ok && strlen(out) < (size_t)size)
+	{
+		int changed = strcmp(out, path) != 0;
+
+		strcpy(path, out);
+		FreeVec(host);
+		return changed;
+	}
+
+	FreeVec(host);
+	return -1;
+}
+
+BOOL linux_existing_directory(const char *name)
+{
+	char *path = AllocVec(LAUNCH_PATH_LEN, 0);
+	BOOL exists = path && linux_host_path(name, path, LAUNCH_PATH_LEN) && launchhost_directory_exists(path);
+
+	FreeVec(path);
+	return exists;
+}
 // Host path of a DOpus name: the host path of its drawer and its own name.
 // A lock follows a soft link to its target, so the name of a link stays the
 // link (rm on it removes the link), and a name that does not exist (yet) has
@@ -432,9 +596,156 @@ BOOL linux_execute(const char *command, BOOL terminal)
 	return (BOOL)(err == 0);
 }
 
+// Eject of a medium on the desktop: gio mount -e on its directory of the
+// Linux file system (the desktop's way: unmount, then eject the drive)
+static BOOL linux_eject_path(const char *device_name, char *path)
+{
+	return linux_host_path(device_name, path, LAUNCH_PATH_LEN) && places_media_dir(path);
+}
+
+BOOL linux_eject_available(const char *device_name)
+{
+	char path[LAUNCH_PATH_LEN];
+
+	return linux_eject_path(device_name, path);
+}
+
+BOOL linux_eject(const char *device_name)
+{
+	char *path;
+	BOOL ok = FALSE;
+
+	if (!(path = AllocVec(LAUNCH_PATH_LEN, MEMF_CLEAR)))
+		return FALSE;
+	if (linux_eject_path(device_name, path))
+	{
+		char *argv[] = {"gio", "mount", "-e", path, 0};
+
+		ok = (launchhost_spawn(0, argv) == 0);
+	}
+	FreeVec(path);
+	return ok;
+}
+
+// A program of the desktop did not start: a requester naming it
+static void linux_program_failed(const char *what, const char *program, int err)
+{
+	char msg[200];
+
+	lsprintf(msg,
+			 launchhost_missing(err) ? "%s (%s) is not installed." : "%s (%s) did not start.",
+			 (IPTR)what,
+			 (IPTR)program);
+	super_request_args(GUI->window, msg, SRF_MOUSE_POS, (IPTR)GetString(&locale, MSG_OKAY), 0);
+}
+
+BOOL linux_open_page(const char *name)
+{
+	char *path;
+	int err = 1;
+
+	if (!(path = AllocVec(LAUNCH_PATH_LEN, MEMF_CLEAR)))
+		return FALSE;
+	if (linux_host_path(name, path, LAUNCH_PATH_LEN))
+	{
+		char *argv[] = {"xdg-open", path, 0};
+
+		if ((err = launchhost_spawn(0, argv)))
+			linux_program_failed("The program that opens pages of the desktop", "xdg-open", err);
+	}
+	else
+		DisplayBeep(GUI->screen_pointer);
+	FreeVec(path);
+	return (BOOL)(err == 0);
+}
+
+BOOL linux_print(const char *name)
+{
+	char *path;
+	int err = 1, exit_ok = 0;
+
+	if (!(path = AllocVec(LAUNCH_PATH_LEN, MEMF_CLEAR)))
+		return FALSE;
+	if (linux_host_path(name, path, LAUNCH_PATH_LEN))
+	{
+		char *argv[] = {"lp", "--", path, 0};
+
+		if ((err = launchhost_spawn_wait(0, argv, &exit_ok)))
+			linux_program_failed("The printing program of the desktop", "lp", err);
+		else if (!exit_ok)
+			super_request_args(GUI->window,
+							   "The printing program (lp) could not submit the print job.",
+							   SRF_MOUSE_POS,
+							   (IPTR)GetString(&locale, MSG_OKAY),
+							   0);
+	}
+	else
+		DisplayBeep(GUI->screen_pointer);
+	FreeVec(path);
+	return (BOOL)(err == 0 && exit_ok);
+}
+
+short linux_disks(BOOL format, const char *device_name)
+{
+	char *path, *dev, *point;
+	char *argv[5];
+	short n = 0;
+	int err;
+
+	if (!(path = AllocVec(LAUNCH_PATH_LEN * 3, MEMF_CLEAR)))
+		return 0;
+	dev = path + LAUNCH_PATH_LEN;
+	point = dev + LAUNCH_PATH_LEN;
+
+	argv[n++] = "gnome-disks";
+	if (device_name && linux_host_path(device_name, path, LAUNCH_PATH_LEN) && places_media_dir(path))
+	{
+		size_t len = strlen(path);
+
+		while (len > 1 && path[len - 1] == '/')
+			path[--len] = 0;
+		// A directory under /mnt can still be on the system disk.
+		if (linux_mount_of(path, dev, LAUNCH_PATH_LEN, 0, 0, point, LAUNCH_PATH_LEN) && strcmp(path, point) == 0 &&
+			!strncmp(dev, "/dev/", 5))
+		{
+			argv[n++] = "--block-device";
+			argv[n++] = dev;
+			if (format)
+				argv[n++] = "--format-device";
+		}
+	}
+	argv[n] = 0;
+
+	if ((err = launchhost_spawn(0, argv)))
+		linux_program_failed("The disk program of the desktop", "gnome-disks", err);
+	FreeVec(path);
+	return (short)(err == 0);
+}
+
 BOOL linux_new_shell(void)
 {
-	return linux_execute(0, TRUE);
+	char *source, *dest, *buf, *vars[3], program[80];
+	BOOL keep_open;
+	int err;
+
+	if (!(source = AllocVec(LAUNCH_PATH_LEN * 4 + 32, MEMF_CLEAR)))
+		return FALSE;
+	dest = source + LAUNCH_PATH_LEN;
+	buf = dest + LAUNCH_PATH_LEN;
+	linux_terminal_setting(program, sizeof(program), &keep_open);
+
+	// The variables of the listers as with linux_execute(); the terminal
+	// itself starts in the home directory (no directory given)
+	if (linux_lister_dir(LISTERF_SOURCE, source, LAUNCH_PATH_LEN) != LISTER_DIR_HOST)
+		source[0] = 0;
+	if (linux_lister_dir(LISTERF_DEST, dest, LAUNCH_PATH_LEN) != LISTER_DIR_HOST)
+		dest[0] = 0;
+	linux_command_vars(vars, buf, source, dest);
+	err = launchhost_terminal(program, 0, 0, 0, vars, keep_open);
+	FreeVec(source);
+	if (err)
+		DisplayBeep(GUI->screen_pointer);
+	return (BOOL)(err == 0);
 }
 
 // Frees a list of arguments of linux_entry_args()

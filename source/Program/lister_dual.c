@@ -208,31 +208,46 @@ static void lister_dual_init_side_offsets(ListerDualState *state, short side)
 
 	if (state->offset_buffer[side] != buffer)
 	{
+		buffer_lock(buffer, FALSE);
 		state->offset_buffer[side] = buffer;
 		state->vert_offset[side] = buffer->buf_VertOffset;
 		state->horiz_offset[side] = buffer->buf_HorizOffset;
+		buffer_unlock(buffer);
 	}
 }
 
-static void lister_dual_apply_side_offsets(ListerDualState *state, short side)
+static void lister_dual_apply_side_offsets(ListerDualState *state, short side, BOOL redraw)
 {
 	DirBuffer *buffer;
 
 	if (!state || side < 0 || side >= LISTER_DUAL_SIDES || !(buffer = state->buffer[side]))
 		return;
 
+	// Match lister_scroll(): the shared lock excludes directory reads that
+	// reset these offsets while holding the buffer exclusively.
+	buffer_lock(buffer, FALSE);
 	buffer->buf_VertOffset = state->vert_offset[side];
 	buffer->buf_HorizOffset = state->horiz_offset[side];
+	if (redraw)
+	{
+		buffer->buf_OldVertOffset = -1;
+		buffer->buf_OldHorizOffset = -1;
+	}
+	buffer_unlock(buffer);
 }
 
 static void lister_dual_capture_side_offsets(Lister *lister, ListerDualState *state, short side)
 {
-	if (!lister || !state || side < 0 || side >= LISTER_DUAL_SIDES || !lister->cur_buffer)
+	DirBuffer *buffer;
+
+	if (!lister || !state || side < 0 || side >= LISTER_DUAL_SIDES || !(buffer = lister->cur_buffer))
 		return;
 
-	state->offset_buffer[side] = lister->cur_buffer;
-	state->vert_offset[side] = lister->cur_buffer->buf_VertOffset;
-	state->horiz_offset[side] = lister->cur_buffer->buf_HorizOffset;
+	buffer_lock(buffer, FALSE);
+	state->offset_buffer[side] = buffer;
+	state->vert_offset[side] = buffer->buf_VertOffset;
+	state->horiz_offset[side] = buffer->buf_HorizOffset;
+	buffer_unlock(buffer);
 }
 
 // Load one panel's buffer and display areas into the Lister structure.
@@ -249,15 +264,11 @@ static void lister_dual_apply_panel(Lister *lister, short side)
 		state->buffer[side] = state->buffer[LISTER_DUAL_LEFT];
 
 	lister_dual_init_side_offsets(state, side);
-	lister_dual_apply_side_offsets(state, side);
 
 	// A buffer shown in both panels has one set of last-drawn offsets; after
 	// a panel change they describe the other panel, so scrolling must redraw
-	if (side != state->view && state->buffer[side] == state->buffer[lister_dual_other_side(side)])
-	{
-		state->buffer[side]->buf_OldVertOffset = -1;
-		state->buffer[side]->buf_OldHorizOffset = -1;
-	}
+	lister_dual_apply_side_offsets(
+		state, side, side != state->view && state->buffer[side] == state->buffer[lister_dual_other_side(side)]);
 
 	// Other processes pair view with cur_buffer (lister_dual_side_buffer)
 	// and write the shown panel's working format (lister_dual_set_format)
@@ -1803,8 +1814,8 @@ BOOL lister_dual_update_sliders(Lister *lister, int which)
 
 		if ((which & SLIDER_VERT) && state->vert_scroller[side])
 		{
-			if (state->vert_offset[side] + state->text_height[side] > buffer->buf_TotalEntries[0])
-				state->vert_offset[side] = buffer->buf_TotalEntries[0] - state->text_height[side];
+			if (state->vert_offset[side] + state->text_height[side] > lister_total_lines(buffer))
+				state->vert_offset[side] = lister_total_lines(buffer) - state->text_height[side];
 			if (state->vert_offset[side] < 0)
 				state->vert_offset[side] = 0;
 			SetGadgetAttrs(state->vert_scroller[side],
@@ -1813,7 +1824,7 @@ BOOL lister_dual_update_sliders(Lister *lister, int which)
 						   PGA_Top,
 						   state->vert_offset[side],
 						   (which & UPDATE_POS_ONLY) ? TAG_IGNORE : PGA_Total,
-						   buffer->buf_TotalEntries[0],
+						   lister_total_lines(buffer),
 						   (which & UPDATE_POS_ONLY) ? TAG_IGNORE : PGA_Visible,
 						   state->text_height[side],
 						   TAG_END);
@@ -1841,7 +1852,7 @@ BOOL lister_dual_update_sliders(Lister *lister, int which)
 		}
 	}
 
-	lister_dual_apply_side_offsets(state, state->view);
+	lister_dual_apply_side_offsets(state, state->view, FALSE);
 	return TRUE;
 }
 

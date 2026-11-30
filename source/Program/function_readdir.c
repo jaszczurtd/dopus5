@@ -22,14 +22,25 @@ For more information on Directory Opus for Windows please see:
 */
 
 #include "dopus.h"
+#ifdef DOPUS_AXRT
+	#include "linux_launch.h"
+#endif
 #include <libraries/multiuser.h>
 #include <proto/multiuser.h>
 
 int read_dir(DirBuffer *, Lister *, FunctionHandle *, BPTR, struct InfoData *, ReselectionData *);
 void readdir_check_format(Lister *lister, ULONG side, char *path, ListFormat *, BOOL);
 
-#define PATH_FULL_DEVICE handle->work_buffer
-#define PATH_FULL_NAME handle->work_buffer + 768
+#ifdef DOPUS_AXRT
+	// two paths of 512 bytes: names of Linux are up to 255 bytes each
+	#define PATH_FULL_DEVICE handle->work_buffer
+	#define PATH_FULL_NAME handle->work_buffer + 512
+	#define PATH_FULL_LEN 512
+#else
+	#define PATH_FULL_DEVICE handle->work_buffer
+	#define PATH_FULL_NAME handle->work_buffer + 768
+	#define PATH_FULL_LEN 256
+#endif
 
 // Buffer of the panel being read (side is 1-based, 0 = normal lister)
 static DirBuffer *function_read_buffer(Lister *lister, ULONG side)
@@ -54,6 +65,18 @@ void function_read_directory(FunctionHandle *handle, Lister *lister, ULONG side,
 	ULONG disktype = 0;
 	ListerReselectData *packet;
 	ListerBufferFindData *find_packet;
+#ifdef DOPUS_AXRT
+	char requested_path[PATH_FULL_LEN];
+
+	// Callers may pass one half of work_buffer, where the results are stored.
+	if (strlen(source_path) >= sizeof(requested_path))
+	{
+		function_error_text(handle, ERROR_LINE_TOO_LONG);
+		return;
+	}
+	strcpy(requested_path, source_path);
+	source_path = requested_path;
+#endif
 
 	// Resolve the panel now; the active panel may change while we read
 	if (!side && lister_dual_active_index(lister) >= 0)
@@ -63,9 +86,9 @@ void function_read_directory(FunctionHandle *handle, Lister *lister, ULONG side,
 	IPC_Command(lister->ipc, LISTER_CHECK_SPECIAL_BUFFER, side, 0, 0, REPLY_NO_PORT);
 
 	// Get last character of path, strip if it's a /
-	ptr = source_path + strlen(source_path) - 1;
-	if (*ptr == '/')
-		*ptr = 0;
+	ptr = source_path + strlen(source_path);
+	if (ptr > source_path && ptr[-1] == '/')
+		ptr[-1] = 0;
 
 	// Lock path to read
 	if ((lock = Lock(source_path, ACCESS_READ)))
@@ -73,8 +96,27 @@ void function_read_directory(FunctionHandle *handle, Lister *lister, ULONG side,
 		struct DosList *doslist;
 
 		// Get full paths
-		NameFromLock(lock, PATH_FULL_NAME, 256);
-		DevNameFromLockDopus(lock, PATH_FULL_DEVICE, 256);
+#ifdef DOPUS_AXRT
+		if (!NameFromLock(lock, PATH_FULL_NAME, PATH_FULL_LEN) ||
+			!DevNameFromLockDopus(lock, PATH_FULL_DEVICE, PATH_FULL_LEN) ||
+			linux_whole_path(PATH_FULL_NAME, PATH_FULL_LEN) < 0 ||
+			linux_whole_path(PATH_FULL_DEVICE, PATH_FULL_LEN) < 0)
+		{
+			// The requested pathname can identify the directory even if the
+			// FileInfoBlocks used by NameFromLock cannot.
+			if (!strchr(source_path, ':') || !linux_existing_directory(source_path))
+			{
+				UnLock(lock);
+				function_error_text(handle, ERROR_OBJECT_NOT_FOUND);
+				return;
+			}
+			strcpy(PATH_FULL_NAME, source_path);
+			strcpy(PATH_FULL_DEVICE, source_path);
+		}
+#else
+		NameFromLock(lock, PATH_FULL_NAME, PATH_FULL_LEN);
+		DevNameFromLockDopus(lock, PATH_FULL_DEVICE, PATH_FULL_LEN);
+#endif
 
 		// Get disk information
 		Info(lock, info);
@@ -103,8 +145,13 @@ void function_read_directory(FunctionHandle *handle, Lister *lister, ULONG side,
 	}
 
 	// Make sure paths are terminated
-	AddPart(PATH_FULL_DEVICE, "", 256);
-	AddPart(PATH_FULL_NAME, "", 256);
+	if (!AddPart(PATH_FULL_DEVICE, "", PATH_FULL_LEN) || !AddPart(PATH_FULL_NAME, "", PATH_FULL_LEN))
+	{
+		if (lock)
+			UnLock(lock);
+		function_error_text(handle, ERROR_LINE_TOO_LONG);
+		return;
+	}
 
 	// Store current list format
 	oldformat = function_read_buffer(lister, side)->buf_ListFormat;

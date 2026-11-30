@@ -23,6 +23,9 @@ For more information on Directory Opus for Windows please see:
 
 #include "dopus.h"
 #ifdef DOPUS_AXRT
+	#include <dopus/linux_filechooser.h>
+#endif
+#ifdef DOPUS_AXRT
 	#include "linux_launch.h"
 #endif
 
@@ -1821,12 +1824,13 @@ int function_add_filename(char *func_string, char *filename1, char *filename2, i
 void function_build_default(FunctionHandle *handle, char *def_string, char *buffer)
 {
 	short len, str_pos, buf_pos;
+	const unsigned int capacity = DOPUS_PATH_BUFFER(512);
 
 	// Get length of string
 	len = strlen(def_string);
 
 	// Go through string until end or buffer is full
-	for (str_pos = 0, buf_pos = 0; str_pos < len && buf_pos < 511; str_pos++)
+	for (str_pos = 0, buf_pos = 0; str_pos < len && buf_pos < capacity - 1; str_pos++)
 	{
 		// [] sequence?
 		if (def_string[str_pos] == '[' && def_string[str_pos + 2] == ']')
@@ -1839,23 +1843,23 @@ void function_build_default(FunctionHandle *handle, char *def_string, char *buff
 			{
 			// Pathname
 			case 'f':
-				strncpy(&buffer[buf_pos], handle->last_filename, 511 - buf_pos);
+				stccpy(&buffer[buf_pos], handle->last_filename, capacity - buf_pos);
 				break;
 
 			// Filename
 			case 'o':
 				if ((ptr = FilePart(handle->last_filename)))
-					strncpy(&buffer[buf_pos], ptr, 511 - buf_pos);
+					stccpy(&buffer[buf_pos], ptr, capacity - buf_pos);
 				break;
 
 			// Source
 			case 's':
-				strncpy(&buffer[buf_pos], handle->source_path, 511 - buf_pos);
+				stccpy(&buffer[buf_pos], handle->source_path, capacity - buf_pos);
 				break;
 
 			// Destination
 			case 'd':
-				strncpy(&buffer[buf_pos], handle->dest_path, 511 - buf_pos);
+				stccpy(&buffer[buf_pos], handle->dest_path, capacity - buf_pos);
 				break;
 
 			// Other
@@ -1970,6 +1974,12 @@ short func_requester(FunctionHandle *handle,
 	if ((handle->func_iterations > 0 || handle->inst_flags & INSTF_REPEAT) && handle->func_current_arg &&
 		handle->func_current_arg->ln_Succ)
 	{
+		if (max_len <= 0 || strlen(buf) + strlen(handle->func_current_arg->ln_Name) >= (unsigned int)max_len)
+		{
+			function_error_text(handle, ERROR_LINE_TOO_LONG);
+			function_abort(handle);
+			return -1;
+		}
 		// Add argument to function string
 		StrConcat(buf, handle->func_current_arg->ln_Name, max_len);
 		func_pos = strlen(handle->func_current_arg->ln_Name);
@@ -1996,7 +2006,7 @@ short func_requester(FunctionHandle *handle,
 		*default_val = 0;
 		req_title = handle->work_buffer + 256;
 		*req_title = 0;
-		temp_buffer = handle->work_buffer + 512;
+		temp_buffer = handle->work_buffer + DOPUS_PATH_BUFFER(512);
 		*temp_buffer = 0;
 
 		// Get requester type
@@ -2066,12 +2076,22 @@ short func_requester(FunctionHandle *handle,
 		{
 			char *file;
 			ULONG flags;
+			int room = max_len - (int)strlen(buf);
+			unsigned int capacity;
+
+			if (room <= 1)
+			{
+				function_error_text(handle, ERROR_LINE_TOO_LONG);
+				function_abort(handle);
+				return -1;
+			}
+			capacity = (room < DOPUS_PATH_SIZE) ? room : DOPUS_PATH_SIZE;
 
 			// Get file pointer
 			if ((file = FilePart(temp_buffer)))
 			{
 				// Copy file
-				strcpy(default_val, file);
+				stccpy(default_val, file, 256);
 				*file = 0;
 			}
 			else
@@ -2099,11 +2119,19 @@ short func_requester(FunctionHandle *handle,
 									  flags,
 									  ASLFR_Flags2,
 									  (type == 'd') ? FRF_DRAWERSONLY : 0,
+#ifdef DOPUS_AXRT
+									  AXRT_ASL_FILE_CAPACITY,
+									  (IPTR)capacity,
+#endif
 									  TAG_END)))
 			{
-				// Copy path to buffer
-				strcpy(temp_buffer, handle->filereq->fr_Drawer);
-				AddPart(temp_buffer, handle->filereq->fr_File, 256);
+				ret = 0;
+				if (handle->filereq->fr_Drawer && handle->filereq->fr_File &&
+					strlen(handle->filereq->fr_Drawer) < capacity)
+				{
+					strcpy(temp_buffer, handle->filereq->fr_Drawer);
+					ret = AddPart(temp_buffer, handle->filereq->fr_File, capacity);
+				}
 			}
 
 			// Save coordinates

@@ -37,7 +37,7 @@ void handle_dos_notify(DOpusNotify *notify, FunctionHandle *handle)
 		if (notify->dn_Fib)
 		{
 			// Add change to add file
-			function_filechange_addfile(handle, notify->dn_Name, notify->dn_Fib, 0, 0);
+			function_filechange_addfile(handle, notify->dn_Name, notify->dn_Fib, 0, 0, NULL);
 		}
 	}
 
@@ -85,7 +85,7 @@ void handle_dos_notify(DOpusNotify *notify, FunctionHandle *handle)
 			if (notify->dn_Flags & DNF_DOS_CREATE)
 			{
 				// Add change to add file
-				function_filechange_addfile(handle, notify->dn_Name, notify->dn_Fib, 0, 0);
+				function_filechange_addfile(handle, notify->dn_Name, notify->dn_Fib, 0, 0, NULL);
 			}
 
 			// SetFileDate
@@ -115,25 +115,25 @@ void handle_dos_notify(DOpusNotify *notify, FunctionHandle *handle)
 			// Rename
 			else if (notify->dn_Flags & DNF_DOS_RENAME)
 			{
+#ifdef DOPUS_AXRT
+				// This notification can carry only the truncated names.
+				if (strlen(notify->dn_Fib->fib_FileName) >= sizeof(notify->dn_Fib->fib_FileName) - 1 ||
+					strlen(notify->dn_Fib->fib_Comment) >= sizeof(notify->dn_Fib->fib_Comment) - 1)
+					return;
+#endif
 				// Fill out tag
 				tag.ti_Tag = FM_Name;
 				tag.ti_Data = (IPTR)notify->dn_Fib->fib_Comment;
 
 				// Is this a directory?
-				if (notify->dn_Fib->fib_DirEntryType > 0)
+				if (notify->dn_Fib->fib_DirEntryType > 0 && strlen(notify->dn_Name) < 512)
 				{
 					// Build full pathname for old...
 					strcpy(handle->work_buffer, notify->dn_Name);
-					AddPart(handle->work_buffer, notify->dn_Fib->fib_FileName, 512);
-					AddPart(handle->work_buffer, "", 512);
-
-					// And for new...
 					strcpy(handle->work_buffer + 512, notify->dn_Name);
-					AddPart(handle->work_buffer + 512, notify->dn_Fib->fib_Comment, 512);
-					AddPart(handle->work_buffer + 512, "", 512);
-
-					// Add directory rename
-					function_filechange_rename(handle, handle->work_buffer, handle->work_buffer + 512);
+					if (AddPart(handle->work_buffer, notify->dn_Fib->fib_FileName, 512) &&
+						AddPart(handle->work_buffer + 512, notify->dn_Fib->fib_Comment, 512))
+						function_filechange_rename(handle, handle->work_buffer, handle->work_buffer + 512);
 				}
 			}
 

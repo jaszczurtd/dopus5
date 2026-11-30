@@ -28,6 +28,9 @@ modify it under the terms of the AROS Public License version 1.1.
 #include "linux_places.h"
 #include "linux_session.h"
 #include "linux_session_host.h"
+#include "linux_mime_host.h"
+#include "linux_filechooser.h"
+#include <dopus/linux_filechooser.h>
 
 static int signals_caught;
 static int session_state; // 0 off, 1 task waiting, 2 task ended
@@ -44,17 +47,26 @@ static BOOL asl_quit;  // after a signal: AslRequest() returns at once
 static APTR asl_old;   // the vector before the patch; NULL without the patch
 #define ASL_REQUEST_LVO 10
 
+BOOL session_asl_quitting(void)
+{
+	return __atomic_load_n(&asl_quit, __ATOMIC_ACQUIRE);
+}
+
 // The patch, called as AslRequest(); the library base goes on to the next
 // function in the vector
 static BOOL session_asl_request(APTR req, struct TagItem *tags)
 {
 	APTR old = __atomic_load_n(&asl_old, __ATOMIC_ACQUIRE);
 	struct AslOpen open;
+	struct TagItem native_tags[] = {
+		{AXRT_ASL_FILE_CHOOSER, (IPTR)session_filechooser},
+		{TAG_MORE, (IPTR)tags},
+	};
 	BOOL ret;
 
 	open.req = req;
 	ObtainSemaphore(&asl_lock);
-	if (asl_quit)
+	if (session_asl_quitting())
 	{
 		ReleaseSemaphore(&asl_lock);
 		return FALSE;
@@ -62,8 +74,8 @@ static BOOL session_asl_request(APTR req, struct TagItem *tags)
 	AddTail((struct List *)&asl_open, (struct Node *)&open);
 	ReleaseSemaphore(&asl_lock);
 
-	ret =
-		AROS_CALL2(BOOL, old, AROS_LCA(APTR, req, A0), AROS_LCA(struct TagItem *, tags, A1), struct Library *, AslBase);
+	ret = AROS_CALL2(
+		BOOL, old, AROS_LCA(APTR, req, A0), AROS_LCA(struct TagItem *, native_tags, A1), struct Library *, AslBase);
 
 	ObtainSemaphore(&asl_lock);
 	Remove((struct Node *)&open);
@@ -95,8 +107,18 @@ static void session_proc(void)
 {
 	int event;
 
-	while ((event = session_host_wait(-1)) == SESSION_HOST_MOUNTS)
+	// Every 2 s a look at the icon theme of the session: when it changes, the
+	// desktop reads its icons again (Icons/Reset), with the images of the
+	// new theme
+	while ((event = session_host_wait(2000)) == SESSION_HOST_MOUNTS || event == SESSION_HOST_TIMEOUT)
 	{
+		if (event == SESSION_HOST_TIMEOUT)
+		{
+			if (mimehost_theme_changed())
+				IPC_Command(&main_ipc, MAINCMD_COMMAND, MENU_ICON_RESET, 0, 0, 0);
+			continue;
+		}
+
 		// a desktop mounts in steps; let them settle
 		Delay(25);
 		places_sync();
@@ -108,7 +130,7 @@ static void session_proc(void)
 		if (__atomic_load_n(&asl_old, __ATOMIC_ACQUIRE))
 		{
 			ObtainSemaphore(&asl_lock);
-			asl_quit = TRUE;
+			__atomic_store_n(&asl_quit, TRUE, __ATOMIC_RELEASE);
 			ReleaseSemaphore(&asl_lock);
 			do
 				session_asl_abort();

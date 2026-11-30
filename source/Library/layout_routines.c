@@ -25,12 +25,9 @@ For more information on Directory Opus for Windows please see:
 #include "layout_routines.h"
 #include "string_hook.h"
 #include <Program/pattern.h>
+#include <dopus/linux_frames.h>
 #ifdef DOPUS_AXRT
-	#include <intuition/extensions.h>
-	// A runtime without the frame of the window manager ignores the tag
-	#ifndef WA_HostDecoration
-		#define WA_HostDecoration (WA_Dummy + 170)
-	#endif
+	#include "linux_window_host.h"
 #endif
 
 /****************************************************************************
@@ -57,16 +54,10 @@ struct Window *LIBFUNC L_OpenConfigWindow(REG(a0, NewConfigWindow *newwindow), R
 	flags = newwindow->flags;
 
 #ifdef DOPUS_AXRT
-	// The editors ask for the frame of the window manager; they get it while
-	// the environment has the window frames of the Linux desktop on, which
-	// DOpus tells through dopus/LinuxFrames (Program/environment.c)
-	if (flags & WINDOW_HOST_FRAME)
-	{
-		char var[4];
-
-		if (GetVar("dopus/LinuxFrames", var, sizeof(var), GVF_GLOBAL_ONLY) <= 0 || var[0] != '1')
-			flags &= ~WINDOW_HOST_FRAME;
-	}
+	// Decorate configuration windows, including forms and information windows.
+	flags &= ~WINDOW_HOST_FRAME;
+	if (!(flags & WINDOW_NO_BORDER) && linux_frames_on())
+		flags |= WINDOW_HOST_FRAME;
 #endif
 
 	// If no parent supplied window, get default public screen
@@ -276,6 +267,11 @@ struct Window *LIBFUNC L_OpenConfigWindow(REG(a0, NewConfigWindow *newwindow), R
 		L_FreeMemHandle(data->memory);
 		return 0;
 	}
+
+#ifdef DOPUS_AXRT
+	if (parent_window && (flags & WINDOW_HOST_TRANSIENT))
+		linux_window_set_transient((uintptr_t)window, (uintptr_t)parent_window);
+#endif
 
 	// Had an iconify gadget?
 	if (gadget)

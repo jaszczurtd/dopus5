@@ -370,6 +370,11 @@ void LIBFUNC L_DefaultEnvironment(REG(a0, CFG_ENVR *env))
 	// Mouse wheel scroll lines (matches the legacy startup default)
 	env->env_wheel_scroll_lines = 3;
 
+#ifdef DOPUS_AXRT
+	// Most rows of a long name in a lister
+	env->env_name_rows = 3;
+#endif
+
 	// Title bar clock format
 	env->clock_format[0] = 0;
 

@@ -7,7 +7,9 @@
 # window manager (_NET_FRAME_EXTENTS with a top), and so does the
 # Environment editor; maximised from the window manager and back, the left
 # lister grows and returns to its place; a lister closes from the window
-# manager. Turned off, the listers are in the frames of Intuition again.
+# manager; a requester is a dialog of the desktop over its lister, cancelled
+# when closed from the window manager. Turned off, the listers are in the
+# frames of Intuition again.
 # dopus/LinuxFrames follows the option.
 # shellcheck source=lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
@@ -62,17 +64,88 @@ step "Frames of the Linux Desktop on: the listers open in the frame of the windo
     $r "(title bar $(top_extent "$(left_lister)"), variable $(cat "$FRAMES_VAR" 2>/dev/null))"
 pause 2
 
+# The palette stays above its editor when the blocked editor is clicked.
+# Use changes the preview and Cancel leaves that colour in place.
+palette_window() { xd search --onlyvisible --name '^Select Colours$' 2>/dev/null | head -n 1; }
+no_palette_window() { [[ -z $(palette_window) ]]; }
+open_palette() {
+    env_click $((WIDTH * 3 / 4)) $((HEIGHT - 62 + ENV_DY))
+    wait_until "$(scaled 10)" palette_window
+}
+colour_preview() {
+    screen_part $((X + WIDTH * 3 / 4 - 50)) $((Y + HEIGHT / 2 - 22)) 100 44 | md5sum
+}
+palette_click() (
+    eval "$(window_shell "$1")"
+    xd mousemove $((X + $2)) $((Y + HEIGHT - $3)) click 1
+)
+check_palette() {
+    local editor initial palette parent preview
+
+    editor=$(env_editor)
+    env_page 9 # Lister Colours
+    env_click $((WIDTH / 3 + 6)) 103 # Directories
+    pause 0.5
+    initial=$(colour_preview)
+    open_palette || return 1
+    palette=$(palette_window)
+    parent=$(xprop -id "$palette" WM_TRANSIENT_FOR 2>/dev/null | sed -n 's/.*# //p')
+    [[ -n $parent ]] && (( parent == editor )) || return 1
+    palette_click "$palette" 64 85 # saturated blue foreground
+    env_click 70 79 # click the blocked editor, then Use in the palette
+    pause 0.5
+    palette_click "$palette" 45 16
+    wait_until "$(scaled 10)" no_palette_window || return 1
+    pause 0.3
+    preview=$(colour_preview)
+    [[ $preview != "$initial" ]] || return 1
+
+    open_palette || return 1
+    palette=$(palette_window)
+    palette_click "$palette" 28 85 # a different foreground
+    palette_click "$palette" 145 16
+    wait_until "$(scaled 10)" no_palette_window || return 1
+    pause 0.3
+    [[ $(colour_preview) == "$preview" ]]
+}
+
 # The Environment editor in that frame: its top border is thinner, the
-# points inside it are higher up by the difference; Cancel closes it
+# points inside it are higher up by the difference; Cancel closes it.
 r=1
 if open_env_editor; then
     ENV_DY=$((plain_height - HEIGHT))
     framed "$(env_editor)" && ((ENV_DY > 0)) && r=0
+    p=1; check_palette && p=0
+    step "the directory colour palette stays over Environment and Use and Cancel update the preview correctly" $p
+    if ! no_palette_window; then
+        wmctrl -i -c "$(palette_window)"
+        wait_until "$(scaled 10)" no_palette_window
+    fi
     env_click 427 305
     wait_until "$(scaled 20)" no_env_editor || r=1
 fi
 step "the Environment editor opens in the frame of the window manager and closes with Cancel" $r \
     "(top border thinner by ${ENV_DY:-?})"
+
+# Open Information from the popup of the ROOT disk icon.
+r=1
+before_info=$(windows_now)
+xd mousemove 97 31; pause 0.3; xd mousedown 3
+info_popup() { new_windows "$before_info" | head -n 1 | grep .; }
+if wait_until "$(scaled 5)" info_popup; then
+    eval "$(window_shell "$(info_popup)")"
+    xd mousemove $((X + 45)) $((Y + 24)); pause 0.5
+fi
+xd mouseup 3
+disk_info_window() { named_window ' [(]Volume[)]$'; }
+if wait_until "$(scaled 15)" disk_info_window; then
+    read -r iw _ <<< "$(disk_info_window)"
+    framed "$iw" && r=0
+    xwd -id "$iw" -silent | xwdtopnm 2>/dev/null | pnmtopng > "$TEST_WORK/disk-info.png"
+    wmctrl -i -c "$iw"
+    wait_until "$(scaled 10)" gone "$iw" || r=1
+fi
+step "the disk icon Information window opens in the frame of the window manager" $r
 
 # Maximised from the window manager, then back
 read -r lw lx ly lwidth lheight <<< "$(lister_window left)"
@@ -92,6 +165,26 @@ if [[ -n $lw ]]; then
     wait_until "$(scaled 10)" back && pause 2 && alive && r=0
 fi
 step "and back to its place and size" $r "($(geometry), was $lx $ly $lwidth $lheight)"
+
+# A requester while the option is on: a dialog of the desktop (the GTK
+# helper of the library, Library/linux_dialog.c), transient for its lister;
+# closed from the window manager it cancels like the requester above
+goto_dir left "$F"
+click "$BUTTON_ALL"; pause 0.5
+click "$BUTTON_DELETE"
+r=1; t=1; dlg=; parent=
+if wait_until "$(scaled 20)" has_dialog; then
+    pause 1
+    dlg=$(dialog_window)
+    parent=$(xprop -id "$dlg" WM_TRANSIENT_FOR 2>/dev/null | sed -n 's/.*# //p')
+    [[ -n $parent && -n $lw ]] && (( parent == lw )) && t=0
+    wmctrl -i -c "$dlg"
+    wait_until "$(scaled 10)" no_dialog && pause 2 && [[ -f $F/keep.txt ]] && alive && r=0
+fi
+step "with the option on, a requester is a dialog of the desktop over its lister" $t "(transient for ${parent:-?}, lister $lw)"
+step "the dialog closed from the window manager is cancelled (the file stays)" $r
+has_dialog && { xd key Escape; wait_until "$(scaled 5)" no_dialog; }
+click "$BUTTON_NONE"; pause 0.5
 
 # A second lister on the right (double click on the screen background,
 # here: it would cover the editor), closed from the window manager

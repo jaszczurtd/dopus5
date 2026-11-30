@@ -54,7 +54,8 @@ DOPUS_FUNC(function_setbackground)
 		return 0;
 
 	// Build full name
-	function_build_source(handle, entry, handle->work_buffer);
+	if (!function_build_source(handle, entry, handle->work_buffer))
+		return 0;
 
 	// Arguments?
 	if (instruction->funcargs)

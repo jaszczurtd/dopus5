@@ -36,7 +36,8 @@ DOPUS_FUNC(function_loadfonts)
 		APTR iff;
 
 		// Build full name
-		function_build_source(handle, entry, handle->work_buffer);
+		if (!function_build_source(handle, entry, handle->work_buffer))
+			return 0;
 
 		// Open IFF file
 		if ((iff = IFFOpen(handle->work_buffer, IFF_READ, ID_PREF)))

@@ -168,7 +168,8 @@ DOPUS_FUNC(function_show)
 			entry = function_get_entry(handle);
 
 			// Build full name
-			function_build_source(handle, entry, handle->work_buffer);
+			if (!function_build_source(handle, entry, handle->work_buffer))
+				return 0;
 
 			// See if file really can't be identified
 			if (!(type = filetype_identify(handle->work_buffer, FTTYPE_ANY, 0, 0)) || is_default_filetype(type))
@@ -212,7 +213,11 @@ DOPUS_FUNC(function_show)
 	while ((entry = function_get_entry(handle)))
 	{
 		// Build full name
-		function_build_source(handle, entry, handle->work_buffer);
+		if (!function_build_source(handle, entry, handle->work_buffer))
+		{
+			Att_RemList(list, 0);
+			return 0;
+		}
 
 #ifdef DOPUS_AXRT
 		if (linux_open && (how = linux_open_file(handle->work_buffer)) != LINUX_OPEN_ELSEWHERE)
@@ -324,8 +329,20 @@ DOPUS_FUNC(function_show)
 	// Print
 	else if (funcid == FUNC_PRINT)
 	{
+#ifdef DOPUS_AXRT
+		// Linux: each file to the printing program of the desktop
+		Att_Node *node;
+		BOOL printed = TRUE;
+
+		for (node = (Att_Node *)list->list.lh_Head; node->node.ln_Succ; node = (Att_Node *)node->node.ln_Succ)
+			if (!(printed = linux_print(node->node.ln_Name)))
+				break;
+		Att_RemList(list, 0);
+		return printed;
+#else
 		if (misc_startup("dopus_print", MENU_PRINT, 0, list, FALSE))
 			return 1;
+#endif
 	}
 
 	// Play?

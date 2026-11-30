@@ -1228,7 +1228,8 @@ void command_new(BackdropInfo *info, IPCData *ipc, char *filename)
 												buffer,
 												"DOpus5:Commands/",
 												FRF_DOSAVEMODE,
-												0)))
+												0,
+												sizeof(buffer))))
 					break;
 
 				// Try to open file

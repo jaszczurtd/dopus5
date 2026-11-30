@@ -935,7 +935,7 @@ void startup_process_args(int argc, char **argv)
 				if ((lock = Lock(environment->path, ACCESS_READ)))
 				{
 					// Store and unlock
-					NameFromLock(lock, environment->path, 256);
+					NameFromLock(lock, environment->path, sizeof(environment->path));
 					UnLock(lock);
 					fail = 0;
 				}
@@ -1129,17 +1129,21 @@ void startup_get_env(void)
 		if (strstr(GUI->work_buffer, "-clock-"))
 			DOPUS_ATOMIC_OR(GUI->flags, GUIF_CLOCK);
 
-		// Create icons?
+#ifndef DOPUS_AXRT
+		// Create icons? (Linux: never, the menu has no item for it)
 		if (strstr(GUI->work_buffer, "-icons-"))
 			DOPUS_ATOMIC_OR(GUI->flags, GUIF_SAVE_ICONS);
+#endif
 
 		// File filter?
 		if (strstr(GUI->work_buffer, "-filter-"))
 			DOPUS_ATOMIC_OR(GUI->flags, GUIF_FILE_FILTER);
 
-		// Def public screen?
+#ifndef DOPUS_AXRT
+		// Def public screen? (Linux: one screen, no menu item)
 		if (strstr(GUI->work_buffer, "-defpub-"))
 			DOPUS_ATOMIC_OR(GUI->flags, GUIF_DEFPUBSCR);
+#endif
 
 		// View icons?
 		if (strstr(GUI->work_buffer, "-showicons-"))
@@ -1185,6 +1189,33 @@ void startup_init_environment()
 	if (!(environment = environment_new()))
 		quit(0);
 	strcpy(environment->path, "PROGDIR:Environment/default");
+#ifdef DOPUS_AXRT
+	const char *profile = getenv("DOPUS_ENVIRONMENT_DIR");
+	if (profile && profile[0] == '/')
+	{
+		// The assign keeps the Environment name within the IFF path limit.
+		char *path = AllocVec(strlen(profile) + sizeof("ROOT:"), 0);
+		if (path)
+		{
+			strcpy(path, "ROOT:");
+			strcat(path, profile + 1);
+			BPTR lock = Lock(path, ACCESS_READ);
+			FreeVec(path);
+			if (lock)
+			{
+				if (AssignLock("DOPUSPROFILE", lock))
+				{
+					strcpy(environment->path, "DOPUSPROFILE:default");
+					return;
+				}
+				else
+					UnLock(lock);
+			}
+		}
+		fprintf(stderr, "Directory Opus: cannot open Environment profile directory %s\n", profile);
+		quit(0);
+	}
+#endif
 }
 
 // Initialise commands

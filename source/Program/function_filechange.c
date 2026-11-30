@@ -22,6 +22,9 @@ For more information on Directory Opus for Windows please see:
 */
 
 #include "dopus.h"
+#ifdef DOPUS_AXRT
+	#include "linux_launch.h"
+#endif
 
 // Find a list of file changes for a path
 FileChangeList *function_find_filechanges(FunctionHandle *handle,
@@ -103,12 +106,21 @@ static FileChange *alloc_filechange(void *memhandle, BOOL network)
 {
 	FileChange *change;
 
+#ifdef DOPUS_AXRT
+	if (!(change = AllocMemH(memhandle, sizeof(FileChange) + 2 * FC_NAME_LEN)) ||
+		!(change->fib = AllocDosObject(DOS_FIB, 0)))
+#else
 	if (!(change = AllocMemH(memhandle, sizeof(FileChange))) || !(change->fib = AllocDosObject(DOS_FIB, 0)))
+#endif
 	{
 		if (change)
 			FreeMemH(change);
 		return NULL;
 	}
+#ifdef DOPUS_AXRT
+	change->name = (char *)(change + 1);
+	change->new_name = change->name + FC_NAME_LEN;
+#endif
 
 	if (network)
 		change->network = AllocMemH(memhandle, sizeof(NetworkInfo));
@@ -121,6 +133,8 @@ static void free_filechange(FileChange *change)
 {
 	if (change)
 	{
+		if (change->node.ln_Type == FCTYPE_RENAME)
+			FreeMemH(change->node.ln_Name);
 		FreeDosObject(DOS_FIB, change->fib);
 		FreeMemH(change->network);
 		FreeMemH(change);
@@ -132,7 +146,8 @@ FileChange *function_filechange_addfile(FunctionHandle *handle,
 										char *path,
 										struct FileInfoBlock *info,
 										NetworkInfo *network,
-										Lister *lister)
+										Lister *lister,
+										const char *name)
 {
 	FileChangeList *list;
 	FileChange *change;
@@ -160,7 +175,25 @@ FileChange *function_filechange_addfile(FunctionHandle *handle,
 	CopyMem(info, change->fib, sizeof(struct FileInfoBlock));
 
 	// Copy name
-	change->node.ln_Name = change->fib->fib_FileName;
+#ifdef DOPUS_AXRT
+	if (name)
+		stccpy(FC_NAME(change), (char *)name, FC_NAME_LEN);
+	else
+	{
+		int match = linux_full_name(0, path, info->fib_FileName, 0, FC_NAME(change), FC_NAME_LEN);
+
+		if (match < 0)
+		{
+			free_filechange(change);
+			return NULL;
+		}
+		if (match == 0)
+			stccpy(FC_NAME(change), info->fib_FileName, FC_NAME_LEN);
+	}
+#else
+	(void)name;
+#endif
+	change->node.ln_Name = FC_NAME(change);
 
 	// Add to end of list
 	AddTail((struct List *)&list->files, &change->node);
@@ -195,7 +228,7 @@ FileChange *function_filechange_loadfile(FunctionHandle *handle, char *path, cha
 		fib->fib_Comment[0] = 0;
 
 		// Add change
-		if ((change = function_filechange_addfile(handle, path, fib, 0, 0)))
+		if ((change = function_filechange_addfile(handle, path, fib, 0, 0, FilePart(buffer))))
 		{
 			// Set type
 			change->node.ln_Type = FCTYPE_LOAD;
@@ -214,7 +247,7 @@ FileChange *function_filechange_loadfile(FunctionHandle *handle, char *path, cha
 		UnLock(lock);
 
 		// Add to lister
-		change = function_filechange_addfile(handle, path, fib, 0, 0);
+		change = function_filechange_addfile(handle, path, fib, 0, 0, FilePart(buffer));
 	}
 
 	// Allowed to fail?
@@ -263,8 +296,8 @@ FileChange *function_filechange_delfile(FunctionHandle *handle, char *path, char
 	change->node.ln_Type = FCTYPE_DEL;
 
 	// Copy name
-	stccpy(change->fib->fib_FileName, name, sizeof(change->fib->fib_FileName));
-	change->node.ln_Name = change->fib->fib_FileName;
+	stccpy(FC_NAME(change), name, FC_NAME_LEN);
+	change->node.ln_Name = FC_NAME(change);
 
 	// Add to start or end of list
 	if (tail)
@@ -292,8 +325,8 @@ FileChange *function_filechange_modify(FunctionHandle *handle, char *path, char 
 		return NULL;
 
 	// Copy name
-	stccpy(change->fib->fib_FileName, name, sizeof(change->fib->fib_FileName));
-	change->node.ln_Name = change->fib->fib_FileName;
+	stccpy(FC_NAME(change), name, FC_NAME_LEN);
+	change->node.ln_Name = FC_NAME(change);
 
 	// Set type
 	change->node.ln_Type = FCTYPE_MODIFY;
@@ -355,7 +388,7 @@ FileChange *function_filechange_modify(FunctionHandle *handle, char *path, char 
 		case FM_Name:
 			change->flags &= ~FMF_COMMENT;
 			change->flags |= FMF_NAME;
-			stccpy(change->fib->fib_Comment, (char *)tagdata, sizeof(change->fib->fib_Comment));
+			stccpy(FC_NEWNAME(change), (char *)tagdata, FC_NEWNAME_LEN);
 			break;
 		}
 	}
@@ -373,21 +406,23 @@ FileChange *function_filechange_rename(FunctionHandle *handle, char *path, char 
 	FileChangeList *list;
 	FileChange *change;
 
-	// Find list for this path, add if not found
-	if (!(list = function_find_filechanges(handle, 0, path, 0, 0)) &&
-		!(list = function_add_filechanges(handle, path, 0)))
+	// Keep the spelling of the source path, even if another change used
+	// a path that differs only in case.
+	if (!(list = function_add_filechanges(handle, path, 0)))
 		return NULL;
 
 	// Get new change entry
 	if (!(change = alloc_filechange(handle->memory, FALSE)))
 		return NULL;
-	return NULL;
 
-	// Copy name
-	stccpy(change->fib->fib_FileName, name, sizeof(change->fib->fib_FileName));
-
-	// Set type
+	// A path can be longer than the name in a FileInfoBlock.
 	change->node.ln_Type = FCTYPE_RENAME;
+	if (!(change->node.ln_Name = AllocMemH(handle->memory, strlen(name) + 1)))
+	{
+		free_filechange(change);
+		return NULL;
+	}
+	strcpy(change->node.ln_Name, name);
 
 	// Add to list
 	AddTail((struct List *)&list->files, &change->node);
@@ -492,50 +527,53 @@ void function_filechange_do(FunctionHandle *handle, BOOL strip)
 					// Rename a directory
 					if (change->node.ln_Type == FCTYPE_RENAME)
 					{
-						// Try to rename buffer
-						if (strreplace(buffer->buf_Path, list->path, change->fib->fib_FileName, 1))
+						char *new_path = change->node.ln_Name;
+						int renamed =
+							strreplace(buffer->buf_Path, sizeof(buffer->buf_Path), list->path, new_path, TRUE);
+						char *old_colon = strchr(list->path, ':');
+						char *new_colon = strchr(new_path, ':');
+						char *expanded_colon = strchr(buffer->buf_ExpandedPath, ':');
+
+						if (renamed > 0 && old_colon && new_colon && expanded_colon)
 						{
-							char *old_path_path, *new_path_path;
-							short len = 0;
+							char *expanded = expanded_colon + 1;
 
-							// Get pointer to after colons
-							old_path_path = strchr(list->path, ':') + 1;
-							new_path_path = strchr(change->fib->fib_FileName, ':') + 1;
+							if (strreplace(expanded,
+										   sizeof(buffer->buf_ExpandedPath) - (expanded - buffer->buf_ExpandedPath),
+										   old_colon + 1,
+										   new_colon + 1,
+										   TRUE) < 0)
+								renamed = -1;
+						}
 
-							// Replace part in expanded path
-							strreplace(strchr(buffer->buf_ExpandedPath, ':') + 1, old_path_path, new_path_path, 1);
-
+						if (renamed < 0)
+						{
+							// This directory can no longer be addressed by the buffer.
+							buffer->buf_Path[0] = 0;
+							buffer->buf_ExpandedPath[0] = 0;
+							buffer->buf_ObjectName[0] = 0;
+							buffer->flags &= ~DWF_VALID;
+							ref_flags |=
+								REFRESHF_PATH | REFRESHF_UPDATE_NAME | REFRESHF_CLEAR_ICONS | REFRESHF_INVALID_PATH;
+							show_file = NULL;
+							show = TRUE;
+							break;
+						}
+						else if (renamed > 0)
+						{
 							// Is buffer actually showing the path that changed?
-							if (stricmp(buffer->buf_Path, change->fib->fib_FileName) == 0)
+							size_t len = strlen(new_path);
+
+							if (stricmp(buffer->buf_Path, new_path) == 0 ||
+								(strnicmp(buffer->buf_Path, new_path, len) == 0 &&
+								 strcmp(buffer->buf_Path + len, "/") == 0))
 							{
-								char *ptr;
-
-								// Get pointer to end of filename
-								ptr = change->fib->fib_FileName + strlen(change->fib->fib_FileName) - 1;
-
-								// Strip trailing slash
-								if (*ptr == '/')
-									*ptr = 0;
-								else
-									ptr = NULL;
-
-								// Copy object name
-								strncpy(buffer->buf_ObjectName,
-										FilePart(change->fib->fib_FileName),
-										GUI->def_filename_length - 1);
-								len = -1;
-
-								// Restore slash
-								if (ptr)
-									*ptr = '/';
+								stccpy(buffer->buf_ObjectName, FilePart(new_path), GUI->def_filename_length);
+								ref_flags |= REFRESHF_UPDATE_NAME;
 							}
 
 							// Refresh path field
 							ref_flags |= REFRESHF_NAME | REFRESHF_PATH;
-
-							// Refresh title
-							if (len == -1)
-								ref_flags |= REFRESHF_UPDATE_NAME;
 
 							// Set show flag
 							show = TRUE;
@@ -553,10 +591,8 @@ void function_filechange_do(FunctionHandle *handle, BOOL strip)
 
 						// Build path
 						strncpy(buf, buffer->buf_Path, 512);
-						AddPart(buf, change->fib->fib_FileName, 512);
-
 						// Try to lock file
-						if ((lock = Lock(buf, ACCESS_READ)))
+						if (AddPart(buf, FC_NAME(change), sizeof(buf)) && (lock = Lock(buf, ACCESS_READ)))
 						{
 							// Get info
 #ifdef USE_64BIT
@@ -577,10 +613,10 @@ void function_filechange_do(FunctionHandle *handle, BOOL strip)
 						DirEntry *entry;
 
 						// Find entry in buffer
-						if ((entry = find_entry(
-								 &buffer->entry_list, change->fib->fib_FileName, 0, buffer->more_flags & DWF_CASE)) ||
-							(entry = find_entry(
-								 &buffer->reject_list, change->fib->fib_FileName, 0, buffer->more_flags & DWF_CASE)))
+						if ((entry =
+								 find_entry(&buffer->entry_list, FC_NAME(change), 0, buffer->more_flags & DWF_CASE)) ||
+							(entry =
+								 find_entry(&buffer->reject_list, FC_NAME(change), 0, buffer->more_flags & DWF_CASE)))
 						{
 							// Modify size?
 							if (change->flags & FMF_SIZE)
@@ -643,10 +679,10 @@ void function_filechange_do(FunctionHandle *handle, BOOL strip)
 							else if (change->flags & FMF_NAME)
 							{
 								// Has name changed?
-								if (strcmp(entry->de_Node.dn_Name, change->fib->fib_Comment) != 0)
+								if (strcmp(entry->de_Node.dn_Name, FC_NEWNAME(change)) != 0)
 								{
 									// Store new name
-									stccpy(entry->de_Node.dn_Name, change->fib->fib_Comment, entry->de_NameLen);
+									stccpy(entry->de_Node.dn_Name, FC_NEWNAME(change), entry->de_NameLen);
 									show = TRUE;
 								}
 							}
@@ -659,24 +695,23 @@ void function_filechange_do(FunctionHandle *handle, BOOL strip)
 						DirEntry *entry;
 
 						// Find entry in buffer
-						if ((entry = find_entry(
-								 &buffer->entry_list, change->fib->fib_FileName, 0, buffer->more_flags & DWF_CASE)) ||
-							(entry = find_entry(
-								 &buffer->reject_list, change->fib->fib_FileName, 0, buffer->more_flags & DWF_CASE)))
+						if ((entry =
+								 find_entry(&buffer->entry_list, FC_NAME(change), 0, buffer->more_flags & DWF_CASE)) ||
+							(entry =
+								 find_entry(&buffer->reject_list, FC_NAME(change), 0, buffer->more_flags & DWF_CASE)))
 						{
 							BackdropObject *object;
 							char *ptr;
 
 							// Icon filename?
-							if ((ptr = isicon(change->fib->fib_FileName)))
+							if ((ptr = isicon(FC_NAME(change))))
 								*ptr = 0;
 
 							// Lock icon list
 							if (GetSemaphore(&info->objects.lock, flags, 0))
 							{
 								// Is there an icon for this file?
-								if ((object =
-										 (BackdropObject *)FindNameI(&info->objects.list, change->fib->fib_FileName)))
+								if ((object = (BackdropObject *)FindNameI(&info->objects.list, FC_NAME(change))))
 								{
 									// Delete if a fake icon, or if not, because we removed the .info
 									if (object->flags & BDOF_FAKE_ICON || ptr)
@@ -717,7 +752,13 @@ void function_filechange_do(FunctionHandle *handle, BOOL strip)
 							continue;
 
 						// Create an entry
+#ifdef DOPUS_AXRT
+						// (with the whole name of the change)
+						if ((entry = create_file_entry_fib_named(
+								 buffer, 0, change->fib, FC_NAME(change), 0, 0, 0, change->network)))
+#else
 						if ((entry = create_file_entry_fib(buffer, 0, change->fib, 0, 0, 0, change->network)))
+#endif
 						{
 							// Want to select it?
 							if (change->node.ln_Pri & FCF_SELECT)
@@ -750,13 +791,16 @@ void function_filechange_do(FunctionHandle *handle, BOOL strip)
 				// Unlock the buffer
 				FreeSemaphore(&buffer->semaphore);
 			}
+
+			if (ref_flags & REFRESHF_INVALID_PATH)
+				break;
 		}
 
 			// Need to refresh?
 			if (show)
 			{
 				// Need icons?
-				if (lister->flags & LISTERF_VIEW_ICONS)
+				if ((lister->flags & LISTERF_VIEW_ICONS) && !(ref_flags & REFRESHF_INVALID_PATH))
 				{
 					// Get icons
 					IPC_Command(lister->ipc, LISTER_GET_ICON, 0, 0, 0, 0);
@@ -764,7 +808,7 @@ void function_filechange_do(FunctionHandle *handle, BOOL strip)
 
 				// Refresh the panel now if this function does not own the lister;
 				// it owns only the panels in its paths, so dual panels refresh here
-				if (dual || lister->locker_ipc != handle->ipc || !handle->ipc)
+				if (dual || lister->locker_ipc != handle->ipc || !handle->ipc || (ref_flags & REFRESHF_INVALID_PATH))
 				{
 					// Refresh lister
 					IPC_Command(lister->ipc,

@@ -65,9 +65,15 @@ struct Node *next_node(struct List *, struct Node *, int);
 struct IntuiMessage *get_imsg(struct Window *);
 void lock_listlock(struct ListLock *list, BOOL exclusive);
 void unlock_listlock(struct ListLock *list);
-int request_file(struct Window *parent, char *title, char *buffer, char *def, ULONG flags, char *pattern);
+int request_file(struct Window *parent,
+				 char *title,
+				 char *buffer,
+				 char *def,
+				 ULONG flags,
+				 char *pattern,
+				 unsigned int capacity);
 void flush_port(struct MsgPort *port);
-BOOL strreplace(char *, char *, char *, BOOL);
+int strreplace(char *, size_t, const char *, const char *, BOOL);
 void get_screen_data(DOpusScreenData *data);
 char *arg_get_word(char *args, char *buffer, int buflen);
 BOOL arg_match_keyword(char *args, char *word);
@@ -85,7 +91,7 @@ void disk_eject(struct Window *window, char *names);
 char *find_public_screen(struct Screen *screen, BOOL lock);
 Cfg_Function *match_function_key(UWORD, UWORD, Cfg_ButtonBank *, Lister *, ULONG, ULONG *);
 Cfg_Function *match_function_key_list(UWORD, UWORD, Cfg_ButtonBank *, BOOL);
-void fix_literals(char *dest, char *srce);
+BOOL fix_literals(char *dest, size_t capacity, const char *srce);
 short error_saving(short err, struct Window *window, long txt, long buttons);
 BOOL check_closescreen(struct Screen *screen);
 BOOL check_qualifier(UWORD, UWORD, UWORD, UWORD);

@@ -128,7 +128,8 @@ DOPUS_FUNC(function_loadbuttons)
 		Buttons *buttons;
 
 		// Build full name
-		function_build_source(handle, entry, handle->work_buffer);
+		if (!function_build_source(handle, entry, handle->work_buffer))
+			return 0;
 
 		// Start menu?
 		if (start)

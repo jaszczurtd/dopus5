@@ -91,6 +91,7 @@ void buffer_sort_list(DirBuffer *buffer, struct MinList *file_list, long file_co
 			{
 				// Increment buffer entry count
 				++buffer->buf_TotalEntries[0];
+				LISTER_LINES_ADD(buffer, entry);
 
 				// File?
 				if (ENTRYTYPE(entry->de_Node.dn_Type) == ENTRY_FILE)
@@ -252,6 +253,7 @@ void buffer_sort_list(DirBuffer *buffer, struct MinList *file_list, long file_co
 			{
 				// Increment buffer entry count
 				++buffer->buf_TotalEntries[0];
+				LISTER_LINES_ADD(buffer, entry);
 
 				// File?
 				if (ENTRYTYPE(entry->de_Node.dn_Type) == ENTRY_FILE)

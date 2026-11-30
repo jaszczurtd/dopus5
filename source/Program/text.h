@@ -31,5 +31,7 @@ void TextMultiLine(struct RastPort *rp,
 				   short flags,
 				   struct TextExtent *extent);
 
+short TextBreakPoint(char *text, short from, short back_limit, short *skip);
+
 void TabbedTextOut(struct RastPort *rp, char *string, short len, short tabsize);
 short TabbedTextExtent(struct RastPort *rp, char *string, short len, short tabsize, struct TextExtent *extent);

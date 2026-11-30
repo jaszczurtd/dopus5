@@ -179,6 +179,114 @@ long find_entry_offset(struct MinList *list, DirEntry *find)
 	return -1;
 }
 
+// Rows of an entry in the text view of a lister
+short lister_entry_lines(DirEntry *entry)
+{
+#ifdef DOPUS_AXRT
+	if (entry && entry->de_Lines > 1)
+		return entry->de_Lines;
+#endif
+	return 1;
+}
+
+// Rows of all entries of a buffer
+long lister_total_lines(DirBuffer *buffer)
+{
+#ifdef DOPUS_AXRT
+	return buffer->buf_TotalLines;
+#else
+	return buffer->buf_TotalEntries[0];
+#endif
+}
+
+#ifdef DOPUS_AXRT
+// Every entry one row: rows are entries (the common case, as fast as before)
+static BOOL lister_lines_are_entries(DirBuffer *buffer)
+{
+	return buffer->buf_TotalLines == buffer->buf_TotalEntries[0];
+}
+#endif
+
+// The entry at a row of the text view; sub (optional) gets the row within the
+// entry, index (optional) the entry's index in the list
+DirEntry *lister_entry_at_line(DirBuffer *buffer, long line, short *sub, long *index)
+{
+	if (sub)
+		*sub = 0;
+	if (index)
+		*index = line;
+	if (line < 0)
+		return 0;
+
+#ifdef DOPUS_AXRT
+	if (!lister_lines_are_entries(buffer))
+	{
+		DirEntry *entry;
+		long first = 0, count = 0;
+
+		for (entry = (DirEntry *)buffer->entry_list.mlh_Head; entry->de_Node.dn_Succ;
+			 entry = (DirEntry *)entry->de_Node.dn_Succ, count++)
+		{
+			short lines = lister_entry_lines(entry);
+
+			if (line < first + lines)
+			{
+				if (sub)
+					*sub = (short)(line - first);
+				if (index)
+					*index = count;
+				return entry;
+			}
+			first += lines;
+		}
+		if (index)
+			*index = count;
+		return 0;
+	}
+#endif
+	return get_entry_ord(&buffer->entry_list, line);
+}
+
+// The first row of an entry (-1: not in the list)
+long lister_line_of_entry(DirBuffer *buffer, DirEntry *find)
+{
+#ifdef DOPUS_AXRT
+	if (find && !lister_lines_are_entries(buffer))
+	{
+		DirEntry *entry;
+		long line = 0;
+
+		for (entry = (DirEntry *)buffer->entry_list.mlh_Head; entry->de_Node.dn_Succ;
+			 entry = (DirEntry *)entry->de_Node.dn_Succ)
+		{
+			if (entry == find)
+				return line;
+			line += lister_entry_lines(entry);
+		}
+		return -1;
+	}
+#endif
+	return find_entry_offset(&buffer->entry_list, find);
+}
+
+// The first row of the entry with an index
+long lister_line_of_index(DirBuffer *buffer, long index)
+{
+#ifdef DOPUS_AXRT
+	if (index > 0 && !lister_lines_are_entries(buffer))
+	{
+		DirEntry *entry;
+		long line = 0, count = 0;
+
+		for (entry = (DirEntry *)buffer->entry_list.mlh_Head; entry->de_Node.dn_Succ && count < index;
+			 entry = (DirEntry *)entry->de_Node.dn_Succ, count++)
+			line += lister_entry_lines(entry);
+		return line;
+	}
+#endif
+	return index;
+}
+
 // Get an ordinal number in a list
 DirEntry *get_entry_ord(struct MinList *list, long offset)
 {

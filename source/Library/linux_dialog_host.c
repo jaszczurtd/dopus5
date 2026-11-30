@@ -1,0 +1,397 @@
+/*
+
+Directory Opus 5
+AxRT (Linux) port: dialogs of the Linux desktop for simple requesters
+
+This program is free software; you can redistribute it and/or
+modify it under the terms of the AROS Public License version 1.1.
+
+*/
+
+/*
+ * Host headers only; linux_dialog.c sees these functions through
+ * linux_dialog_host.h. The helper gets the request as lines on its standard
+ * input, one item per line:
+ *
+ *   pid <process id of DOpus>      parent <address of the Intuition window>
+ *   modal 0|1                      charset ISO-8859-1|ISO-8859-2
+ *   title <text>                   text <one line of the message>
+ *   button <label>                 okay <position of the Return button>
+ *   show
+ *
+ * and answers on its standard output with "shown" once the dialog is on the
+ * screen, then "button <position>" or "code <value>" (a key without a button
+ * of its own, or the close button: 1 for y, 0 for n, Escape and close).
+ * Later lines to the helper: "activate", "quit". Both directions go through
+ * one socket, so that writing to a helper that has died cannot raise
+ * SIGPIPE in DOpus (MSG_NOSIGNAL).
+ */
+
+#define _GNU_SOURCE /* posix_spawn_file_actions_addclosefrom_np */
+#include <errno.h>
+#include <fcntl.h>
+#include <poll.h>
+#include <signal.h>
+#include <spawn.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/types.h>
+#include <unistd.h>
+#include "linux_dialog_host.h"
+#include "linux_host_env.h"
+#include "linux_filechooser_protocol.h"
+
+struct DialogHost
+{
+	pid_t pid;
+	int fd;							  // DOpus's end of the socket
+	size_t used;					  // bytes in buf
+	char buf[CHOOSER_PATH_HEX + 16];  // start of the next line from the helper
+};
+
+int dialoghost_usable(const char *program)
+{
+	struct stat st;
+
+	return program && *program && stat(program, &st) == 0 && S_ISREG(st.st_mode) && access(program, X_OK) == 0;
+}
+
+/************************************ Request ************************************/
+
+typedef struct
+{
+	char *data;
+	size_t len, size;
+	int failed;
+} Text;
+
+static void text_add(Text *t, const char *s, size_t n)
+{
+	if (t->failed)
+		return;
+	if (t->len + n + 1 > t->size)
+	{
+		size_t size = (t->len + n + 1) * 2;
+		char *data = realloc(t->data, size);
+
+		if (!data)
+		{
+			t->failed = 1;
+			return;
+		}
+		t->data = data;
+		t->size = size;
+	}
+	memcpy(t->data + t->len, s, n);
+	t->len += n;
+	t->data[t->len] = 0;
+}
+
+/* One line "<key> <value>": the value up to its first line end */
+static void text_item(Text *t, const char *key, const char *value)
+{
+	size_t n = strcspn(value ? value : "", "\r\n");
+
+	text_add(t, key, strlen(key));
+	text_add(t, " ", 1);
+	text_add(t, value ? value : "", n);
+	text_add(t, "\n", 1);
+}
+
+static void text_number(Text *t, const char *key, unsigned long value, int hex)
+{
+	char num[32];
+
+	snprintf(num, sizeof(num), hex ? "%lx" : "%lu", value);
+	text_item(t, key, num);
+}
+
+/* "text" lines: the message line by line */
+static void text_message(Text *t, const char *message)
+{
+	const char *line = message ? message : "";
+
+	for (;;)
+	{
+		size_t n = strcspn(line, "\n");
+		char *copy = strndup(line, n);
+
+		if (!copy)
+		{
+			t->failed = 1;
+			return;
+		}
+		text_item(t, "text", copy);
+		free(copy);
+		if (!line[n])
+			break;
+		line += n + 1;
+	}
+}
+
+/************************************ Starting ************************************/
+
+static int send_all(int fd, const char *data, size_t len)
+{
+	while (len > 0)
+	{
+		ssize_t r = send(fd, data, len, MSG_NOSIGNAL);
+
+		if (r <= 0)
+		{
+			if (r < 0 && errno == EINTR)
+				continue;
+			return 0;
+		}
+		data += r;
+		len -= r;
+	}
+	return 1;
+}
+
+static DialogHost *start(const char *program, Text *req)
+{
+	posix_spawn_file_actions_t fa;
+	posix_spawnattr_t attr;
+	char *argv[] = {(char *)program, 0};
+	sigset_t none, all;
+	DialogHost *d;
+	char **env;
+	int fds[2], err;
+
+	if (req->failed || !(d = calloc(1, sizeof(*d))))
+		return 0;
+	if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, fds) != 0)
+	{
+		free(d);
+		return 0;
+	}
+	if (!(env = hostenv_environ()))
+	{
+		close(fds[0]);
+		close(fds[1]);
+		free(d);
+		return 0;
+	}
+
+	// The child uses the desktop environment and keeps only the dialog socket.
+	sigemptyset(&none);
+	sigfillset(&all);
+	posix_spawnattr_init(&attr);
+	posix_spawnattr_setsigmask(&attr, &none);
+	posix_spawnattr_setsigdefault(&attr, &all);
+	posix_spawnattr_setflags(&attr, POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETSIGDEF);
+	posix_spawn_file_actions_init(&fa);
+	posix_spawn_file_actions_adddup2(&fa, fds[1], 0);
+	posix_spawn_file_actions_adddup2(&fa, fds[1], 1);
+#if defined(__GLIBC__) && (__GLIBC__ > 2 || (__GLIBC__ == 2 && __GLIBC_MINOR__ >= 34))
+	posix_spawn_file_actions_addclosefrom_np(&fa, 3);
+#endif
+	err = posix_spawn(&d->pid, program, &fa, &attr, argv, env);
+	posix_spawn_file_actions_destroy(&fa);
+	posix_spawnattr_destroy(&attr);
+	hostenv_free(env);
+	close(fds[1]);
+	d->fd = fds[0];
+
+	if (err || !send_all(d->fd, req->data, req->len))
+	{
+		if (err)
+			d->pid = 0;
+		dialoghost_stop(d);
+		return 0;
+	}
+	return d;
+}
+
+static void common_request(Text *req, const char *title, unsigned long parent, int modal, int latin2)
+{
+	text_number(req, "pid", (unsigned long)getpid(), 0);
+	if (parent)
+		text_number(req, "parent", parent, 1);
+	text_number(req, "modal", modal != 0, 0);
+	text_item(req, "charset", latin2 ? "ISO-8859-2" : "ISO-8859-1");
+	text_item(req, "title", title);
+}
+
+DialogHost *dialoghost_start(const char *program,
+							 const char *title,
+							 const char *message,
+							 const char *const labels[],
+							 int count,
+							 int okay,
+							 unsigned long parent,
+							 int modal,
+							 int latin2)
+{
+	Text req = {0};
+	DialogHost *d;
+	int i;
+
+	if (!dialoghost_usable(program) || count < 1)
+		return 0;
+	common_request(&req, title, parent, modal, latin2);
+	text_message(&req, message);
+	for (i = 0; i < count; i++)
+		text_item(&req, "button", labels[i]);
+	if (okay >= 0)
+		text_number(&req, "okay", (unsigned long)okay, 0);
+	text_add(&req, "show\n", 5);
+	d = start(program, &req);
+	free(req.data);
+	return d;
+}
+
+static void text_path(Text *req, const char *key, const char *path)
+{
+	char *hex;
+	size_t size;
+
+	if (!path)
+		return;
+	size = strlen(path);
+	if (size >= CHOOSER_PATH_BYTES || !(hex = malloc(size * 2 + 1)))
+	{
+		req->failed = 1;
+		return;
+	}
+	chooser_encode(hex, path);
+	text_item(req, key, hex);
+	free(hex);
+}
+
+DialogHost *dialoghost_choose(const char *program, const struct DialogChooser *choice)
+{
+	Text req = {0};
+	DialogHost *d;
+
+	if (!dialoghost_usable(program))
+		return 0;
+	common_request(&req, choice->title, choice->parent, choice->parent != 0, choice->latin2);
+	text_number(&req, "chooser", choice->mode, 0);
+	text_number(&req, "multiple", choice->multiple, 0);
+	text_number(&req, "reject-icons", choice->reject_icons, 0);
+	text_number(&req, "path-capacity", choice->path_capacity, 0);
+	text_number(&req, "editable", choice->editable, 0);
+	text_number(&req, "filter", choice->filter, 0);
+	text_item(&req, "accept", choice->okay);
+	text_item(&req, "cancel", choice->cancel);
+	text_path(&req, "pattern", choice->pattern);
+	text_path(&req, "folder", choice->folder);
+	text_path(&req, "initial", choice->initial);
+	text_add(&req, "show\n", 5);
+	d = start(program, &req);
+	free(req.data);
+	return d;
+}
+
+/************************************ Answer ************************************/
+
+/* A whole line in the buffer: its event; the line leaves the buffer */
+static int take_line(DialogHost *d, int *value, char *path, unsigned long capacity)
+{
+	char *end = memchr(d->buf, '\n', d->used);
+	size_t len;
+	int event = DIALOGHOST_NONE;
+
+	if (!end)
+		return DIALOGHOST_NONE;
+	*end = 0;
+	len = end - d->buf + 1;
+	if (!strcmp(d->buf, "shown"))
+		event = DIALOGHOST_SHOWN;
+	else if (!strncmp(d->buf, "button ", 7))
+	{
+		*value = atoi(d->buf + 7);
+		event = DIALOGHOST_BUTTON;
+	}
+	else if (!strncmp(d->buf, "code ", 5))
+	{
+		*value = atoi(d->buf + 5);
+		event = DIALOGHOST_CODE;
+	}
+	else if (path && !strncmp(d->buf, "path ", 5))
+		event = chooser_decode(path, d->buf + 5, capacity) ? DIALOGHOST_PATH : DIALOGHOST_GONE;
+	else if (path && !strncmp(d->buf, "match ", 6))
+		event = chooser_decode(path, d->buf + 6, capacity) ? DIALOGHOST_MATCH : DIALOGHOST_GONE;
+	else if (path && !strncmp(d->buf, "pattern ", 8))
+		event = chooser_decode(path, d->buf + 8, capacity) ? DIALOGHOST_PATTERN : DIALOGHOST_GONE;
+	memmove(d->buf, d->buf + len, d->used - len);
+	d->used -= len;
+	return event;
+}
+
+int dialoghost_read(DialogHost *d, int timeout_ms, int *value, char *path, unsigned long capacity)
+{
+	int event;
+
+	if (!d || d->fd < 0)
+		return DIALOGHOST_GONE;
+	for (;;)
+	{
+		struct pollfd p = {d->fd, POLLIN, 0};
+		ssize_t r;
+		int ready;
+
+		// Lines that came before
+		while (memchr(d->buf, '\n', d->used))
+			if ((event = take_line(d, value, path, capacity)) != DIALOGHOST_NONE)
+				return event;
+
+		if ((ready = poll(&p, 1, timeout_ms)) < 0)
+		{
+			if (errno == EINTR)
+				continue;
+			return DIALOGHOST_GONE;
+		}
+		if (ready == 0)
+			return DIALOGHOST_NONE;
+
+		// A line longer than the buffer is no answer of the helper
+		if (d->used == sizeof(d->buf))
+			d->used = 0;
+		r = recv(d->fd, d->buf + d->used, sizeof(d->buf) - d->used, 0);
+		if (r < 0 && errno == EINTR)
+			continue;
+		if (r <= 0)
+			return DIALOGHOST_GONE;
+		d->used += r;
+		timeout_ms = 0;
+	}
+}
+
+int dialoghost_poll(DialogHost *d, int timeout_ms, int *value)
+{
+	return dialoghost_read(d, timeout_ms, value, 0, 0);
+}
+
+void dialoghost_filter_reply(DialogHost *d, int success)
+{
+	send_all(d->fd, success ? "Y" : "N", 1);
+}
+
+void dialoghost_activate(DialogHost *d)
+{
+	if (d && d->fd >= 0)
+		send_all(d->fd, "activate\n", 9);
+}
+
+void dialoghost_stop(DialogHost *d)
+{
+	if (!d)
+		return;
+	if (d->fd >= 0)
+	{
+		send_all(d->fd, "quit\n", 5);
+		close(d->fd);
+	}
+	if (d->pid > 0)
+	{
+		kill(d->pid, SIGTERM);
+		hostenv_reap(d->pid);
+	}
+	free(d);
+}

@@ -25,6 +25,49 @@ For more information on Directory Opus for Windows please see:
 
 #include "dopus.h"
 
+// Where to break a line of text: the last punctuation at or before index
+// from, else the last place where a small letter meets a big one, not at or
+// before back_limit. Returns the length of the line (0: no such place); skip
+// gets 1 when the break is a space, which the next line leaves out
+short TextBreakPoint(char *text, short from, short back_limit, short *skip)
+{
+	short fit1;
+
+	*skip = 0;
+
+	// See if there's a space not too far away
+	for (fit1 = from; fit1 > back_limit; fit1--)
+	{
+		// Split at punctuation
+		if (text[fit1] == ' ' || text[fit1] == '-' || text[fit1] == '.' || text[fit1] == '*' || text[fit1] == '+' ||
+			text[fit1] == '&' || text[fit1] == '|' || text[fit1] == '=' || text[fit1] == ',' || text[fit1] == '_')
+			break;
+	}
+
+	// No split here?
+	if (fit1 <= back_limit)
+	{
+		// Split at big letter/little letter
+		for (fit1 = from; fit1 > back_limit; fit1--)
+		{
+			if (text[fit1] >= 'a' && text[fit1] <= 'z' && text[fit1 + 1] >= 'A' && text[fit1 + 1] <= 'Z')
+				break;
+		}
+	}
+
+	// No place to break
+	if (fit1 <= back_limit)
+		return 0;
+
+	// Break at this point
+	if (text[fit1] == ' ')
+	{
+		*skip = 1;
+		return fit1;
+	}
+	return fit1 + 1;
+}
+
 void TextMultiLine(struct RastPort *rp,
 				   char *text,
 				   short text_len,
@@ -128,35 +171,10 @@ void TextMultiLine(struct RastPort *rp,
 			// Calculate the amount we can go backwards
 			back_limit = (environment->env->desktop_flags & DESKTOPF_FORCE_SPLIT) ? (fit >> 1) : 0;
 
-			// See if there's a space not too far away
-			for (fit1 = fit + 1; fit1 > back_limit; fit1--)
-			{
-				// Split at punctuation
-				if (text[fit1] == ' ' || text[fit1] == '-' || text[fit1] == '.' || text[fit1] == '*' ||
-					text[fit1] == '+' || text[fit1] == '&' || text[fit1] == '|' || text[fit1] == '=' ||
-					text[fit1] == ',' || text[fit1] == '_')
-					break;
-			}
-
-			// No split here?
-			if (fit1 <= back_limit)
-			{
-				// Split at big letter/little letter
-				for (fit1 = fit + 1; fit1 > back_limit; fit1--)
-				{
-					if (text[fit1] >= 'a' && text[fit1] <= 'z' && text[fit1 + 1] >= 'A' && text[fit1 + 1] <= 'Z')
-						break;
-				}
-			}
-
 			// Get a space?
-			if (fit1 > back_limit)
+			if ((fit1 = TextBreakPoint(text, fit + 1, back_limit, &skip)) > 0)
 			{
 				// Break at this point
-				if (text[fit1] == ' ')
-					skip = 1;
-				else
-					++fit1;
 				fit = fit1;
 
 				// Get new size

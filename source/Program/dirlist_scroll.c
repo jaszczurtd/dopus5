@@ -43,8 +43,8 @@ void lister_update_slider(Lister *lister, int which)
 	if (which & SLIDER_VERT)
 	{
 		// Check offset
-		if (buffer->buf_VertOffset + lister->text_height > buffer->buf_TotalEntries[0])
-			buffer->buf_VertOffset = buffer->buf_TotalEntries[0] - lister->text_height;
+		if (buffer->buf_VertOffset + lister->text_height > lister_total_lines(buffer))
+			buffer->buf_VertOffset = lister_total_lines(buffer) - lister->text_height;
 		if (buffer->buf_VertOffset < 0)
 			buffer->buf_VertOffset = 0;
 
@@ -55,7 +55,7 @@ void lister_update_slider(Lister *lister, int which)
 					   PGA_Top,
 					   buffer->buf_VertOffset,
 					   (which & UPDATE_POS_ONLY) ? TAG_IGNORE : PGA_Total,
-					   buffer->buf_TotalEntries[0],
+					   lister_total_lines(buffer),
 					   (which & UPDATE_POS_ONLY) ? TAG_IGNORE : PGA_Visible,
 					   lister->text_height,
 					   TAG_END);
@@ -104,7 +104,7 @@ int lister_pos_slider(Lister *lister, short which)
 	{
 		// Get slider position
 		pos = scroller_top(((struct PropInfo *)lister->backdrop_info->vert_scroller->SpecialInfo)->VertPot,
-						   lister->cur_buffer->buf_TotalEntries[0],
+						   lister_total_lines(lister->cur_buffer),
 						   lister->text_height);
 
 		// If offset hasn't changed, return
@@ -185,7 +185,7 @@ static void lister_scroll_locked(Lister *lister, int x_dir, int y_dir)
 		// Check it's ok to scroll
 		if ((y_dir < 0 && lister->cur_buffer->buf_VertOffset > 0) ||
 			(y_dir > 0 &&
-			 lister->cur_buffer->buf_VertOffset + lister->text_height < lister->cur_buffer->buf_TotalEntries[0]))
+			 lister->cur_buffer->buf_VertOffset + lister->text_height < lister_total_lines(lister->cur_buffer)))
 		{
 			// In key selection mode?
 			if (lister->flags & LISTERF_KEY_SELECTION)
@@ -267,7 +267,7 @@ void lister_show_selected(Lister *lister, int type)
 	int count;
 
 	// Invalid window or not full?
-	if (!lister || lister->cur_buffer->buf_TotalEntries[0] <= lister->text_height)
+	if (!lister || lister_total_lines(lister->cur_buffer) <= lister->text_height)
 		return;
 
 	// Lock buffer
@@ -299,8 +299,8 @@ void lister_show_selected(Lister *lister, int type)
 			show_list_selector(lister, lister->selector_pos, 1);
 		}
 
-		// Set window offset
-		lister->cur_buffer->buf_VertOffset = count;
+		// Set window offset (the first row of the entry)
+		lister->cur_buffer->buf_VertOffset = lister_line_of_index(lister->cur_buffer, count);
 
 		// Fix vertical slider
 		lister_update_slider(lister, SLIDER_VERT);
@@ -328,7 +328,7 @@ void lister_show_char(Lister *lister, char *str)
 	short len, type = ENTRY_FILE;
 
 	// If invalid or empty window, return
-	if (!lister || lister->cur_buffer->buf_TotalEntries[0] <= lister->text_height)
+	if (!lister || lister_total_lines(lister->cur_buffer) <= lister->text_height)
 		return;
 
 	// Invalid string?
@@ -397,8 +397,8 @@ void lister_show_char(Lister *lister, char *str)
 			show_list_selector(lister, lister->selector_pos, 1);
 		}
 
-		// Store new position
-		lister->cur_buffer->buf_VertOffset = count;
+		// Store new position (the first row of the entry)
+		lister->cur_buffer->buf_VertOffset = lister_line_of_index(lister->cur_buffer, count);
 
 		// Fix slider and refresh window
 		lister_update_slider(lister, SLIDER_VERT);
@@ -474,12 +474,12 @@ void lister_show_entry(Lister *lister, DirEntry *entry)
 	if (!temp)
 		return;
 
-	// Set new offset
-	buffer->buf_VertOffset = count;
+	// Set new offset (the first row of the entry)
+	buffer->buf_VertOffset = lister_line_of_index(buffer, count);
 
-	// If this file was already visible, don't scroll
+	// If this file was already visible (all its rows), don't scroll
 	if (buffer->buf_OldVertOffset > -1 && buffer->buf_VertOffset >= buffer->buf_OldVertOffset &&
-		buffer->buf_VertOffset < buffer->buf_OldVertOffset + lister->text_height)
+		buffer->buf_VertOffset + lister_entry_lines(entry) <= buffer->buf_OldVertOffset + lister->text_height)
 	{
 		// Restore old offset and return
 		buffer->buf_VertOffset = buffer->buf_OldVertOffset;
@@ -498,6 +498,79 @@ void lister_show_entry(Lister *lister, DirEntry *entry)
 }
 
 // Get the display width of a window
+#ifdef DOPUS_AXRT
+// Most rows of one name in the text view (Environment, Lister Display; 0 in
+// an older environment: 3)
+static short lister_name_lines_max(void)
+{
+	short rows = environment->env->env_name_rows;
+
+	return (rows >= 1 && rows <= LISTER_NAME_ROWS_MAX) ? rows : 3;
+}
+
+// The rows of each entry for the width of its name column: a name longer than
+// the column takes up to the set number of rows (lister_name_rows(),
+// lister_show.c draws them); devices and custom display strings stay one row,
+// and every name while one is edited (lister_edit.c edits in one row).
+// buf_TotalLines changes by the difference, so an entry out of the list for an
+// edit keeps its rows counted. The entry at the top of the window stays there
+static void lister_count_name_lines(Lister *lister, DirBuffer *buffer)
+{
+	DirEntry *entry, *top;
+	short max = lister_name_lines_max(), top_sub;
+	short item;
+	BOOL prop = (lister->more_flags & LISTERF_PROP_FONT) ? TRUE : FALSE, dots, changed = FALSE;
+	struct RastPort measure = lister->text_area.rast;
+
+	if (max > LISTER_NAME_ROWS_MAX)
+		max = LISTER_NAME_ROWS_MAX;
+	if (lister->edit_type == DISPLAY_NAME)
+		max = 1;
+	for (item = 0; item < DISPLAY_LAST; item++)
+	{
+		short column = buffer->buf_ListFormat.display_pos[item];
+
+		if (column == DISPLAY_NAME || column < 0 || column >= DISPLAY_LAST)
+			break;
+	}
+	if (item == DISPLAY_LAST || buffer->buf_ListFormat.display_pos[item] != DISPLAY_NAME)
+		max = 1;
+	top = lister_entry_at_line(buffer, buffer->buf_VertOffset, &top_sub, 0);
+	for (entry = (DirEntry *)buffer->entry_list.mlh_Head; entry->de_Node.dn_Succ;
+		 entry = (DirEntry *)entry->de_Node.dn_Succ)
+	{
+		short lines = 1;
+
+		if (max > 1 && entry->de_Node.dn_Type != ENTRY_DEVICE && !GetTagData(DE_DisplayString, 0, entry->de_Tags))
+		{
+			SetSoftStyle(&measure, (entry->de_Flags & ENTF_LINK) ? FSF_BOLD : 0, FSF_BOLD);
+			lines = lister_name_rows(
+				&measure, prop, buffer->buf_FieldWidth[DISPLAY_NAME], entry->de_Node.dn_Name, max, 0, 0, &dots);
+		}
+		if (lines != lister_entry_lines(entry))
+		{
+			buffer->buf_TotalLines += lines - lister_entry_lines(entry);
+			entry->de_Lines = (unsigned char)lines;
+			changed = TRUE;
+		}
+	}
+
+	// Rows changed: the top entry at the top again, all drawn anew
+	if (changed && top)
+	{
+		long line = lister_line_of_entry(buffer, top);
+
+		if (line >= 0)
+		{
+			if (top_sub >= lister_entry_lines(top))
+				top_sub = lister_entry_lines(top) - 1;
+			buffer->buf_VertOffset = line + top_sub;
+		}
+		buffer->buf_OldVertOffset = -1;
+	}
+}
+#endif
+
 BOOL lister_fix_horiz_len(Lister *lister)
 {
 	short width = 0, old_len;
@@ -650,6 +723,33 @@ BOOL lister_fix_horiz_len(Lister *lister)
 					lister_check_max_length(lister, buf, &buffer->size_length, DISPLAY_SIZE);
 				}
 			}
+
+#ifdef DOPUS_AXRT
+			// Linux: the name column gets no more than the window leaves it
+			// beside the other columns (at least 12 characters), so that
+			// they show without horizontal scrolling; a longer name breaks
+			// into rows (lister_show.c). A width set by hand stays, and so
+			// does the full width while a name is edited (in one row, the
+			// lister scrolling sideways to the cursor, lister_edit.c)
+			if (!(buffer->buf_CustomWidthFlags & (1 << DISPLAY_NAME)) && lister->edit_type != DISPLAY_NAME)
+			{
+				short others = 0, room, least = 12 * lister->text_area.rast.TxWidth;
+
+				for (item = 0; item < DISPLAY_LAST && buffer->buf_ListFormat.display_pos[item] >= 0 &&
+							   buffer->buf_ListFormat.display_pos[item] < DISPLAY_LAST;
+					 item++)
+					if (buffer->buf_ListFormat.display_pos[item] != DISPLAY_NAME)
+						others += buffer->buf_FieldWidth[buffer->buf_ListFormat.display_pos[item]];
+				room = lister->text_width - others;
+				if (room < least)
+					room = least;
+				if (buffer->buf_FieldWidth[DISPLAY_NAME] > room)
+					buffer->buf_FieldWidth[DISPLAY_NAME] = room;
+			}
+
+			// The rows of the entries for that width
+			lister_count_name_lines(lister, buffer);
+#endif
 
 			// Go through display items
 			for (item = 0; item < DISPLAY_LAST && buffer->buf_ListFormat.display_pos[item] >= 0 &&

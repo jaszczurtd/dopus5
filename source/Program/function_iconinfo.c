@@ -63,7 +63,11 @@ DOPUS_FUNC(function_iconinfo)
 	while (entry = function_get_entry(handle))
 	{
 		// Build full name
-		function_build_source(handle, entry, handle->work_buffer);
+		if (!function_build_source(handle, entry, handle->work_buffer))
+		{
+			Att_RemList(list, 0);
+			return 0;
+		}
 
 		// Add entry to list
 		Att_NewNode(list, handle->work_buffer, (IPTR)entry, 0);

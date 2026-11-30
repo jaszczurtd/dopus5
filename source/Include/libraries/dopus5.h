@@ -30,6 +30,8 @@ For more information on Directory Opus for Windows please see:
 #ifndef _DOPUS5_STRUCTS_H_
 #define _DOPUS5_STRUCTS_H_
 
+#include <dopus/path_size.h>
+
 #ifndef PROTO_DOS_H
 	#include <proto/dos.h>
 #endif
@@ -353,7 +355,7 @@ typedef struct
 	#define ENVF_TERMINAL_CLOSE (1 << 30)  // Linux: the terminal closes when its command ends
 	#define ENVF_LINUX_FONTS (1 << 29)	   // Linux: listers, icons and button banks in the font of the desktop
 	#define ENVF_LINUX_FONTS_SET (1 << 28)	// Linux: ENVF_LINUX_FONTS turned on once (environment.c)
-	#define ENVF_LINUX_FRAMES (1 << 27)		// Linux: listers and editors in the window frames of the desktop
+	#define ENVF_LINUX_FRAMES (1 << 27)		// Linux: DOpus windows use the desktop's window frames
 #endif
 
 #define ENVNIF_ENABLE (1 << 0)
@@ -913,6 +915,7 @@ typedef struct _NewConfigWindow
 #define WINDOW_ICONIFY (1 << 13)	   // Iconify gadget
 #ifdef DOPUS_AXRT
 	#define WINDOW_HOST_FRAME (1 << 14)	 // Linux: the frame of the window manager when dopus/LinuxFrames is 1
+	#define WINDOW_HOST_TRANSIENT (1 << 15)	 // Linux: keep a modal window above its parent
 #else
 	#define WINDOW_HOST_FRAME 0
 #endif
@@ -2365,7 +2368,13 @@ typedef struct
 	// background pen is used.
 	UBYTE stripe_col[2];	// Lister alternate row colours
 
-	ULONG pad[13];	// Save recompilation
+	// Linux port (DOPUS_AXRT): the most rows of a long name in the text view
+	// of a lister, 1-9 (Program/dirlist_scroll.c). Four bytes of pad: 0 in an
+	// older environment means the default of 3, no version change
+	UBYTE env_name_rows;
+	UBYTE env_pad_19[3];
+
+	ULONG pad[12];	// Save recompilation
 
 	char env_BackgroundPic[4][256];	 // Background pictures
 	UWORD env_BackgroundFlags[4];	 // Background flags
@@ -2410,7 +2419,7 @@ typedef struct
 	struct SignalSemaphore lock;  // Lock
 
 	CFG_ENVR *env;	 // Environment data
-	char path[256];	 // Current environment path
+	char path[DOPUS_PATH_SIZE];	 // Current environment path
 
 	ULONG pad[65];
 

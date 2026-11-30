@@ -27,6 +27,23 @@ For more information on Directory Opus for Windows please see:
 
 #include "dopus.h"
 
+#ifdef __AROS__
+	// Raw key codes of the Home, End, Page Up and Page Down keys of a PC
+	// keyboard on AROS (devices/rawkeycodes.h)
+	#ifndef RAWKEY_HOME
+		#define RAWKEY_HOME 0x70
+	#endif
+	#ifndef RAWKEY_END
+		#define RAWKEY_END 0x71
+	#endif
+	#ifndef RAWKEY_PAGEUP
+		#define RAWKEY_PAGEUP 0x48
+	#endif
+	#ifndef RAWKEY_PAGEDOWN
+		#define RAWKEY_PAGEDOWN 0x49
+	#endif
+#endif
+
 static int lister_configured_wheel_scroll_lines(void)
 {
 	int scroll_line = environment->env->env_wheel_scroll_lines;
@@ -141,7 +158,7 @@ static void lister_handle_vertical_scroll_key(Lister *lister, UWORD code, int sc
 	case END:
 
 		// If already at the bottom of the list, break
-		if (buffer->buf_VertOffset + lister->text_height >= buffer->buf_TotalEntries[0])
+		if (buffer->buf_VertOffset + lister->text_height >= lister_total_lines(buffer))
 		{
 			// Make sure selector is at the bottom
 			if (lister->flags & LISTERF_KEY_SELECTION)
@@ -154,14 +171,14 @@ static void lister_handle_vertical_scroll_key(Lister *lister, UWORD code, int sc
 
 		// End?
 		if (code == END)
-			buffer->buf_VertOffset = buffer->buf_TotalEntries[0] - lister->text_height;
+			buffer->buf_VertOffset = lister_total_lines(buffer) - lister->text_height;
 
 		// Otherwise page down
 		else
 		{
 			buffer->buf_VertOffset += lister->text_height - 1;
-			if (buffer->buf_VertOffset + lister->text_height > buffer->buf_TotalEntries[0])
-				buffer->buf_VertOffset = buffer->buf_TotalEntries[0] - lister->text_height;
+			if (buffer->buf_VertOffset + lister->text_height > lister_total_lines(buffer))
+				buffer->buf_VertOffset = lister_total_lines(buffer) - lister->text_height;
 			if (buffer->buf_VertOffset < 0)
 				buffer->buf_VertOffset = 0;
 		}
@@ -473,6 +490,19 @@ void lister_process_msg(Lister *lister, struct IntuiMessage *msg)
 					scroll_line = lister_configured_wheel_scroll_lines();
 				}
 			}
+
+#ifdef __AROS__
+			// Home, End, Page Up and Page Down of a PC keyboard (raw key
+			// codes of AROS) work as those keys of the Amiga keypad
+			else if (msg->Code == RAWKEY_HOME)
+				msg->Code = HOME;
+			else if (msg->Code == RAWKEY_END)
+				msg->Code = END;
+			else if (msg->Code == RAWKEY_PAGEUP)
+				msg->Code = PAGEUP;
+			else if (msg->Code == RAWKEY_PAGEDOWN)
+				msg->Code = PAGEDOWN;
+#endif
 
 			// Look at key
 			switch (msg->Code)

@@ -18,10 +18,10 @@ modify it under the terms of the AROS Public License version 1.1.
  */
 
 #define _GNU_SOURCE /* posix_spawn_file_actions_addchdir_np, _addclosefrom_np, POSIX_SPAWN_SETSID */
+#include <dirent.h>
 #include <elf.h>
 #include <errno.h>
 #include <fcntl.h>
-#include <pthread.h>
 #include <signal.h>
 #include <spawn.h>
 #include <stdint.h>
@@ -33,15 +33,7 @@ modify it under the terms of the AROS Public License version 1.1.
 #include <sys/wait.h>
 #include <unistd.h>
 #include "linux_launch_host.h"
-
-extern char **environ;
-
-#if defined(__SANITIZE_THREAD__) || defined(__SANITIZE_ADDRESS__)
-#define CHILD_DROPS_PRELOAD 1
-#endif
-
-#define HOST_PREFIX "DOPUS_HOST_"
-#define HOST_PREFIX_LEN (sizeof(HOST_PREFIX) - 1)
+#include "../Library/linux_host_env.h"
 
 /* Upper limit for the symbol tables read from one file */
 #define ELF_TABLE_MAX (64 * 1024 * 1024)
@@ -171,159 +163,20 @@ int launchhost_kind(const char *path)
 	return kind;
 }
 
-/********************************** Environment ***********************************/
-
-/* Does entry ("NAME=value") set the variable name of length len? */
-static int env_is(const char *entry, const char *name, size_t len)
-{
-	return !strncmp(entry, name, len) && entry[len] == '=';
-}
-
-/* Is the variable of entry kept in a DOPUS_HOST_ variable? */
-static int env_saved(const char *entry)
-{
-	size_t len = strcspn(entry, "=");
-	char **e;
-
-	for (e = environ; *e; e++)
-		if (!strncmp(*e, HOST_PREFIX, HOST_PREFIX_LEN) && env_is(*e + HOST_PREFIX_LEN, entry, len))
-			return 1;
-	return 0;
-}
-
-static int env_dropped(const char *entry)
-{
-#ifdef CHILD_DROPS_PRELOAD
-	if (env_is(entry, "LD_PRELOAD", 10))
-		return 1;
-#endif
-	return 0;
-}
-
-char **launchhost_environ(void)
-{
-	char **env, **e;
-	size_t count = 0, n = 0;
-
-	for (e = environ; *e; e++)
-		count++;
-	if (!(env = calloc(count + 1, sizeof(char *))))
-		return 0;
-
-	for (e = environ; *e; e++)
-	{
-		char *entry = *e, *copy;
-
-		// A saved session value replaces the variable
-		if (!strncmp(entry, HOST_PREFIX, HOST_PREFIX_LEN))
-		{
-			char *name = entry + HOST_PREFIX_LEN, *value = strchr(name, '=');
-
-			if (!value || value == name || value[1] != '+')
-				continue;
-			if (!(copy = malloc(strlen(entry) - HOST_PREFIX_LEN)))
-				goto fail;
-			memcpy(copy, name, value - name + 1);
-			strcpy(copy + (value - name) + 1, value + 2);
-			if (env_dropped(copy))
-			{
-				free(copy);
-				continue;
-			}
-			env[n++] = copy;
-			continue;
-		}
-		if (env_saved(entry) || env_dropped(entry))
-			continue;
-		if (!(env[n++] = strdup(entry)))
-			goto fail;
-	}
-	return env;
-
-fail:
-	launchhost_environ_free(env);
-	return 0;
-}
-
-void launchhost_environ_free(char **env)
-{
-	char **e;
-
-	if (!env)
-		return;
-	for (e = env; *e; e++)
-		free(*e);
-	free(env);
-}
-
 /************************************ Starting ************************************/
-
-static void *reaper(void *arg)
-{
-	pid_t pid = (pid_t)(intptr_t)arg;
-	int status;
-
-	while (waitpid(pid, &status, 0) < 0 && errno == EINTR)
-		;
-	return 0;
-}
-
-/* launchhost_environ() with vars ("NAME=value", a list ending with 0, or 0)
-   set in it, in place of variables of the same names */
-static char **environ_with(char *const vars[])
-{
-	char **env, **out;
-	size_t count = 0, extra = 0, n = 0, i;
-
-	if (!(env = launchhost_environ()))
-		return 0;
-	if (!vars || !vars[0])
-		return env;
-	while (env[count])
-		count++;
-	while (vars[extra])
-		extra++;
-	if (!(out = calloc(count + extra + 1, sizeof(char *))))
-	{
-		launchhost_environ_free(env);
-		return 0;
-	}
-	for (i = 0; i < count; i++)
-	{
-		size_t len = strcspn(env[i], "="), v;
-		int set = 0;
-
-		for (v = 0; v < extra && !set; v++)
-			set = env_is(vars[v], env[i], len);
-		if (set)
-			free(env[i]);
-		else
-			out[n++] = env[i];
-	}
-	free(env);
-	for (i = 0; i < extra; i++)
-		if (!(out[n++] = strdup(vars[i])))
-		{
-			launchhost_environ_free(out);
-			return 0;
-		}
-	return out;
-}
 
 /* launchhost_spawn() with vars set in the environment of the program; with
    wait, returns when the program has ended */
-static int spawn_env(const char *dir, char *const argv[], char *const vars[], int wait)
+static int spawn_env(const char *dir, char *const argv[], char *const vars[], int wait, int *exit_ok)
 {
 	posix_spawn_file_actions_t fa;
 	posix_spawnattr_t attr;
-	pthread_attr_t tattr;
-	pthread_t thread;
 	sigset_t none, all;
 	char **env;
 	pid_t pid;
 	int err;
 
-	if (!(env = environ_with(vars)))
+	if (!(env = hostenv_with(vars)))
 		return ENOMEM;
 
 	// A DOpus task may block signals; the program starts with none blocked,
@@ -348,31 +201,42 @@ static int spawn_env(const char *dir, char *const argv[], char *const vars[], in
 
 	posix_spawn_file_actions_destroy(&fa);
 	posix_spawnattr_destroy(&attr);
-	launchhost_environ_free(env);
+	hostenv_free(env);
 	if (err)
 		return err;
 	if (wait)
 	{
 		int status;
+		pid_t waited;
 
-		while (waitpid(pid, &status, 0) < 0 && errno == EINTR)
-			;
+		do
+			waited = waitpid(pid, &status, 0);
+		while (waited < 0 && errno == EINTR);
+		if (exit_ok)
+			*exit_ok = waited == pid && WIFEXITED(status) && WEXITSTATUS(status) == 0;
 		return 0;
 	}
 
 	// A thread collects the exit status, so that no zombie stays behind;
 	// without the thread it stays until DOpus quits
-	pthread_attr_init(&tattr);
-	pthread_attr_setdetachstate(&tattr, PTHREAD_CREATE_DETACHED);
-	pthread_attr_setstacksize(&tattr, 64 * 1024);
-	(void)pthread_create(&thread, &tattr, reaper, (void *)(intptr_t)pid);
-	pthread_attr_destroy(&tattr);
+	hostenv_reap(pid);
 	return 0;
+}
+
+int launchhost_spawn_wait(const char *dir, char *const argv[], int *exit_ok)
+{
+	*exit_ok = 0;
+	return spawn_env(dir, argv, 0, 1, exit_ok);
+}
+
+int launchhost_missing(int err)
+{
+	return err == ENOENT;
 }
 
 int launchhost_spawn(const char *dir, char *const argv[])
 {
-	return spawn_env(dir, argv, 0, 0);
+	return spawn_env(dir, argv, 0, 0, 0);
 }
 
 /************************************ Shell and terminal ************************************/
@@ -460,7 +324,7 @@ int launchhost_shell(const char *dir, const char *command, char *const args[], c
 
 	if (!(argv = with_args(head, 4, args)))
 		return ENOMEM;
-	err = spawn_env(start_dir(dir), argv, vars, 0);
+	err = spawn_env(start_dir(dir), argv, vars, 0, 0);
 	free(argv);
 	return err;
 }
@@ -531,7 +395,7 @@ static int terminal_run(const char *program,
 		err = ENOMEM;
 	else
 	{
-		err = spawn_env(start_dir(dir), argv, vars, wait);
+		err = spawn_env(start_dir(dir), argv, vars, wait, 0);
 		free(argv);
 	}
 	free(copy);
@@ -561,7 +425,7 @@ int launchhost_script(const char *program,
 	int err;
 
 	if (!terminal)
-		return spawn_env(0, argv, vars, wait);
+		return spawn_env(0, argv, vars, wait, 0);
 
 	// "/bin/sh '<script>'" for the terminal's shell, the name quoted
 	for (p = script; *p; p++)
@@ -583,4 +447,48 @@ int launchhost_script(const char *program,
 	err = terminal_run(program, 0, line, 0, vars, keep_open, wait);
 	free(line);
 	return err;
+}
+
+int launchhost_full_name(const char *dir, const char *cut, long position, char *out, int size)
+{
+	size_t n = strlen(cut);
+	struct dirent *d;
+	DIR *dp;
+	char match[256];
+	int found = -1;
+
+	if (!n || !(dp = opendir(dir)))
+		return -1;
+	errno = 0;
+	while ((d = readdir(dp)))
+	{
+		size_t len = strlen(d->d_name);
+
+		if (len < n || strncmp(d->d_name, cut, n) != 0)
+			continue;
+		if (position && telldir(dp) != position)
+			continue;
+		if (found >= 0 || len >= sizeof(match) || size <= 0 || len >= (size_t)size)
+		{
+			found = -1;
+			break;
+		}
+		memcpy(match, d->d_name, len + 1);
+		found = len != n;
+		if (position)
+			break;
+	}
+	if (!d && errno)
+		found = -1;
+	closedir(dp);
+	if (found > 0)
+		strcpy(out, match);
+	return found;
+}
+
+int launchhost_directory_exists(const char *path)
+{
+	struct stat st;
+
+	return stat(path, &st) == 0 && S_ISDIR(st.st_mode);
 }

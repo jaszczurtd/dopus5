@@ -19,7 +19,8 @@ Mint 22).
 `build-all.sh` performs a clean build from pinned sources:
 
 1. AxRuntime from `deadwood2/AROS`, branch `alt-runtime`, commit
-   `02753ed87d22c5431a4c4e3bd12a9c7e62195449`, debug variant
+   `02753ed87d22c5431a4c4e3bd12a9c7e62195449`, with the patches bundled
+   in `axrt/patches`. The build uses the debug variant
    (`--target=runtimelinux-x86_64 --enable-debug`).
 2. xadmaster.library and its headers built from
    `aros-development-team/contrib` (`workbench/libs/xad`, commit
@@ -40,14 +41,12 @@ stored in the archive.
 
 Besides the build logs, `$WORK/logs` receives `portssources.sha256` (sources
 fetched by the AxRT build) and `versions.txt` (pinned commits, compiler,
-system). A local runtime patch is copied to `logs/axrt.patch` with its
-SHA-256 in `logs/axrt-patch.sha256`.
+system). The script copies the runtime patches to `logs/` and records their
+SHA-256 checksums in `logs/axrt-patch.sha256`.
 
-DOpus5 does not build against the pinned AxRT as is: its exec.library
-skips `Procure()` and `Vacate()`, which DOpus uses to run one environment
-load at a time. The two `.skip` lines in `rom/exec/exec.conf` have to become
-the function entries that mainline AROS has. For runtime use, AxRT also
-needs the requester activation fix (`DoActivateGadget` must pass its
+The bundled patch adds `Procure()` and `Vacate()` to exec.library so DOpus
+can run one environment load at a time. It also fixes requester activation
+(`DoActivateGadget` must pass its
 requester to `GetGadgetLeft/Top`), the USERSYS helper fixes (quoted paths,
 failure propagation and a `Locale` directory) and the host filesystem date
 fix from mainline AROS (without it a date that Copy or Move sets can land
@@ -98,8 +97,8 @@ one hour early). The features and fixes of the port that need the runtime:
   switches registered with Valgrind, and fixes for the uninitialised reads
   and leaks memcheck found in exec, oop, icon, gfx and dos.
 
-Keep these changes in your AxRuntime checkout and export them against the
-pinned base. Some of them are new files; a temporary index takes them into
+To test a modified runtime, export its changes against the pinned base.
+A temporary index takes new files into
 the diff without touching the checkout's own index, and the checkout's Git
 hook (`.githooks`) stays out of it:
 
@@ -112,9 +111,9 @@ rm /tmp/axrt-index
 axrt/build-all.sh --axrt-patch /tmp/axrt.patch
 ```
 
-The patch applies after unpacking/checking out the pinned source, before
-configuration. It can also be combined with `--axrt-archive`. A patch that
-does not apply stops the build.
+The override replaces the bundled base patch. Include its fixes in the
+override so the chooser patch can apply. You can combine the override with
+`--axrt-archive`. The script stops if a required patch fails to apply.
 
 An existing AxRT build can be reused directly:
 
@@ -141,6 +140,28 @@ an existing directory. Build a separate directory to try a new version and
 keep your existing settings. The launcher selects the bundled library and
 working directory, so it also works when invoked from another directory.
 Paths containing spaces are supported.
+
+`run-dopus` loads and saves the default Environment at
+`${XDG_CONFIG_HOME:-$HOME/.config}/dopus5/Environment/default`. Builds
+launched by the same user share the Environment settings and the layout
+saved with them. On first launch, the launcher copies the default from
+the selected run directory. Launch your existing build with the updated
+launcher and binary, or copy its `DOpus5/Environment/default` to the profile
+before launching a new build. Button banks, filetypes and AxRT preferences
+continue to use the run directory. Set `DOPUS_PORTABLE=1` to keep the
+Environment there as well. You can also pass `ENVIRONMENT=<AmigaDOS path>`
+to select a specific file.
+
+The bundled runtime opens local file and folder choosers in GTK by default.
+Ctrl+L opens the location field. Save asks before overwriting an existing file.
+When a requester offers a **Pattern** field, use **Apply** or press Enter
+in that field to update the filter using AmigaDOS pattern syntax.
+
+Copy, Move and the Environment file actions accept absolute Linux paths up
+to 4095 bytes, including the file name. Copy and Move also need room to add
+the file name to the destination. The chooser checks the receiving field's
+capacity before closing. ASL handles font and screen mode selection,
+AmigaDOS-only locations and file requests that need ASL event hooks.
 
 To start DOpus after logging in:
 
@@ -171,11 +192,11 @@ Environment editor. A new configuration has it on (DOpus turns it on once
 for an environment): they write with the screen font, Linux Desktop, and
 the fonts the configuration names for them wait for the option to go off.
 A change applies after Use or Save, to the Start menus when they open
-again (at the latest at the next start). DOpus keeps the variable
-`dopus/LinuxFonts` (`USERSYS/Prefs/Env-Archive/dopus/LinuxFonts` in the run
-directory) at 1 or 0 with the option, and `run-dopus` reads it: with the
-option off, the next start keeps the fonts of AxRT for the title bars, menus
-and requesters too.
+again (at the latest at the next start). At startup, `run-dopus` reads
+the switch from the shared Environment. In portable mode it reads
+`USERSYS/Prefs/Env-Archive/dopus/LinuxFonts` in the run directory. With the
+switch off, the next start uses AxRT fonts for title bars, menus and
+requesters too.
 
 DOpus quits as after **Quit** (without the requester) on `SIGTERM`, on
 `SIGINT` (Ctrl-C in the terminal that started it) and on `SIGHUP`. File
@@ -272,9 +293,15 @@ the focus, if they use Control, Alt or Amiga (the Super key); a key
 combination that another program has taken (such as a shortcut of the
 window manager) stays with that program.
 
-For archives, select the archive in a source lister and execute `+XADOpen`
-(a new lister) or `+XADOpenInLister` (the same lister). Browse directories
-and use Copy with a destination lister to extract selected entries.
+Double-click an archive recognized by the default Archive, XAD filetype
+to browse it in the same lister. Double-click its directories to enter them
+and use Copy with a destination lister to extract selected entries. Parent
+at the archive root returns to the directory that holds the archive.
+ZIP, LHA and LZX use XAD's readers. The Linux build uses libarchive for
+7z, RAR and TAR, including compressed TAR archives such as `.tar.gz`
+and `.tar.xz`. A standalone compressed stream such as `.gz` shows one
+file to extract. Encrypted entries read through libarchive are unavailable.
+**View archive** in the User Menu runs `XADOpen` to open a separate lister.
 `+XADExtract` extracts the whole archive to the destination. These
 commands can also be assigned to buttons or filetypes. The default filetypes
 do not associate every archive format with xadopus. Entries whose names would
@@ -295,7 +322,7 @@ axrt/run-tests.sh                            # all parts, own Xvfb display
 axrt/run-tests.sh --axrt-work /path/to/work --only probes,gui
 axrt/run-tests.sh --only gui --wm marco      # GUI tests under marco
 axrt/run-tests.sh --only gui --gui-tests scenario,mimeicons
-axrt/build-all.sh --install-deps --axrt-patch /tmp/axrt.patch --test
+axrt/build-all.sh --install-deps --test
 ```
 
 `--gui-tests` picks GUI tests by the name of `tests/gui-<name>.sh` for the
@@ -391,11 +418,10 @@ pager, while an Intuition menu stays a dock.
   `gui-shell.sh` loads a button bank of `tests/bank.py` with AmigaDOS
   instructions and checks the shell lines they make: names and paths with
   characters of the shell, `{s}`, `{d}`, `{o-}`, a terminal with wait for
-  close, CD destination, output to a file. `gui-filereq.sh` counts the
-  rows of the Volumes list in the file requester of the Environment editor
-  (the places, as the device list) and copies a file through Copy's
-  requester into a drawer typed by name, which has to be in the home
-  directory.
+  close, CD destination, output to a file. `gui-filereq.sh` checks
+  opening and cancelling the chooser from the Environment editor, Copy
+  to a folder in the home directory, and open, save and folder requests
+  with paths containing spaces.
   `gui-environment.sh`, last, sets a terminal of its own and keep open off
   on the Terminal page of the Environment editor, checks that Execute
   Command's Terminal button uses it, opens Information on a file, turns
@@ -576,8 +602,9 @@ Places where AxRT needs different code than AROS, guarded by `DOPUS_AXRT`:
   sends the main process the quit command. A process waiting in an ASL
   requester does not read its quit message, and the main process waits for
   each one: a patch of `AslRequest()` lists the requesters while they are
-  up, and after the signal the task ends them with `AbortAslRequest()`
-  every 20 ms until DOpus has quit. The same task waits for changes of the
+  up. After a quit signal, the task ends ASL windows with
+  `AbortAslRequest()` every 20 ms and the GTK chooser stops its helper.
+  The same task waits for changes of the
   mount table (`/proc/self/mounts`) and then updates the places and the
   disks on the desktop.
 - `Program/buttons_window.c`, `Program/buttons_proc.c`: a borderless button
@@ -805,9 +832,8 @@ listed here with its reason.
   The AxRT rule that copies `axrt.ld` there does not create the directory
   (the `axrt.specs` rule next to it does, `arch/all-runtime/axrt/mmakefile.src`),
   so a parallel build fails now and then with `cp: cannot create regular file
-  .../Development/lib/axrt.ld`. The local AxRuntime changes applied with
-  `--axrt-patch` add the missing `mkdir` to that rule. The script keeps the
-  step because it also builds the pinned commit without a patch.
+  .../Development/lib/axrt.ld`. The bundled runtime patch adds the missing
+  `mkdir` to that rule. The script also creates the directory for custom patches.
 - AxRuntime build: `build-all.sh` gives every fetched source file one time
   stamp. A checkout writes files in no fixed order within a second, so a
   generated `configure` can be a few nanoseconds older than its

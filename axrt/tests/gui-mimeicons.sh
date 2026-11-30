@@ -12,6 +12,9 @@ T=$(dirname "${BASH_SOURCE[0]}")
 M=$TEST_WORK/mime
 THEME=${XDG_DATA_DIRS%%:*}/icons/hicolor
 CACHE=$HOME/.cache/dopus5/mime-icons
+# the icons of the types of these files (the fixture also has icons of
+# devices and programs, which the desktop shows)
+MIME_ICONS=" text-x-generic image-x-generic application-x-executable application-x-generic text-x-script folder "
 
 # run-tests.sh starts DOpus again for the memcheck part with the same HOME:
 # without the copies of the previous part, the cache shows this part's work
@@ -62,7 +65,8 @@ step "theme icons copied for DOpus ($n)" "$([[ $n -ge 6 && $strange == 0 ]] && e
 
 shot=$TEST_WORK/mimeicons.xwd
 xwd -root -silent > "$shot"
-missing=$(python3 "$T/theme.py" count "$shot" | awk '$2 < 600 { printf " %s:%s", $1, $2 }')
+missing=$(python3 "$T/theme.py" count "$shot" |
+    awk -v want="$MIME_ICONS" 'index(want, " " $1 " ") && $2 < 600 { printf " %s:%s", $1, $2 }')
 step "theme icons on the screen" "$([[ -z $missing ]] && echo 0 || echo 1)" "(too few pixels:$missing)"
 
 if [[ -n $win ]]; then
@@ -75,7 +79,8 @@ if [[ -n $win ]]; then
     xd mousemove $((wx + 16)) $((wy + 16)) click 1; pause 2
 fi
 xwd -root -silent > "$shot"
-left=$(python3 "$T/theme.py" count "$shot" | awk '$2 > 0 { printf " %s:%s", $1, $2 }')
+left=$(python3 "$T/theme.py" count "$shot" |
+    awk -v want="$MIME_ICONS" 'index(want, " " $1 " ") && $2 > 0 { printf " %s:%s", $1, $2 }')
 step "icon lister closed" "$([[ -z $left ]] && alive && echo 0 || echo 1)" "(theme icons still shown:$left)"
 
 

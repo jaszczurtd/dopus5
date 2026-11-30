@@ -24,6 +24,9 @@ For more information on Directory Opus for Windows please see:
 #include <stdlib.h>
 
 #include "simplerequest.h"
+#ifdef DOPUS_AXRT
+	#include "linux_dialog.h"
+#endif
 
 #define TEXT_X_SPACE 16
 #define GAD_X_EXTRA 16
@@ -39,6 +42,17 @@ short LIBFUNC L_DoSimpleRequest(REG(a0, struct Window *parent),
 
 #if defined(__amigaos4__) || defined(__AROS__)
 	libbase = (struct Library *)dopuslibbase_global;
+#endif
+
+#ifdef DOPUS_AXRT
+	// With the window frames of the Linux desktop: a dialog of the desktop
+	// (linux_dialog.c); the requester of Intuition when it cannot come up
+	{
+		short answer;
+
+		if (linux_dialog_request(parent, simple, &answer))
+			return answer;
+	}
 #endif
 
 	// Allocate memory handle
@@ -554,6 +568,86 @@ short LIBFUNC L_SimpleRequest(REG(a0, struct Window *parent),
 	return a;
 }
 
+// Number of lines of a text and the width of its longest line in the font
+// of rp
+static void simple_text_size(struct RastPort *rp, const char *text, short *lines, short *max_width)
+{
+	short pos, len, width;
+	const char *ptr;
+
+	*lines = 0;
+	*max_width = 0;
+	for (pos = 0, len = 0, ptr = text;; pos++)
+	{
+		// End of a line?
+		if (text[pos] == '\0' || text[pos] == '\n')
+		{
+			// See if this is the longest line
+			if ((width = TextLength(rp, (STRPTR)ptr, len)) > *max_width)
+				*max_width = width;
+
+			// Reset length, increment line count
+			len = 0;
+			ptr = text + pos + 1;
+			++*lines;
+
+			// End of text?
+			if (text[pos] == '\0')
+				break;
+		}
+
+		// Otherwise, increment length
+		else
+			len++;
+	}
+}
+
+// A copy of a text with its lines broken to fit in limit pixels in the font
+// of rp (after a space, a slash or a dash when there is one in the second
+// half of the part that fits, else where it stops fitting); 0 without memory
+static char *simple_wrap_text(struct RastPort *rp, const char *text, short limit, APTR memory)
+{
+	struct TextExtent extent;
+	const char *line = text;
+	char *out, *o;
+
+	// At most one line break more per character
+	if (limit < 1 || !(out = (char *)L_AllocMemH(memory, strlen(text) * 2 + 1)))
+		return 0;
+	for (o = out; *line;)
+	{
+		size_t n = strcspn(line, "\n");
+
+		while (n > 0 && TextLength(rp, (STRPTR)line, n) > limit)
+		{
+			ULONG fit = TextFit(rp, (STRPTR)line, n, &extent, 0, 1, limit, 32767), cut, i;
+
+			if (fit < 1)
+				fit = 1;
+			for (cut = fit, i = fit; i > fit / 2; i--)
+			{
+				if (line[i - 1] == ' ' || line[i - 1] == '/' || line[i - 1] == '-')
+				{
+					cut = i;
+					break;
+				}
+			}
+			CopyMem((APTR)line, o, cut);
+			o += cut;
+			*o++ = '\n';
+			line += cut;
+			n -= cut;
+		}
+		CopyMem((APTR)line, o, n);
+		o += n;
+		line += n;
+		if (*line == '\n')
+			*o++ = *line++;
+	}
+	*o = 0;
+	return out;
+}
+
 // Build requester
 BOOL simple_build(simplereq_data *data)
 {
@@ -563,9 +657,11 @@ BOOL simple_build(simplereq_data *data)
 	struct RastPort rp;
 	struct Screen *scr, *pub = 0;
 	short font_try;
+	char *message;
 
 	// Get simple pointer
 	simple = data->simple;
+	message = simple->message;
 
 	// Get screen pointer
 	if (simple->flags & SRF_SCREEN_PARENT && data->parent)
@@ -583,9 +679,6 @@ BOOL simple_build(simplereq_data *data)
 	// Try 3 fonts (screen font, default font, topaz)
 	for (font_try = 0; font_try < 3; font_try++)
 	{
-		short width, len, pos;
-		char *ptr;
-
 		// Get font
 		if (font_try == 0)
 			font = scr->RastPort.Font;
@@ -597,41 +690,27 @@ BOOL simple_build(simplereq_data *data)
 		// Set font in dummy rastport
 		SetFont(&rp, font);
 
-		// Initialise counts
-		data->text_lines = 0;
-		data->max_text_width = 0;
-
 		// Get max text width and number of lines
-		for (pos = 0, len = 0, ptr = simple->message;; pos++)
-		{
-			// End of a line?
-			if (simple->message[pos] == '\0' || simple->message[pos] == '\n')
-			{
-				// Get text width
-				width = TextLength(&rp, ptr, len);
-
-				// See if this is the longest line
-				if (width > data->max_text_width)
-					data->max_text_width = width;
-
-				// Reset length, increment line count
-				len = 0;
-				ptr = simple->message + pos + 1;
-				++data->text_lines;
-
-				// End of text?
-				if (simple->message[pos] == '\0')
-					break;
-			}
-
-			// Otherwise, increment length
-			else
-				len++;
-		}
+		simple_text_size(&rp, message, &data->text_lines, &data->max_text_width);
 
 		// Will fit in screen?
 		if (data->max_text_width < scr->Width - TEXT_X_SPACE)
 			break;
+	}
+
+	// Still too wide (a long file name in the text): a window wider than the
+	// screen does not open, and the requester would return 0 (Cancel, Abort)
+	// unseen, so the long lines break into lines that fit (the window adds
+	// TEXT_X_SPACE and its borders)
+	if (data->max_text_width >= scr->Width - TEXT_X_SPACE)
+	{
+		char *wrapped;
+
+		if ((wrapped = simple_wrap_text(&rp, message, scr->Width - TEXT_X_SPACE * 3, data->memory)))
+		{
+			message = wrapped;
+			simple_text_size(&rp, message, &data->text_lines, &data->max_text_width);
+		}
 	}
 
 	// Add space to text
@@ -770,7 +849,7 @@ BOOL simple_build(simplereq_data *data)
 	for (pos = 0, object = 1, data->start_pos = 0;; pos++)
 	{
 		// End of a text line?
-		if (simple->message[pos] == '\0' || simple->message[pos] == '\n')
+		if (message[pos] == '\0' || message[pos] == '\n')
 		{
 			// Fill out text object
 			data->objects[object].type = OD_TEXT;
@@ -783,9 +862,7 @@ BOOL simple_build(simplereq_data *data)
 			// Get copy of text
 			if ((data->objects[object].gadget_text = (IPTR)L_AllocMemH(data->memory, (pos - data->start_pos) + 1)))
 			{
-				CopyMem(simple->message + data->start_pos,
-						(char *)data->objects[object].gadget_text,
-						pos - data->start_pos);
+				CopyMem(message + data->start_pos, (char *)data->objects[object].gadget_text, pos - data->start_pos);
 				data->objects[object].flags = TEXTFLAG_TEXT_STRING | TEXTFLAG_NO_USCORE;
 			}
 
@@ -799,7 +876,7 @@ BOOL simple_build(simplereq_data *data)
 			++object;
 
 			// End of text?
-			if (simple->message[pos] == '\0')
+			if (message[pos] == '\0')
 				break;
 		}
 	}

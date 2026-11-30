@@ -118,7 +118,7 @@ edit_filetype() {
     xd mousemove $((X + WIDTH - 39)) $((Y + HEIGHT - 19)) click 1
     wait_until "$(scaled 20)" no_ft_editor && pause 2 && alive && wait_until "$(scaled 10)" ft_list
 }
-screen_menu 158 186 146
+screen_menu 158 186 114
 r=1
 if wait_until "$(scaled 20)" ft_list; then
     pause 2
@@ -158,7 +158,7 @@ wait_screen "$(scaled 30)" 2
 before=$(stat -c %Y "$ENV_FILE" 2>/dev/null)
 sleep 1.1
 # Settings menu at x 158, Save Environment at y 297
-screen_menu 158 196 297
+screen_menu 158 196 265
 r=1; wait_until "$(scaled 20)" saved && r=0
 pause 1
 step "Settings/Save Environment writes the environment" $r

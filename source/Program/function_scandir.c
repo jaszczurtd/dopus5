@@ -94,7 +94,7 @@ DOPUS_FUNC(function_scandir)
 			if (entry->type > 0)
 			{
 				// Build path name
-				AddPart(handle->source_path, entry->name, 512);
+				AddPart(handle->source_path, entry->name, sizeof(handle->source_path));
 
 				// Finish with entry
 				function_end_entry(handle, entry, FALSE);
@@ -119,7 +119,7 @@ DOPUS_FUNC(function_scandir)
 		if ((lock = Lock(handle->source_path, ACCESS_READ)))
 		{
 			// Get full name
-			DevNameFromLockDopus(lock, handle->source_path, 512);
+			DevNameFromLockDopus(lock, handle->source_path, sizeof(handle->source_path));
 			UnLock(lock);
 		}
 

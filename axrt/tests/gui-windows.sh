@@ -7,8 +7,8 @@
 # and Alt+Tab switches between it and the other window, after which text
 # typed into the lister comes without Alt. The borderless
 # button bank is an ordinary window (below an active xlogo) that stays off
-# the panel and the pager, like a tool palette, while an Intuition menu stays
-# a dock.
+# the panel and the pager, like a tool palette, and its drag bar moves it
+# with the window manager, while an Intuition menu stays a dock.
 # shellcheck source=lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 M=$TEST_WORK/windows
@@ -132,6 +132,30 @@ if [[ -n ${bw:-} ]]; then
     wait_until "$(scaled 5)" active_is "$xl"
     above "$xl" "$bw"
     step "active xlogo above the button bank" $?
+
+    # its drag bar (the top 6 pixels): the window manager moves the bank
+    # with its contents during the drag (AxRT, _NET_WM_MOVERESIZE); then
+    # back to where the buttons of the other tests are
+    # bank_drag <dx> <dy>: sets mid (X of the bank midway) and X, Y after
+    bank_drag() {
+        local x0 y0
+        eval "$(window_shell "$bw")"; x0=$X; y0=$Y
+        xd mousemove $((x0 + 30)) $((y0 + 3)) mousedown 1; sleep 0.4
+        xd mousemove $((x0 + 30 + $1 / 3)) $((y0 + 3 + $2 / 3)); sleep 0.4
+        xd mousemove $((x0 + 30 + $1 * 2 / 3)) $((y0 + 3 + $2 * 2 / 3)); sleep 0.6
+        mid=$(window_shell "$bw" | sed -n 's/^X=//p')
+        xd mousemove $((x0 + 30 + $1)) $((y0 + 3 + $2)); sleep 0.4; xd mouseup 1
+        pause 1.5
+        eval "$(window_shell "$bw")"
+    }
+    eval "$(window_shell "$bw")"; bank_x=$X; bank_y=$Y
+    bank_drag 60 60
+    r=1; [[ ${mid:-$bank_x} -gt $bank_x && $X == $((bank_x + 60)) && $Y == $((bank_y + 60)) ]] && r=0
+    step "the drag bar of the button bank moves it with the window manager, during the drag" $r \
+        "(from $bank_x $bank_y, x ${mid:-?} midway, to $X $Y)"
+    bank_drag -60 -60
+    r=1; [[ $X == "$bank_x" && $Y == "$bank_y" ]] && r=0
+    step "the button bank dragged back to its place" $r "($X $Y)"
 fi
 
 # an Intuition menu (right button held over the desktop) stays a dock

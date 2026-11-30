@@ -41,9 +41,9 @@ DOPUS_FUNC(function_makedir)
 	FileChange *change;
 
 	// Allocate buffer for directory path
-	if (!(dir_path = AllocVec(768, MEMF_CLEAR)))
+	if (!(dir_path = AllocVec(DOPUS_PATH_BUFFER(512) + 256, MEMF_CLEAR)))
 		return 0;
-	dir_name = dir_path + 512;
+	dir_name = dir_path + DOPUS_PATH_BUFFER(512);
 
 	// Get current lister
 	path = function_path_current(&handle->source_paths);
@@ -83,6 +83,12 @@ DOPUS_FUNC(function_makedir)
 			// See if it's a full pathname
 			if (strchr(path, '/') || strchr(path, ':'))
 			{
+				if (strlen(path) >= DOPUS_PATH_BUFFER(512))
+				{
+					function_error_text(handle, ERROR_LINE_TOO_LONG);
+					FreeVec(dir_path);
+					return 0;
+				}
 				strcpy(dir_path, path);
 				lister_flag = 0;
 			}
@@ -92,14 +98,22 @@ DOPUS_FUNC(function_makedir)
 			{
 				// Build path
 				strcpy(dir_path, handle->source_path);
-				AddPart(dir_path, path, 512);
+				if (!AddPart(dir_path, path, DOPUS_PATH_BUFFER(512)))
+				{
+					function_error_text(handle, ERROR_LINE_TOO_LONG);
+					FreeVec(dir_path);
+					return 0;
+				}
 			}
 		}
 	}
 
 	// If no path, and we need one, return
 	if (!function_valid_path(path) && lister_flag)
+	{
+		FreeVec(dir_path);
 		return 0;
+	}
 
 	// Loop until successful or aborted
 	FOREVER
@@ -139,7 +153,12 @@ DOPUS_FUNC(function_makedir)
 
 			// Build path name
 			strcpy(dir_path, handle->source_path);
-			AddPart(dir_path, dir_name, 512);
+			if (!AddPart(dir_path, dir_name, DOPUS_PATH_BUFFER(512)))
+			{
+				function_error_text(handle, ERROR_LINE_TOO_LONG);
+				ret = -1;
+				break;
+			}
 
 			// No icon?
 			if (def_icon == ret - 1)
@@ -260,7 +279,7 @@ DOPUS_FUNC(function_makedir)
 	if (add_flag)
 	{
 		// Add entry to the list
-		if ((change = function_filechange_addfile(handle, dir_name, handle->s_info, 0, 0)))
+		if ((change = function_filechange_addfile(handle, dir_name, handle->s_info, 0, 0, NULL)))
 		{
 			// Select/show it
 			change->node.ln_Pri = (select) ? FCF_SHOW | FCF_SELECT : FCF_SHOW;

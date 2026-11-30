@@ -34,7 +34,8 @@ DOPUS_FUNC(function_runcommand)
 		return 0;
 
 	// Build full name
-	function_build_source(handle, entry, handle->work_buffer);
+	if (!function_build_source(handle, entry, handle->work_buffer))
+		return 0;
 
 	// Load command
 	func = function_load_function(handle->work_buffer);
@@ -66,7 +67,8 @@ DOPUS_FUNC(function_editcommand)
 		return 0;
 
 	// Build full name
-	function_build_source(handle, entry, handle->work_buffer);
+	if (!function_build_source(handle, entry, handle->work_buffer))
+		return 0;
 
 	// Edit the command
 	command_new(GUI->backdrop, handle->ipc, handle->work_buffer);

@@ -57,5 +57,8 @@ typedef struct
 extern ConfigWindow _palette_box_window, _palette_box_cust_window;
 extern struct TagItem _palette_box_tags[];
 extern ObjectDef _palette_box_objects[], _palette_box_cust_objects[];
+#ifdef DOPUS_AXRT
+extern ObjectDef _palette_box_request_objects[];
+#endif
 
 void SAVEDS PaletteBox(void);

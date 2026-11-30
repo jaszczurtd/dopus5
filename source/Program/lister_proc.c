@@ -1264,7 +1264,24 @@ IPC_EntryCode(lister_code)
 
 				// Refresh lister display
 				case LISTER_REFRESH_WINDOW:
+					if (flags & REFRESHF_INVALID_PATH)
+						lister_end_edit(lister, EDITF_NOREFRESH);
 					lister_proc_view_side(lister, (IPTR)data);
+
+					if (flags & REFRESHF_INVALID_PATH)
+					{
+						DirBuffer *buffer = lister->cur_buffer;
+
+						buffer_lock(buffer, TRUE);
+						if (!buffer->buf_Path[0] && !buffer->buf_ExpandedPath[0] && !(buffer->flags & DWF_VALID))
+						{
+							buffer_freedir(buffer, FALSE);
+							if (lister->flags & LISTERF_VIEW_ICONS)
+								backdrop_free_list(lister->backdrop_info);
+						}
+						buffer_unlock(buffer);
+						flags &= ~REFRESHF_DATESTAMP;
+					}
 
 					// Datestamp?
 					if (flags & REFRESHF_DATESTAMP)
@@ -2332,8 +2349,9 @@ short lister_handle_sniff(Lister *lister, SniffData *data)
 			// Don't need to redraw?
 			else if (!(show & SNIFFF_SHOW))
 			{
-				// Is entry visible?
-				if (off >= lister->cur_buffer->buf_VertOffset &&
+				// Is entry visible? (its rows)
+				off = lister_line_of_index(lister->cur_buffer, off);
+				if (off + lister_entry_lines(entry) > lister->cur_buffer->buf_VertOffset &&
 					off < lister->cur_buffer->buf_VertOffset + lister->text_height)
 				{
 					// Show entry

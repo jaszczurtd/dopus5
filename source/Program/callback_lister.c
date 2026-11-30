@@ -67,7 +67,14 @@ PathNode *ASM SAVEDS HookGetSource(REG(a0, FunctionHandle *handle), REG(a1, char
 
 	// Copy path name
 	if (pathbuf)
+	{
+#ifdef DOPUS_AXRT
+		// The module callback ABI supplies a 256-byte output buffer.
+		if (strlen(path->path) >= 256)
+			return 0;
+#endif
 		strcpy(pathbuf, path->path);
+	}
 	return path;
 }
 
@@ -88,7 +95,13 @@ PathNode *ASM SAVEDS HookNextSource(REG(a0, FunctionHandle *handle), REG(a1, cha
 
 	// Copy path name
 	if (pathbuf)
+	{
+#ifdef DOPUS_AXRT
+		if (strlen(path->path) >= 256)
+			return 0;
+#endif
 		strcpy(pathbuf, path->path);
+	}
 
 	// Out of files?
 	if (!function_current_entry(handle))
@@ -121,7 +134,13 @@ PathNode *ASM SAVEDS HookGetDest(REG(a0, FunctionHandle *handle), REG(a1, char *
 
 	// Copy path name
 	if (pathbuf)
+	{
+#ifdef DOPUS_AXRT
+		if (strlen(path->path) >= 256)
+			return 0;
+#endif
 		strcpy(pathbuf, path->path);
+	}
 	return path;
 }
 
@@ -192,7 +211,7 @@ void ASM SAVEDS HookAddFile(REG(a0, FunctionHandle *handle),
 #endif
 
 	// Add file
-	function_filechange_addfile(handle, path, fib, 0, lister);
+	function_filechange_addfile(handle, path, fib, 0, lister, NULL);
 }
 
 void ASM SAVEDS HookDelFile(REG(a0, FunctionHandle *handle),

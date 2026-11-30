@@ -77,8 +77,12 @@ step "script runs in its drawer without DOpus variables" $r "$(tr '\n' ' ' 2>/de
 n=$(grep -c . "$OPENED" 2>/dev/null)
 [[ $n == 3 ]]; step "only the documents go to xdg-open" $? "($n)"
 
-openwith_list() { xd search --onlyvisible --name '^Select Application To Open' 2>/dev/null | head -n 1; }
-named() { xd search --onlyvisible --name "$1" 2>/dev/null | head -n 1; }
+named() {
+    local window
+    window=$(xd search --onlyvisible --name "$1" 2>/dev/null | head -n 1)
+    [[ -n $window ]] && printf '%s\n' "$window"
+}
+openwith_list() { named '^Select Application To Open'; }
 gone() { [[ -z $(named "$1") ]]; }
 # list_click <x offset> <y offset from the bottom, or top when negative> [repeat]:
 # the list window may still be laid out, so it is looked up for the click

@@ -2,10 +2,18 @@
 """Icon theme fixture for gui-mimeicons.sh and screen colour count.
 
   theme.py make <data dir>    writes <data dir>/icons/hicolor: index.theme and
-                              one 48x48 PNG of a single colour per icon name
+                              one 48x48 PNG of a single colour per icon name,
+                              and the theme dopus-test-alt (drive-harddisk
+                              in another colour, the rest from hicolor)
   theme.py png <file>         writes a 48x48 grey PNG (a picture file to show)
-  theme.py count <xwd file>   prints "<icon name> <pixels>" for each colour of
-                              those icons found in a screenshot (xwd -root)
+  theme.py count <xwd file>   prints "<icon name> <pixels> <x> <y>" for each
+                              colour of those icons found in a screenshot
+                              (xwd -root), x y the middle of those pixels
+                              ("- -" without any); the icons of
+                              dopus-test-alt as "<icon name>@alt", the
+                              selected state of each icon (icon.library
+                              lightens a PNG without a selected image:
+                              each channel c/2 + 128) as "<icon name>@selected"
 """
 import struct
 import sys
@@ -20,6 +28,21 @@ ICONS = {
     'application-x-generic': (10, 20, 250),
     'text-x-script': (200, 90, 10),
     'folder': (90, 10, 200),
+    # devices of the desktop (Program/backdrop.c) and the program of a
+    # desktop file (Icon=, gui-themeicons.sh)
+    'drive-harddisk': (20, 230, 230),
+    'drive-removable-media': (230, 120, 160),
+    'dopus-test-app': (130, 250, 60),
+    # only as SVG: the dialog helper of the library draws it (dopus-dialog
+    # --icon, Program/linux_mime_host.c)
+    'dopus-test-svg': (200, 30, 90),
+}
+SVG_ONLY = ('dopus-test-svg',)
+# a second theme for a change of the theme in the session
+# (gui-themeicons.sh): the icons named here in colours of their own
+ALT_THEME = 'dopus-test-alt'
+ALT_ICONS = {
+    'drive-harddisk': (250, 250, 120),
 }
 
 
@@ -35,16 +58,39 @@ def png(rgb):
 def make(data):
     import os
     base = os.path.join(data, 'icons', 'hicolor')
-    dirs = {'folder': 'places'}
-    for sub in ('mimetypes', 'places'):
+    dirs = {'folder': 'places', 'drive-harddisk': 'devices', 'drive-removable-media': 'devices',
+            'dopus-test-app': 'apps'}
+    for sub in ('mimetypes', 'places', 'devices', 'apps'):
         os.makedirs(os.path.join(base, '48x48', sub), exist_ok=True)
+    os.makedirs(os.path.join(base, 'scalable', 'apps'), exist_ok=True)
     with open(os.path.join(base, 'index.theme'), 'w') as f:
         f.write('[Icon Theme]\nName=Hicolor\nComment=Test fixture\n'
-                'Directories=48x48/mimetypes,48x48/places\n\n'
+                'Directories=48x48/mimetypes,48x48/places,48x48/devices,48x48/apps,scalable/apps\n\n'
                 '[48x48/mimetypes]\nSize=48\nContext=MimeTypes\nType=Threshold\n\n'
-                '[48x48/places]\nSize=48\nContext=Places\nType=Threshold\n')
+                '[48x48/places]\nSize=48\nContext=Places\nType=Threshold\n\n'
+                '[48x48/devices]\nSize=48\nContext=Devices\nType=Threshold\n\n'
+                '[48x48/apps]\nSize=48\nContext=Applications\nType=Threshold\n\n'
+                '[scalable/apps]\nSize=48\nMinSize=8\nMaxSize=512\nContext=Applications\nType=Scalable\n')
     for name, rgb in ICONS.items():
+        if name in SVG_ONLY:
+            with open(os.path.join(base, 'scalable', 'apps', name + '.svg'), 'w') as f:
+                f.write('<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48">'
+                        '<rect width="48" height="48" fill="#%02x%02x%02x"/></svg>\n' % rgb)
+            continue
         with open(os.path.join(base, '48x48', dirs.get(name, 'mimetypes'), name + '.png'), 'wb') as f:
+            f.write(png(rgb))
+    # The GTK file chooser falls back to image-missing for icons outside
+    # the fixture. Its icon painter requires that fallback to exist.
+    with open(os.path.join(base, '48x48', 'mimetypes', 'image-missing.png'), 'wb') as f:
+        f.write(png((128, 128, 128)))
+    alt = os.path.join(data, 'icons', ALT_THEME)
+    os.makedirs(os.path.join(alt, '48x48', 'devices'), exist_ok=True)
+    with open(os.path.join(alt, 'index.theme'), 'w') as f:
+        f.write('[Icon Theme]\nName=%s\nComment=Test fixture\nInherits=hicolor\n'
+                'Directories=48x48/devices\n\n'
+                '[48x48/devices]\nSize=48\nContext=Devices\nType=Threshold\n' % ALT_THEME)
+    for name, rgb in ALT_ICONS.items():
+        with open(os.path.join(alt, '48x48', dirs.get(name, 'mimetypes'), name + '.png'), 'wb') as f:
             f.write(png(rgb))
 
 
@@ -63,16 +109,22 @@ def count(path):
     def shift(mask):
         return (mask & -mask).bit_length() - 1
     rs, gs, bs = shift(rmask), shift(gmask), shift(bmask)
-    want = {((r << rs) | (g << gs) | (b << bs)): n for n, (r, g, b) in ICONS.items()}
-    found = dict.fromkeys(ICONS, 0)
+    colours = dict(ICONS)
+    colours.update({n + '@alt': rgb for n, rgb in ALT_ICONS.items()})
+    colours.update({n + '@selected': tuple((c >> 1) + 128 for c in rgb) for n, rgb in ICONS.items()})
+    want = {((r << rs) | (g << gs) | (b << bs)): n for n, (r, g, b) in colours.items()}
+    found = {n: [0, 0, 0] for n in colours}  # pixels, sum of x, sum of y
     mask = rmask | gmask | bmask
     for y in range(height):
-        for (v,) in struct.iter_unpack(order + 'I', pix[y * bpl:y * bpl + width * 4]):
+        for x, (v,) in enumerate(struct.iter_unpack(order + 'I', pix[y * bpl:y * bpl + width * 4])):
             n = want.get(v & mask)
             if n:
-                found[n] += 1
-    for n, c in found.items():
-        print(n, c)
+                f = found[n]
+                f[0] += 1
+                f[1] += x
+                f[2] += y
+    for n, (c, sx, sy) in found.items():
+        print(n, c, *((sx // c, sy // c) if c else ('-', '-')))
 
 
 def grey(path):

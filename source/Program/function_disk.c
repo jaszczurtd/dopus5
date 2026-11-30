@@ -22,6 +22,9 @@ For more information on Directory Opus for Windows please see:
 */
 
 #include "dopus.h"
+#ifdef DOPUS_AXRT
+	#include "linux_launch.h"
+#endif
 #include <proto/module.h>
 
 // DISKCOPY, FORMAT internal functions
@@ -69,6 +72,13 @@ DOPUS_FUNC(function_disk)
 			}
 		}
 	}
+
+#ifdef DOPUS_AXRT
+	// Linux: the disk program of the desktop, with the first disk given
+	if (command->function == FUNC_DISKCOPY || command->function == FUNC_FORMAT)
+		return linux_disks((BOOL)(command->function == FUNC_FORMAT),
+						   (list.lh_Head->ln_Succ) ? list.lh_Head->ln_Name : 0);
+#endif
 
 	// Open disk module
 	switch (command->function)

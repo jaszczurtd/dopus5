@@ -25,6 +25,9 @@ modify it under the terms of the AROS Public License version 1.1.
 
 #include "dopus.h"
 #include "linux_places.h"
+#include <dopus/linux_mounts.h>
+#include "linux_places_host.h"
+#include "linux_launch.h"
 
 #define MAX_PLACES 32
 #define MAX_HOST_PORTS 8
@@ -53,9 +56,16 @@ void places_init(void)
 {
 	if (!places_ready)
 	{
+		char dir[512];
+
 		InitSemaphore(&places_lock);
 		InitSemaphore(&places_sync_lock);
 		places_ready = TRUE;
+
+		// The directory of the host the runtime puts RAM Disk: on, for
+		// <dopus/linux_mounts.h> (the device list, the Disk Info module)
+		if (placeshost_ram_dir(dir, sizeof(dir)))
+			SetVar("dopus/LinuxRamDisk", dir, -1, GVF_GLOBAL_ONLY);
 	}
 }
 
@@ -121,24 +131,6 @@ static void places_read_xdg(Place *list, short *count)
 	Close(file);
 }
 
-// Undo the octal escapes (\040 for a space) of /proc/self/mounts
-static void places_unescape(char *str)
-{
-	char *in = str, *out = str;
-
-	while (*in)
-	{
-		if (in[0] == '\\' && in[1] >= '0' && in[1] <= '3' && in[2] >= '0' && in[2] <= '7' && in[3] >= '0' && in[3] <= '7')
-		{
-			*out++ = (char)(((in[1] - '0') << 6) | ((in[2] - '0') << 3) | (in[3] - '0'));
-			in += 4;
-		}
-		else
-			*out++ = *in++;
-	}
-	*out = 0;
-}
-
 // Removable and extra media: what is mounted under /media, /run/media or /mnt
 static void places_read_mounts(Place *list, short *count)
 {
@@ -156,7 +148,7 @@ static void places_read_mounts(Place *list, short *count)
 		if (!(point = strchr(line, ' ')) || !(end = strchr(++point, ' ')))
 			continue;
 		*end = 0;
-		places_unescape(point);
+		linux_mount_unescape(point);
 
 		if (!places_media_dir(point))
 			continue;
@@ -166,6 +158,16 @@ static void places_read_mounts(Place *list, short *count)
 	}
 
 	Close(file);
+}
+
+short places_media_kind(const char *device_name)
+{
+	char path[512], source[128];
+
+	if (!device_name || !linux_host_path(device_name, path, sizeof(path)) || !places_media_dir(path) ||
+		!linux_mount_of(path, source, sizeof(source), 0, 0, 0, 0))
+		return PLACESHOST_DISK;
+	return (short)placeshost_media_kind(source);
 }
 
 static BOOL places_is_ours(const char *name)

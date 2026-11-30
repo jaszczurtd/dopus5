@@ -32,8 +32,11 @@
 #include <ctype.h>
 #include <stddef.h>
 
-#ifdef __amigaos4__
-#define MAX_FILENAME_LEN	255
+#if defined(DOPUS_AXRT)
+	// Linux: names of up to 255 bytes; the size of a name field, with its 0
+	#define MAX_FILENAME_LEN 256
+#elif defined(__amigaos4__)
+	#define MAX_FILENAME_LEN 255
 #else
 #define MAX_FILENAME_LEN	107
 #endif

@@ -105,7 +105,7 @@ BOOL function_launch(ULONG command,
 	{
 		strcpy(handle->source_path, source_path);
 		if (source_path[0])
-			AddPart(handle->source_path, "", 512);
+			AddPart(handle->source_path, "", sizeof(handle->source_path));
 	}
 
 	// Dual lister functions use the panel opposite the source panel as
@@ -141,7 +141,7 @@ BOOL function_launch(ULONG command,
 		{
 			strcpy(handle->dest_path, dest_path);
 			if (dest_path[0])
-				AddPart(handle->dest_path, "", 512);
+				AddPart(handle->dest_path, "", sizeof(handle->dest_path));
 			else
 				dest_path = 0;
 		}
@@ -237,7 +237,7 @@ FunctionHandle *function_new_handle(struct MsgPort *port, BOOL small)
 	{
 		// Allocate other things
 		if (!(handle->entry_memory = NewMemHandle(2048, sizeof(FunctionEntry) + 256, MEMF_CLEAR)) ||
-			!(handle->anchor = AllocMemH(handle->memory, sizeof(struct AnchorPath) + 256)) ||
+			!(handle->anchor = AllocMemH(handle->memory, sizeof(struct AnchorPath) + FUNC_PATH_LEN)) ||
 			!(handle->filereq = AllocAslRequest(ASL_FileRequest, 0)) ||
 			!(handle->s_info = AllocDosObject(DOS_FIB, 0)) || !(handle->d_info = AllocDosObject(DOS_FIB, 0)) ||
 			!(handle->recurse_entry_data = AllocMemH(handle->memory, sizeof(FunctionEntry))))

@@ -25,6 +25,19 @@ int mimehost_supertypes(const char *mime, const char **out, int max);
    returns 0 when the theme has no PNG icon for it */
 int mimehost_icon_file(const char *mime, char *out, int outlen);
 
+/* The same for icon names of the theme (the first one the theme has wins,
+   theme by theme as GTK looks), e.g. "drive-removable-media-usb",
+   "drive-removable-media"; at most 8 names */
+int mimehost_named_icon_file(const char *const names[], int count, char *out, int outlen);
+/* The same for the icon of a desktop file (host path of a *.desktop): its
+   Icon= key, an icon name of the theme or an image file; 0 when it has none */
+int mimehost_desktop_icon(const char *desktop, char *out, int outlen);
+/* The program (host path) that draws an icon the search above does not
+   find, e.g. one the theme has only as SVG (dopus-dialog --icon); 0: none */
+void mimehost_set_renderer(const char *program);
+/* Has the icon theme changed since the last call? Icon lookups can detect
+   changes as well, without consuming this notification. */
+int mimehost_theme_changed(void);
 /* Theme file behind it (for checks) */
 const char *mimehost_theme_file_for(const char *mime, char *out, int outlen);
 

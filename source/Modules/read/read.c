@@ -28,6 +28,7 @@ For more information on Directory Opus for Windows please see:
 #include <proto/input.h>
 #include <dopus/common.h>
 #include <dopus/lib_macros.h>
+#include <dopus/linux_frames.h>
 
 #if defined(__amigaos3__) || defined(__AROS__) || defined(__amigaos4__)
 struct Device *InputBase = NULL;
@@ -358,6 +359,9 @@ struct Window *read_open_window(read_data *data)
 	struct TextAttr font;
 	struct Gadget *gadget;
 	short a;
+#ifdef DOPUS_AXRT
+	BOOL host_frame;
+#endif
 
 	// Initialise pen array
 	for (a = 0; a < PEN_COUNT; a++)
@@ -415,7 +419,13 @@ struct Window *read_open_window(read_data *data)
 	NewList(&data->boopsi_list);
 
 	// Create iconify gadget
-	gadget = CreateTitleGadget(screen, &data->boopsi_list, FALSE, 0, IM_ICONIFY, GAD_ID_ICONIFY);
+#ifdef DOPUS_AXRT
+	host_frame = !data->my_screen && linux_frames_on();
+	if (host_frame)
+		gadget = NULL;
+	else
+#endif
+		gadget = CreateTitleGadget(screen, &data->boopsi_list, FALSE, 0, IM_ICONIFY, GAD_ID_ICONIFY);
 
 	// Open window
 	if (!(data->window = OpenWindowTags(0,
@@ -457,6 +467,10 @@ struct Window *read_open_window(read_data *data)
 										TRUE,
 										WA_WindowName,
 										DOPUS_WIN_NAME,
+#ifdef DOPUS_AXRT
+										WA_HostDecoration,
+										host_frame,
+#endif
 										WA_MinWidth,
 										128,
 										WA_MinHeight,

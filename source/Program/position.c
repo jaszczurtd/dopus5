@@ -571,6 +571,13 @@ position_rec *PositionUpdate(Lister *lister, short flags)
 	char icon_path[512];
 	BOOL new = 0, disk_flag = 0;
 
+#ifdef DOPUS_AXRT
+	// An archive lister is owned by its handler. Its display path is not a
+	// DOS volume and must not be used to open Disk.info on close.
+	if (!(flags & POSUPF_SAVE) && lister->cur_buffer->buf_CustomHandler[0])
+		return 0;
+#endif
+
 	// Just update position, in workbench icon mode?
 	if (flags == 0 && environment->env->display_options & DISPOPTF_ICON_POS && lister && lister->backdrop)
 	{
@@ -744,7 +751,10 @@ position_rec *PositionUpdate(Lister *lister, short flags)
 		{
 			// Fail?
 			if (flags & POSUPF_FAIL)
+			{
+				unlock_listlock(&GUI->positions);
 				return 0;
+			}
 
 			// Allocate new entry
 			if (!(pos = AllocMemH(GUI->position_memory,

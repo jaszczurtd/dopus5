@@ -218,7 +218,7 @@ DOPUS_FUNC(function_change)
 	path->flags |= LISTNF_UPDATE_STAMP;
 
 	// Allocate memory for source path
-	if (!(source_file = AllocVec(256, 0)))
+	if (!(source_file = AllocVec(FUNC_PATH_LEN, 0)))
 		return 0;
 
 	// Go through entries
@@ -235,7 +235,11 @@ DOPUS_FUNC(function_change)
 		}
 
 		// Build source name
-		function_build_source(handle, entry, source_file);
+		if (!function_build_source(handle, entry, source_file))
+		{
+			ret = 0;
+			break;
+		}
 
 		// Do we have to ask?
 		if (!(handle->inst_flags & INSTF_NO_ASK) && !(entry->flags & (FUNCENTF_RECURSE | FUNCENTF_EXITED)))
@@ -447,8 +451,9 @@ DOPUS_FUNC(function_change)
 					struct FileInfoBlock fib;
 					FileChange *filechange;
 
-					// Fill out dummy fileinfoblock
-					strcpy(fib.fib_FileName, entry->name);
+					// Fill out dummy fileinfoblock (a name longer than the
+					// FileInfoBlock holds, as on AmigaOS 4 and Linux, is cut)
+					stccpy(fib.fib_FileName, entry->name, sizeof(fib.fib_FileName));
 					if (comment)
 						strcpy(fib.fib_Comment, comment);
 					else
@@ -464,7 +469,8 @@ DOPUS_FUNC(function_change)
 							 path->path,
 							 &fib,
 							 (NetworkInfo *)GetTagData(DE_NetworkInfo, 0, entry->entry->de_Tags),
-							 0)))
+							 0,
+							 entry->name)))
 					{
 						// Changing an entry replaces it in the lister, which clears its selected
 						// state. If the {fu}/{ou} no-unselect intent applies, reselect the new entry

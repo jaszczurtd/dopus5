@@ -658,8 +658,11 @@ short select_select_files(Lister *lister, UWORD qual, short mouse_x, short mouse
 							mouse_y - (lister->text_area.rect.MinY + line * lister->text_area.font->tf_YSize);
 						if (multi_drag)
 						{
-							drag_offset_y +=
-								(buffer->buf_VertOffset + line - first_sel) * lister->text_area.font->tf_YSize;
+							long index;
+
+							// The image has one row per entry: the entry under the mouse
+							lister_entry_at_line(buffer, buffer->buf_VertOffset + line, 0, &index);
+							drag_offset_y += (index - first_sel) * lister->text_area.font->tf_YSize;
 						}
 						if (drag_offset_y < 0)
 							drag_offset_y = 0;
@@ -863,7 +866,7 @@ short select_select_files(Lister *lister, UWORD qual, short mouse_x, short mouse
 			else if (mouse_y >= lister->text_area.rect.MaxY)
 			{
 				// Already at bottom of list?
-				if (buffer->buf_VertOffset + lister->text_height >= buffer->buf_TotalEntries[0])
+				if (buffer->buf_VertOffset + lister->text_height >= lister_total_lines(buffer))
 					scroll_dir = SCROLL_NO;
 
 				// Otherwise, scroll down
@@ -1246,10 +1249,13 @@ void select_rmb_scroll(Lister *lister, short x, short y)
 			line = show_line + lister->cur_buffer->buf_VertOffset;
 
 		// Valid line?
-		if (line >= 0 && line < lister->cur_buffer->buf_TotalEntries[0])
+		if (line >= 0 && line < lister_total_lines(lister->cur_buffer))
 		{
-			// Find entry
-			entry = get_entry_ord(&lister->cur_buffer->entry_list, line);
+			short sub;
+
+			// Find entry; show_line becomes its first row
+			if ((entry = lister_entry_at_line(lister->cur_buffer, line, &sub, 0)))
+				show_line -= sub;
 		}
 
 		// Got an entry?
@@ -1621,7 +1627,8 @@ void select_rmb_scroll(Lister *lister, short x, short y)
 // Called from the LISTER PROCESS
 int select_toggle_entry(Lister *lister, int position, UWORD qual, BOOL show)
 {
-	short num;
+	long num;
+	short sub;
 	BOOL double_click;
 	DirEntry *entry;
 
@@ -1632,11 +1639,11 @@ int select_toggle_entry(Lister *lister, int position, UWORD qual, BOOL show)
 	num = position + lister->cur_buffer->buf_VertOffset;
 
 	// Check valid entry
-	if (position >= lister->text_height || num >= lister->cur_buffer->buf_TotalEntries[0])
+	if (position >= lister->text_height || num >= lister_total_lines(lister->cur_buffer))
 		return SELECT_OFF;
 
-	// Find entry
-	if (!(entry = get_entry_ord(&lister->cur_buffer->entry_list, num)))
+	// Find entry (position is any of its rows)
+	if (!(entry = lister_entry_at_line(lister->cur_buffer, num, &sub, 0)))
 	{
 		// Invalid
 		lister->selected_entry = 0;
@@ -1667,7 +1674,7 @@ int select_toggle_entry(Lister *lister, int position, UWORD qual, BOOL show)
 
 		// Update lister to reflect new state
 		if (show)
-			entry_change_state(lister, entry, position);
+			entry_change_state(lister, entry, position - sub);
 	}
 
 	// If not double-clicked, store entry
@@ -1940,10 +1947,10 @@ int select_off_entry(Lister *lister, DirEntry *entry)
 	if (!lister || !(entry->de_Flags & ENTF_SELECTED))
 		return 0;
 
-	// Make sure entry really is in this window
+	// Make sure entry really is in this window (position: its first row)
 	buffer = lister->cur_buffer;
 	for (temp = (DirEntry *)buffer->entry_list.mlh_Head, position = 0; temp != entry && temp->de_Node.dn_Succ;
-		 ++position, temp = (DirEntry *)temp->de_Node.dn_Succ)
+		 position += lister_entry_lines(temp), temp = (DirEntry *)temp->de_Node.dn_Succ)
 		;
 
 	// Was entry found?
@@ -1954,7 +1961,8 @@ int select_off_entry(Lister *lister, DirEntry *entry)
 	deselect_entry(buffer, entry);
 
 	// If entry is not visible in window, return
-	if (position < buffer->buf_VertOffset || position >= (buffer->buf_VertOffset + lister->text_height))
+	if (position + lister_entry_lines(entry) <= buffer->buf_VertOffset ||
+		position >= (buffer->buf_VertOffset + lister->text_height))
 		return 0;
 
 	// If not iconified, update display
@@ -1998,7 +2006,8 @@ void deselect_entry(DirBuffer *buffer, DirEntry *entry)
 // Called from the LISTER PROCESS
 short select_default_state(Lister *lister, int offset, int sel_state)
 {
-	register short position;
+	long position;
+	short sub;
 	register DirEntry *entry;
 
 	// Check valid offset
@@ -2009,11 +2018,11 @@ short select_default_state(Lister *lister, int offset, int sel_state)
 	position = offset + lister->cur_buffer->buf_VertOffset;
 
 	// Valid position?
-	if (position < 0 || position >= lister->cur_buffer->buf_TotalEntries[0])
+	if (position < 0 || position >= lister_total_lines(lister->cur_buffer))
 		return 0;
 
-	// Find entry in list
-	if (!(entry = get_entry_ord(&lister->cur_buffer->entry_list, position)))
+	// Find entry in list (offset is any of its rows)
+	if (!(entry = lister_entry_at_line(lister->cur_buffer, position, &sub, 0)))
 		return 0;
 
 	// Valid entry?
@@ -2038,7 +2047,7 @@ short select_default_state(Lister *lister, int offset, int sel_state)
 
 		// If a valid offset, display entry
 		if (offset >= 0 && offset < lister->text_height)
-			display_entry(entry, lister, offset);
+			display_entry(entry, lister, offset - sub);
 
 		// Select icon (if necessary)
 		if (environment->env->settings.icon_flags & ICONFLAG_AUTOSELECT)
@@ -2074,8 +2083,9 @@ void select_auto_icon_select(DirEntry *entry, Lister *lister)
 				// Update selection information
 				select_update_info(icon, lister->cur_buffer);
 
-				// See if icon is currently visible
-				if (icon_pos >= lister->cur_buffer->buf_VertOffset &&
+				// See if icon is currently visible (its rows)
+				icon_pos = lister_line_of_index(lister->cur_buffer, icon_pos);
+				if (icon_pos + lister_entry_lines(icon) > lister->cur_buffer->buf_VertOffset &&
 					icon_pos < lister->cur_buffer->buf_VertOffset + lister->text_height)
 
 					// Display icon

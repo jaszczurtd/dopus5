@@ -5,6 +5,7 @@
 # directory of the host (run-tests.sh: AXRT_RAM_DIR). Devices and assigns of
 # the runtime (EMU:, RAM:, C:, LIBS: ...) add rows.
 # Counts the rows of the list in the left lister (XWDLINES: the xwdlines tool).
+# In icon mode the volumes show the images of the icon theme of the desktop.
 # shellcheck source=lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
@@ -25,6 +26,16 @@ rows='?'
 step "device list: only the Linux file system and places ($rows rows, expected $want)" \
     "$([[ ${#g[@]} == 5 && $rows == "$want" ]] && echo 0 || echo 1)"
 
+# DeviceList FULL: each place shows its directory of the Linux file system,
+# the type of the file system and the device on its own row
+# (Program/function_devicelist.c): as many rows as the plain list
+dopus_cmd "+DeviceList FULL"
+rows='?'
+[[ ${#g[@]} == 5 ]] && wait_until "$(scaled 30)" devlist_rows
+r=1; alive && [[ $rows == "$want" ]] && r=0
+step "device list FULL: one row per place ($rows rows, expected $want)" $r
+dopus_cmd "+DeviceList"
+
 # The device list in icon mode (the popup menu of the lister title: View As,
 # Icon): the places (non-binding assigns, Program/linux_places.c) are
 # drawers there; taken for disks, they were looked up by a name they do not
@@ -38,15 +49,22 @@ view_as() { # <offset of the item from the click, downwards>
     xd mousemove $((px + 160)) $((py + $1)); sleep 0.8
     xd mouseup 3
 }
-r=1
+r=1; hd=1
 if [[ ${#g[@]} == 5 ]]; then
+    # the volumes there show drive-harddisk of the icon theme, as on the
+    # desktop (tests/theme.py): ROOT and RAM Disk add at least one icon
+    disks=$(theme_pixels drive-harddisk)
     view_as 60
     wait_screen "$(scaled 20)" 2
     pause 3
     alive && r=0
+    n=$(theme_pixels drive-harddisk)
+    [[ ${n:-0} -ge $((${disks:-0} + 48 * 48)) ]] && hd=0
     view_as 44
     wait_screen "$(scaled 20)" 2
 fi
 step "the device list in icon mode" $r
+step "the volumes in the device list in icon mode show drive-harddisk of the icon theme" $hd \
+    "(${disks:-?} pixels before, ${n:-?} in icon mode)"
 
 finish gui-devlist

@@ -26,19 +26,26 @@ window_shell() {
 
 # lister_window <left|right>: X window of a lister (400 to 500 pixels wide,
 # higher than 300, not a requester; the start-up picture and the button bank
-# are smaller), as "<id> <x> <y> <w> <h>"
+# are smaller), as "<id> <x> <y> <w> <h>": of the listers on that half of the
+# screen the one furthest to that side (another lister, e.g. the device list
+# of gui-devlist.sh, may lie between them, and windows opened again get new
+# ids, so the first found is not always the one)
 lister_window() {
-    local w X Y WIDTH HEIGHT SCREEN WINDOW
+    local w X Y WIDTH HEIGHT SCREEN WINDOW best=
+    local -i best_x=-1
     for w in $(xd search --onlyvisible --class '^AxRT_Window$' 2>/dev/null); do
         [[ $(xd getwindowname "$w" 2>/dev/null) == "$REQUESTER_NAME" ]] && continue
         eval "$(window_shell "$w")"
         [[ ${WIDTH:-0} -ge 400 && ${WIDTH:-0} -le 500 && ${HEIGHT:-0} -gt 300 ]] || continue
-        if [[ $1 == left && $X -lt 640 || $1 == right && $X -ge 640 ]]; then
-            echo "$w $X $Y $WIDTH $HEIGHT"
-            return 0
+        if [[ $1 == left ]]; then
+            ((X < 640 && (best_x < 0 || X < best_x))) || continue
+        else
+            ((X >= 640 && (best_x < 0 || X > best_x))) || continue
         fi
+        best="$w $X $Y $WIDTH $HEIGHT"
+        best_x=$X
     done
-    return 1
+    [[ -n $best ]] && echo "$best"
 }
 
 # bank_window <x y>: X window of the button bank around that point (narrower
@@ -85,3 +92,13 @@ no_requester() { ! requester_window > /dev/null; }
 # those that opened since windows_now gave that list
 windows_now() { xd search --onlyvisible --class '^AxRT_Window$' 2>/dev/null | sort; }
 new_windows() { comm -13 <(printf '%s\n' "$1") <(windows_now); }
+
+# dialog_window: an open dialog of the desktop (dopus-dialog, the helper of
+# Library/linux_dialog.c), as its X window id; no_dialog: none. The helper
+# is a GTK program: its X class is dopus-dialog
+dialog_window() { xd search --onlyvisible --classname '^dopus-dialog$' 2>/dev/null | head -n 1; }
+no_dialog() { [[ -z $(dialog_window) ]]; }
+has_dialog() { ! no_dialog; }
+# dialog_pid <window>: the process of a dialog (each dialog is a process of
+# its own; the X server may give the next one the same window id)
+dialog_pid() { xprop -id "$1" _NET_WM_PID 2>/dev/null | sed -n 's/.*= //p'; }

@@ -23,6 +23,7 @@ For more information on Directory Opus for Windows please see:
 
 #include "dopus.h"
 #include "iconpos.h"
+#include <dopus/linux_frames.h>
 
 void iconpos_configure(IPCData *ipc, struct MsgPort *port)
 {
@@ -320,6 +321,10 @@ void iconpos_openwindow(iconpos_info *info, struct MsgPort *port)
 												  TRUE,
 												  WA_WindowName,
 												  DOPUS_WIN_NAME,
+#ifdef DOPUS_AXRT
+												  WA_HostDecoration,
+												  linux_frames_on(),
+#endif
 												  TAG_END)))
 	{
 		// Install message port

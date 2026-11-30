@@ -22,6 +22,9 @@ For more information on Directory Opus for Windows please see:
 */
 
 #include "dopus.h"
+#ifdef DOPUS_AXRT
+	#include <dopus/linux_filechooser.h>
+#endif
 
 unsigned char map_font_colour(unsigned char);
 
@@ -225,7 +228,13 @@ short error_request_a(struct Window *window, short flags, char **text)
 }
 
 // Solicit a file
-int request_file(struct Window *parent, char *title, char *buffer, char *def, ULONG flags, char *pattern)
+int request_file(struct Window *parent,
+				 char *title,
+				 char *buffer,
+				 char *def,
+				 ULONG flags,
+				 char *pattern,
+				 unsigned int capacity)
 {
 	struct IBox coords;
 	struct FileRequester *filereq;
@@ -233,23 +242,23 @@ int request_file(struct Window *parent, char *title, char *buffer, char *def, UL
 	char *file = NULL;
 	int ret;
 
-	// Allocate path
-	if (!(path = AllocVec(300, MEMF_ANY | MEMF_CLEAR)))
+	// Separate storage for the drawer and the initial file name.
+	if (capacity == 0 || !(path = AllocVec(capacity * 2, MEMF_ANY | MEMF_CLEAR)))
 		return 0;
 
 	// Get current path
-	if (buffer[0])
+	if (buffer[0] && strlen(buffer) < capacity)
 		strcpy(path, buffer);
-	else if (def)
+	else if (def && strlen(def) < capacity)
 		strcpy(path, def);
 	if (path[0])
 	{
 		file = FilePart(path);
 		if (file && file > path)
 		{
-			strcpy(path + 256, file);
+			strcpy(path + capacity, file);
 			*file = 0;
-			file = path + 256;
+			file = path + capacity;
 		}
 	}
 
@@ -289,7 +298,12 @@ int request_file(struct Window *parent, char *title, char *buffer, char *def, UL
 	}
 
 	// Display requester
-	ret = AslRequest(filereq, 0);
+	ret = AslRequestTags(filereq,
+#ifdef DOPUS_AXRT
+						 AXRT_ASL_FILE_CAPACITY,
+						 (IPTR)capacity,
+#endif
+						 TAG_END);
 
 	// AROS asl.library can report success without a drawer or file name
 	if (ret && (!filereq->fr_Drawer || !filereq->fr_File))
@@ -297,11 +311,17 @@ int request_file(struct Window *parent, char *title, char *buffer, char *def, UL
 
 	if (ret)
 	{
-		// Build path
-		strcpy(buffer, filereq->fr_Drawer);
-		AddPart(buffer, filereq->fr_File, 256);
-		if (!*buffer || !*filereq->fr_File)
+		// Commit only a complete result, including on native ASL fallback.
+		if (!*filereq->fr_File || strlen(filereq->fr_Drawer) >= capacity)
 			ret = 0;
+		else
+		{
+			strcpy(path, filereq->fr_Drawer);
+			if (AddPart(path, filereq->fr_File, capacity) && *path)
+				strcpy(buffer, path);
+			else
+				ret = 0;
+		}
 	}
 
 	// Save coordinates

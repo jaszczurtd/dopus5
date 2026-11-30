@@ -20,18 +20,17 @@ modify it under the terms of the AROS Public License version 1.1.
 int launchhost_kind(const char *path);
 
 /* Starts argv[0] (searched in PATH) in directory dir, in its own session,
-   with stdin from /dev/null and the environment of launchhost_environ();
+   with stdin from /dev/null and the environment of hostenv_environ()
+   (Library/linux_host_env.h);
    nothing waits for it. Returns 0, or the errno of the failed start. */
 int launchhost_spawn(const char *dir, char *const argv[]);
 
-/* Environment for programs started from DOpus. run-dopus changes some
-   variables for DOpus itself (LC_ALL, LD_LIBRARY_PATH ...) and keeps the
-   session's values in DOPUS_HOST_<name>: "+value" when the variable was set,
-   "-" when it was not. Programs get those values back, without the
-   DOPUS_HOST_ variables, and a sanitizer build never passes LD_PRELOAD on.
-   Returns 0 when out of memory; free with launchhost_environ_free(). */
-char **launchhost_environ(void);
-void launchhost_environ_free(char **env);
+/* As launchhost_spawn(), waiting for completion. exit_ok is set to 1
+   only if the child exits with status zero. */
+int launchhost_spawn_wait(const char *dir, char *const argv[], int *exit_ok);
+
+/* Is err, from one of the starts here, "no such program"? */
+int launchhost_missing(int err);
 
 /* Runs a command line through /bin/sh -c in directory dir (the home
    directory when dir is 0 or empty), as launchhost_spawn() does. args: 0, or
@@ -67,5 +66,11 @@ int launchhost_script(const char *program,
 					  int terminal,
 					  int keep_open,
 					  int wait);
+
+/* Resolve a FileInfoBlock name using its AxRT directory position, when
+   available. Returns 1 and fills out for a longer name, 0 for an exact
+   match, -1 when the entry cannot be identified uniquely or does not fit. */
+int launchhost_full_name(const char *dir, const char *cut, long position, char *out, int size);
+int launchhost_directory_exists(const char *path);
 
 #endif

@@ -154,7 +154,11 @@ DOPUS_FUNC(function_search)
 			}
 
 			// Build source name
-			function_build_source(handle, entry, handle->work_buffer);
+			if (!function_build_source(handle, entry, handle->work_buffer))
+			{
+				ret = 0;
+				break;
+			}
 
 			// By default no match
 			ret = -1;

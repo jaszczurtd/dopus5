@@ -87,10 +87,8 @@ DOPUS_FUNC(function_delete)
 				struct DiskObject *icon;
 
 				// Build source name
-				function_build_source(handle, entry, source_file);
-
 				// Get icon
-				if ((icon = GetDiskObject(source_file)))
+				if (function_build_source(handle, entry, source_file) && (icon = GetDiskObject(source_file)))
 				{
 					// Is it really the trashcan?
 					if (icon->do_Type == WBGARBAGE)
@@ -213,7 +211,11 @@ DOPUS_FUNC(function_delete)
 		}
 
 		// Build source name
-		function_build_source(handle, entry, source_file);
+		if (!function_build_source(handle, entry, source_file))
+		{
+			ret = 0;
+			break;
+		}
 
 		// Change info string?
 		if (change_info)

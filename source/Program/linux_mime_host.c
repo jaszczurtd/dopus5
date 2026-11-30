@@ -40,7 +40,7 @@ modify it under the terms of the AROS Public License version 1.1.
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
-#include "linux_launch_host.h"
+#include "../Library/linux_host_env.h"
 #include "linux_mime_host.h"
 
 #define ICON_SIZE 48
@@ -497,11 +497,11 @@ static void gsettings_get(const char *schema, const char *key, char *line, size_
 	ssize_t r;
 
 	line[0] = 0;
-	if (!(envp = launchhost_environ()))
+	if (!(envp = hostenv_environ()))
 		return;
 	if (pipe2(fds, O_CLOEXEC) != 0)
 	{
-		launchhost_environ_free(envp);
+		hostenv_free(envp);
 		return;
 	}
 	posix_spawn_file_actions_init(&fa);
@@ -509,7 +509,7 @@ static void gsettings_get(const char *schema, const char *key, char *line, size_
 	posix_spawn_file_actions_addopen(&fa, 2, "/dev/null", O_WRONLY, 0);
 	ok = posix_spawnp(&pid, "gsettings", &fa, 0, argv, envp) == 0;
 	posix_spawn_file_actions_destroy(&fa);
-	launchhost_environ_free(envp);
+	hostenv_free(envp);
 	close(fds[1]);
 	while (ok && used + 1 < size && (r = read(fds[0], line + used, size - 1 - used)) != 0)
 	{
@@ -612,7 +612,8 @@ static pthread_mutex_t theme_lock = PTHREAD_MUTEX_INITIALIZER; /* themes, found 
 static Pair *found;
 static int nfound;
 static char cachedir[PATH_MAX], dconf[PATH_MAX], theme_name[128];
-static time_t dconf_time;
+static struct timespec dconf_time;
+static int theme_refresh_pending;
 
 static void free_themes(void)
 {
@@ -648,14 +649,16 @@ static void check_theme(void)
 	struct stat st;
 	char name[128];
 
-	if (!dconf[0] || stat(dconf, &st) != 0 || st.st_mtime == dconf_time)
+	if (!dconf[0] || stat(dconf, &st) != 0 ||
+		(st.st_mtim.tv_sec == dconf_time.tv_sec && st.st_mtim.tv_nsec == dconf_time.tv_nsec))
 		return;
-	dconf_time = st.st_mtime;
+	dconf_time = st.st_mtim;
 	session_theme(name, sizeof(name));
 	if (!strcmp(name, theme_name))
 		return;
 	free_themes();
 	load_themes();
+	theme_refresh_pending = 1;
 }
 
 static void mime_init(void)
@@ -691,7 +694,7 @@ static void mime_init(void)
 
 		snprintf(dconf, sizeof(dconf), "%s/.config/dconf/user", home);
 		if (stat(dconf, &st) == 0)
-			dconf_time = st.st_mtime;
+			dconf_time = st.st_mtim;
 	}
 	load_themes();
 
@@ -882,10 +885,9 @@ static int icon_names(const char *mime, char names[3][256])
 }
 
 /* Each theme in turn with all the names, as GTK does */
-static int theme_find(const char *mime, char *out, size_t outlen)
+static int theme_find_names(char names[][256], int n, char *out, size_t outlen)
 {
-	char names[3][256];
-	int n = icon_names(mime, names), i, t;
+	int i, t;
 
 	for (t = 0; t < nthemes; t++)
 		for (i = 0; i < n; i++)
@@ -894,25 +896,34 @@ static int theme_find(const char *mime, char *out, size_t outlen)
 	return 0;
 }
 
-int mimehost_icon_file(const char *mime, char *out, int outlen)
+static int theme_find(const char *mime, char *out, size_t outlen)
 {
-	char file[PATH_MAX], copy[PATH_MAX];
-	const char *hit;
+	char names[3][256];
+	int n = icon_names(mime, names);
 
-	pthread_once(&once, mime_init);
-	out[0] = 0;
-	pthread_mutex_lock(&theme_lock);
-	check_theme();
+	return theme_find_names(names, n, out, outlen);
+}
 
-	/* Same type as before? */
-	if ((hit = pair_find(found, nfound, mime)))
+/* Remembers the answer for key, also when there is none (empty value) */
+static void remember(const char *key, const char *value)
+{
+	if ((found = grow(found, nfound, sizeof(Pair))))
 	{
-		snprintf(out, outlen, "%s", hit);
-		pthread_mutex_unlock(&theme_lock);
-		return out[0] != 0;
+		found[nfound].key = strdup(key);
+		found[nfound].value = strdup(value);
+		nfound++;
 	}
+}
 
-	if (theme_find(mime, file, sizeof(file)) && cachedir[0])
+/* The cached copy (*.info) of the theme file for key: the type, "name:"
+   and icon names, or "file:" and a PNG file; file is the theme file or the
+   PNG (0: none). Call with theme_lock held */
+static int cached_icon(const char *key, const char *file, char *out, int outlen)
+{
+	char copy[PATH_MAX];
+
+	out[0] = 0;
+	if (file && cachedir[0])
 	{
 		/* <cache>/<theme path with '_' for '/'>.info */
 		size_t used = strlen(cachedir);
@@ -931,15 +942,191 @@ int mimehost_icon_file(const char *mime, char *out, int outlen)
 		}
 	}
 
-	/* Remember the answer, also when there is none */
-	if ((found = grow(found, nfound, sizeof(Pair))))
+	remember(key, out);
+	return out[0] != 0;
+}
+
+/* The program that draws icons the search above does not find (an icon the
+   theme has only as SVG): dopus-dialog --icon (Library/linux_dialog_helper.c),
+   set by linux_mime.c; empty: none */
+static char renderer[PATH_MAX];
+
+void mimehost_set_renderer(const char *program)
+{
+	pthread_mutex_lock(&theme_lock);
+	snprintf(renderer, sizeof(renderer), "%s", program ? program : "");
+	pthread_mutex_unlock(&theme_lock);
+}
+
+/* Lets the renderer draw the first of names that the theme has into the
+   cache (<cache>/render-<n>.info); the path in out. Call with theme_lock
+   held */
+static int render_icon(const char *const names[], int n, char *out, int outlen)
+{
+	static int count;
+	char file[PATH_MAX], size[8], *argv[16];
+	char **env;
+	pid_t pid;
+	int status, i, k = 0;
+	pid_t waited;
+
+	if (!renderer[0] || !cachedir[0] || access(renderer, X_OK) != 0 || n > 10)
+		return 0;
+	make_dirs(cachedir);
+	if (snprintf(file, sizeof(file), "%s/render-%d-%ld.info", cachedir, ++count, (long)getpid()) >= (int)sizeof(file))
+		return 0;
+	snprintf(size, sizeof(size), "%d", ICON_SIZE);
+	argv[k++] = renderer;
+	argv[k++] = "--icon";
+	argv[k++] = size;
+	argv[k++] = file;
+	for (i = 0; i < n; i++)
+		argv[k++] = (char *)names[i];
+	argv[k] = 0;
+	if (!(env = hostenv_environ()))
+		return 0;
+	if (posix_spawn(&pid, renderer, 0, 0, argv, env) != 0)
 	{
-		found[nfound].key = strdup(mime);
-		found[nfound].value = strdup(out);
-		nfound++;
+		hostenv_free(env);
+		return 0;
+	}
+	hostenv_free(env);
+	do
+		waited = waitpid(pid, &status, 0);
+	while (waited < 0 && errno == EINTR);
+	if (waited < 0 || !WIFEXITED(status) || WEXITSTATUS(status) != 0 || access(file, R_OK) != 0)
+		return 0;
+	snprintf(out, outlen, "%s", file);
+	return 1;
+}
+
+/* A cached answer for key: 1 and out set (empty for "none"), else 0 */
+static int cached_answer(const char *key, char *out, int outlen)
+{
+	const char *hit;
+
+	if (!(hit = pair_find(found, nfound, key)))
+		return 0;
+	snprintf(out, outlen, "%s", hit);
+	return 1;
+}
+
+int mimehost_icon_file(const char *mime, char *out, int outlen)
+{
+	char file[PATH_MAX];
+	int ok;
+
+	pthread_once(&once, mime_init);
+	out[0] = 0;
+	pthread_mutex_lock(&theme_lock);
+	check_theme();
+	if (cached_answer(mime, out, outlen))
+		ok = out[0] != 0;
+	else if (theme_find(mime, file, sizeof(file)))
+		ok = cached_icon(mime, file, out, outlen);
+	else
+	{
+		char names[3][256];
+		int n = icon_names(mime, names);
+		const char *args[] = {names[0], names[1], names[2]};
+
+		ok = render_icon(args, n, out, outlen);
+		remember(mime, ok ? out : "");
 	}
 	pthread_mutex_unlock(&theme_lock);
-	return out[0] != 0;
+	return ok;
+}
+
+int mimehost_named_icon_file(const char *const names[], int count, char *out, int outlen)
+{
+	char list[8][256], key[1024], file[PATH_MAX];
+	int n, ok;
+
+	if (count > 8)
+		count = 8;
+	snprintf(key, sizeof(key), "name:");
+	for (n = 0; n < count; n++)
+	{
+		snprintf(list[n], sizeof(list[n]), "%s", names[n]);
+		if (strlen(key) + strlen(names[n]) + 2 < sizeof(key))
+		{
+			strcat(key, names[n]);
+			strcat(key, " ");
+		}
+	}
+	pthread_once(&once, mime_init);
+	out[0] = 0;
+	pthread_mutex_lock(&theme_lock);
+	check_theme();
+	if (cached_answer(key, out, outlen))
+		ok = out[0] != 0;
+	else if (theme_find_names(list, count, file, sizeof(file)))
+		ok = cached_icon(key, file, out, outlen);
+	else
+	{
+		ok = render_icon(names, count, out, outlen);
+		remember(key, ok ? out : "");
+	}
+	pthread_mutex_unlock(&theme_lock);
+	return ok;
+}
+
+int mimehost_desktop_icon(const char *desktop, char *out, int outlen)
+{
+	char line[1024], value[1024] = "";
+	int in_entry = 0, ok = 0;
+	FILE *f;
+
+	out[0] = 0;
+	if (!(f = fopen(desktop, "r")))
+		return 0;
+	while (fgets(line, sizeof(line), f))
+	{
+		line[strcspn(line, "\r\n")] = 0;
+		if (line[0] == '[')
+			in_entry = !strcmp(line, "[Desktop Entry]");
+		else if (in_entry && !strncmp(line, "Icon=", 5))
+		{
+			snprintf(value, sizeof(value), "%s", line + 5);
+			break;
+		}
+	}
+	fclose(f);
+	if (!value[0])
+		return 0;
+
+	/* An image file, or an icon name of the theme */
+	if (value[0] == '/')
+	{
+		char key[PATH_MAX + 8];
+		size_t len = strlen(value);
+		struct stat st;
+
+		if (stat(value, &st) != 0 || !S_ISREG(st.st_mode) || access(value, R_OK) != 0)
+			return 0;
+		snprintf(key, sizeof(key), "file:%s", value);
+		pthread_once(&once, mime_init);
+		pthread_mutex_lock(&theme_lock);
+		if (cached_answer(key, out, outlen))
+			ok = out[0] != 0;
+		else if (len >= 4 && !strcasecmp(value + len - 4, ".png"))
+			ok = cached_icon(key, value, out, outlen);
+		else
+		{
+			const char *args[] = {value};
+
+			ok = render_icon(args, 1, out, outlen);
+			if (ok)
+				remember(key, out);
+		}
+		pthread_mutex_unlock(&theme_lock);
+		return ok;
+	}
+	{
+		const char *names[] = {value};
+
+		return mimehost_named_icon_file(names, 1, out, outlen);
+	}
 }
 
 const char *mimehost_theme_file_for(const char *mime, char *out, int outlen)
@@ -952,4 +1139,17 @@ const char *mimehost_theme_file_for(const char *mime, char *out, int outlen)
 	ok = theme_find(mime, out, outlen);
 	pthread_mutex_unlock(&theme_lock);
 	return ok ? out : 0;
+}
+
+int mimehost_theme_changed(void)
+{
+	int changed;
+
+	pthread_once(&once, mime_init);
+	pthread_mutex_lock(&theme_lock);
+	check_theme();
+	changed = theme_refresh_pending;
+	theme_refresh_pending = 0;
+	pthread_mutex_unlock(&theme_lock);
+	return changed;
 }

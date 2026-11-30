@@ -1,5 +1,6 @@
 #include "config_lib.h"
 #include "config_environment.h"
+#include <dopus/linux_frames.h>
 #include <proto/module.h>
 
 // Update output window settings
@@ -97,8 +98,9 @@ IPCMessage *_config_env_output_window_set(config_env_data *data, UWORD id)
 			  WA_Height,
 			  (IPTR)dims.Height,
 			  WA_Title,
-			  (id == GAD_ENVIRONMENT_OUTPUT_SET) ? (char *)GetGadgetValue(data->option_list, GAD_ENVIRONMENT_OUTPUT_NAME)
-												 : (char *)GetString(locale, MSG_ENVIRONMENT_DEFLISTER_SIZE),
+			  (id == GAD_ENVIRONMENT_OUTPUT_SET)
+				  ? (char *)GetGadgetValue(data->option_list, GAD_ENVIRONMENT_OUTPUT_NAME)
+				  : (char *)GetString(locale, MSG_ENVIRONMENT_DEFLISTER_SIZE),
 			  WA_CloseGadget,
 			  TRUE,
 			  WA_DragBar,
@@ -121,6 +123,10 @@ IPCMessage *_config_env_output_window_set(config_env_data *data, UWORD id)
 			  data->window->WScreen,
 			  WA_WindowName,
 			  DOPUS_WIN_NAME,
+#ifdef DOPUS_AXRT
+			  WA_HostDecoration,
+			  linux_frames_on(),
+#endif
 			  WA_MinWidth,
 			  64,
 			  WA_MinHeight,

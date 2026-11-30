@@ -227,6 +227,7 @@ long LIBFUNC L_ShowPaletteBox(REG(a0, struct Window *parent),
 	short pen_array2[26], slide_gun = -1, ret = -1;
 	short quit_flag = 0;
 	ColourSpec32 spec_backup[2];
+	ObjectDef *objects;
 
 	// Allocate data
 	if (!(data = AllocVec(sizeof(PaletteBoxData), MEMF_CLEAR)))
@@ -241,6 +242,7 @@ long LIBFUNC L_ShowPaletteBox(REG(a0, struct Window *parent),
 		extra = 1;
 
 	// Get dimensions, set to mouse centering
+	objects = extra ? _palette_box_cust_objects : _palette_box_objects;
 	CopyMem((char *)(extra ? &_palette_box_cust_window : &_palette_box_window), (char *)&dims, sizeof(ConfigWindow));
 	dims.char_dim.Left = POS_MOUSE_CENTER;
 	dims.char_dim.Top = POS_MOUSE_CENTER;
@@ -251,6 +253,15 @@ long LIBFUNC L_ShowPaletteBox(REG(a0, struct Window *parent),
 	data->newwin.title = GetString(locale, MSG_SELECT_COLOURS);
 	data->newwin.locale = locale;
 	data->newwin.flags = WINDOW_VISITOR | WINDOW_REQ_FILL | WINDOW_AUTO_KEYS | WINDOW_HOST_FRAME;
+#ifdef DOPUS_AXRT
+	data->newwin.flags |= WINDOW_HOST_TRANSIENT;
+	if (!extra)
+	{
+		objects = _palette_box_request_objects;
+		++dims.char_dim.Height;
+		dims.fine_dim.Height += 10;
+	}
+#endif
 
 	// Copy pen array
 	for (a = 0; a < 16; a++)
@@ -292,8 +303,7 @@ long LIBFUNC L_ShowPaletteBox(REG(a0, struct Window *parent),
 	data->bgpen = *bgpen;
 
 	// Open window
-	if (!(window = palette_box_open(
-			  data, (extra) ? _palette_box_cust_objects : _palette_box_objects, data->pen_array, pen_array2)))
+	if (!(window = palette_box_open(data, objects, data->pen_array, pen_array2)))
 	{
 		// Failed
 		FreeVec(data);
@@ -379,7 +389,11 @@ long LIBFUNC L_ShowPaletteBox(REG(a0, struct Window *parent),
 			{
 			// Close
 			case IDCMP_CLOSEWINDOW:
+#ifdef DOPUS_AXRT
+				quit_flag = 1;
+#else
 				quit_flag = (extra) ? 1 : 2;
+#endif
 				break;
 
 			// Gadget

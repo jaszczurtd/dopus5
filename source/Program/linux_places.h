@@ -33,6 +33,12 @@ static inline BOOL places_media_dir(const char *path)
 // the desktop shows them as disks (backdrop_devices.c)
 short places_media(char names[][PLACES_NAME_LEN], short max);
 
+// The kind of drive of a volume of the desktop (device_name: its name with
+// the colon): PLACESHOST_USB, _OPTICAL or _REMOVABLE (linux_places_host.h)
+// for a medium (by its device in /sys/block), PLACESHOST_DISK for the rest
+// (ROOT:, RAM Disk:)
+short places_media_kind(const char *device_name);
+
 // Is this entry of the DOS list (type LDF_DEVICES, LDF_VOLUMES or
 // LDF_ASSIGNS; name without the colon) shown in the device list?
 BOOL places_shown(ULONG type, struct DosList *entry, const char *name);

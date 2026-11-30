@@ -54,6 +54,9 @@
 #define CONFIG_CHANGE_THIN_BORDERS (1 << 7)	   // Change thin borders setting
 #define CONFIG_CHANGE_THEMES (1 << 8)		   // Themes path changed
 #define CONFIG_CHANGE_SOUNDS (1 << 9)		   // Sounds changed
+#ifdef DOPUS_AXRT
+	#define CONFIG_CHANGE_LINUX_FRAMES (1 << 10)  // Reopen the desktop windows with the new frames
+#endif
 
 // Messages for the button editor
 enum {

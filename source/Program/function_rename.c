@@ -55,11 +55,11 @@ DOPUS_FUNC(function_rename)
 	path->flags |= LISTNF_UPDATE_STAMP;
 
 	// Allocate memory for strings
-	if (!(source_file = AllocVec(1024, MEMF_CLEAR)))
+	if (!(source_file = AllocVec(FUNC_PATH_LEN * 4, MEMF_CLEAR)))
 		return 0;
-	dest_file = source_file + 256;
-	dest_name = dest_file + 256;
-	new_name = dest_name + 256;
+	dest_file = source_file + FUNC_PATH_LEN;
+	dest_name = dest_file + FUNC_PATH_LEN;
+	new_name = dest_name + FUNC_PATH_LEN;
 
 	// Go through entries
 	while ((entry = function_get_entry(handle)))
@@ -75,7 +75,11 @@ DOPUS_FUNC(function_rename)
 		}
 
 		// Build source name
-		function_build_source(handle, entry, source_file);
+		if (!function_build_source(handle, entry, source_file))
+		{
+			ret = 0;
+			break;
+		}
 
 		// Get destination filename
 		strcpy(dest_name, entry->name);
@@ -83,9 +87,17 @@ DOPUS_FUNC(function_rename)
 		// An icon entry?
 		if (entry->flags & FUNCENTF_ICON)
 		{
+			size_t name_len = strlen(new_name);
+
 			// Get new name, tack a .info to the end
-			strcpy(dest_name, new_name);
-			strcat(dest_name, ".info");
+			if (name_len > FUNC_PATH_LEN - sizeof(".info"))
+			{
+				function_error_text(handle, ERROR_LINE_TOO_LONG);
+				ret = 0;
+				break;
+			}
+			memcpy(dest_name, new_name, name_len);
+			memcpy(dest_name + name_len, ".info", sizeof(".info"));
 		}
 
 		// Normal entry
@@ -99,8 +111,18 @@ DOPUS_FUNC(function_rename)
 					instruction->funcargs->FA_Arguments[RENAME_NEWNAME])
 				{
 					// Store names
-					strcpy(data->old_name_edit, FilePart((char *)instruction->funcargs->FA_Arguments[RENAME_NAME]));
-					strcpy(data->new_name_edit, FilePart((char *)instruction->funcargs->FA_Arguments[RENAME_NEWNAME]));
+					const char *old_pattern = FilePart((char *)instruction->funcargs->FA_Arguments[RENAME_NAME]);
+					const char *new_pattern = FilePart((char *)instruction->funcargs->FA_Arguments[RENAME_NEWNAME]);
+
+					if (strlen(old_pattern) >= sizeof(data->old_name_edit) ||
+						strlen(new_pattern) >= sizeof(data->new_name_edit))
+					{
+						function_error_text(handle, ERROR_LINE_TOO_LONG);
+						ret = 0;
+						break;
+					}
+					strcpy(data->old_name_edit, old_pattern);
+					strcpy(data->new_name_edit, new_pattern);
 					ret = 1;
 				}
 
@@ -170,6 +192,8 @@ DOPUS_FUNC(function_rename)
 			// Wildcard rename?
 			if (data->wild_flag)
 			{
+				int match;
+
 				// Progress indicator not shown yet?
 				if (!progress)
 				{
@@ -182,7 +206,15 @@ DOPUS_FUNC(function_rename)
 				}
 
 				// Get new name
-				file_ok = rename_get_wild(data->old_name_edit, data->new_name_edit, entry->name, dest_name);
+				match = rename_get_wild(
+					data->old_name_edit, data->new_name_edit, entry->name, dest_name, sizeof(data->new_name_edit));
+				if (match < 0)
+				{
+					function_error_text(handle, ERROR_LINE_TOO_LONG);
+					ret = 0;
+					break;
+				}
+				file_ok = match > 0;
 			}
 
 			// Still ok?
@@ -201,7 +233,12 @@ DOPUS_FUNC(function_rename)
 			{
 				// Get destination path
 				strcpy(dest_file, handle->source_path);
-				AddPart(dest_file, dest_name, 256);
+				if (!AddPart(dest_file, dest_name, FUNC_PATH_LEN))
+				{
+					function_error_text(handle, ERROR_LINE_TOO_LONG);
+					ret = 0;
+					break;
+				}
 
 				// Check destination is ok
 				if ((stricmp(dest_name, entry->name)) == 0 ||
@@ -263,8 +300,11 @@ DOPUS_FUNC(function_rename)
 						// Was it a link?
 						if (entry->entry && entry->entry->de_Flags & ENTF_LINK)
 						{
-							// Get new name from user string
-							strcpy(handle->s_info->fib_FileName, FilePart(dest_file));
+							// Get new name from user string (cut to what the
+							// FileInfoBlock holds)
+							stccpy(handle->s_info->fib_FileName,
+								   FilePart(dest_file),
+								   sizeof(handle->s_info->fib_FileName));
 
 							// Set type appropriately
 							handle->s_info->fib_DirEntryType =
@@ -272,18 +312,11 @@ DOPUS_FUNC(function_rename)
 						}
 
 						// Add new file to listers
-						function_filechange_addfile(handle, path->path, handle->s_info, 0, 0);
+						function_filechange_addfile(handle, path->path, handle->s_info, 0, 0, FilePart(dest_file));
 
 						// Is it a directory?
 						if (handle->s_info->fib_DirEntryType > 0)
-						{
-							// Make sure paths are terminated
-							AddPart(source_file, "", 256);
-							AddPart(dest_file, "", 256);
-
-							// Rename any buffers showing this
 							function_filechange_rename(handle, source_file, dest_file);
-						}
 					}
 				}
 
@@ -314,95 +347,33 @@ DOPUS_FUNC(function_rename)
 	return ret;
 }
 
-// Given a source and destination "pattern" and an old name, build a new name
-BOOL rename_get_wild(char *src_pattern, char *dst_pattern, char *old_name, char *new_name)
+// Substitute the part matched by the first '*'. Return 0 for no match or an
+// empty result, and -1 when the result will not fit in the destination.
+int rename_get_wild(const char *src_pattern,
+					const char *dst_pattern,
+					const char *old_name,
+					char *new_name,
+					size_t capacity)
 {
-	char *buffer;
-	char *src_prefix, *src_suffix;
-	char *dst_prefix, *dst_suffix;
-	char *keep_bit;
-	int len, prefix_len = 0, suffix_len = 0;
-	int a;
+	const char *src_star = strchr(src_pattern, '*');
+	const char *dst_star = strchr(dst_pattern, '*');
+	size_t name_len = strlen(old_name), keep_len, dst_prefix, dst_suffix;
+	size_t src_prefix = src_star ? (size_t)(src_star - src_pattern) : 0;
+	size_t src_suffix = src_star ? strlen(src_star + 1) : 0;
 
-	if (!(buffer = AllocVec(700, 0)))
+	if (!dst_star || src_prefix > name_len || src_suffix > name_len - src_prefix ||
+		(src_prefix && strnicmp((char *)old_name, (char *)src_pattern, src_prefix) != 0) ||
+		(src_suffix && stricmp((char *)old_name + name_len - src_suffix, (char *)src_star + 1) != 0))
 		return 0;
-	src_prefix = buffer;
-	src_suffix = src_prefix + 140;
-	dst_prefix = src_suffix + 140;
-	dst_suffix = dst_prefix + 140;
-	keep_bit = dst_suffix + 140;
 
-	// Initialise source prefix and suffix
-	src_prefix[0] = 0;
-	src_suffix[0] = 0;
+	keep_len = name_len - src_prefix - src_suffix;
+	dst_prefix = dst_star - dst_pattern;
+	dst_suffix = strlen(dst_star + 1);
+	if (dst_prefix >= capacity || keep_len >= capacity - dst_prefix || dst_suffix >= capacity - dst_prefix - keep_len)
+		return -1;
 
-	// Get length of source pattern
-	len = strlen(src_pattern);
-
-	// Look for * in source pattern
-	for (a = 0; a < len; a++)
-	{
-		// Found a *
-		if (src_pattern[a] == '*')
-		{
-			// Get prefix (bit before *)
-			strcpy(src_prefix, src_pattern);
-			prefix_len = a;
-			src_prefix[prefix_len] = 0;
-
-			// Get suffix (bit after *)
-			strcpy(src_suffix, src_pattern + a + 1);
-			suffix_len = len - a - 1;
-			break;
-		}
-	}
-
-	// Look for * in destination pattern
-	for (a = 0; dst_pattern[a]; a++)
-	{
-		// Found a *
-		if (dst_pattern[a] == '*')
-		{
-			// Get prefix
-			strcpy(dst_prefix, dst_pattern);
-			dst_prefix[a] = 0;
-
-			// Get suffix
-			strcpy(dst_suffix, dst_pattern + a + 1);
-			break;
-		}
-	}
-
-	// Get old name length
-	len = strlen(old_name);
-
-	// If no prefix, or the old name matches the prefix
-	if ((prefix_len == 0 || (strnicmp(old_name, src_prefix, prefix_len)) == 0) &&
-
-		// If no suffix, or old name matches the suffix
-		(suffix_len == 0 || (len >= suffix_len && (stricmp(&old_name[len - suffix_len], src_suffix)) == 0)))
-	{
-		// Get length of bit to keep
-		len -= prefix_len + suffix_len;
-
-		// Copy bit we are keeping
-		CopyMem(old_name + prefix_len, keep_bit, len);
-		keep_bit[len] = 0;
-
-		// Build new name
-		strcpy(new_name, dst_prefix);
-		strcat(new_name, keep_bit);
-		strcat(new_name, dst_suffix);
-
-		// New name is valid?
-		if (new_name[0] != 0)
-		{
-			FreeVec(buffer);
-			return 1;
-		}
-	}
-
-	// Invalid (didn't match)
-	FreeVec(buffer);
-	return 0;
+	memcpy(new_name, dst_pattern, dst_prefix);
+	memcpy(new_name + dst_prefix, old_name + src_prefix, keep_len);
+	memcpy(new_name + dst_prefix + keep_len, dst_star + 1, dst_suffix + 1);
+	return new_name[0] != 0;
 }

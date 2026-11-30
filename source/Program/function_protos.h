@@ -76,7 +76,7 @@ DOPUS_FUNC(function_reset);
 DOPUS_FUNC(function_loadfonts);
 DOPUS_FUNC(function_stopsniffer);
 
-BOOL rename_get_wild(char *, char *, char *, char *);
+int rename_get_wild(const char *, const char *, const char *, char *, size_t);
 ExternalEntry *new_external_entry(FunctionHandle *handle, char *path);
 
 void network_get_info(NetworkInfo *, DirBuffer *, struct DevProc *, UWORD, UWORD, ULONG);

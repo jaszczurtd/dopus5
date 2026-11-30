@@ -22,6 +22,7 @@ For more information on Directory Opus for Windows please see:
 */
 
 #include "dopus.h"
+#include <dopus/linux_frames.h>
 
 IPC_EntryProto(backdrop_group_handler, static);
 
@@ -766,6 +767,10 @@ BOOL backdrop_show_group(GroupData *group)
 										 DOPUS_WIN_NAME,
 										 WA_BackFill,
 										 &group->pattern,
+#ifdef DOPUS_AXRT
+										 WA_HostDecoration,
+										 linux_frames_on(),
+#endif
 										 TAG_END)))
 		return 0;
 

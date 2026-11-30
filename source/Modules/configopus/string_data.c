@@ -29,6 +29,7 @@ static const struct
 	{MSG_LINUX_TERMINAL_KEEP, "_Keep open after a command"},
 	{MSG_LINUX_DESKTOP_FONTS, "Fonts of the _Linux Desktop"},
 	{MSG_LINUX_DESKTOP_FRAMES, "F_rames of the Linux Desktop"},
+	{MSG_LINUX_NAME_ROWS, "_Name rows"},
 	{MSG_ENVIRONMENT_SCREENMODE_WB_USE, "Linux desktop"},
 	{MSG_ENVIRONMENT_OPTIONS_ENABLE_SHORTCUTS, "'Create Shortcut' in desktop _icon menus"},
 	{MSG_ENVIRONMENT_OPTIONS_ICONPOS, "Store icon positions in .info files"},

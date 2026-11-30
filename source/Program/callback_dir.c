@@ -70,7 +70,7 @@ void ASM SAVEDS HookFileSet(REG(a0, Lister *lister), REG(a1, DirEntry *entry), R
 		// Name
 		case HFFS_NAME:
 			if (tag->ti_Data)
-				stccpy(entry->de_Node.dn_Name, (char *)tag->ti_Data, entry->de_NameLen - 1);
+				stccpy(entry->de_Node.dn_Name, (char *)tag->ti_Data, entry->de_NameLen);
 			DOPUS_ATOMIC_OR(lister->more_flags, LISTERF_NEED_RECALC);
 			break;
 

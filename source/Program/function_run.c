@@ -22,6 +22,9 @@ For more information on Directory Opus for Windows please see:
 */
 
 #include "dopus.h"
+#ifdef DOPUS_AXRT
+	#include <dopus/linux_filechooser.h>
+#endif
 
 static int function_run_instruction(FunctionHandle *handle, InstructionParsed *instruction);
 
@@ -126,7 +129,7 @@ short function_run(FunctionHandle *handle)
 		if (path)
 		{
 			strcpy(handle->source_path, path->path);
-			AddPart(handle->source_path, "", 512);
+			AddPart(handle->source_path, "", sizeof(handle->source_path));
 		}
 		else
 			handle->source_path[0] = 0;
@@ -572,12 +575,21 @@ short function_check_single(FunctionHandle *handle, long type, long usetype, sho
 					FRF_PRIVATEIDCMP,
 					ASLFR_Flags2,
 					FRF_DRAWERSONLY,
+#ifdef DOPUS_AXRT
+					AXRT_ASL_FILE_CAPACITY,
+					(IPTR)sizeof(handle->dest_path),
+#endif
 					TAG_END))
 			{
 				// Build path name
-				strcpy(handle->work_buffer, handle->filereq->fr_Drawer);
-				AddPart(handle->work_buffer, handle->filereq->fr_File, 256);
-				sel = -1;
+				sel = -2;
+				if (handle->filereq->fr_Drawer && handle->filereq->fr_File &&
+					strlen(handle->filereq->fr_Drawer) < sizeof(handle->dest_path))
+				{
+					strcpy(handle->work_buffer, handle->filereq->fr_Drawer);
+					if (AddPart(handle->work_buffer, handle->filereq->fr_File, sizeof(handle->dest_path)))
+						sel = -1;
+				}
 			}
 
 			// Cancelled

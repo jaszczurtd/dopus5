@@ -477,6 +477,10 @@ static void environment_linux_fixed(Cfg_Environment *env)
 {
 	env->env->screen_mode = MODE_WORKBENCHUSE;
 	env->env->display_options &= ~DISPOPTF_USE_WBINFO;
+
+	// File names of Linux are up to 255 bytes long; a shorter limit would
+	// cut them in the listers and the functions would miss the files
+	env->env->settings.max_filename = MAX_FILENAME_LEN;
 }
 
 // Then, once: the WBPattern prefs off (environment_linux_no_wbpattern())
@@ -598,9 +602,8 @@ BOOL environment_desktop_font(char *name, short len, UWORD *size)
 
 // The variable dopus/LinuxFonts (ENVARC:) tells linuxfonts.py at the next
 // start whether the fonts of the runtime become those of the desktop: "1"
-// with ENVF_LINUX_FONTS, "0" without. dopus/LinuxFrames tells the editors
-// (OpenConfigWindow() with WINDOW_HOST_FRAME) whether they open in the
-// frame of the window manager: "1" with ENVF_LINUX_FRAMES
+// with ENVF_LINUX_FONTS, "0" without. dopus/LinuxFrames tells the library
+// and modules whether to open windows with the desktop's frames.
 void environment_linux_vars(Cfg_Environment *env)
 {
 	SetEnv("dopus/LinuxFonts", (env->env->env_flags & ENVF_LINUX_FONTS) ? "1" : "0", TRUE);
@@ -1638,8 +1641,13 @@ IPC_EntryCode(environment_proc)
 
 	// Do startup
 	if ((ipc = IPC_ProcStartup((IPTR *)&packet, 0)) && (load_port = CreateMsgPort()) &&
-		(locked = environment_lock_load(&load_request, load_port)) && (path = AllocVec(256, 0)))
+		(locked = environment_lock_load(&load_request, load_port)) && (path = AllocVec(DOPUS_PATH_SIZE, 0)))
 	{
+		char *drawer = "DOpus5:Environment/";
+#ifdef DOPUS_AXRT
+		if (!strnicmp(environment->path, "DOPUSPROFILE:", 13))
+			drawer = "DOPUSPROFILE:";
+#endif
 		// Get name, either from packet or current env name
 		strcpy(path, (packet->type == -1) ? packet->name : environment->path);
 
@@ -1657,9 +1665,10 @@ IPC_EntryCode(environment_proc)
 			if (!(request_file(GUI->window,
 							   GetString(&locale, MSG_ENVIRONMENT_SELECT_FILE),
 							   path,
-							   "DOpus5:Environment/",
+							   drawer,
 							   FRF_PRIVATEIDCMP,
-							   0)))
+							   0,
+							   DOPUS_PATH_SIZE)))
 				break;
 
 		// Name supplied to load environment
@@ -1734,7 +1743,7 @@ IPC_EntryCode(environment_proc)
 #endif
 			)
 			{
-				char edit_path[256];
+				char edit_path[DOPUS_PATH_SIZE];
 
 				// Configure environment
 				strcpy(edit_path, environment->path);
@@ -1820,9 +1829,10 @@ IPC_EntryCode(environment_proc)
 				if (!(request_file(GUI->window,
 								   GetString(&locale, MSG_ENVIRONMENT_ENTER_NAME),
 								   path,
-								   "DOpus5:Environment/",
+								   drawer,
 								   FRF_DOSAVEMODE | FRF_PRIVATEIDCMP,
-								   0)))
+								   0,
+								   DOPUS_PATH_SIZE)))
 					break;
 
 				// Open status

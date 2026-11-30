@@ -1,17 +1,14 @@
 #!/usr/bin/env bash
-# gui-quit.sh: ASL requesters stay open for the SIGTERM that run-tests.sh
-# sends next (as at a logout): a module asking for a file (the Desktop
-# picture of the Environment editor), a function asking for its destination
-# (Copy without a destination lister, its source lister busy) and a button
-# bank asking which bank to load (Settings/Buttons/Load..., a requester
-# process of the library; its requester covers the top of the lister, so it
-# comes last). A process waiting in an ASL requester does not read its quit
-# message, and DOpus waited for it forever (Program/linux_session.c).
+# Leave the file choosers of the Environment editor, Copy and the
+# button bank open for the SIGTERM run-tests.sh sends next.
 # shellcheck source=lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
-# opened <list>: a window opened since that list of windows_now
-opened() { [[ -n $(new_windows "$1") ]]; }
+chooser_windows() { xd search --onlyvisible --classname '^dopus-dialog$' 2>/dev/null | sort; }
+new_chooser() { comm -13 <(printf '%s\n' "$1") <(chooser_windows) | head -n 1; }
+opened() { [[ -n $(new_chooser "$1") ]]; }
+# Keep the chooser open while exposing the lister and the screen menus.
+move_chooser() { xd windowmove "$(new_chooser "$1")" 980 480; }
 settings_menu() { # settings_menu <x> <y> [<x> <y>]: an item, or one of a submenu
     screen_menu 158
     xd mousemove "$1" "$2"; sleep 0.5
@@ -19,37 +16,43 @@ settings_menu() { # settings_menu <x> <y> [<x> <y>]: an item, or one of a submen
     xd mouseup 3
 }
 
+# Prepare the source before a chooser can cover the lister.
+Q=$TEST_WORK/quit; rm -rf "$Q"; mkdir -p "$Q"; echo a > "$Q/a.txt"
+source_ready=1
+if goto_dir left "$Q"; then
+    click_row "$ROW1"
+    source_ready=0
+fi
+
 # Settings/Environment..., the Backgrounds page (first in the list, scrolled
 # to its top), the file button of the Desktop picture
-settings_menu 186 128
+settings_menu 186 96
 r=1
 if wait_until "$(scaled 20)" env_editor; then
     pause 2
     eval "$(window_shell "$(env_editor)")"
     for _ in 1 2 3 4 5 6 7 8 9 10; do xd mousemove $((X + 131)) $((Y + 270)) click 1; sleep 0.2; done
     xd mousemove $((X + 33)) $((Y + 42)) click 1; pause 1.5
-    before=$(windows_now)
+    before=$(chooser_windows)
     xd mousemove $((X + 222)) $((Y + 73)) click 1
-    wait_until "$(scaled 20)" opened "$before" && r=0
+    wait_until "$(scaled 20)" opened "$before" && move_chooser "$before" && r=0
 fi
 step "the file requester of the Environment editor is open" $r
 pause 1
 
 # Copy of a file without a destination lister: the function asks for one
-Q=$TEST_WORK/quit; rm -rf "$Q"; mkdir -p "$Q"; echo a > "$Q/a.txt"
 r=1
-if goto_dir left "$Q"; then
-    click_row "$ROW1"
-    before=$(windows_now)
+if [[ $source_ready == 0 ]]; then
+    before=$(chooser_windows)
     click "$BUTTON_COPY"
-    wait_until "$(scaled 20)" opened "$before" && r=0
+    wait_until "$(scaled 20)" opened "$before" && move_chooser "$before" && r=0
 fi
 step "Copy without a destination asks for one in a requester" $r
 pause 1
 
 # Settings/Buttons/Load...: a new bank whose process asks for the file
-before=$(windows_now)
-settings_menu 186 236 340 297
+before=$(chooser_windows)
+settings_menu 186 204 340 265
 r=1; wait_until "$(scaled 20)" opened "$before" && r=0
 step "the file requester of Settings/Buttons/Load... is open" $r
 pause 2

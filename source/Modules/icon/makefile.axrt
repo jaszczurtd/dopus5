@@ -1,5 +1,6 @@
 # AxRT build of this component; shared rules and variables in axrt.mk.
 include makefile.objs
+COMMON_OBJS   += icon_disk_linux.o
 
 AXRT_TOP      := ../..
 AXRT_KIND     := module

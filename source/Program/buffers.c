@@ -22,6 +22,9 @@ For more information on Directory Opus for Windows please see:
 */
 
 #include "dopus.h"
+#ifdef DOPUS_AXRT
+	#include "linux_launch.h"
+#endif
 
 #include <libraries/multiuser.h>
 #include <proto/multiuser.h>
@@ -108,6 +111,7 @@ BOOL buffer_freedir(DirBuffer *buffer, BOOL clear_handler)
 	buffer->buf_OldHorizOffset = -1;
 	buffer->buf_VertOffset = 0;
 	buffer->buf_TotalEntries[0] = 0;
+	LISTER_LINES_CLEAR(buffer);
 	buffer->buf_SelectedFiles[0] = 0;
 	buffer->buf_SelectedDirs[0] = 0;
 	buffer->buf_SelectedBytes[0] = 0;
@@ -316,9 +320,44 @@ DirEntry *create_file_entry_fib(DirBuffer *buffer,
 								char *description,
 								NetworkInfo *network_info)
 {
+	return create_file_entry_fib_named(buffer, lock, fib, 0, entry_subtype, display_string, description, network_info);
+}
+
+// The same with a name of its own (0: the name in the FileInfoBlock)
+DirEntry *create_file_entry_fib_named(DirBuffer *buffer,
+									  BPTR lock,
+									  struct FileInfoBlock *fib,
+									  char *name,
+									  short entry_subtype,
+									  char *display_string,
+									  char *description,
+									  NetworkInfo *network_info)
+{
+#ifdef DOPUS_AXRT
+	char full[MAX_FILENAME_LEN];
+
+	// The runtime cuts a name in a FileInfoBlock at 107 characters: a longer
+	// name of Linux comes back from the directory being read. Callers without
+	// a directory lock can supply synthetic entries (FTP, archives, ARexx).
+	if (!name && lock)
+	{
+		int match = linux_full_name(lock, buffer->buf_Path, fib->fib_FileName, fib->fib_DiskKey, full, sizeof(full));
+
+		if (match < 0)
+		{
+			SetIoErr(ERROR_OBJECT_NOT_FOUND);
+			return NULL;
+		}
+		if (match > 0)
+			name = full;
+	}
+#endif
+	if (!name)
+		name = fib->fib_FileName;
+
 	return create_file_entry(buffer,
 							 lock,
-							 fib->fib_FileName,
+							 name,
 							 GETFIBSIZE(fib),
 							 fib->fib_DirEntryType,
 							 &fib->fib_Date,
@@ -829,6 +868,7 @@ DirEntry *add_file_entry(DirBuffer *buffer, DirEntry *newentry, DirEntry *add_po
 
 	// Increment buffer entry count
 	++buffer->buf_TotalEntries[0];
+	LISTER_LINES_ADD(buffer, newentry);
 
 	// A file?
 	if (newentry->de_Node.dn_Type < 0)
@@ -879,6 +919,7 @@ void remove_file_entry(DirBuffer *buffer, DirEntry *entry)
 	{
 		// Decrement list total count of entries
 		--buffer->buf_TotalEntries[0];
+		LISTER_LINES_SUB(buffer, entry);
 
 		// Is entry a file?
 		if (entry->de_Node.dn_Type <= ENTRY_FILE)

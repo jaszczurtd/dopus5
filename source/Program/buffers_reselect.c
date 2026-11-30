@@ -35,7 +35,7 @@ void InitReselect(ReselectionData *data)
 void MakeReselect(ReselectionData *data, DirBuffer *buffer, ULONG flags)
 {
 	DirEntry *entry, *top_entry = 0;
-	long count;
+	long count, top_index = 0;
 
 	// Free existing reselection list
 	ClearMemHandle(data->memory);
@@ -54,6 +54,9 @@ void MakeReselect(ReselectionData *data, DirBuffer *buffer, ULONG flags)
 	// Allocate memory pool
 	if (!data->memory && !(data->memory = NewMemHandle(2048, 300, MEMF_CLEAR)))
 		return;
+
+	// The index of the entry at the top row (buf_VertOffset counts rows)
+	lister_entry_at_line(buffer, buffer->buf_VertOffset, 0, &top_index);
 
 	// Go through file list
 	for (entry = (DirEntry *)buffer->entry_list.mlh_Head, count = 0; entry->de_Node.dn_Succ;)
@@ -91,8 +94,8 @@ void MakeReselect(ReselectionData *data, DirBuffer *buffer, ULONG flags)
 		// Initial loop?
 		if (count > -1)
 		{
-			// Is this the top entry?
-			if (count == buffer->buf_VertOffset)
+			// Is this the top entry? (the entry at the top row)
+			if (count == top_index)
 				top_entry = entry;
 
 			// Last entry in list?
@@ -171,8 +174,9 @@ void DoReselect(ReselectionData *data, Lister *lister, BOOL no_move)
 	if (!no_move)
 	{
 		if (top_pos < 0)
-			top_pos = data->v_offset;
-		buffer->buf_VertOffset = top_pos;
+			buffer->buf_VertOffset = data->v_offset;
+		else
+			buffer->buf_VertOffset = lister_line_of_index(buffer, top_pos);
 		buffer->buf_HorizOffset = data->h_offset;
 	}
 }

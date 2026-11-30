@@ -78,6 +78,12 @@ void config_drag_start_window(CfgDragInfo *, struct Window *, struct Rectangle *
 
 char *function_label(Cfg_ButtonFunction *);
 BOOL config_filereq(struct Window *window, ULONG title, char *path, char *defpath, short flags);
+BOOL config_filereq_sized(struct Window *window,
+						  ULONG title,
+						  char *path,
+						  char *defpath,
+						  short flags,
+						  unsigned int capacity);
 BOOL config_valid_path(char *path);
 
 Cfg_Instruction *instruction_from_wbarg(struct WBArg *, APTR);

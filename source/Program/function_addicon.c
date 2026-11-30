@@ -154,9 +154,14 @@ DOPUS_FUNC(function_addicon)
 		if (!(isicon(entry->name)))
 		{
 			// Build source and icon name
-			function_build_source(handle, entry, handle->work_buffer);
-			strcpy(handle->work_buffer + 384, handle->work_buffer);
-			strcat(handle->work_buffer + 384, ".info");
+			if (!function_build_source(handle, entry, handle->work_buffer) ||
+				strlen(handle->work_buffer) + sizeof(".info") > sizeof(handle->work_buffer) - FUNC_PATH_LEN)
+			{
+				ret = 0;
+				break;
+			}
+			strcpy(handle->work_buffer + FUNC_PATH_LEN, handle->work_buffer);
+			strcat(handle->work_buffer + FUNC_PATH_LEN, ".info");
 
 			// Need confirmation?
 			if (data->confirm_each)
@@ -164,12 +169,15 @@ DOPUS_FUNC(function_addicon)
 				BPTR lock;
 
 				// Does icon exist?
-				if ((lock = Lock(handle->work_buffer + 384, ACCESS_READ)))
+				if ((lock = Lock(handle->work_buffer + FUNC_PATH_LEN, ACCESS_READ)))
 				{
+					char name[35];
+
 					UnLock(lock);
 
 					// Build message
-					lsprintf(handle->work_buffer + 800, GetString(&locale, MSG_ICON_ALREADY_EXISTS), entry->name);
+					get_trunc_filename(entry->name, name);
+					lsprintf(handle->work_buffer + 800, GetString(&locale, MSG_ICON_ALREADY_EXISTS), name);
 
 					// Display requester
 					if (!(ret = function_request(handle,
@@ -273,7 +281,8 @@ DOPUS_FUNC(function_addicon)
 						// Display error requester
 						if ((ret = function_error(handle, entry->name, MSG_ADDICONING, err)) == -1 || ret == 0)
 							break;
-						function_build_source(handle, entry, handle->work_buffer);
+						if (!function_build_source(handle, entry, handle->work_buffer))
+							break;
 					}
 
 					// Success?

@@ -160,6 +160,11 @@ fi
 
 # Icon theme fixture and the environment of DOpus and of the tests
 python3 "$tests/theme.py" make "$work/xdg"
+# GTK reads the MIME database and the compiled GSettings schemas from the
+# isolated XDG data directory, alongside the test icon theme.
+cp -RL -- /usr/share/mime "$work/xdg/mime" &&
+    install -D -m 644 -- /usr/share/glib-2.0/schemas/gschemas.compiled "$work/xdg/glib-2.0/schemas/gschemas.compiled" || {
+    echo "run-tests: could not copy the GTK data files" >&2; exit 1; }
 real_home=$HOME
 if [[ -z ${XAUTHORITY:-} && -f $real_home/.Xauthority ]]; then
     export XAUTHORITY=$real_home/.Xauthority
@@ -167,6 +172,8 @@ fi
 # the window manager reads its GSettings schemas from the system data dirs
 host_data_dirs=${XDG_DATA_DIRS:-/usr/local/share:/usr/share}
 export HOME=$work/home XDG_CONFIG_HOME=$work/home/.config XDG_CACHE_HOME=$work/home/.cache
+export DOPUS_PORTABLE=1
+unset DOPUS_ENVIRONMENT_DIR
 export XDG_DATA_HOME=$work/home/.local/share XDG_DATA_DIRS=$work/xdg
 export TEST_WORK=$work/files
 # a failing GUI step leaves a screenshot here (lib.sh)
@@ -177,11 +184,12 @@ export AXRT_RAM_DIR=$work/ram
 mkdir -m 700 "$AXRT_RAM_DIR"
 # the XDG desktop directory, which the desktop of DOpus shows (gui-desktop.sh)
 mkdir -p "$HOME/Desktop"
-# xdg-open, gio and the terminal of the desktop that only record what DOpus
-# hands to the desktop (gui-open.sh, gui-execute.sh): "<working
-# directory>|<arguments>" in $TEST_WORK/<name>.log
+# xdg-open, gio, the terminal, lp and gnome-disks of the desktop that only
+# record what DOpus hands to the desktop (gui-open.sh, gui-execute.sh,
+# gui-menus.sh, gui-media.sh): "<working directory>|<arguments>" in
+# $TEST_WORK/<name>.log
 mkdir -p "$work/bin"
-for fake in xdg-open gio x-terminal-emulator; do
+for fake in xdg-open gio x-terminal-emulator lp gnome-disks; do
     # shellcheck disable=SC2016 # $PWD and $* belong to the fake script
     printf '#!/bin/sh\nprintf "%%s|%%s\\n" "$PWD" "$*" >> "$TEST_WORK/%s.log"\n' "$fake" > "$work/bin/$fake"
     chmod +x "$work/bin/$fake"
@@ -191,6 +199,16 @@ done
 # "Press Enter" ends at once)
 # shellcheck disable=SC2016 # $1, $@ and $TEST_WORK belong to the fake script
 printf '[ "$1" = -e ] && shift && exec "$@" >> "$TEST_WORK/x-terminal-emulator.out" 2>&1\n' >> "$work/bin/x-terminal-emulator"
+# gsettings for the icon theme of the session (Program/linux_mime_host.c):
+# the name in $TEST_WORK/icon-theme while that file exists (gui-themeicons.sh
+# changes the theme in the session), every other call to the real program
+# shellcheck disable=SC2016 # $1, $3 and $TEST_WORK belong to the fake script
+printf '%s\n' '#!/bin/sh' \
+    'if [ "$1" = get ] && [ "$3" = icon-theme ] && [ -f "$TEST_WORK/icon-theme" ]; then' \
+    '    printf "'"'"'%s'"'"'\n" "$(cat "$TEST_WORK/icon-theme")"; exit 0' \
+    'fi' \
+    'exec /usr/bin/gsettings "$@"' > "$work/bin/gsettings"
+chmod +x "$work/bin/gsettings"
 export PATH=$work/bin:$PATH
 # the one desktop application of the run, for plain text and PNG pictures:
 # a double-click hands such files to xdg-open (gui-open.sh, gui-ramdisk.sh),
@@ -316,7 +334,7 @@ build_xwdlines() {
 
 # build_probe <name>: tests/probes/<name>.c for AxRT into the work directory
 build_probe() {
-    gcc -specs="$sdk/lib/axrt.specs" -I"$sdk/include" -fPIC -O2 -g -Wall -Wno-pointer-sign "$tests/probes/$1.c" \
+    gcc -specs="$sdk/lib/axrt.specs" -I"$sdk/include" -idirafter "$repo/source/Include" -fPIC -O2 -g -Wall -Wno-pointer-sign "$tests/probes/$1.c" \
         "$sdk/lib/axrt.ld" -L"$sdk/lib" -shared -o "$work/probes/$1" > "$logs/probe-$1-build.log" 2>&1
 }
 
@@ -388,6 +406,51 @@ frames_host() {
     read -r _ bx by bw bh <<< "$box"
     r=1; [[ $bx == 0 && $by == 0 && ${bw:-0} -gt 1000 && ${bh:-0} -gt 600 ]] && r=0
     record "frames: maximised by the window manager, the window of Intuition moves and grows ($box)" $r
+    # the drag bar and the size gadget of Intuition under the window manager:
+    # it moves and resizes the X window during the drag (AxRT,
+    # _NET_WM_MOVERESIZE), Intuition knows the new box afterwards, and the
+    # next click reaches a gadget (the release went to the window manager)
+    log=$logs/probe-frames-wm-drag.log
+    if frames_start wm-drag; then
+        sleep 1
+        # a quick click on the drag bar stays a click: nothing moves
+        xdotool mousemove 210 66 click 1; sleep 1
+        frames_step 2; sleep 1
+        box=$(grep '^box' "$log" | tail -n 1)
+        r=1; [[ $box == "box 60 60 300 160" ]] && r=0
+        record "frames: a quick click on the drag bar of Intuition moves nothing ($box)" $r
+        xdotool mousemove 210 66 mousedown 1; sleep 0.4
+        xdotool mousemove 230 76; sleep 0.4; xdotool mousemove 250 86; sleep 0.6
+        mid=$(xwininfo -id "$frames_window" 2>/dev/null | awk '/Absolute upper-left X:/ { print $4 }')
+        xdotool mousemove 290 106; sleep 0.4; xdotool mouseup 1
+        sleep 1.5
+        frames_step 2; sleep 1
+        box=$(grep '^box' "$log" | tail -n 1)
+        r=1; [[ ${mid:-60} -gt 60 && $box == "box 140 100 300 160" ]] && r=0
+        record "frames: the drag bar of Intuition moves the window with the window manager, during the drag (x ${mid:-?} midway, $box)" $r
+        # no outline left on the screen: left of the window, where the old
+        # place was, the root window stays black
+        left=$(xwd -silent -root 2>/dev/null | xwdtopnm 2>/dev/null |
+            pnmcut -left 0 -top 40 -width 135 -height 240 2>/dev/null | pamsumm -sum -brief 2>/dev/null)
+        r=1; [[ $left == 0 ]] && r=0
+        record "frames: no outline of the drag left on the screen (sum of the pixels left of the window ${left:-?})" $r
+        # the size gadget, bottom right corner: 50 wider, 30 higher
+        xdotool mousemove $((140 + 300 - 5)) $((100 + 160 - 5)) mousedown 1; sleep 0.4
+        xdotool mousemove $((140 + 300 + 15)) $((100 + 160 + 10)); sleep 0.6
+        midw=$(xwininfo -id "$frames_window" 2>/dev/null | awk '/^  Width:/ { print $2 }')
+        xdotool mousemove $((140 + 300 + 45)) $((100 + 160 + 25)); sleep 0.4; xdotool mouseup 1
+        r=1; frames_wait "$log" '^event newsize 350 190' 10 && [[ ${midw:-300} -gt 300 ]] && r=0
+        record "frames: the size gadget of Intuition resizes the window with the window manager, during the drag (width ${midw:-?} midway)" $r
+        # a click on the close gadget afterwards arrives (its middle: the
+        # gadget starts about 8 pixels from the left edge)
+        sleep 1
+        xdotool mousemove $((140 + 15)) $((100 + 15)) click 1
+        r=1; frames_wait "$log" '^event closewindow' 10 && r=0
+        record "frames: after the drags a click reaches the close gadget (no button left down)" $r
+    else
+        record "frames: window for the drags" 1
+    fi
+    frames_end
     # with the frame
     log=$logs/probe-frames-wm-host.log
     if ! frames_start wm-host FRAMES_HOST=1; then
@@ -487,7 +550,7 @@ if want probes; then
             record "probe $name (build)" 1
             continue
         fi
-        [[ $name == windowbox || $name == frames ]] && continue # below, measured on the X server
+        [[ $name == windowbox || $name == frames || $name == dialogs || $name == mounts ]] && continue # below
         (cd "$run" && LD_LIBRARY_PATH=$run/lib META_DIR=ROOT:${TEST_WORK#/}/meta \
             ICON_A=ROOT:${TEST_WORK#/}/icons/a ICON_B=ROOT:${TEST_WORK#/}/icons/b PICTURES_DIR=ROOT:${PICTURES#/} \
             timeout 180 "$work/probes/$name") > "$logs/probe-$name.log" 2>&1 < /dev/null
@@ -561,6 +624,157 @@ if want probes; then
         record "probe frames: a window opened active has its frame drawn without a window manager" $status
         echo "$([[ $status == 0 ]] && echo PASS || echo FAIL) probe frames, frame of an active window without a window manager"
     fi
+    # The mounts as DOpus reads them (Include/dopus/linux_mounts.h: the
+    # device list, Disk Info, Format): probes/mounts.c gives type, source and
+    # mount point for AxRT names, findmnt the same for their Linux paths
+    if [[ -x $work/probes/mounts ]]; then
+        (cd "$run" && LD_LIBRARY_PATH=$run/lib MOUNTS_NAMES='ROOT:|RAM:|HOME:|ROOT:proc' \
+            timeout 120 "$work/probes/mounts") > "$logs/probe-mounts.log" 2>&1 < /dev/null
+        status=0
+        grep -q "^result: PASS" "$logs/probe-mounts.log" || status=1
+        while IFS='|' read -r name host type src point; do
+            [[ -n $host && $host != none ]] || continue
+            # Raw columns escape spaces and backslashes. Drop findmnt's
+            # subvolume/bind-root suffix, which /proc/self/mounts omits.
+            read -r want_type want_src want_point < <(
+                findmnt --raw --noheadings --nofsroot -o FSTYPE,SOURCE,TARGET --target "$host" 2>/dev/null | tail -n 1)
+            printf -v want '%b|%b|%b' "$want_type" "$want_src" "$want_point"
+            if [[ "$type|$src|$point" != "$want" ]]; then
+                status=1
+                echo "mismatch $name: $type|$src|$point, findmnt $want" >> "$logs/probe-mounts.log"
+            fi
+        done < <(grep -v '^result:' "$logs/probe-mounts.log" | grep '|')
+        record "probe mounts: type, device and mount point as findmnt shows them" $status
+        echo "$([[ $status == 0 ]] && echo PASS || echo FAIL) probe mounts"
+    fi
+    # Dialogs of the Linux desktop for simple requesters (Library/linux_dialog.c,
+    # its helper DOpus5/dopus-dialog, AxRT 075 _AXRT_WINDOW): probes/dialogs.c
+    # opens dopus5.library with the window frames of the Linux desktop on and
+    # asks for requesters; the steps answer them with keys
+    dialogs_log=$logs/probe-dialogs.log
+    dialogs_mark() { dialogs_seen=$(($(wc -l < "$dialogs_log") + 1)); }
+    dialogs_new() { tail -n +"$dialogs_seen" "$dialogs_log"; }
+    dialogs_wait() { # dialogs_wait <pattern> [limit s]: a line of the probe after the mark
+        local i
+        for ((i = 0; i < ${2:-20} * 10; i++)); do
+            dialogs_new | grep -q "$1" && return 0
+            kill -0 "$dialogs_pid" 2>/dev/null || return 1
+            sleep 0.1
+        done
+        return 1
+    }
+    # dialogs_ask <step> <name> <key> <result>: the step, its window of that
+    # name, the key, and the result the probe prints; sets dialog_window
+    dialog_window=
+    dialogs_window() { # dialogs_window <class option> <pattern> <name>: first match, 10 s
+        local i
+        for i in $(seq 100); do
+            dialog_window=$(comm -12 <(xdotool search --onlyvisible "$1" "$2" 2>/dev/null | sort) \
+                <(xdotool search --onlyvisible --name "^$3\$" 2>/dev/null | sort) | head -n 1)
+            [[ -n $dialog_window ]] && return 0
+            sleep 0.1
+        done
+        return 1
+    }
+    dialogs_key() { xdotool windowfocus "$dialog_window" 2>/dev/null; sleep 0.3; xdotool key "$1"; }
+    dialogs_ask() {
+        dialogs_mark
+        touch "$work/dialogs-step$1"
+        dialogs_window "${dialogs_class[@]}" "$2" || return 1
+        sleep 0.5
+        dialogs_key "$3"
+        dialogs_wait "^result $4\$" 10
+    }
+    if [[ -x $work/probes/dialogs ]]; then
+        rm -f "$work"/dialogs-step*
+        (cd "$run" && LD_LIBRARY_PATH=$run/lib DIALOGS_STEP=ROOT:${work#/}/dialogs-step \
+            DIALOGS_DOPUS=ROOT:${run#/}/DOpus5 timeout 300 "$work/probes/dialogs") > "$dialogs_log" 2>&1 < /dev/null &
+        dialogs_pid=$!
+        dialogs_seen=1
+        probe_window=
+        dialogs_wait '^ready' 60 && probe_window=$(xdotool search --name '^dialogs probe$' 2>/dev/null | head -n 1)
+        dialogs_class=(--classname '^dopus-dialog$')
+        transient= state=
+        # a dialog over its parent, with the result of each key
+        status=1
+        if [[ -n $probe_window ]]; then
+            dialogs_mark
+            touch "$work/dialogs-step1"
+            if dialogs_window "${dialogs_class[@]}" 'dialogs title'; then
+                transient=$(xprop -id "$dialog_window" WM_TRANSIENT_FOR 2>/dev/null | sed -n 's/.*# //p')
+                state=$(xprop -id "$dialog_window" _NET_WM_STATE 2>/dev/null)
+                sleep 0.5
+                dialogs_key t
+                dialogs_wait '^result 2$' 10 && [[ $((transient)) == $((probe_window)) && $state != *_NET_WM_STATE_MODAL* ]] &&
+                    status=0
+            fi
+        fi
+        record "probe dialogs: a requester shows as a dialog of the desktop over its window, its key answers (transient $transient)" $status
+        status=1
+        dialogs_ask 1 'dialogs title' Escape 0 && dialogs_ask 1 'dialogs title' y 1 && status=0
+        record "probe dialogs: Escape answers 0, y answers 1" $status
+        # the caller blocked the window (as SetWindowBusy() does): the window
+        # manager hears that the dialog is modal
+        status=1
+        dialogs_mark
+        touch "$work/dialogs-step2"
+        if dialogs_window "${dialogs_class[@]}" 'dialogs title'; then
+            state=$(xprop -id "$dialog_window" _NET_WM_STATE 2>/dev/null)
+            sleep 0.5
+            dialogs_key h
+            dialogs_wait '^result 0$' 10 && [[ $state == *_NET_WM_STATE_MODAL* ]] && status=0
+        fi
+        record "probe dialogs: over a blocked window the dialog is modal, the last button answers 0" $status
+        # DOpus ends the dialog (the signal of SRF_SIGNAL): the dialog goes
+        status=1
+        dialogs_mark
+        touch "$work/dialogs-step5"
+        if dialogs_window "${dialogs_class[@]}" 'dialogs signal'; then
+            gone=$dialog_window
+            touch "$work/dialogs-step6"
+            if dialogs_wait '^result -5$' 10; then
+                for _ in $(seq 50); do
+                    xdotool search --onlyvisible "${dialogs_class[@]}" 2>/dev/null | grep -qx "$gone" || { status=0; break; }
+                    sleep 0.1
+                done
+            fi
+        fi
+        record "probe dialogs: a requester DOpus ends closes its dialog" $status
+        # the empty requester of SetWindowBusy() keeps clicks from the gadgets
+        # of its window
+        status=1
+        if [[ -n $probe_window ]]; then
+            read -r px py < <(xwininfo -id "$probe_window" 2>/dev/null |
+                awk '/Absolute upper-left X:/ { x = $4 } /Absolute upper-left Y:/ { y = $4 } END { print x, y }')
+            dialogs_mark
+            touch "$work/dialogs-step3"
+            if dialogs_wait '^blocked 1$' 10; then
+                xdotool mousemove $((px + 70)) $((py + 50)) click 1
+                sleep 2
+                if ! dialogs_new | grep -q '^event gadgetup'; then
+                    dialogs_mark
+                    touch "$work/dialogs-step4"
+                    dialogs_wait '^unblocked' 10 && xdotool mousemove $((px + 70)) $((py + 50)) click 1 &&
+                        dialogs_wait '^event gadgetup' 5 && status=0
+                fi
+            fi
+        fi
+        record "probe dialogs: a window with the empty requester of SetWindowBusy() takes no clicks on its gadgets" $status
+        # without the helper: the requester of Intuition
+        status=1
+        if mv "$run/DOpus5/dopus-dialog" "$run/DOpus5/dopus-dialog.off" 2>/dev/null; then
+            dialogs_class=(--class '^AxRT_Window$')
+            dialogs_ask 1 'dialogs title' Escape 0 && status=0
+            dialogs_class=(--classname '^dopus-dialog$')
+            mv "$run/DOpus5/dopus-dialog.off" "$run/DOpus5/dopus-dialog"
+        fi
+        record "probe dialogs: without the helper the requester of Intuition shows" $status
+        touch "$work/dialogs-step9"
+        wait "$dialogs_pid"
+        grep -q "^result: PASS" "$dialogs_log"
+        record "probe dialogs: ends" $?
+        rm -f "$work"/dialogs-step*
+    fi
     # RAM: across programs (roles of probes/ramdisk.c, separate processes):
     # a file of one AxRT program reaches a later one and Linux; two programs
     # take turns on the clipboard, and write and read it at the same time;
@@ -632,7 +846,8 @@ if want probes; then
     left=$(comm -13 <(echo "$scripts_before") <(tmp_scripts) | grep -c .)
     record "probes leave no temporary script of Execute in T: (/tmp) ($left left)" "$([[ $left == 0 ]] && echo 0 || echo 1)"
     # starting Linux programs: a host program on the host part of DOpus
-    if gcc -O2 -g -Wall -I"$repo/source/Program" "$tests/launch-host.c" "$repo/source/Program/linux_launch_host.c" \
+    if gcc -O2 -g -Wall -I"$repo/source/Program" -I"$repo/source/Library" "$tests/launch-host.c" \
+        "$repo/source/Program/linux_launch_host.c" "$repo/source/Library/linux_host_env.c" -lpthread \
         -o "$work/probes/launch-host" > "$logs/probe-launch-host-build.log" 2>&1 &&
         gcc -shared -fPIC -o "$work/probes/libempty.so" -x c /dev/null >> "$logs/probe-launch-host-build.log" 2>&1; then
         "$work/probes/launch-host" "$run/DOpus5/DirectoryOpus" "$work/probes/libempty.so" "$TEST_WORK/launch" \
@@ -646,8 +861,8 @@ if want probes; then
     echo "$([[ $status == 0 ]] && echo PASS || echo FAIL) probe launch-host"
 
     # applications for Open With and the XDG desktop directory, host code
-    if gcc -O2 -g -Wall -I"$repo/source/Program" "$tests/apps-host.c" "$repo/source/Program/linux_apps_host.c" \
-        "$repo/source/Program/linux_mime_host.c" "$repo/source/Program/linux_launch_host.c" \
+    if gcc -O2 -g -Wall -I"$repo/source/Program" -I"$repo/source/Library" "$tests/apps-host.c" "$repo/source/Program/linux_apps_host.c" \
+        "$repo/source/Program/linux_mime_host.c" "$repo/source/Program/linux_launch_host.c" "$repo/source/Library/linux_host_env.c" \
         "$repo/source/Program/linux_places_host.c" -lpthread -o "$work/probes/apps-host" \
         > "$logs/probe-apps-host-build.log" 2>&1; then
         "$work/probes/apps-host" "$TEST_WORK" > "$logs/probe-apps-host.log" 2>&1 < /dev/null
@@ -686,6 +901,8 @@ if want gui; then
     [[ -n $wm ]] && frames_host
     if start_dopus "$log" "${mount_ns[@]}" "${start_cmd[@]}"; then
         gui_test "$log" gui-scenario.sh
+        gui_test "$log" gui-replace.sh
+        gui_test "$log" gui-dialog.sh
         gui_test "$log" gui-stress.sh
         gui_test "$log" gui-mimeicons.sh
         gui_test "$log" gui-copy-stress.sh "$copy_rounds"
@@ -693,10 +910,14 @@ if want gui; then
         gui_test "$log" gui-open.sh
         gui_test "$log" gui-ramdisk.sh
         gui_test "$log" gui-desktop.sh
+        gui_test "$log" gui-themeicons.sh
         [[ ${#mount_ns[@]} -gt 0 ]] && gui_test "$log" gui-media.sh
         gui_test "$log" gui-images.sh
         gui_test "$log" gui-gone.sh
         gui_test "$log" gui-execute.sh
+        gui_test "$log" gui-menus.sh
+        gui_test "$log" gui-wrap.sh
+        gui_test "$log" gui-longnames.sh
         gui_test "$log" gui-shell.sh
         gui_test "$log" gui-filereq.sh
         gui_test "$log" gui-drag.sh
@@ -705,8 +926,10 @@ if want gui; then
         [[ -n $wm ]] && gui_test "$log" gui-windows.sh
         # the window frames of the Linux desktop: needs the window manager
         [[ -n $wm ]] && gui_test "$log" gui-frames.sh
-        # saves the environment: last
+        # saves the environment
         gui_test "$log" gui-environment.sh
+        # closes the listers of the other tests: last
+        gui_test "$log" gui-dual.sh
         stop_dopus gui 120
     else
         record "gui: DOpus start" 1
@@ -721,7 +944,7 @@ if want gui; then
     fi
 fi
 
-# SIGTERM with ASL requesters open (gui-quit.sh), then at a random moment of
+# SIGTERM with file choosers open (gui-quit.sh), then at a random moment of
 # the start, as at a logout right after the login: DOpus must quit every time
 # (a process in an ASL requester did not read its quit message; a lister used
 # to drop a message that came after its quit, and a function then waited for
@@ -732,9 +955,27 @@ if want quit; then
     if start_dopus "$log" "${mount_ns[@]}" ./DOpus5/DirectoryOpus; then
         gui_test "$log" gui-quit.sh
         stop_dopus "quit with requesters open" 30
+        for _ in $(seq 20); do pgrep -f "$run/DOpus5/dopus-dialog" > /dev/null || break; sleep 0.5; done
+        ! pgrep -f "$run/DOpus5/dopus-dialog" > /dev/null
+        record "quit with requesters open: no chooser helper left" $?
     else
         record "quit with requesters open: DOpus start" 1
         kill -KILL "$dopus_pid" 2>/dev/null
+    fi
+    # the same with a dialog of the desktop open (Library/linux_dialog.c):
+    # the helper goes with DOpus
+    if [[ -z $gui_tests || ,$gui_tests, == *,quit-dialog,* ]]; then
+        log=$logs/dopus-quit-dialog.log
+        if start_dopus "$log" "${mount_ns[@]}" ./DOpus5/DirectoryOpus; then
+            gui_test "$log" gui-quit-dialog.sh
+            stop_dopus "quit with a dialog open" 30
+            for _ in $(seq 20); do pgrep -f "$run/DOpus5/dopus-dialog" > /dev/null || break; sleep 0.5; done
+            ! pgrep -f "$run/DOpus5/dopus-dialog" > /dev/null
+            record "quit with a dialog open: no dialog helper left" $?
+        else
+            record "quit with a dialog open: DOpus start" 1
+            kill -KILL "$dopus_pid" 2>/dev/null
+        fi
     fi
     echo "== quit during the start"
     quit_starts=${QUIT_STARTS:-50}

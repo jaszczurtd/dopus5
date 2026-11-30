@@ -24,6 +24,9 @@ For more information on Directory Opus for Windows please see:
 #include <proto/diskfont.h>
 
 #include "dopus.h"
+#ifdef DOPUS_AXRT
+	#include "linux_mime.h"
+#endif
 
 // CYBRMATTR_ISCYBERGFX for the RTG probe (the OS3 SDK keeps it under cybergraphics/)
 #ifdef __amigaos3__
@@ -124,9 +127,20 @@ struct DiskObject *get_iconify_icon(BOOL buttons)
 
 	ObtainSemaphore(&GUI->iconify_icon_lock);
 	if (!*icon &&
-		(*icon = GetCachedDiskObject((buttons) ? "DOpus5:Icons/Buttons" : "DOpus5:Icons/Lister", GCDOF_NOCACHE)) &&
-		GUI->iconify_icon_screen)
-		RemapIcon(*icon, GUI->iconify_icon_screen, FALSE);
+		(*icon = GetCachedDiskObject((buttons) ? "DOpus5:Icons/Buttons" : "DOpus5:Icons/Lister", GCDOF_NOCACHE)))
+	{
+#ifdef DOPUS_AXRT
+		// Linux: an iconified lister shows the folder of the icon theme
+		if (!buttons)
+		{
+			static const char *const folder[] = {"folder"};
+
+			*icon = named_icon_apply(*icon, folder, 1);
+		}
+#endif
+		if (GUI->iconify_icon_screen)
+			RemapIcon(*icon, GUI->iconify_icon_screen, FALSE);
+	}
 	ReleaseSemaphore(&GUI->iconify_icon_lock);
 
 	return *icon;
@@ -607,12 +621,18 @@ BOOL display_open(long flags)
 		GetToolBarCache(GUI->toolbar, TRUE);
 	}
 
+#ifdef DOPUS_AXRT
+	// The clock in its own window, while it is on (the IPC_SHOW below shows it)
+	if (DOPUS_ATOMIC_LOAD(GUI->flags) & GUIF_CLOCK && !(IPC_FindProc(&GUI->process_list, NAME_CLOCK, 0, 0)))
+		IPC_Launch(&GUI->process_list, 0, NAME_CLOCK, (IPTR)&clock_proc, STACK_DEFAULT, 0, (struct Library *)DOSBase);
+#else
 	// If clock isn't open, launch it
 	if (!(IPC_FindProc(&GUI->process_list, NAME_CLOCK, 0, 0)))
 	{
 		// Launch clock
 		IPC_Launch(&GUI->process_list, 0, NAME_CLOCK, (IPTR)&clock_proc, STACK_DEFAULT, 0, (struct Library *)DOSBase);
 	}
+#endif
 
 	// Remap lister and button icons
 	ObtainSemaphore(&GUI->iconify_icon_lock);
@@ -1120,7 +1140,9 @@ void hide_display(void)
 	RunScript(SCRIPT_HIDE, 0);
 
 	// Kill clock if it's open
+#ifndef DOPUS_AXRT
 	IPC_QuitName(&GUI->process_list, NAME_CLOCK, 0);
+#endif
 
 	// Shut display down
 	close_display(CLOSE_ALL | CLOSE_STOREPOS, 0);
@@ -1206,3 +1228,31 @@ void display_set_shanghai(BOOL set)
 		SetPubScreenModes(GUI->old_pub_modes);
 	}
 }
+
+#ifdef DOPUS_AXRT
+// The clock of the Settings menu in its own window (the screen of AxRT has
+// no title bar): keep its task so that rapid toggles are processed in order.
+void display_clock(void)
+{
+	BOOL show = (DOPUS_ATOMIC_LOAD(GUI->flags) & GUIF_CLOCK) != 0;
+	IPCData *ipc;
+
+	if (show && !GUI->screen_pointer)
+		return;
+
+	lock_listlock(&GUI->process_list, FALSE);
+	ipc = IPC_FindProc(&GUI->process_list, NAME_CLOCK, 0, 0);
+	if (!ipc && show)
+	{
+		unlock_listlock(&GUI->process_list);
+		if (!IPC_Launch(
+				&GUI->process_list, 0, NAME_CLOCK, (IPTR)&clock_proc, STACK_DEFAULT, 0, (struct Library *)DOSBase))
+			return;
+		lock_listlock(&GUI->process_list, FALSE);
+		ipc = IPC_FindProc(&GUI->process_list, NAME_CLOCK, 0, 0);
+	}
+	if (ipc)
+		IPC_Command(ipc, show ? IPC_SHOW : IPC_HIDE, 0, show ? GUI->screen_pointer : 0, 0, 0);
+	unlock_listlock(&GUI->process_list);
+}
+#endif

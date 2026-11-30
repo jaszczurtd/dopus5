@@ -31,28 +31,19 @@ short rexx_get_command(char **commandptr)
 {
 	short cmd;
 	char *command = *commandptr;
+	size_t len;
 
 	// Skip whitespaces
 	rexx_skip_space(&command);
+	len = strcspn(command, " \t");
 
 	// Go through rexx command list
 	for (cmd = 0; rexx_commands[cmd].command; cmd++)
 	{
-		short len;
-
-		// Get command length
-		len = strlen(rexx_commands[cmd].command);
-
-		// Check correct length (to save time)
-		if (!command[len] || is_space(command[len]))
+		if (len == strlen(rexx_commands[cmd].command) && strnicmp(command, rexx_commands[cmd].command, len) == 0)
 		{
-			// Compare command
-			if (strnicmp(command, rexx_commands[cmd].command, len) == 0)
-			{
-				// Bump pointer to end of command
-				*commandptr = command + len;
-				return rexx_commands[cmd].id;
-			}
+			*commandptr = command + len;
+			return rexx_commands[cmd].id;
 		}
 	}
 
@@ -206,61 +197,41 @@ short rexx_parse_word(char **ptrptr, char *buffer, short bufferlen)
 // Match a keyword
 short rexx_match_keyword(char **ptr, char **keys, long *type)
 {
-	short num, len;
+	short num;
+	char *str = *ptr;
+	size_t len;
 
 	// Clear type
 	if (type)
 		*type = KEY_NONE;
 
-	// Go through array
+	if (type && keys[0])
+	{
+		switch (*str)
+		{
+		case '+':
+			*type = KEY_ADD;
+			++str;
+			break;
+		case '-':
+			*type = KEY_SUB;
+			++str;
+			break;
+		case '/':
+			*type = KEY_TOGGLE;
+			++str;
+			break;
+		}
+	}
+
+	len = strcspn(str, " \t");
 	for (num = 0; keys[num]; num++)
 	{
-		char *str;
-
-		// Get length of keyword
-		len = strlen(keys[num]);
-
-		// Get string pointer
-		str = *ptr;
-
-		// Can specify type?
-		if (type)
+		if (len == strlen(keys[num]) && strnicmp(str, keys[num], len) == 0)
 		{
-			// Add?
-			if (*str == '+')
-			{
-				*type = KEY_ADD;
-				++str;
-			}
-
-			// Subtract?
-			else if (*str == '-')
-			{
-				*type = KEY_SUB;
-				++str;
-			}
-
-			// Toggle?
-			else if (*str == '/')
-			{
-				*type = KEY_TOGGLE;
-				++str;
-			}
-		}
-
-		// Correct length?
-		if (!str[len] || is_space(str[len]))
-		{
-			// Match?
-			if (strnicmp(str, keys[num], len) == 0)
-			{
-				// Yep, bump pointer to end of word
-				*ptr = str + len;
-
-				// Skip any spaces
-				rexx_skip_space(ptr);
-				return num;
-			}
+			*ptr = str + len;
+			rexx_skip_space(ptr);
+			return num;
 		}
 	}
 

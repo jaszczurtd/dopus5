@@ -40,6 +40,10 @@ ConfigWindow icon_disk_window = {{POS_CENTER, POS_CENTER, 62, 9}, {0, 0, 12, 38}
 				 &icon_tool_window,
 };
 
+#ifdef DOPUS_AXRT
+ConfigWindow icon_disk_compact_window = {{POS_CENTER, POS_CENTER, 62, 8}, {0, 0, 12, 36}};
+#endif
+
 struct TagItem icon_layout[] = {{GTCustom_CopyTags, 1}, {GTCustom_LayoutRel, GAD_ICON_LAYOUT_AREA}, {TAG_END}},
 
 			   icon_stack_tags[] = {{GTIN_MaxChars, 10}, {TAG_MORE, (IPTR)icon_layout}},
@@ -314,44 +318,66 @@ ObjectDef
 			{OD_END}},
 
 	// Disk objects
-	icon_disk_objects[] = {
+	icon_disk_objects[] =
+		{
 
-		// Size
-		{OD_TEXT, TEXTPEN, {7, 1, 0, 1}, {4, 4, 0, 0}, MSG_SIZE, TEXTFLAG_RIGHT_JUSTIFY, 0, icon_layout},
+			// Size
+			{OD_TEXT, TEXTPEN, {7, 1, 0, 1}, {4, 4, 0, 0}, MSG_SIZE, TEXTFLAG_RIGHT_JUSTIFY, 0, icon_layout},
 
-		// Size field
-		{OD_TEXT, TEXTPEN, {8, 1, 0, 1}, {4, 4, 0, 0}, 0, 0, GAD_ICON_SIZE, icon_layout},
+			// Size field
+			{OD_TEXT, TEXTPEN, {8, 1, 0, 1}, {4, 4, 0, 0}, 0, 0, GAD_ICON_SIZE, icon_layout},
 
-		// Used
-		{OD_TEXT, TEXTPEN, {7, 2, 0, 1}, {4, 6, 0, 0}, MSG_USED, TEXTFLAG_RIGHT_JUSTIFY, 0, icon_layout},
+			// Used
+			{OD_TEXT, TEXTPEN, {7, 2, 0, 1}, {4, 6, 0, 0}, MSG_USED, TEXTFLAG_RIGHT_JUSTIFY, 0, icon_layout},
 
-		// Used field
-		{OD_TEXT, TEXTPEN, {8, 2, 0, 1}, {4, 6, 0, 0}, 0, 0, GAD_ICON_USED, icon_layout},
+			// Used field
+			{OD_TEXT, TEXTPEN, {8, 2, 0, 1}, {4, 6, 0, 0}, 0, 0, GAD_ICON_USED, icon_layout},
 
-		// Free
-		{OD_TEXT, TEXTPEN, {7, 3, 0, 1}, {4, 8, 0, 0}, MSG_FREE, TEXTFLAG_RIGHT_JUSTIFY, 0, icon_layout},
+			// Free
+			{OD_TEXT, TEXTPEN, {7, 3, 0, 1}, {4, 8, 0, 0}, MSG_FREE, TEXTFLAG_RIGHT_JUSTIFY, 0, icon_layout},
 
-		// Free field
-		{OD_TEXT, TEXTPEN, {8, 3, 0, 1}, {4, 8, 0, 0}, 0, 0, GAD_ICON_FREE, icon_layout},
+			// Free field
+			{OD_TEXT, TEXTPEN, {8, 3, 0, 1}, {4, 8, 0, 0}, 0, 0, GAD_ICON_FREE, icon_layout},
 
-		// File system
-		{OD_TEXT, TEXTPEN, {7, 4, 0, 1}, {4, 10, 0, 0}, MSG_FILE_SYSTEM, TEXTFLAG_RIGHT_JUSTIFY, 0, icon_layout},
+			// File system
+			{OD_TEXT, TEXTPEN, {7, 4, 0, 1}, {4, 10, 0, 0}, MSG_FILE_SYSTEM, TEXTFLAG_RIGHT_JUSTIFY, 0, icon_layout},
 
-		// File system field
-		{OD_TEXT, TEXTPEN, {8, 4, 0, 1}, {4, 10, 0, 0}, 0, 0, GAD_ICON_FILE_SYSTEM, icon_layout},
+			// File system field
+			{OD_TEXT, TEXTPEN, {8, 4, 0, 1}, {4, 10, 0, 0}, 0, 0, GAD_ICON_FILE_SYSTEM, icon_layout},
 
-		// Status text
-		{OD_AREA, TEXTPEN, {42, 2, SIZE_MAXIMUM, 1}, {20, 4, -4, 0}, MSG_VOLUME_IS, TEXTFLAG_CENTER, 0, icon_layout},
+			// Status text
+			{OD_AREA,
+			 TEXTPEN,
+			 {42, 2, SIZE_MAXIMUM, 1},
+			 {20, 4, -4, 0},
+			 MSG_VOLUME_IS,
+			 TEXTFLAG_CENTER,
+			 0,
+			 icon_layout},
 
-		// Status text field
-		{OD_AREA, TEXTPEN, {42, 3, SIZE_MAXIMUM, 1}, {20, 6, -4, 0}, 0, TEXTFLAG_CENTER, GAD_ICON_STATUS, icon_layout},
+			// Status text field
+			{OD_AREA,
+			 TEXTPEN,
+			 {42, 3, SIZE_MAXIMUM, 1},
+			 {20, 6, -4, 0},
+			 0,
+			 TEXTFLAG_CENTER,
+			 GAD_ICON_STATUS,
+			 icon_layout},
 
-		// Created
-		{OD_TEXT, TEXTPEN, {19, 6, 0, 1}, {4, 12, 0, 0}, MSG_CREATED, TEXTFLAG_RIGHT_JUSTIFY, 0, icon_layout},
+			{OD_END}},
 
-		// Created field
-		{OD_TEXT, TEXTPEN, {20, 6, 0, 1}, {4, 12, 0, 0}, 0, 0, GAD_ICON_LAST_CHANGED, icon_layout},
+	icon_disk_created_objects[] =
+		{
+			// Created
+			{OD_TEXT, TEXTPEN, {19, 6, 0, 1}, {4, 12, 0, 0}, MSG_CREATED, TEXTFLAG_RIGHT_JUSTIFY, 0, icon_layout},
 
+			// Created field
+			{OD_TEXT, TEXTPEN, {20, 6, 0, 1}, {4, 12, 0, 0}, 0, 0, GAD_ICON_LAST_CHANGED, icon_layout},
+
+			{OD_END}},
+
+	icon_disk_tool_objects[] = {
 		// Default tool glass
 		{OD_GADGET,
 		 FILE_BUTTON_KIND,
@@ -373,6 +399,26 @@ ObjectDef
 		 icon_default_tool_tags},
 
 		{OD_END}};
+
+#ifdef DOPUS_AXRT
+ObjectDef icon_disk_compact_tool_objects[] = {{OD_GADGET,
+											   FILE_BUTTON_KIND,
+											   {20, 6, 0, 1},
+											   {4, 14, 28, 4},
+											   MSG_DEFAULT_TOOL,
+											   0,
+											   GAD_ICON_DEFAULT_TOOL_GLASS,
+											   icon_layout},
+											  {OD_GADGET,
+											   STRING_KIND,
+											   {20, 6, SIZE_MAXIMUM, 1},
+											   {32, 14, -4, 4},
+											   0,
+											   0,
+											   GAD_ICON_DEFAULT_TOOL,
+											   icon_default_tool_tags},
+											  {OD_END}};
+#endif
 
 short protect_lookup[] = {FIBF_SCRIPT, FIBF_ARCHIVE, FIBF_READ, FIBF_WRITE, FIBF_EXECUTE, FIBF_DELETE};
 

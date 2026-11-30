@@ -1,9 +1,10 @@
-/* xwdlines <file.xwd> <x> <y> <w> <h> [all]: prints the number of text
-   lines in a rectangle of an X window dump with 32 bits per pixel. A pixel
-   row holds text when one of its pixels differs from white and from the most
-   common colour of the rectangle (the lister background); with "all" white
-   is text too (a file requester draws some names in white). A line is a run
-   of such rows. Built and run on the host by run-tests.sh. */
+/* xwdlines <file.xwd> <x> <y> <w> <h> [all] [pos]: prints the number of
+   text lines in a rectangle of an X window dump with 32 bits per pixel. A
+   pixel row holds text when one of its pixels differs from white and from the
+   most common colour of the rectangle (the lister background); with "all"
+   white is text too (a file requester draws some names in white). A line is
+   a run of such rows. With "pos" it prints "<top> <bottom>" (rows of the
+   dump) of each line instead. Built and run on the host by run-tests.sh. */
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -55,15 +56,24 @@ int main(int argc, char **argv)
 	uint32_t *rgb, *sorted, header_size, width, height, order, bpp, bpl, rmask, gmask, bmask, ncolors;
 	uint32_t common = 0;
 	long size, x0, y0, w, h, x, y, best = 0, run = 0, lines = 0, i;
-	int rs, gs, bs, in_line = 0, white_ink;
+	int rs, gs, bs, in_line = 0, white_ink = 0, positions = 0;
+	long top = 0;
 	FILE *file;
 
-	if ((argc != 6 && argc != 7) || (argc == 7 && strcmp(argv[6], "all")))
+	for (i = 6; i < argc; i++)
 	{
-		fprintf(stderr, "usage: xwdlines <file.xwd> <x> <y> <w> <h> [all]\n");
+		if (!strcmp(argv[i], "all"))
+			white_ink = 1;
+		else if (!strcmp(argv[i], "pos"))
+			positions = 1;
+		else
+			argc = 0;
+	}
+	if (argc < 6)
+	{
+		fprintf(stderr, "usage: xwdlines <file.xwd> <x> <y> <w> <h> [all] [pos]\n");
 		return 2;
 	}
-	white_ink = (argc == 7);
 	if (!(file = fopen(argv[1], "rb")) || fseek(file, 0, SEEK_END) || (size = ftell(file)) < 100 ||
 		fseek(file, 0, SEEK_SET) || !(data = malloc(size)) || fread(data, 1, size, file) != (size_t)size)
 	{
@@ -141,11 +151,19 @@ int main(int argc, char **argv)
 			ink = (white_ink || channel_diff(v, 0xffffff) > INK_DIFF) && channel_diff(v, common) > INK_DIFF;
 		}
 		if (ink && !in_line)
+		{
 			lines++;
+			top = y0 + y;
+		}
+		if (!ink && in_line && positions)
+			printf("%ld %ld\n", top, y0 + y - 1);
 		in_line = ink;
 	}
+	if (in_line && positions)
+		printf("%ld %ld\n", top, y0 + h - 1);
 
-	printf("%ld\n", lines);
+	if (!positions)
+		printf("%ld\n", lines);
 	free(sorted);
 	free(rgb);
 	free(data);

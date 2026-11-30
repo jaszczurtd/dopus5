@@ -36,6 +36,20 @@ static void xad_init_progress_hook(struct Hook *hook, struct xoData *data)
 	hook->h_Data = data;
 }
 
+#ifdef DOPUS_AXRT
+xadERROR xad_linux_open(struct xadArchiveInfo *, const char *);
+#endif
+
+static xadERROR xad_open_file_archive(struct xadArchiveInfo *info, char *path)
+{
+#ifdef DOPUS_AXRT
+	xadERROR error = xad_linux_open(info, path);
+	if (error != XADERR_FILETYPE)
+		return error;
+#endif
+	return xadGetInfo(info, XAD_INFILENAME, (IPTR)path, TAG_DONE);
+}
+
 static IPTR xad_parse_handle(const char *text)
 {
 	UQUAD value = 0;
@@ -181,19 +195,24 @@ void ChangeDir(struct xoData *data, struct Tree *cur)
 struct Tree *FindDrw(struct xoData *data, UBYTE *path)
 {
 	struct Tree *cur = data->root;
-	UBYTE x, buf[50];
+	size_t x;
+	UBYTE buf[sizeof(cur->fib.fib_FileName)];
 
 	while (1)
 	{
-		for (x = 0; (buf[x] = *path) && (*path++ != '/'); x++)
-			;
-		if (!buf[x])
+		for (x = 0; *path && *path != '/' && x < sizeof(buf) - 1; x++)
+			buf[x] = *path++;
+		if (!*path)
 			return (cur);
+		if (*path++ != '/')
+			return NULL;
 		buf[x] = 0;
 
 		if (!cur->Child)
 		{
 			cur->Child = AllocMemH(data->rhand, sizeof(struct Tree));
+			if (!cur->Child)
+				return NULL;
 			cur = cur->Child;
 			strcpy(cur->fib.fib_FileName, (STRPTR)buf);
 			cur->fib.fib_DirEntryType = 1;
@@ -210,6 +229,8 @@ struct Tree *FindDrw(struct xoData *data, UBYTE *path)
 				else
 				{
 					cur->Next = AllocMemH(data->rhand, sizeof(struct Tree));
+					if (!cur->Next)
+						return NULL;
 					cur = cur->Next;
 					strcpy(cur->fib.fib_FileName, (STRPTR)buf);
 					cur->fib.fib_DirEntryType = 1;
@@ -252,7 +273,7 @@ static BOOL XADFileInfoLeavesDestination(const char *name)
 {
 	const char *part = name;
 
-	if (strchr(name, ':') || name[0] == '/' || strstr(name, "//"))
+	if (strlen(name) >= 512 || strchr(name, ':') || name[0] == '/' || strstr(name, "//"))
 		return TRUE;
 
 	while (part)
@@ -260,7 +281,7 @@ static BOOL XADFileInfoLeavesDestination(const char *name)
 		const char *end = strchr(part, '/');
 		size_t len = end ? (size_t)(end - part) : strlen(part);
 
-		if (len == 2 && part[0] == '.' && part[1] == '.')
+		if (len >= sizeof(((struct FileInfoBlock *)0)->fib_FileName) || (len == 2 && part[0] == '.' && part[1] == '.'))
 			return TRUE;
 		part = end ? end + 1 : NULL;
 	}
@@ -319,6 +340,8 @@ void BuildTree(struct xoData *data)
 
 		directory = XADFileInfoIsDirectory(xfi);
 		tree = FindDrw(data, (UBYTE *)XADFileInfoName(xfi));
+		if (!tree)
+			return;
 		name = FilePart(XADFileInfoName(xfi));
 
 		/* FindDrw() already materialised a trailing-slash directory path.
@@ -364,6 +387,8 @@ void BuildTree(struct xoData *data)
 				tree = tree->Next;
 			}
 
+			if (!tree)
+				return;
 			UpdateTreeFromXADFileInfo(tree, xfi, name, directory);
 		}
 		else if (directory && dup_tree && dup_tree->fib.fib_DirEntryType > 0)
@@ -578,7 +603,10 @@ void _doubleclick(struct xoData *data, char *name, char *qual)
 			if (err == XADERR_PASSWORD)
 				retry = PasswordReq(data);
 		} while (retry);
-		LaunchCommand(data, "DoubleClick", tf->FileName, qual);
+		if (!err)
+			LaunchCommand(data, "DoubleClick", tf->FileName, qual);
+		else
+			ErrorReq(data, xadGetErrorText(err));
 	}
 }
 
@@ -593,6 +621,8 @@ void _parent(struct xoData *data)
 	if (*path)
 	{
 		tmp = FindDrw(data, (UBYTE *)path);
+		if (!tmp)
+			return;
 		*((char *)PathPart(path)) = 0;
 		_cd(data, tmp);
 	}
@@ -690,7 +720,10 @@ void _viewcommand(struct xoData *data, char *com, char *name)
 				DC_CALL2(infoptr, dc_RefreshLister, DC_REGA0, (APTR)data->listh, DC_REGD0, 0);
 				/*data->hook.dc_SendCommand(IPCDATA(data->ipc),data->buf,NULL,NULL);
 				data->hook.dc_RefreshLister(data->listh, NULL);*/
-				LaunchCommand(data, com, tf->FileName, "");
+				if (!err)
+					LaunchCommand(data, com, tf->FileName, "");
+				else
+					ErrorReq(data, xadGetErrorText(err));
 			}
 			tmp = tmp->Next;
 		}
@@ -968,11 +1001,11 @@ BOOL _path(struct xoData *data, char *path)
 {
 	char *old = path, *listerpath = data->listpath;
 	struct Tree *tmp, *cur = data->root;
-	char buf[50];
-	int x;
+	char buf[sizeof(cur->fib.fib_FileName)];
+	size_t x;
 	DOpusCallbackInfo *infoptr = &data->hook;
 
-	while ((*path != ':') && (*listerpath == *path))
+	while (*path && (*path != ':') && (*listerpath == *path))
 	{
 		path++;
 		listerpath++;
@@ -995,11 +1028,11 @@ BOOL _path(struct xoData *data, char *path)
 	{
 		tmp = cur;
 		path++;
-		for (x = 0; (buf[x] = *path) && (*path != '/'); x++, path++)
-			;
+		for (x = 0; *path && *path != '/' && x < sizeof(buf) - 1; x++)
+			buf[x] = *path++;
 		buf[x] = 0;
 
-		if (!cur->Child)
+		if ((*path && *path != '/') || !cur->Child)
 		{
 			ErrorReq(data, DOpusGetString(locale, MSG_NO_PATH_ERR));
 			_cd(data, tmp);
@@ -1219,7 +1252,7 @@ int LIBFUNC L_Module_Entry(REG(a0, char *args),
 	char arcname[512];
 	char buf[1088];
 	STRPTR result;
-	struct xoData data;
+	struct xoData data = {0};
 	struct Tree root;
 	DOpusCallbackInfo *infoptr = &data.hook;
 
@@ -1234,6 +1267,7 @@ int LIBFUNC L_Module_Entry(REG(a0, char *args),
 
 	root.xfi = root.entry = root.Next = root.Child = NULL;
 	data.ipc = ipc;
+	data.screen = screen;
 	data.root = &root;
 	data.arcname = arcname;
 	data.buf = buf;
@@ -1292,7 +1326,12 @@ int LIBFUNC L_Module_Entry(REG(a0, char *args),
 	// archive again from the root
 	strcpy(data.origpath, arcname);
 
-	AddPart(arcname, filename, 512);
+	if (!AddPart(arcname, filename, sizeof(arcname)) || strlen(filename) + 2 > sizeof(data.rootpath))
+	{
+		ErrorReq(&data, xadGetErrorText(XADERR_SHORTBUFFER));
+		FreeMemHandle(data.rhand);
+		return 0;
+	}
 
 	strcpy(data.rootpath, filename);
 
@@ -1345,7 +1384,7 @@ int LIBFUNC L_Module_Entry(REG(a0, char *args),
 									  total,
 									  TAG_DONE);
 
-				if (!(err = xadGetInfo(data.ArcInf, XAD_INFILENAME, (IPTR)arcname, TAG_DONE)))
+				if (!(err = xad_open_file_archive(data.ArcInf, arcname)))
 					data.ArcMode = data.ArcInf->xai_Client->xc_Flags & XADCF_DISKARCHIVER;
 
 				if (err == XADERR_FILETYPE)
@@ -1522,7 +1561,7 @@ int LIBFUNC L_Module_Entry(REG(a0, char *args),
 		return 0;
 	}
 
-	err = xadGetInfo(data.ArcInf, XAD_INFILENAME, (IPTR)arcname, TAG_DONE);
+	err = xad_open_file_archive(data.ArcInf, arcname);
 	if (!err)
 	{
 		data.ArcMode = data.ArcInf->xai_Client->xc_Flags & XADCF_DISKARCHIVER;
@@ -1700,10 +1739,10 @@ int LIBFUNC L_Module_Entry(REG(a0, char *args),
 							ReplyMsg((struct Message *)pkt);
 						}
 					}
-					xadFreeInfo(data.ArcInf);
 			FreePort(&data);
 	}
 
+	xadFreeInfo(data.ArcInf);
 	xadFreeObject(data.ArcInf, (IPTR)NULL);
 
 	FreeMemHandle(data.rhand);

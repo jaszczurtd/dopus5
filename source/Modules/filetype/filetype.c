@@ -1671,8 +1671,11 @@ static int creator_sniff_filetype(creator_data *data, struct filetype_info *fti)
 	BPTR lock;
 	D_S(struct FileInfoBlock, fib)
 
+	if (strlen(fti->fti_path) >= sizeof(fullpath))
+		return FALSE;
 	strcpy(fullpath, fti->fti_path);
-	AddPart(fullpath, fti->fti_filename, 256);
+	if (!AddPart(fullpath, fti->fti_filename, sizeof(fullpath)))
+		return FALSE;
 
 	if ((lock = Lock(fullpath, ACCESS_READ)))
 	{
@@ -1974,7 +1977,7 @@ static void fti_bytes_print(char *buf, struct filetype_info *fti, int nocase)
 
 static void creator_display_info(creator_data *data)
 {
-	char buf[4 * BYTECOUNT + 1]; /* Room for longest possible string */
+	char buf[sizeof(data->master_fti.fti_filename) + 2]; /* A name plus its #? prefix */
 	char *match_bytes;
 	ULONG name = FALSE;
 	ULONG iff = FALSE;
@@ -2118,7 +2121,9 @@ static int creator_add_file(creator_data *data)
 		tags[2].ti_Tag = TAG_DONE;
 
 		// Show filerequester
-		if (data->filereq && AslRequest(data->filereq, tags))
+		if (data->filereq && AslRequest(data->filereq, tags) && data->filereq->fr_File && data->filereq->fr_Drawer &&
+			strlen(data->filereq->fr_File) < sizeof(fti->fti_filename) &&
+			strlen(data->filereq->fr_Drawer) < sizeof(data->req_dir))
 		{
 			if (file_exists((BPTR)NULL, data->filereq->fr_Drawer, data->filereq->fr_File, EXISTF_FILE))
 			{
@@ -2802,7 +2807,8 @@ static int creator(char *args, struct Screen *screen, IPCData *ipc, IPCData *mai
 			// Go through files
 			while ((entry = (FunctionEntry *)REFCALL(func_callback, EXTCMD_GET_ENTRY, IPCDATA(ipc), 0)))
 			{
-				if (file_exists((BPTR)NULL, path, entry->name, EXISTF_FILE))
+				if (strlen(entry->name) < sizeof(fti->fti_filename) &&
+					file_exists((BPTR)NULL, path, entry->name, EXISTF_FILE))
 				{
 					if ((fti = AllocMemH(list->memory, sizeof(struct filetype_info))))
 					{

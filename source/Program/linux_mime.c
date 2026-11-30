@@ -21,6 +21,7 @@ modify it under the terms of the AROS Public License version 1.1.
 #include <workbench/icon.h>
 #include "linux_mime.h"
 #include "linux_mime_host.h"
+#include "linux_launch.h"
 
 #define MIME_HEAD 4096
 
@@ -29,6 +30,8 @@ typedef struct
 	struct MinNode node;
 	struct DiskObject *source; // the theme PNG loaded as an icon
 	ULONG *argb;			   // its image, owned by source
+	ULONG *argb2;			   // its selected image (icon.library lightens a
+							   // PNG without one), owned by source; 0: none
 	ULONG width, height;
 	char path[1]; // host path of the PNG copy (*.info)
 } MimeIcon;
@@ -41,9 +44,16 @@ void mime_icons_init(void)
 {
 	if (!mime_ready)
 	{
+		char renderer[600];
+
 		NewList((struct List *)&mime_icons);
 		InitSemaphore(&mime_lock);
 		mime_ready = TRUE;
+
+		// Icons the theme has only as SVG: the dialog helper of the library
+		// draws them (dopus-dialog --icon)
+		if (linux_host_path("DOpus5:dopus-dialog", renderer, sizeof(renderer)))
+			mimehost_set_renderer(renderer);
 	}
 }
 
@@ -66,7 +76,7 @@ static MimeIcon *mime_source(const char *hostpath)
 {
 	MimeIcon *mi;
 	char name[600], *ext;
-	ULONG *argb = 0, width = 0, height = 0;
+	ULONG *argb = 0, *argb2 = 0, width = 0, height = 0;
 	struct DiskObject *source;
 
 	for (mi = (MimeIcon *)mime_icons.mlh_Head; mi->node.mln_Succ; mi = (MimeIcon *)mi->node.mln_Succ)
@@ -82,6 +92,8 @@ static MimeIcon *mime_source(const char *hostpath)
 		IconControl(source,
 					ICONCTRLA_GetARGBImageData1,
 					(IPTR)&argb,
+					ICONCTRLA_GetARGBImageData2,
+					(IPTR)&argb2,
 					ICONCTRLA_GetWidth,
 					(IPTR)&width,
 					ICONCTRLA_GetHeight,
@@ -101,6 +113,7 @@ static MimeIcon *mime_source(const char *hostpath)
 	{
 		mi->source = source;
 		mi->argb = argb;
+		mi->argb2 = argb2;
 		mi->width = width;
 		mi->height = height;
 	}
@@ -110,19 +123,17 @@ static MimeIcon *mime_source(const char *hostpath)
 	return mi->argb ? mi : 0;
 }
 
+static struct DiskObject *theme_image_apply(struct DiskObject *icon, const char *hostpath);
+
 struct DiskObject *mime_icon_apply(char *name, struct DiskObject *icon)
 {
 	D_S(struct FileInfoBlock, fib)
 	unsigned char head[MIME_HEAD];
 	char hostpath[600];
 	const char *mime;
-	MimeIcon *mi;
-	struct DiskObject *themed;
 	BPTR lock, file;
 	LONG len = -1;
 	BOOL is_dir, is_exec;
-	ULONG width, height;
-	ULONG *argb;
 
 	if (!icon || !mime_ready || !(lock = Lock(name, ACCESS_READ)))
 		return icon;
@@ -143,13 +154,44 @@ struct DiskObject *mime_icon_apply(char *name, struct DiskObject *icon)
 	}
 
 	mime = mimehost_type((const char *)fib->fib_FileName, is_dir, is_exec, (long)fib->fib_Size, head, (int)len);
+
+	// A desktop file (a launcher) shows the icon of its program (Icon=), as
+	// on the desktop; else the icon of its type
+	if (!strcmp(mime, "application/x-desktop"))
+	{
+		char file[600];
+
+		if (linux_host_path(name, file, sizeof(file)) && mimehost_desktop_icon(file, hostpath, sizeof(hostpath)))
+			return theme_image_apply(icon, hostpath);
+	}
 	if (!mimehost_icon_file(mime, hostpath, sizeof(hostpath)))
 		return icon;
+	return theme_image_apply(icon, hostpath);
+}
+
+struct DiskObject *named_icon_apply(struct DiskObject *icon, const char *const names[], int count)
+{
+	char hostpath[600];
+
+	if (!icon || !mime_ready || !mimehost_named_icon_file(names, count, hostpath, sizeof(hostpath)))
+		return icon;
+	return theme_image_apply(icon, hostpath);
+}
+
+// The icon with the image of a cached theme PNG (hostpath): a duplicate that
+// replaces it, or the icon itself when the image does not load
+static struct DiskObject *theme_image_apply(struct DiskObject *icon, const char *hostpath)
+{
+	MimeIcon *mi;
+	struct DiskObject *themed;
+	ULONG width = 0, height = 0;
+	ULONG *argb = 0, *argb2 = 0;
 
 	ObtainSemaphore(&mime_lock);
 	if ((mi = mime_source(hostpath)))
 	{
 		argb = mi->argb;
+		argb2 = mi->argb2;
 		width = mi->width;
 		height = mi->height;
 	}
@@ -159,7 +201,9 @@ struct DiskObject *mime_icon_apply(char *name, struct DiskObject *icon)
 
 	// The icon is already laid out for the screen; a duplicate is not, so it
 	// takes the new image and gets one layout (re-laying out a laid-out icon
-	// trips over icon.library's stale ARGB map, AxRT 021)
+	// trips over icon.library's stale ARGB map, AxRT 021). The selected
+	// state needs an image of the theme too: without one, icon.library draws
+	// the selected bitmap of the replaced icon (the Amiga default icon)
 	if (!(themed = DupDiskObject(icon, TAG_END)))
 		return icon;
 	IconControl(themed,
@@ -170,7 +214,7 @@ struct DiskObject *mime_icon_apply(char *name, struct DiskObject *icon)
 				ICONCTRLA_SetARGBImageData1,
 				(IPTR)argb,
 				ICONCTRLA_SetARGBImageData2,
-				0,
+				(IPTR)(argb2 ? argb2 : argb),
 				TAG_END);
 	themed->do_Gadget.Width = width;
 	themed->do_Gadget.Height = height;

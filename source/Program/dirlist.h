@@ -78,8 +78,15 @@ typedef struct DirectoryEntry
 	struct DateStamp de_Date;	   // Date
 	char de_ProtBuf[9];			   // Protection string
 	char de_DateBuf[23];		   // Date/time string
+#ifdef DOPUS_AXRT
+	UWORD de_NameLen;  // Length of name field (Linux: up to 256, MAX_FILENAME_LEN)
+#else
 	unsigned char de_NameLen;	   // Length of name field
+#endif
 	unsigned char de_Colour;	   // Display pens
+#ifdef DOPUS_AXRT
+	unsigned char de_Lines;	 // Rows of the entry in the text view, 0 = 1 (dirlist_util.c)
+#endif
 	IPTR de_UserData;			   // User data
 	struct TagItem *de_Tags;	   // Extension tags
 #ifdef USE_64BIT
@@ -167,6 +174,9 @@ typedef struct DirectoryBuffer
 	char buf_Path[512];	 // Path this list is showing
 
 	long buf_TotalEntries[2];  // Total number of entries
+#ifdef DOPUS_AXRT
+	long buf_TotalLines;  // Rows of the entries in the text view (dirlist_util.c)
+#endif
 	long buf_TotalFiles[2];	   // Total number of files
 	long buf_TotalDirs[2];	   // Total number of directories
 #ifdef USE_64BIT
@@ -222,7 +232,11 @@ typedef struct DirectoryBuffer
 	short owner_length;				// Length of longest owner
 	short group_length;				// Length of longest group
 	short name_length;				// Length of largest name
+#ifdef DOPUS_AXRT
+	UWORD name_field_size;	// Size of name field (Linux: up to 256, MAX_FILENAME_LEN)
+#else
 	unsigned char name_field_size;	// Size of name field
+#endif
 	unsigned char date_length;		// Length of date field
 
 	char last_status[80];  // Buffer status
@@ -347,6 +361,26 @@ void lister_sel_show(Lister *lister, char *name);
 unsigned short scroller_top(unsigned short pot, unsigned short total, unsigned short visible);
 
 long find_entry_offset(struct MinList *list, DirEntry *find);
+
+// Rows of the text view of a lister: on Linux (DOPUS_AXRT) a long name takes
+// up to the set number of rows (de_Lines), elsewhere every entry is one row.
+// buf_VertOffset counts rows. lister_entry_at_line() gives the entry at a row
+// (0 past the end), the row within that entry and the entry's index;
+// lister_line_of_entry() the first row of an entry (-1 when not in the list)
+short lister_entry_lines(DirEntry *entry);
+long lister_total_lines(DirBuffer *buffer);
+DirEntry *lister_entry_at_line(DirBuffer *buffer, long line, short *sub, long *index);
+long lister_line_of_entry(DirBuffer *buffer, DirEntry *entry);
+long lister_line_of_index(DirBuffer *buffer, long index);
+#ifdef DOPUS_AXRT
+	#define LISTER_LINES_ADD(b, e) ((b)->buf_TotalLines += lister_entry_lines(e))
+	#define LISTER_LINES_SUB(b, e) ((b)->buf_TotalLines -= lister_entry_lines(e))
+	#define LISTER_LINES_CLEAR(b) ((b)->buf_TotalLines = 0)
+#else
+	#define LISTER_LINES_ADD(b, e) ((void)0)
+	#define LISTER_LINES_SUB(b, e) ((void)0)
+	#define LISTER_LINES_CLEAR(b) ((void)0)
+#endif
 
 void lister_check_max_length(Lister *, char *, short *, short);
 void lister_check_max_length_tabs(Lister *, char *, short *, short);

@@ -69,7 +69,7 @@ void lister_end_edit(Lister *lister, short flags)
 			// If we want the offset, get current position
 			if (flags & EDITF_OFFSET)
 			{
-				lister->edit_old_offset = find_entry_offset((struct MinList *)&buffer->entry_list, lister->edit_entry);
+				lister->edit_old_offset = lister_line_of_entry(buffer, lister->edit_entry);
 			}
 
 			// Remove the entry
@@ -534,8 +534,8 @@ void lister_end_edit(Lister *lister, short flags)
 			// Add entry back
 			add_file_entry(buffer, lister->edit_entry, 0);
 
-			// Get new line
-			if ((line = find_entry_offset(&buffer->entry_list, lister->edit_entry)) > -1)
+			// Get new line (the first row of the entry)
+			if ((line = lister_line_of_entry(buffer, lister->edit_entry)) > -1)
 			{
 				// Want to keep offset?
 				if (flags & EDITF_OFFSET)
@@ -595,6 +595,13 @@ void lister_end_edit(Lister *lister, short flags)
 		// Cache line
 		else
 			line = lister->cursor_line;
+
+#ifdef DOPUS_AXRT
+		// A name edit ends: the names break into rows again (not when
+		// another edit follows at once, EDITF_OFFSET)
+		if (lister->edit_type == DISPLAY_NAME && !(flags & EDITF_OFFSET))
+			line = -2;
+#endif
 
 		// End edit
 		lister->cursor_line = -1;
@@ -685,6 +692,7 @@ BOOL lister_start_edit(Lister *lister, short x, short y, short item)
 	if (line != lister->cursor_line)
 	{
 		DirEntry *entry;
+		short moved = (lister->edit_entry) ? lister_entry_lines(lister->edit_entry) : 1, sub;
 
 		// End old edit
 		lister_end_edit(lister, EDITF_KEEP | EDITF_OFFSET | EDITF_NO_TITLE);
@@ -699,21 +707,22 @@ BOOL lister_start_edit(Lister *lister, short x, short y, short item)
 			// If old offset was below the new line, and new offset is above it
 			if (lister->edit_old_offset > line && lister->edit_new_offset <= line)
 			{
-				// Shift new edit line down by one
-				++line;
+				// Shift new edit line down by the rows of the moved entry
+				line += moved;
 			}
 
 			// Or, if old offset was above the new line, and new offset is below
 			else if (lister->edit_old_offset < line && lister->edit_new_offset >= line)
 			{
-				// Shift new edit line up by one
-				--line;
+				// Shift new edit line up by the rows of the moved entry
+				line -= moved;
 			}
 		}
 
-		// Find entry
-		if (!(entry = get_entry_ord(&lister->cur_buffer->entry_list, line + lister->cur_buffer->buf_VertOffset)))
+		// Find entry (line may be any of its rows; the edit is on the first)
+		if (!(entry = lister_entry_at_line(lister->cur_buffer, line + lister->cur_buffer->buf_VertOffset, &sub, 0)))
 			return 0;
+		line -= sub;
 
 		// Can't edit devices
 		if (entry->de_Node.dn_Type == ENTRY_DEVICE)
@@ -895,6 +904,28 @@ BOOL lister_start_edit(Lister *lister, short x, short y, short item)
 		lister->edit_type = -1;
 		return 0;
 	}
+
+#ifdef DOPUS_AXRT
+	// The rows of the names changed (one row each while a name is edited,
+	// broken again for another field; lister_fix_horiz_len()): the row of
+	// the entry now, in the window
+	{
+		DirBuffer *buffer = lister->cur_buffer;
+		long first = lister_line_of_entry(buffer, lister->edit_entry);
+
+		if (first >= 0)
+		{
+			if (first < buffer->buf_VertOffset)
+				buffer->buf_VertOffset = first;
+			else if (first >= buffer->buf_VertOffset + lister->text_height)
+				buffer->buf_VertOffset = first - lister->text_height + 1;
+			buffer->buf_OldVertOffset = -1;
+			lister_update_slider(lister, SLIDER_VERT);
+			lister->cursor_line = line = (short)(first - buffer->buf_VertOffset);
+			lister_display_dir(lister);
+		}
+	}
+#endif
 
 	// Item supplied?
 	if (supplied)
@@ -1085,15 +1116,15 @@ BOOL lister_edit_key(Lister *lister, struct IntuiMessage *msg)
 
 			// With control?
 			else if (msg->Qualifier & IEQUALIFIER_CONTROL)
-				line = lister->cur_buffer->buf_TotalEntries[0];
+				line = lister_total_lines(lister->cur_buffer);
 
-			// Otherwise, one line down
+			// Otherwise, one entry down (the rows of this one)
 			else
-				++line;
+				line += (lister->edit_entry) ? lister_entry_lines(lister->edit_entry) : 1;
 
 			// Bounds-check
-			if (line >= lister->cur_buffer->buf_TotalEntries[0])
-				line = lister->cur_buffer->buf_TotalEntries[0] - 1;
+			if (line >= lister_total_lines(lister->cur_buffer))
+				line = lister_total_lines(lister->cur_buffer) - 1;
 			if (line < 0)
 				line = 0;
 
@@ -1225,6 +1256,16 @@ BOOL lister_edit_init(Lister *lister, BOOL need_pos)
 
 	// Backup offset
 	offset = lister->cur_buffer->buf_HorizOffset;
+
+#ifdef DOPUS_AXRT
+	// A name being edited is one row, as all names while it is edited
+	// (lister_fix_horiz_len() below)
+	if (lister->edit_type == DISPLAY_NAME && lister_entry_lines(lister->edit_entry) > 1)
+	{
+		lister->cur_buffer->buf_TotalLines -= lister_entry_lines(lister->edit_entry) - 1;
+		lister->edit_entry->de_Lines = 1;
+	}
+#endif
 
 	// Only item in list?
 	if (Att_NodeCount((Att_List *)&lister->cur_buffer->entry_list) == 1)

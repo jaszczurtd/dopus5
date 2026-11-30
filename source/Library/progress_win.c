@@ -24,6 +24,7 @@ For more information on Directory Opus for Windows please see:
 #include "dopuslib.h"
 #include "progress_win.h"
 #include <Program/pattern.h>
+#include <dopus/linux_frames.h>
 
 void SAVEDS progress_task(void);
 void progress_open(ProgressWindow *);
@@ -340,6 +341,9 @@ void progress_open(ProgressWindow *prog)
 	struct Screen *wbscreen = 0, *screen;
 	struct LibData *libdata;
 	short a, last = -1;
+#ifdef DOPUS_AXRT
+	BOOL host_frame = linux_frames_on();
+#endif
 
 	// Already open?
 	if (prog->pw_Window)
@@ -561,7 +565,12 @@ void progress_open(ProgressWindow *prog)
 
 	// Add system border sizes
 	win.Width += screen->WBorLeft + screen->WBorRight;
-	win.Height += screen->WBorTop + screen->WBorBottom + font->tf_YSize + 1;
+#ifdef DOPUS_AXRT
+	if (host_frame)
+		win.Height += screen->WBorLeft + screen->WBorBottom;
+	else
+#endif
+		win.Height += screen->WBorTop + screen->WBorBottom + font->tf_YSize + 1;
 
 	// Is window position valid?
 	if (prog->pw_PosValid)
@@ -612,6 +621,10 @@ void progress_open(ProgressWindow *prog)
 									 prog->pw_Title,
 									 WA_WindowName,
 									 DOPUS_WIN_NAME,
+#ifdef DOPUS_AXRT
+									 WA_HostDecoration,
+									 host_frame,
+#endif
 									 WA_AutoAdjust,
 									 TRUE,
 									 (prog->pw_Backfill) ? WA_BackFill : TAG_IGNORE,

@@ -55,6 +55,7 @@ static void function_script_line(FunctionHandle *handle, char *line)
 int function_open_script(FunctionHandle *handle)
 {
 	unsigned short a;
+	const char *drawer = NULL;
 
 	// If script file is already open, return
 	if (handle->script_file)
@@ -83,28 +84,18 @@ int function_open_script(FunctionHandle *handle)
 
 	// CD source?
 	if (handle->func_parameters.flags & FUNCF_CD_SOURCE)
-		strcpy(handle->temp_buffer + 4, handle->source_path);
+		drawer = handle->source_path;
 
 	// CD destination?
 	else if (handle->func_parameters.flags & FUNCF_CD_DESTINATION)
-		strcpy(handle->temp_buffer + 4, handle->dest_path);
-
-	// No CD
-	else
-		handle->temp_buffer[4] = 0;
+		drawer = handle->dest_path;
 
 	// Directory to CD to?
-	if (handle->temp_buffer[4])
+	if (drawer && *drawer)
 	{
-		// Fill out command
-		handle->temp_buffer[0] = 'c';
-		handle->temp_buffer[1] = 'd';
-		handle->temp_buffer[2] = ' ';
-		handle->temp_buffer[3] = '\"';
-		strcat(handle->temp_buffer, "\"");
-
-		// Write command
-		function_script_line(handle, handle->temp_buffer);
+		WriteBuf(handle->script_file, "cd \"", -1);
+		WriteBuf(handle->script_file, (char *)drawer, -1);
+		function_script_line(handle, "\"");
 	}
 
 	// Write stack line
@@ -453,18 +444,18 @@ static void function_run_shell(FunctionHandle *handle, int run_okay)
 
 	CloseBuf(handle->shell_file);
 	handle->shell_file = 0;
-	if (run_okay && (buf = AllocVec(1024 * 5 + 64, MEMF_CLEAR)))
+	if (run_okay && (buf = AllocVec(DOPUS_PATH_SIZE * 5 + 64, MEMF_CLEAR)))
 	{
 		script = buf;
-		source = buf + 1024;
-		dest = buf + 2048;
-		if (linux_host_name(handle->shell_name, script, 1024))
+		source = buf + DOPUS_PATH_SIZE;
+		dest = source + DOPUS_PATH_SIZE;
+		if (linux_host_name(handle->shell_name, script, DOPUS_PATH_SIZE))
 		{
-			if (!handle->source_path[0] || !linux_host_name(handle->source_path, source, 1024))
+			if (!handle->source_path[0] || !linux_host_name(handle->source_path, source, DOPUS_PATH_SIZE))
 				source[0] = 0;
-			if (!handle->dest_path[0] || !linux_host_name(handle->dest_path, dest, 1024))
+			if (!handle->dest_path[0] || !linux_host_name(handle->dest_path, dest, DOPUS_PATH_SIZE))
 				dest[0] = 0;
-			linux_command_vars(vars, buf + 3072, source, dest);
+			linux_command_vars(vars, dest + DOPUS_PATH_SIZE, source, dest);
 			terminal = (flags & FUNCF_OUTPUT_WINDOW) || ((flags & FUNCF_OUTPUT_FILE) && (flags & FUNCF_RUN_ASYNC));
 			wait = !(flags & FUNCF_RUN_ASYNC);
 			// the terminal of the settings; wait for close keeps it open

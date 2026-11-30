@@ -68,9 +68,22 @@ python3 "$repo/axrt/usermenu.py" "$output/DOpus5/Buttons/User Menu" > /dev/null
 # their Linux counterparts, also in the filetypes waiting in storage
 # (linuxconfig.py)
 python3 "$repo/axrt/linuxconfig.py" "$output/DOpus5/Buttons/"* "$output/DOpus5/Filetypes/"* "$storage/"* > /dev/null
+# Render the shared AmigaGuide with the Linux-specific changes applied to a
+# temporary copy. The bundle contains only the generated HTML for Linux.
+(
+    guide=$(mktemp)
+    trap 'rm -f -- "$guide"' EXIT
+    patch --silent --batch --forward --fuzz=0 --reject-file=- --output "$guide" \
+        "$repo/documents/DOpus5.guide" "$repo/axrt/help/linux-guide.patch"
+    python3 "$repo/axrt/guide2html.py" "$guide" "$output/DOpus5/Help/html/DOpus5" \
+        "$repo/documents/DOpusM2_ARexx.guide" > /dev/null
+)
+python3 "$repo/axrt/guide2html.py" "$repo/documents/DOpusM2_ARexx.guide" "$output/DOpus5/Help/html/DOpusM2_ARexx" > /dev/null
 mkdir -p "$output/DOpus5/Libs" "$output/DOpus5/Modules"
 install -m 755 "$bin/DirectoryOpus" "$bin/DOpusRT5" "$bin/LoadDB" "$bin/viewfont" "$output/DOpus5/"
 install -m 755 "$bin/dopus5.library" "$output/DOpus5/Libs/"
+# the dialog helper of the library (dialogs of the Linux desktop, Library/linux_dialog.c)
+install -m 755 "$bin/dopus-dialog" "$output/DOpus5/"
 install -m 755 "$bin/"*.module "$output/DOpus5/Modules/"
 cp -a "$runtime/Development/lib/libaxrt-4.0.so" "$output/lib/"
 install -m 755 "$repo/axrt/run-dopus.sh" "$output/run-dopus"

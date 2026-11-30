@@ -1334,8 +1334,13 @@ void start_change_image(StartMenu *menu)
 	start_hide(menu);
 
 	// Request a new image
-	if (request_file(
-			GUI->window, GetString(&locale, MSG_START_SELECT_IMAGE), menu->data.image, "DOpus5:Images/", 1 << 31, 0))
+	if (request_file(GUI->window,
+					 GetString(&locale, MSG_START_SELECT_IMAGE),
+					 menu->data.image,
+					 "DOpus5:Images/",
+					 1 << 31,
+					 0,
+					 sizeof(menu->data.image)))
 	{
 		// Set change flag
 		menu->changed = 1;
@@ -1382,7 +1387,8 @@ void start_change_picture(StartMenu *menu)
 					 menu->bank->backpic,
 					 0,	 //"DOpus5:Images/",
 					 1 << 31,
-					 0))
+					 0,
+					 sizeof(menu->bank->backpic)))
 	{
 		// Set change flag
 		menu->changed = 1;
@@ -1405,7 +1411,8 @@ void start_create_new(BOOL load)
 	if (load)
 	{
 		// Request start menu to load
-		if (!(request_file(GUI->window, GetString(&locale, MSG_START_SELECT_MENU), path, "DOpus5:Buttons/", 0, 0)))
+		if (!(request_file(
+				GUI->window, GetString(&locale, MSG_START_SELECT_MENU), path, "DOpus5:Buttons/", 0, 0, sizeof(path))))
 			return;
 	}
 

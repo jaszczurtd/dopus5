@@ -33,6 +33,10 @@ For more information on Directory Opus for Windows please see:
 */
 
 #include "icon.h"
+#ifdef DOPUS_AXRT
+	#include "icon_disk_linux.h"
+	#include <dopus/linux_mounts.h>
+#endif
 
 #if defined(__MORPHOS__)
 /* MOS-only alpha blit API lives in cybergraphics.library; P96 has no equivalent. */
@@ -499,6 +503,7 @@ int openwindow(icon_data *data, int next)
 	char *ptr;
 	BPTR lock;
 	short a;
+	BOOL show_created = TRUE;
 
 	if (data->icon_type == WBDEVICE || data->icon_type == WBKICK)
 		data->icon_type = WBDISK;
@@ -510,6 +515,10 @@ int openwindow(icon_data *data, int next)
 	}
 
 	// Get file information
+#ifdef DOPUS_AXRT
+	data->linux_fstype[0] = 0;
+	data->linux_created[0] = 0;
+#endif
 	if ((lock = Lock(data->prog_name, ACCESS_READ)))
 	{
 #ifdef USE_64BIT
@@ -517,8 +526,11 @@ int openwindow(icon_data *data, int next)
 #else
 		Examine(lock, &data->fib);
 #endif
+		memset(&data->info, 0, sizeof(data->info));
 		Info(lock, &data->info);
-		data->disktype = ((struct DosList *)BADDR(data->info.id_VolumeNode))->dol_misc.dol_volume.dol_DiskType;
+		data->disktype = data->info.id_VolumeNode
+							 ? ((struct DosList *)BADDR(data->info.id_VolumeNode))->dol_misc.dol_volume.dol_DiskType
+							 : data->info.id_DiskType;
 
 		// Build object name
 		strcpy(data->object_name, data->fib.fib_FileName);
@@ -528,7 +540,21 @@ int openwindow(icon_data *data, int next)
 		// Get object date
 		if (data->icon_type == WBDISK)
 		{
-#ifdef __AROS__
+#ifdef DOPUS_AXRT
+			char name[512], host[512], device[512], mountpoint[512];
+
+			if (NameFromLock(lock, name, sizeof(name)) && linux_mount_host_path(name, host, sizeof(host)) &&
+				linux_mount_of(host,
+							   device,
+							   sizeof(device),
+							   data->linux_fstype,
+							   sizeof(data->linux_fstype),
+							   mountpoint,
+							   sizeof(mountpoint)))
+				icon_linux_disk_date(
+					mountpoint, device, data->linux_fstype, data->linux_created, sizeof(data->linux_created));
+#else
+	#ifdef __AROS__
 			if (((struct Library *)DOSBase)->lib_Version < 50)
 			{
 				struct DosList *dl;
@@ -545,9 +571,11 @@ int openwindow(icon_data *data, int next)
 				}
 			}
 			else
-#endif
+	#endif
+				if (((struct FileLock *)BADDR(lock))->fl_Volume)
 				data->datetime.dat_Stamp =
 					((struct DeviceList *)BADDR(((struct FileLock *)BADDR(lock))->fl_Volume))->dl_VolumeDate;
+#endif
 		}
 		else
 			data->datetime.dat_Stamp = data->fib.fib_Date;
@@ -556,7 +584,10 @@ int openwindow(icon_data *data, int next)
 		data->datetime.dat_StrDate = data->datebuf;
 		data->datetime.dat_StrTime = data->timebuf;
 
-		DateToStr(&data->datetime);
+#ifdef DOPUS_AXRT
+		if (data->icon_type != WBDISK)
+#endif
+			DateToStr(&data->datetime);
 
 		UnLock(lock);
 	}
@@ -587,6 +618,13 @@ int openwindow(icon_data *data, int next)
 	// Fill out new window
 	data->new_win.parent = data->screen;
 	data->new_win.dims = icon_windows[data->icon_type - 1];
+#ifdef DOPUS_AXRT
+	if (data->icon_type == WBDISK && !data->linux_created[0])
+	{
+		show_created = FALSE;
+		data->new_win.dims = &icon_disk_compact_window;
+	}
+#endif
 	data->new_win.locale = locale;
 	data->new_win.port = 0;
 	data->new_win.flags = WINDOW_SCREEN_PARENT | WINDOW_VISITOR | WINDOW_AUTO_KEYS | WINDOW_REQ_FILL;  //|WINDOW_SIMPLE;
@@ -675,6 +713,15 @@ int openwindow(icon_data *data, int next)
 	else if (data->icon_type == WBDISK)
 	{
 		AddObjectList(data->window, icon_disk_objects);
+		if (show_created)
+		{
+			AddObjectList(data->window, icon_disk_created_objects);
+			AddObjectList(data->window, icon_disk_tool_objects);
+		}
+#ifdef DOPUS_AXRT
+		else
+			AddObjectList(data->window, icon_disk_compact_tool_objects);
+#endif
 		data->menu_items[IIM_DISK].flags |= POPUPF_CHECKED;
 	}
 
@@ -720,8 +767,18 @@ int openwindow(icon_data *data, int next)
 		data->list, GAD_ICON_STACK, (data->icon->do_StackSize == 0) ? STACK_DEFAULT : data->icon->do_StackSize);
 
 	// Date
-	lsprintf(buf, "%s %s", (IPTR)data->datebuf, (IPTR)data->timebuf);
-	SetGadgetValue(data->list, GAD_ICON_LAST_CHANGED, (IPTR)buf);
+#ifdef DOPUS_AXRT
+	if (data->icon_type == WBDISK)
+	{
+		if (show_created)
+			SetGadgetValue(data->list, GAD_ICON_LAST_CHANGED, (IPTR)data->linux_created);
+	}
+	else
+#endif
+	{
+		lsprintf(buf, "%s %s", (IPTR)data->datebuf, (IPTR)data->timebuf);
+		SetGadgetValue(data->list, GAD_ICON_LAST_CHANGED, (IPTR)buf);
+	}
 
 	// Comment
 	if (lock)
@@ -773,16 +830,21 @@ int openwindow(icon_data *data, int next)
 	SetGadgetValue(data->list, GAD_ICON_FREE, (IPTR)buf);
 
 	// Disk type
-	for (a = 0; filesystem_table[a]; a += 2)
+#ifdef DOPUS_AXRT
+	if (data->icon_type == WBDISK)
+		SetGadgetValue(data->list, GAD_ICON_FILE_SYSTEM, (IPTR)(data->linux_fstype[0] ? data->linux_fstype : "---"));
+	else
+#endif
 	{
+		for (a = 0; filesystem_table[a]; a += 2)
+		{
 #warning on some os3 setup info.id_DiskType show OFS always, so we use doslists ones first.
-		// on some OS3 setup, data->info.id_DiskType always wrong and show that partitions are OFS (while the same code
-		// fine on OS4) So we just swap original code to firstly check data->disktype which is always correct.
-		// TODO: investigate why.
-		if (data->disktype == filesystem_table[a] || data->info.id_DiskType == filesystem_table[a])
-			break;
+			// Some OS3 setups report OFS in id_DiskType, so also check the DosList type.
+			if (data->disktype == filesystem_table[a] || data->info.id_DiskType == filesystem_table[a])
+				break;
+		}
+		SetGadgetValue(data->list, GAD_ICON_FILE_SYSTEM, (IPTR)GetString(locale, filesystem_table[a + 1]));
 	}
-	SetGadgetValue(data->list, GAD_ICON_FILE_SYSTEM, (IPTR)GetString(locale, filesystem_table[a + 1]));
 
 	// Disk state
 	switch (data->info.id_DiskState)

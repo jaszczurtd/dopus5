@@ -1,0 +1,123 @@
+/*
+
+Directory Opus 5
+AxRT (Linux) port: the mounts of the Linux file system
+
+This program is free software; you can redistribute it and/or
+modify it under the terms of the AROS Public License version 1.1.
+
+*/
+
+#ifndef DOPUS_LINUX_MOUNTS_H
+#define DOPUS_LINUX_MOUNTS_H
+
+#ifdef DOPUS_AXRT
+
+/* Shared by the program (Program/linux_places.c, the device list) and the
+   Disk Info module: AxRT shows the Linux root as ROOT:, so the list of mounts
+   is ROOT:proc/self/mounts. Needs dos.library and string.h. */
+
+/* Undoes the octal escapes (\040 for a space) of /proc/self/mounts */
+static inline void linux_mount_unescape(char *str)
+{
+	char *in = str, *out = str;
+
+	while (*in)
+	{
+		if (in[0] == '\\' && in[1] >= '0' && in[1] <= '3' && in[2] >= '0' && in[2] <= '7' && in[3] >= '0' &&
+			in[3] <= '7')
+		{
+			*out++ = (char)(((in[1] - '0') << 6) | ((in[2] - '0') << 3) | (in[3] - '0'));
+			in += 4;
+		}
+		else
+			*out++ = *in++;
+	}
+	*out = 0;
+}
+
+/* Copies at most len - 1 characters and ends the copy */
+static inline void linux_mount_copy(char *to, const char *from, short len)
+{
+	short n = 0;
+
+	if (!to || len < 1)
+		return;
+	while (n < len - 1 && from[n])
+	{
+		to[n] = from[n];
+		n++;
+	}
+	to[n] = 0;
+}
+
+/* The mount of a directory of the Linux file system (absolute path): the
+   longest mount point it is in (the later mount wins a tie, as it covers the
+   earlier one), with the mounted device (source) and the file system type.
+   Each output may be 0. FALSE when none. */
+static inline BOOL
+linux_mount_of(const char *path, char *source, short slen, char *type, short tlen, char *point, short plen)
+{
+	char line[600];
+	short best = -1;
+	BPTR file;
+
+	if (!path || path[0] != '/' || !(file = Open("ROOT:proc/self/mounts", MODE_OLDFILE)))
+		return FALSE;
+
+	while (FGets(file, line, sizeof(line)))
+	{
+		char *mnt, *fstype, *end;
+		short len;
+
+		// device mountpoint type options ...
+		if (!(mnt = strchr(line, ' ')))
+			continue;
+		*mnt++ = 0;
+		if (!(fstype = strchr(mnt, ' ')))
+			continue;
+		*fstype++ = 0;
+		if ((end = strchr(fstype, ' ')))
+			*end = 0;
+		linux_mount_unescape(line);
+		linux_mount_unescape(mnt);
+
+		len = strlen(mnt);
+		if (strncmp(path, mnt, len) || (len > 1 && path[len] && path[len] != '/') || len < best)
+			continue;
+		best = len;
+		linux_mount_copy(source, line, slen);
+		linux_mount_copy(type, fstype, tlen);
+		linux_mount_copy(point, mnt, plen);
+	}
+
+	Close(file);
+	return (BOOL)(best >= 0);
+}
+
+/* The Linux path of an AmigaDOS name (as NameFromLock() gives it) on the
+   Linux file system: "ROOT:x" gives "/x", "RAM Disk:x" the directory of the
+   host that RAM Disk: is on (DOpus sets dopus/LinuxRamDisk, linux_places.c)
+   and x in it. FALSE for other volumes */
+static inline BOOL linux_mount_host_path(const char *name, char *out, short len)
+{
+	short n;
+
+	if (!strncmp(name, "ROOT:", 5) || !strncmp(name, "root:", 5))
+	{
+		out[0] = '/';
+		linux_mount_copy(out + 1, name + 5, len - 1);
+		return TRUE;
+	}
+	if (strncmp(name, "RAM Disk:", 9) || GetVar("dopus/LinuxRamDisk", out, len, GVF_GLOBAL_ONLY) <= 0 || out[0] != '/')
+		return FALSE;
+	if (name[9] && (n = strlen(out)) + 2 < len)
+	{
+		out[n++] = '/';
+		linux_mount_copy(out + n, name + 9, len - n);
+	}
+	return TRUE;
+}
+
+#endif
+#endif

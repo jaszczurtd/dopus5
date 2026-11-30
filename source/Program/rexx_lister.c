@@ -2620,7 +2620,7 @@ BOOL rexx_lister_movement(Lister *lister, char *args)
 
 		// Bottom
 		case RXMOVE_BOTTOM:
-			vert = buffer->buf_TotalEntries[0] - lister->text_height;
+			vert = lister_total_lines(buffer) - lister->text_height;
 			break;
 
 		// Left
@@ -2676,7 +2676,7 @@ BOOL rexx_lister_movement(Lister *lister, char *args)
 			if ((entry = rexx_lister_get_file(buffer, &args)))
 			{
 				// Get offset
-				if ((delta = find_entry_offset(&buffer->entry_list, entry)) > -1)
+				if ((delta = lister_line_of_entry(buffer, entry)) > -1)
 				{
 					// Scroll to this one
 					vert = delta;
@@ -2694,8 +2694,8 @@ BOOL rexx_lister_movement(Lister *lister, char *args)
 	}
 
 	// Bounds check
-	if (vert + lister->text_height > buffer->buf_TotalEntries[0])
-		vert = buffer->buf_TotalEntries[0] - lister->text_height;
+	if (vert + lister->text_height > lister_total_lines(buffer))
+		vert = lister_total_lines(buffer) - lister->text_height;
 	if (vert < 0)
 		vert = 0;
 	if (horiz >= (buffer->buf_HorizLength - lister->text_width))

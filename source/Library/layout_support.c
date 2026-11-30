@@ -23,6 +23,9 @@ For more information on Directory Opus for Windows please see:
 
 #include "dopuslib.h"
 #include "layout_routines.h"
+#ifdef DOPUS_AXRT
+	#include <dopus/linux_filechooser.h>
+#endif
 
 /****************************************************************************
 					   Strip IntuiMessages for a window
@@ -243,14 +246,20 @@ void LIBFUNC L_UpdateGadgetValue(REG(a0, ObjectList *list),
 		if (msg)
 		{
 			char path[256];
-			char file[32], *fileptr;
+			char file[256], *fileptr;
 			GL_Object *refer;
 
 			// Get the gadget we refer to
 			if ((refer = L_GetObject(list, object->control_id)))
 			{
+				struct FileRequester *request = ((WindowData *)list->window->UserData)->request;
+				struct StringInfo *string = (struct StringInfo *)GADGET(refer)->SpecialInfo;
+				unsigned int capacity = sizeof(path);
+
+				if (string->MaxChars > 0 && (unsigned int)string->MaxChars < capacity)
+					capacity = string->MaxChars;
 				// Get path
-				stccpy(path, ((struct StringInfo *)(GADGET(refer)->SpecialInfo))->Buffer, sizeof(path));
+				stccpy(path, string->Buffer, sizeof(path));
 
 				// Empty path?
 				if (!path[0])
@@ -275,7 +284,7 @@ void LIBFUNC L_UpdateGadgetValue(REG(a0, ObjectList *list),
 
 				// Display file requester
 				if (AslRequestTags(
-						((WindowData *)list->window->UserData)->request,
+						request,
 						ASLFR_Window,
 						list->window,
 						ASLFR_TitleText,
@@ -295,13 +304,19 @@ void LIBFUNC L_UpdateGadgetValue(REG(a0, ObjectList *list),
 							: FRF_DRAWERSONLY,
 						ASLFR_SleepWindow,
 						TRUE,
-						TAG_END))
+#ifdef DOPUS_AXRT
+						AXRT_ASL_FILE_CAPACITY,
+						(IPTR)capacity,
+#endif
+						TAG_END) &&
+					request->fr_Drawer && request->fr_File && strlen(request->fr_Drawer) < capacity)
 				{
 					// Get pathname
-					stccpy(path, ((WindowData *)list->window->UserData)->request->fr_Drawer, sizeof(path));
+					strcpy(path, request->fr_Drawer);
 
 					// Add filename
-					AddPart(path, ((WindowData *)list->window->UserData)->request->fr_File, 256);
+					if (!AddPart(path, request->fr_File, capacity))
+						break;
 
 					// Pass filename to gadget
 					L_SetGadgetValue(list, object->control_id, (IPTR)path);

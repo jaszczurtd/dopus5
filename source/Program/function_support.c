@@ -137,10 +137,9 @@ int check_file_destination(FunctionHandle *handle, FunctionEntry *entry, char *d
 		BPTR lock, source_lock;
 
 		// Build source name
-		function_build_source(handle, entry, handle->work_buffer);
-
 		// Get source information
-		if (!(lock = Lock(handle->work_buffer, ACCESS_READ)))
+		if (!function_build_source(handle, entry, handle->work_buffer) ||
+			!(lock = Lock(handle->work_buffer, ACCESS_READ)))
 		{
 			UnLock(dest_lock);
 			return 0;

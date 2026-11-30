@@ -48,7 +48,11 @@ DOPUS_FUNC(function_leaveout)
 		}
 
 		// Build source name
-		function_build_source(handle, entry, handle->work_buffer);
+		if (!function_build_source(handle, entry, handle->work_buffer))
+		{
+			ret = 0;
+			break;
+		}
 
 		// Ignore if this is an icon
 		if (!(isicon(handle->work_buffer)))

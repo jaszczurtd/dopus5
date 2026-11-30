@@ -86,7 +86,7 @@ void file_open_with(struct Window *window, char *name, ULONG flags)
 #endif
 
 		// Ask for file
-		if (!(request_file(window, buffer + 1024, buffer + 1, def, 0, 0)) || !*(buffer + 1))
+		if (!(request_file(window, buffer + 1024, buffer + 1, def, 0, 0, 1023)) || !*(buffer + 1))
 		{
 			FreeVec(buffer);
 			return;

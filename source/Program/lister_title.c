@@ -461,6 +461,9 @@ void select_show_info(Lister *lister, BOOL dodef)
 	// Text/icon action mode?
 	if (!(lister->flags & LISTERF_VIEW_ICONS) || lister->flags & LISTERF_ICON_ACTION)
 	{
+		// ARexx and directory reads can update the counts in this buffer.
+		buffer_lock(buffer, FALSE);
+
 		// Device list?
 		if (buffer->more_flags & DWF_DEVICE_LIST)
 			stccpy(title_buffer, lister_get_string(MSG_DEVICE_LIST), sizeof(title_buffer));
@@ -644,6 +647,7 @@ void select_show_info(Lister *lister, BOOL dodef)
 				title_buffer[pos] = 0;
 			}
 		}
+		buffer_unlock(buffer);
 
 		// Get amount of text that will fit
 		title_len = TextFit(&lister->name_area.rast,

@@ -1187,6 +1187,30 @@ BOOL menu_process_event(IPTR id, struct MenuItem *item, struct Window *window)
 	}
 	break;
 
+	// Dual lister from the menu of the screen: the active lister, else the
+	// source lister, toggles its dual mode; without a lister a new one opens
+	// in dual mode
+	case MENU_LISTER_DUAL: {
+		Lister *lister;
+
+		// (a dual lister keeps the source in one of its panels, which
+		// lister_source() leaves out: then the dual lister itself)
+		lock_listlock(&GUI->lister_list, FALSE);
+		if (!(lister = GUI->current_lister) && !(lister = lister_source()))
+			lister = lister_dual_default();
+		if (lister)
+			IPC_Command(lister->ipc, LISTER_DUAL, LISTER_DUAL_TOGGLE, 0, 0, 0);
+		unlock_listlock(&GUI->lister_list);
+
+		if (!lister && (lister = lister_new(0)))
+		{
+			ULONG flags = (environment->env->lister_options & LISTEROPTF_DEVICES) ? 0 : LISTERF_DEVICES;
+
+			IPC_Command(lister->ipc, LISTER_OPEN, flags | LISTERF_DUAL, GUI->screen_pointer, 0, 0);
+		}
+	}
+	break;
+
 	// Unlock all listers
 	case MENU_LISTER_UNLOCK_ALL:
 		IPC_ListCommand(&GUI->lister_list, LISTER_UNLOCK, 0, 0, 0);
@@ -1279,14 +1303,26 @@ BOOL menu_process_event(IPTR id, struct MenuItem *item, struct Window *window)
 		unsigned short state;
 
 		// Get desired state of clock
-		if ((state = item->Flags & CHECKED))
+#ifdef DOPUS_AXRT
+		// Without a menu item (the close button of the clock window): off
+		state = (item) ? (item->Flags & CHECKED) : 0;
+#else
+		state = item->Flags & CHECKED;
+#endif
+		if (state)
 			DOPUS_ATOMIC_OR(GUI->flags, GUIF_CLOCK);
 		else
 			DOPUS_ATOMIC_AND(GUI->flags, ~GUIF_CLOCK);
 
+#ifdef DOPUS_AXRT
+		// Show or hide the clock window.
+		display_clock();
+		display_reset_menus(0, 1);
+#else
 		// Refresh title bar
 		if (window)
 			SetWindowTitles(window, (char *)-1, (char *)GUI->screen_title);
+#endif
 
 		// Update environment settings
 		env_update_settings(1);

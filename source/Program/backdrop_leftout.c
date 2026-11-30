@@ -648,6 +648,17 @@ BackdropObject *backdrop_create_shortcut(BackdropInfo *info, char *name, short x
 	// Make the link
 	if (MakeLink(info->buffer, (SIPTR)target, TRUE))
 	{
+#ifdef DOPUS_AXRT
+		// Linux: no .info next to the link (it would show its frozen image
+		// instead of the icon theme's); the position goes to the position
+		// list (backdrop_snapshot.c)
+		{
+			char key[300];
+
+			lsprintf(key, "desktop:%s", (IPTR)FilePart(info->buffer));
+			PositionDiskStore(key, x, y);
+		}
+#else
 		struct DiskObject *icon;
 
 		// Get icon for new link
@@ -665,6 +676,7 @@ BackdropObject *backdrop_create_shortcut(BackdropInfo *info, char *name, short x
 			// Free icon
 			FreeCachedDiskObject(icon);
 		}
+#endif
 	}
 
 	return 0;

@@ -23,10 +23,71 @@ For more information on Directory Opus for Windows please see:
 
 #include "dopuslib.h"
 #include "async.h"
+#include "dopus/path_size.h"
 
 static long iff_Write(IFFHandle *, APTR, long);
 static long iff_Seek(IFFHandle *, long, long);
 static long iff_Read(IFFHandle *handle, APTR data, long size);
+
+static BOOL iff_BackUp(IFFHandle *handle)
+{
+	D_S(struct FileInfoBlock, fib);
+	BPTR parent;
+	char temporary[20], *part = NULL;
+	const char *file = FilePart(handle->iff_Name);
+	ULONG key;
+	size_t name_length = sizeof(temporary) - 1;
+	BOOL renamed = FALSE;
+	short attempt;
+
+	if (!Examine(handle->iff_SafeFile, fib) || (fib->fib_Protection & FIBF_DELETE) ||
+		!(parent = ParentDir(handle->iff_SafeFile)))
+		return FALSE;
+
+#ifdef DOPUS_AXRT
+	if (strnicmp(handle->iff_Name, "ROOT:", 5) == 0)
+	{
+		// Preserve the directory components supplied by the Linux file chooser.
+		size_t directory_length = file - handle->iff_Name;
+		if (directory_length >= DOPUS_PATH_SIZE)
+			name_length = 0;
+		else if (DOPUS_PATH_SIZE - directory_length - 1 < name_length)
+			name_length = DOPUS_PATH_SIZE - directory_length - 1;
+		handle->iff_BackupName = AllocVec(directory_length + name_length + 1, MEMF_ANY);
+		if (handle->iff_BackupName)
+		{
+			memcpy(handle->iff_BackupName, handle->iff_Name, directory_length);
+			handle->iff_BackupName[directory_length] = 0;
+			part = handle->iff_BackupName + directory_length;
+		}
+	}
+	else
+#endif
+	{
+		const ULONG capacity = 2048;
+		handle->iff_BackupName = AllocVec(capacity, MEMF_ANY);
+		if (handle->iff_BackupName && NameFromLock(parent, handle->iff_BackupName, capacity - sizeof(temporary)) &&
+			AddPart(handle->iff_BackupName, "x", capacity))
+			part = FilePart(handle->iff_BackupName);
+	}
+
+	key = (ULONG)((IPTR)FindTask(NULL) + (IPTR)parent);
+	for (attempt = 0; part && name_length && attempt < 3; ++attempt, key += 3)
+	{
+		size_t length;
+		lsprintf(temporary, "safe%lx", key);
+		length = strlen(temporary);
+		strcpy(part, temporary + (length > name_length ? length - name_length : 0));
+		if (stricmp(part, file) == 0)
+			continue;
+		renamed = Rename(handle->iff_Name, handle->iff_BackupName);
+		if (renamed || IoErr() != ERROR_OBJECT_EXISTS)
+			break;
+	}
+
+	UnLock(parent);
+	return renamed;
+}
 
 // Open an IFF file
 IFFHandle *LIBFUNC L_IFFOpen(REG(a0, char *name), REG(d0, unsigned short mode), REG(d1, ULONG form))
@@ -102,76 +163,15 @@ IFFHandle *LIBFUNC L_IFFOpen(REG(a0, char *name), REG(d0, unsigned short mode), 
 	else
 	{
 		// Safe?
-		if (safe)
+		if (safe && mode == IFF_WRITE)
 		{
 			// Lock existing file
-			if ((handle->iff_SafeFile = Lock(name, ACCESS_READ)))
+			if ((handle->iff_SafeFile = Lock(name, ACCESS_READ)) && !iff_BackUp(handle))
 			{
-				BPTR parent;
-				short res = 0;
-				D_S(struct FileInfoBlock, fib);
-
-				// Get file information
-				Examine(handle->iff_SafeFile, fib);
-
-				// See if file is read-only
-				if (fib->fib_Protection & FIBF_DELETE)
-				{
-					// We fail since this can't be over-written
-				}
-
-				// Get parent directory
-				else if ((parent = ParentDir(handle->iff_SafeFile)))
-				{
-					long key;
-					D_S(char, oldname)
-					short a;
-
-					// Rename file
-					key = (long)FindTask(NULL) + (long)parent;
-
-					// Get old filename
-					strcpy(oldname + 1, FilePart(name));
-					oldname[0] = strlen(oldname + 1);
-
-					// Try a maximum of 3 times
-					for (a = 0; a < 3; a++)
-					{
-						char buffer[2048];
-						NameFromLock(parent, buffer, sizeof(buffer));
-
-						// Build name
-						lsprintf(handle->iff_TempName, "safe%lx", key);
-						AddPart(buffer, handle->iff_TempName, sizeof(buffer));
-
-						// Try to rename file
-						res = Rename(name, buffer);
-						if (res)
-							break;
-
-						// If this failed other than because object exists, abort
-						if (IoErr() != ERROR_OBJECT_EXISTS)
-							break;
-
-						// Increment key and try again
-						key += 3;
-					}
-
-					// Unlock parent
-					UnLock(parent);
-				}
-
-				// Unsuccessful?
-				if (!res)
-				{
-					// Unlock safe file
-					UnLock(handle->iff_SafeFile);
-					handle->iff_SafeFile = 0;
-
-					// Failed to open file
-					L_IFFClose(handle);
-					return 0;
-				}
+				UnLock(handle->iff_SafeFile);
+				handle->iff_SafeFile = 0;
+				L_IFFClose(handle);
+				return 0;
 			}
 		}
 
@@ -189,6 +189,7 @@ IFFHandle *LIBFUNC L_IFFOpen(REG(a0, char *name), REG(d0, unsigned short mode), 
 		if (!handle->iff_File && !(handle->iff_File = L_OpenBuf(name, mode, 4096)))
 		{
 			// Failed to open file
+			handle->iff_Success = 0;
 			L_IFFClose(handle);
 			return 0;
 		}
@@ -216,11 +217,12 @@ IFFHandle *LIBFUNC L_IFFOpen(REG(a0, char *name), REG(d0, unsigned short mode), 
 			// Failed; Remember error
 			error = IoErr();
 
-			// Close up
+			BOOL backup = handle->iff_SafeFile != 0;
+			handle->iff_Success = 0;
 			L_IFFClose(handle);
 
 			// Delete partial file
-			if (!clip)
+			if (!clip && !backup)
 				DeleteFile(name);
 
 			// Restore error
@@ -300,7 +302,8 @@ void LIBFUNC L_IFFClose(REG(a0, IFFHandle *handle))
 #ifdef __AROS__
 					handle->iff_Size = AROS_LONG2BE(handle->iff_Size);
 #endif
-					iff_Write(handle, &handle->iff_Size, sizeof(ULONG));
+					if (iff_Write(handle, &handle->iff_Size, sizeof(ULONG)) != sizeof(ULONG))
+						handle->iff_Success = 0;
 				}
 			}
 
@@ -339,12 +342,14 @@ void LIBFUNC L_IFFClose(REG(a0, IFFHandle *handle))
 				// Close file
 #ifdef USE_ASYNC
 				if (handle->iff_Async)
-					CloseAsync(handle->iff_File);
+				{
+					if (CloseAsync(handle->iff_File) < 0)
+						handle->iff_Success = 0;
+				}
 				else
-					L_CloseBuf(handle->iff_File);
-#else
-				L_CloseBuf(handle->iff_File);
 #endif
+					if (L_CloseBuf(handle->iff_File) < 0)
+					handle->iff_Success = 0;
 
 				// Were we writing?
 				if (handle->iff_Mode == IFF_WRITE)
@@ -353,55 +358,21 @@ void LIBFUNC L_IFFClose(REG(a0, IFFHandle *handle))
 					SetProtection(handle->iff_Name, FIBF_EXECUTE);
 				}
 			}
+		}
 
-			// Safe file?
-			if (handle->iff_SafeFile)
+		if (handle->iff_SafeFile)
+		{
+			UnLock(handle->iff_SafeFile);
+			if (handle->iff_Success)
+				DeleteFile(handle->iff_BackupName);
+			else
 			{
-				BPTR parent;
-
-				// Get parent lock
-				if ((parent = ParentDir(handle->iff_SafeFile)))
-				{
-					// Unlock safe file
-					UnLock(handle->iff_SafeFile);
-
-					// Successful?
-					if (handle->iff_Success)
-					{
-						// Delete safe file
-						char buffer[2048];
-						NameFromLock(parent, buffer, sizeof(buffer));
-						AddPart(buffer, handle->iff_TempName, sizeof(buffer));
-						DeleteFile(buffer);
-					}
-					// Need to rename back
-					else
-					{
-						char buffer[2048];
-						D_S(char, oldname)
-
-						// Delete new file
-						DeleteFile(handle->iff_Name);
-
-						// Get old filename
-						strcpy(oldname + 1, FilePart(handle->iff_Name));
-						oldname[0] = strlen(oldname + 1);
-
-						// Rename file
-						NameFromLock(parent, buffer, sizeof(buffer));
-						AddPart(buffer, handle->iff_TempName, sizeof(buffer));
-						Rename(buffer, handle->iff_Name);
-					}
-
-					// Unlock parent
-					UnLock(parent);
-				}
-
-				// Failed, unlock lock
-				else
-					UnLock(handle->iff_SafeFile);
+				if (handle->iff_File)
+					DeleteFile(handle->iff_Name);
+				Rename(handle->iff_BackupName, handle->iff_Name);
 			}
 		}
+		FreeVec(handle->iff_BackupName);
 
 		// Close clipboard stuff
 		if (handle->iff_ClipReq)

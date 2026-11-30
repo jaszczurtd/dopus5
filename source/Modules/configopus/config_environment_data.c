@@ -700,6 +700,19 @@ const ObjectDef _config_environment_objects[] =
 						 GAD_ENVIRONMENT_DUAL_DEFAULT,
 						 _environment_relative_taglist},
 
+#ifdef DOPUS_AXRT
+						// Linux: the most rows of a long name in a lister
+						// (Program/dirlist_scroll.c), beside the striped rows
+						{OD_GADGET,
+						 INTEGER_KIND,
+						 {40, 11, 3, 1},
+						 {5, 52, 8, 6},
+						 MSG_LINUX_NAME_ROWS,
+						 PLACETEXT_RIGHT,
+						 GAD_ENVIRONMENT_NAME_ROWS,
+						 _environment_icon_int_tags},
+#endif
+
 						// Striped rows
 						{OD_GADGET,
 						 CHECKBOX_KIND,

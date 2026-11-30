@@ -22,6 +22,9 @@ For more information on Directory Opus for Windows please see:
 */
 
 #include "dopus.h"
+#ifdef DOPUS_AXRT
+	#include "linux_launch.h"
+#endif
 
 IPC_EntryProto(help_proc, static);
 
@@ -229,6 +232,43 @@ void help_menu_help(long id, char *generic)
 }
 
 // Show help on something
+#ifdef DOPUS_AXRT
+// Linux: the help is HTML made from the AmigaGuide files when the run
+// directory was prepared (axrt/guide2html.py): DOpus5:Help/html/<guide>/
+// node-<node>.html, the node name in lower case with every other character
+// than a-z and 0-9 as _. An unknown node, or a guide without pages, shows
+// the contents of the main help. The browser of the desktop shows it.
+static void help_linux(char *thing, char *file)
+{
+	char guide[64], page[400], *ptr;
+	BPTR lock;
+	short n;
+
+	stccpy(guide, (file && *file) ? (char *)FilePart(file) : "DOpus5.guide", sizeof(guide));
+	if ((ptr = strstr(guide, ".guide")) || (ptr = strstr(guide, ".GUIDE")))
+		*ptr = 0;
+	lsprintf(page, "DOpus5:Help/html/%s/node-", (IPTR)guide);
+	for (n = strlen(page); *thing && n < (short)sizeof(page) - 6; thing++)
+	{
+		char c = *thing;
+
+		if (c >= 'A' && c <= 'Z')
+			c += 'a' - 'A';
+		page[n++] = ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')) ? c : '_';
+	}
+	strcpy(page + n, ".html");
+	if (!(lock = Lock(page, ACCESS_READ)))
+	{
+		lsprintf(page, "DOpus5:Help/html/%s/index.html", (IPTR)guide);
+		if (!(lock = Lock(page, ACCESS_READ)))
+			strcpy(page, "DOpus5:Help/html/DOpus5/index.html");
+	}
+	if (lock)
+		UnLock(lock);
+	linux_open_page(page);
+}
+#endif
+
 void help_show_help(char *thing, char *file)
 {
 	IPCData *ipc;
@@ -238,6 +278,15 @@ void help_show_help(char *thing, char *file)
 	// Valid thing?
 	if (!thing || !*thing)
 		return;
+
+#ifdef DOPUS_AXRT
+	// The help file of a command of a module, as below
+	ptr = thing;
+	if (!file && (cmd = function_find_internal(&ptr, 0)) && cmd->flags & FUNCF_EXTERNAL_FUNCTION && cmd->help_name)
+		file = (char *)cmd->help_name;
+	help_linux(thing, file);
+	return;
+#endif
 
 	// Can't do help if we don't have the amigaguide.library
 	if (!AmigaGuideBase)

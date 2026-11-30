@@ -18,6 +18,7 @@ modify it under the terms of the AROS Public License version 1.1.
 	#define MSG_LINUX_TERMINAL_KEEP 9001  // Environment, Terminal: keep open
 	#define MSG_LINUX_DESKTOP_FONTS 9002  // Environment, Lister Display: the fonts of the desktop
 	#define MSG_LINUX_DESKTOP_FRAMES 9003  // Environment, Lister Display: the window frames of the desktop
+	#define MSG_LINUX_NAME_ROWS 9004	   // Environment, Lister Display: most rows of a long name
 #endif
 
 #endif

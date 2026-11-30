@@ -96,7 +96,7 @@ typedef struct
 
 	short hide_type;
 
-	char last_saved[256];
+	char last_saved[DOPUS_PATH_SIZE];
 	char *settings_name;
 
 	Att_List *icon_settings;

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""linuxfonts.py <run directory>: the fonts of the Linux desktop for DOpus.
+"""linuxfonts.py <run directory> [shared Environment]
 
 run-dopus calls it before the runtime starts. It writes two outline fonts of
 AxRT into USERSYS of the run directory, made from the font files of the host:
@@ -14,10 +14,9 @@ the bars of the listers), Linux Monospace the system default font (AxRT
 takes only a fixed-width one there). Everything else in font.prefs stays as
 AxRT has it; its own copy is kept as font.prefs.axrt.
 
-The variable dopus/LinuxFonts (ENVARC:dopus/LinuxFonts, the file
-Prefs/Env-Archive/dopus/LinuxFonts of USERSYS) set to 0 turns this off: the
-font preferences of AxRT come back. Without the variable, or with 1, the
-desktop fonts are used.
+The shared Environment provides the font switch when supplied. Otherwise,
+the dopus/LinuxFonts variable in USERSYS/Prefs/Env-Archive controls it.
+With the switch off, the script restores the font preferences of AxRT.
 
 Where the fonts come from: gsettings of Cinnamon, MATE or GNOME (font-name
 and monospace-font-name, a Pango description such as "Ubuntu Medium 10"),
@@ -359,7 +358,37 @@ def prefs_with(prefs, fonts):
     return bytes(out)
 
 
-def enabled(usersys):
+def environment_fonts(path):
+    """Read the startup font switch from a shared DOpus Environment."""
+    env_flags, config_version = 2110, 2126  # CFG_ENVR in the on-disk layout
+    with open(path, "rb") as f:
+        header = f.read(12)
+        if header[:4] != b"FORM" or header[8:12] not in (b"OPUS", b"EPUS"):
+            return None
+        while len(chunk := f.read(8)) == 8:
+            cid, size = struct.unpack(">4sI", chunk)
+            if cid == b"ENVR" and size >= config_version + 2:
+                data = f.read(config_version + 2)
+                if len(data) != config_version + 2:
+                    return None
+                version, = struct.unpack_from(">h", data, config_version)
+                if not 0 < version < 100:
+                    return None
+                flags, = struct.unpack_from(">I", data, env_flags)
+                # An older Environment defaults to the Linux desktop fonts.
+                return not (flags & (1 << 28)) or bool(flags & (1 << 29))
+            f.seek(size + (size & 1), os.SEEK_CUR)
+    return None
+
+
+def enabled(usersys, environment=None):
+    if environment:
+        try:
+            switch = environment_fonts(environment)
+            if switch is not None:
+                return switch
+        except OSError:
+            pass
     try:
         with open(os.path.join(usersys, "Prefs", "Env-Archive", "dopus", "LinuxFonts"), "rb") as f:
             return f.read().strip() not in (b"0", b"off", b"no")
@@ -367,7 +396,7 @@ def enabled(usersys):
         return True
 
 
-def apply(rundir, run=run_command, environ=os.environ, log=sys.stderr):
+def apply(rundir, run=run_command, environ=os.environ, log=sys.stderr, environment=None):
     """Sets up the fonts in a run directory; returns True if the desktop
     fonts are in use."""
     usersys = os.path.join(rundir, "USERSYS")
@@ -382,7 +411,7 @@ def apply(rundir, run=run_command, environ=os.environ, log=sys.stderr):
     with open(saved, "rb") as f:
         original = f.read()
     new = original
-    use = enabled(usersys)
+    use = enabled(usersys, environment)
     if use:
         try:
             ui, mono = desktop_fonts(run, environ)
@@ -404,6 +433,6 @@ def apply(rundir, run=run_command, environ=os.environ, log=sys.stderr):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 2:
+    if len(sys.argv) not in (2, 3):
         sys.exit(__doc__)
-    apply(sys.argv[1])
+    apply(sys.argv[1], environment=sys.argv[2] if len(sys.argv) == 3 else None)

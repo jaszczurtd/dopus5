@@ -1,158 +1,180 @@
 #!/usr/bin/env bash
-# gui-filereq.sh: file requesters on Linux. The Volumes list shows the
-# places, as the device list does (gui-devlist.sh): ROOT:, HOME:, RAM Disk:,
-# the XDG user directories and the mounted media; the assigns of the runtime
-# (C:, LIBS:, DEVS: ...) add rows. The requester is the one of the Desktop
-# picture of the Environment editor; Cancel closes both. Counts the rows of
-# the list (XWDLINES: the xwdlines tool; the assigns are white there). A
-# requester without a drawer starts in the home directory, as DOpus works
-# there (Program/main.c): Copy without a destination lister, a drawer name
-# typed into its requester, and the copy lands in that drawer of the home
-# directory (it used to be the run directory of DOpus, where no such drawer
-# is). Earlier tests leave a destination lister on the right (gui-shell),
-# which would take the copy without a requester; the test turns it off and
-# leaves it so (the later tests do not use a destination). A requester left
-# open is closed, so that the later tests find the lister free. {Rd} in a
-# button asks for a drawer in a requester for drawers only
-# (Program/function_parse.c): Return in its Drawer field reads the drawer
-# typed there and the requester stays open; OK gives the drawer to the
-# command (AxRT 068: that requester has no File field, and Return took an
-# unset pointer for its text, which crashed DOpus).
+# The Linux file chooser from the Environment module and from file commands.
 # shellcheck source=lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
-opened() { [[ -n $(new_windows "$1") ]]; }
-# req_closed: the window $req is gone
-req_closed() { ! windows_now | grep -qx "$req"; }
-# close_req <x> <y>: Cancel or Abort at that point, then Escape (the
-# requester of DOpus takes it), until $req is gone
-close_req() {
-    req_closed && return 0
-    xd mousemove "$1" "$2" click 1
-    wait_until "$(scaled 5)" req_closed || xd key Escape
-    wait_until "$(scaled 5)" req_closed
+chooser() {
+    local id
+    id=$(dialog_window)
+    [[ -n $id && ( -z ${1:-} || $(xd getwindowname "$id") == "$1" ) ]] || return 1
+    printf '%s\n' "$id"
+}
+no_chooser() { [[ -z $(chooser) ]]; }
+focus_chooser() {
+    wait_until "$(scaled 20)" chooser "$@" || return 1
+    xd windowfocus "$(chooser "$@")" || return 1
+    pause 1
+}
+chooser_location() {
+    xd key ctrl+l; pause 0.4
+    xd key ctrl+a
+    xd type --delay 0 "$1"; pause 0.5
+    xd key Return
+}
+cancel_chooser() {
+    if chooser >/dev/null; then
+        xd windowfocus "$(chooser)" key Escape
+        wait_until "$(scaled 5)" no_chooser
+    fi
 }
 
-# Settings/Environment..., the Backgrounds page (first in the list, scrolled
-# to its top), the file button of the Desktop picture
-screen_menu 158 186 128
-r=1 rows='?'
-want=$(places_count)
-if wait_until "$(scaled 20)" env_editor; then
-    pause 2
-    eval "$(window_shell "$(env_editor)")"
-    ex=$X ey=$Y
-    for _ in 1 2 3 4 5 6 7 8 9 10; do xd mousemove $((ex + 131)) $((ey + 270)) click 1; sleep 0.2; done
-    xd mousemove $((ex + 33)) $((ey + 42)) click 1; pause 1.5
-    before=$(windows_now)
-    xd mousemove $((ex + 222)) $((ey + 73)) click 1
-    if wait_until "$(scaled 20)" opened "$before"; then
-        pause 1.5
-        req=$(new_windows "$before" | head -n 1)
-        eval "$(window_shell "$req")"
-        rx=$X ry=$Y
-        # Volumes, then the list: below the requester's top edge, above the
-        # drawer field
-        xd mousemove $((rx + 150)) $((ry + 459)) click 1
-        shot=$TEST_WORK/filereq.xwd
-        volume_rows() {
-            xwd -root -silent > "$shot" &&
-                rows=$("$XWDLINES" "$shot" $((rx + 12)) $((ry + 38)) 200 345 all 2>&1) &&
-                [[ $rows == "$want" ]]
-        }
-        wait_until "$(scaled 10)" volume_rows && r=0
-        # Cancel of the requester, then of the editor
-        xd mousemove $((rx + 351)) $((ry + 459)) click 1; pause 1
+P=$TEST_WORK/filereq
+rm -rf "$P"; mkdir -p "$P/source"
+
+BANK=$P/chooser.bank
+mkdir -p "$P/pick with spaces"
+printf 'chosen\n' > "$P/pick with spaces/open sample.txt"
+eval_bank() {
+    eval "$(test_bank_window "Chooser test")"
+    bx=$((X + WIDTH * 3 / 4))
+    row_height=$((HEIGHT / 3))
+    by=$((Y + row_height / 2))
+}
+press() {
+    activate_lister left
+    xd mousemove "$bx" $((by + row_height * $1)) click 1
+}
+got() { [[ -s $1 ]]; }
+r=1
+load_bank "$BANK" "Chooser test" \
+    "Open|0|1|cat {RfPick a file} > $P/open.txt" \
+    "Save|0|1|printf 'saved' > {RFPick a filename:ROOT:${P#/}/pick with spaces/}" \
+    "Folder|0|1|printf '%s' {RdPick a folder} > $P/folder.txt" && r=0
+step "the test bank opens" $r
+bank_open=$r
+
+r=1
+if open_env_editor; then
+    env_page 0
+    env_click 222 73
+    if focus_chooser; then
+        cancel_chooser && r=0
     fi
-    xd mousemove $((ex + 427)) $((ey + 305)) click 1
+    env_click 427 305
     wait_until "$(scaled 20)" no_env_editor
 fi
-step "file requester: Volumes lists only the places ($rows rows, expected $want)" $r
-step "the editor and its requester closed" "$(no_env_editor && echo 0 || echo 1)"
+step "the Environment background button opens the Linux chooser and Escape cancels it" $r
 
-# The drawer of the home directory (HOME: of AxRT comes from the passwd
-# entry), a name no other run uses
+window_gone() { ! windows_now | grep -qx "$1"; }
+close_lister() {
+    local id x y
+    read -r id x y _ <<< "$1"
+    xd windowraise "$id"; pause 0.2
+    xd mousemove $((x + 16)) $((y + 13)) click 1
+    wait_until "$(scaled 10)" window_gone "$id"
+}
+close_other_listers() {
+    local window
+    # Device lists from the preceding test can cover the destination's
+    # close gadget. They can also appear in Copy's destination selection.
+    while window=$(named_window '^Device List$'); do
+        close_lister "$window" || return 1
+    done
+    if window=$(lister_window right); then
+        close_lister "$window" || return 1
+    fi
+}
+
+# No destination lister, so Copy asks the chooser for a folder. A relative
+# path in GTK's location entry resolves from the initial folder (HOME:).
 home=$(getent passwd "$(id -u)" | cut -d: -f6)
 D=dopus-filereq-$$-$RANDOM
-F=$TEST_WORK/filereq; rm -rf "$F"; mkdir -p "$F" "$home/$D"; echo home > "$F/start.txt"
-copied() { [[ -f $home/$D/start.txt ]]; }
-# lister_off <side>: the popup menu of the lister's status area (SRCE or
-# DEST, at the right end of its path bar), Turn Off (the third item, 38
-# pixels below; the menu may be pushed left by the screen edge, so the
-# release point stays near the click)
-lister_off() {
-    local g sx sy
-    read -r -a g <<< "$(lister_window "$1")"
-    [[ ${#g[@]} == 5 ]] || return 0
-    sx=$((g[1] + g[3] - 48)) sy=$((g[2] + 39))
-    xd mousemove "$sx" "$sy"; sleep 0.3; xd mousedown 1; pause 1
-    xd mousemove $((sx + 15)) $((sy + 38)); sleep 0.5; xd mouseup 1; pause 1
-}
-r=1 size='no requester'
-if goto_dir left "$F"; then
-    lister_off right
+deep=$D
+while ((${#deep} < 700)); do
+    deep+=/$(printf '%0120d' 0)
+done
+mkdir -p "$home/$deep"
+echo home > "$P/source/start.txt"
+copied() { [[ -f $home/$deep/start.txt ]]; }
+r=1
+if goto_dir left "$P/source" && close_other_listers; then
     click_row "$ROW1"
-    before=$(windows_now)
     click "$BUTTON_COPY"
-    if wait_until "$(scaled 20)" opened "$before"; then
-        pause 1.5
-        req=$(new_windows "$before" | head -n 1)
-        eval "$(window_shell "$req")"
-        size="${WIDTH}x$HEIGHT"
-        # "Select Destination" is the ASL requester (400x500) when no other
-        # lister could be the destination; otherwise (after gui-shell) it is
-        # the selection list of DOpus with the paths of those listers, a path
-        # field, OK and Abort (250x241, Program/function_run.c). Measured
-        # from the bottom edge of the X window, the
-        # drawer or path field lies 59 to 72 pixels up in both, OK and
-        # Cancel or Abort 32 to 50. A name typed into the field is relative
-        # to the current directory of DOpus
-        xd mousemove $((X + WIDTH / 2)) $((Y + HEIGHT - 65)) click 1; pause 0.4
-        guard && xd key ctrl+x && xd type --delay 40 "$D"
-        pause 0.5
-        xd mousemove $((X + 40)) $((Y + HEIGHT - 41)) click 1
-        wait_until "$(scaled 20)" copied && r=0
-        # a requester still open keeps the lister busy for the later tests
-        close_req $((X + WIDTH - 40)) $((Y + HEIGHT - 41))
+    if focus_chooser; then
+        chooser_location "$deep"
+        wait_until "$(scaled 15)" copied && r=0
     fi
 fi
-step "a requester without a drawer starts in the home directory (copy in ~/$D, requester $size)" $r
-pause 1
+step "Copy accepts a path over 512 bytes relative to the home directory" $r
+cancel_chooser
+
+mkdir -p "$home/$deep/moved"
+moved() { [[ -f $home/$deep/moved/start.txt && ! -e $P/source/start.txt ]]; }
+r=1
+if goto_dir left "$P/source"; then
+    click "$BUTTON_ALL"
+    dopus_cmd '+Move'
+    if focus_chooser; then
+        chooser_location "$home/$deep/moved"
+        wait_until "$(scaled 15)" moved && r=0
+    fi
+fi
+step "Move uses the full destination returned by the chooser" $r
+cancel_chooser
 rm -rf "${home:?}/$D"
 
-# {Rd} in a button of a test bank (the left lister its source): the drawer
-# typed into the Drawer field, Return, then OK (offsets as above: the
-# requester for drawers only of the Copy destination)
-P=$TEST_WORK/filereq-rd; rm -rf "$P"; mkdir -p "$P/pick"
-BANK=$P/rd.bank
-wrote() { [[ -s $P/out.txt ]]; }
-r=1 size='no requester' kept=no
-if load_bank "$BANK" "Rd test" "rd|0|1|printf '%s' {Rd} > $P/out.txt"; then
-    # a bank of one button is wider than tall: its drag bar on the left
-    # (28x12 for "rd"); three quarters across and down is the button with
-    # the drag bar on the left or on top
-    eval "$(test_bank_window "Rd test")"
-    bx=$((X + WIDTH * 3 / 4)) by=$((Y + HEIGHT * 3 / 4))
-    activate_lister left
-    before=$(windows_now)
-    xd mousemove "$bx" "$by" click 1
-    if wait_until "$(scaled 20)" opened "$before"; then
-        pause 1.5
-        req=$(new_windows "$before" | head -n 1)
-        eval "$(window_shell "$req")"
-        size="${WIDTH}x$HEIGHT"
-        xd mousemove $((X + WIDTH / 2)) $((Y + HEIGHT - 65)) click 1; pause 0.4
-        guard && xd key ctrl+x && xd type --delay 40 "$(aros_path "$P/pick")" && xd key Return
-        pause 2
-        alive && ! req_closed && kept=yes
-        xd mousemove $((X + 40)) $((Y + HEIGHT - 41)) click 1
-        wait_until "$(scaled 10)" wrote && [[ $kept == yes && $(cat "$P/out.txt") == *filereq-rd/pick* ]] && r=0
-        close_req $((X + WIDTH - 40)) $((Y + HEIGHT - 41))
+if [[ $bank_open == 0 ]]; then
+    eval_bank
+    press 0
+    r=1
+    if focus_chooser 'Pick a file'; then
+        chooser_location "$P/pick with spaces/open sample.txt"
+        wait_until "$(scaled 15)" got "$P/open.txt" && [[ $(cat "$P/open.txt") == chosen ]] && r=0
+        cancel_chooser
     fi
+    step "Open returns the selected path with spaces" $r
+
+    press 1
+    r=1
+    if focus_chooser 'Pick a filename'; then
+        xd key ctrl+a
+        xd type --delay 15 'save sample.txt'; pause 0.5
+        xd key Return
+        wait_until "$(scaled 15)" got "$P/pick with spaces/save sample.txt" &&
+            [[ $(cat "$P/pick with spaces/save sample.txt") == saved ]] && r=0
+        cancel_chooser
+    fi
+    step "Save returns a filename that did not exist" $r
+
+    press 2
+    r=1
+    if focus_chooser 'Pick a folder'; then
+        chooser_location "$P/pick with spaces"
+        wait_until "$(scaled 15)" got "$P/folder.txt" &&
+            [[ $(cat "$P/folder.txt") == "$P/pick with spaces/" ]] && r=0
+        cancel_chooser
+    fi
+    step "a drawer-only request returns a folder with spaces" $r
+    activate_lister left
+    r=1; close_bank "$BANK" "Chooser test" && r=0
+    step "the test bank closes" $r
 fi
-step "Return in the Drawer field of a requester for drawers only reads that drawer (requester $size, open after Return: $kept)" $r \
-    "($(cat "$P/out.txt" 2>/dev/null))"
-# the other tests need the screen as it was
-r=1; alive && close_bank "$BANK" "Rd test" && r=0
-step "the test bank of {Rd} closes" $r
+
+# Convert Theme starts with #?.theme. Applying an AmigaDOS alternation
+# makes a .txt source eligible and leads to the destination chooser.
+r=1
+theme="$P/theme source.txt"
+printf '[Theme]\n' > "$theme"
+activate_lister left
+click "$BUTTON_NONE"
+dopus_cmd '+ConvertTheme'
+if focus_chooser 'Select Theme To Convert'; then
+    xd key alt+p ctrl+a
+    xd type --delay 0 '#?.(theme|txt)'
+    xd key Return; pause 0.5
+    chooser_location "$theme"
+    focus_chooser 'Enter Name of Theme File To Save' && r=0
+fi
+step "Convert Theme applies an edited DOS pattern and accepts a matching file" $r
+cancel_chooser
 finish gui-filereq

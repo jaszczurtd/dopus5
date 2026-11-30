@@ -17,8 +17,8 @@ touch -d "2026-11-20 23:38:50" "$M/src/probe.txt" "$M/src/nested/child.txt" "$M/
 echo "archived file" > "$FX/source/probe.txt"; echo "nested file" > "$FX/source/nested/child.txt"
 tar -C "$FX/source" -cf "$FX/dot.tar" .
 
-# a second lister on the right (double click on the screen background)
-xd mousemove 1100 600 click --repeat 2 --delay 200 1; pause 2
+# a second lister on the right
+right_lister
 setpath right "$(aros_path "$M/dst")/" && setpath left "$(aros_path "$M/src")/"
 # rows: nested, zdeldir, probe.txt, zdel.txt
 click_row "$ROW1" "$ROW3"
@@ -77,10 +77,13 @@ alive; step "type-ahead field closed by another window" $?
 # an LHA archive (User Menu: View archive and Extract archive go to XAD;
 # tests/lha.py writes it, as Linux systems seldom have an LHA packer)
 L=$M/lha
-rm -rf "$L" "$M/xadlha"; mkdir -p "$L/files" "$M/xadlha"
+rm -rf "$L" "$M/xadlha"; mkdir -p "$L/files/nested" "$M/xadlha" "$M/xad-picked"
 printf 'archived file\n' > "$L/files/one.txt"; printf 'second file\n' > "$L/files/two words.txt"
+printf 'selected child\n' > "$L/files/nested/child.txt"
+printf 'other child\n' > "$L/files/nested/other.txt"
 binary_file "$L/files/blob.bin" 3000
-python3 "$(dirname "${BASH_SOURCE[0]}")/lha.py" "$L/test.lha" "$L/files"/*
+python3 "$(dirname "${BASH_SOURCE[0]}")/lha.py" --root "$L/files" "$L/test.lha" \
+    "$L/files"/*.txt "$L/files"/*.bin "$L/files/nested"/*.txt
 pause 1
 setpath right "$(aros_path "$M/xadlha")/" && setpath left "$(aros_path "$L")/"
 wait_screen "$(scaled 20)" 1
@@ -91,5 +94,159 @@ lha_extracted() { diff -r "$L/files" "$M/xadlha"; }
 r=1; wait_until "$(scaled 20)" lha_extracted && r=0
 pause 2
 step "xadopus extract lha" $r
+
+# The factory double-click action browses an LHA in its source lister.
+double_row() { xd mousemove "$LIST_X" "$1" click --repeat 2 --delay 100 1; }
+if goto_dir right "$M/xad-picked" && goto_dir left "$L"; then
+    before=$(windows_now)
+    read -r left _ <<< "$(lister_window left)"
+    archive_in_left() {
+        [[ $(xd getwindowname "$left") == 'XADopus: test.lha' && $(windows_now) == "$before" ]]
+    }
+    double_row "$ROW2"
+    r=1; wait_until "$(scaled 15)" archive_in_left && r=0
+    step "double-click opens the LHA in the same lister" $r
+    if [[ $r == 0 ]]; then
+        double_row "$ROW1"; pause 1
+        click_row "$ROW1"
+        click "$BUTTON_COPY"
+        picked_child() {
+            cmp -s "$L/files/nested/child.txt" "$M/xad-picked/child.txt" &&
+                [[ $(find "$M/xad-picked" -mindepth 1 | wc -l) == 1 ]]
+        }
+        r=1; wait_until "$(scaled 15)" picked_child && r=0
+        step "Copy extracts only the selected file from the LHA subdirectory" $r
+
+        # Parent from the subdirectory and from the archive root.
+        wait_screen "$(scaled 10)" 1
+        click "754 116"; pause 1
+        click "754 116"
+        left_archive() { [[ $(xd getwindowname "$left") == ROOT:*lha && $(windows_now) == "$before" ]]; }
+        r=1; wait_until "$(scaled 15)" left_archive && r=0
+        step "Parent leaves the LHA and returns to the original directory" $r
+    else
+        # Keep this test isolated from the separate-lister ZIP case below.
+        if read -r zw zx zy _ <<< "$(named_window '^XADopus: test.lha$')" && [[ -n $zw && $zw != "$left" ]]; then
+            xd mousemove $((zx + 16)) $((zy + 16)) click 1
+            pause 1
+        fi
+    fi
+else
+    step "open the source and destination directories for LHA browsing" 1
+fi
+
+# An archive lister has a virtual path. With Workbench icon positions
+# enabled, closing it must leave DOpus running.
+icon_positions() {
+    open_env_editor || return 1
+    env_page 8
+    env_click 244 178; pause 0.5
+    env_click 239 305
+    wait_until "$(scaled 20)" no_env_editor
+}
+zip=archive_with_a_basename_longer_than_32.zip
+bsdtar -a -cf "$L/$zip" -C "$L/files" .
+r=1
+if icon_positions && goto_dir left "$L"; then
+    click_row "$ROW2"
+    dopus_cmd "+XADOpen"
+    archive_window() { named_window '^XADopus: archive_with_a'; }
+    if wait_until "$(scaled 15)" archive_window; then
+        read -r zw zx zy _ <<< "$(archive_window)"
+        xd mousemove $((zx + 16)) $((zy + 16)) click 1
+        archive_closed() { ! windows_now | grep -qx "$zw"; }
+        wait_until "$(scaled 10)" archive_closed && pause 2 && alive && r=0
+    fi
+    alive && icon_positions
+fi
+step "closing a separate ZIP lister with Workbench icon positions leaves DOpus running" $r
+
+# Verify the stock filetype and selective extraction for each format.
+A=$M/archive-formats
+mkdir -p "$A/source/nested"
+printf 'selected payload\n' > "$A/source/nested/child.txt"
+printf 'unselected payload\n' > "$A/source/nested/other.txt"
+for format in zip 7z tar tar.gz gz xz; do
+    mkdir -p "$A/src-$format" "$A/dst-$format"
+    source=$A/src-$format
+    archive=$source/item.$format
+    case $format in
+        tar) tar -cf "$archive" -C "$A/source" nested ;;
+        tar.gz) tar -czf "$archive" -C "$A/source" nested ;;
+        gz) gzip -c "$A/source/nested/child.txt" > "$archive" ;;
+        xz) xz -c "$A/source/nested/child.txt" > "$archive" ;;
+        *) bsdtar -a -cf "$archive" -C "$A/source" nested ;;
+    esac
+done
+
+for format in zip 7z tar tar.gz gz xz; do
+    source=$A/src-$format
+    dest=$A/dst-$format
+    if ! goto_dir right "$dest" || ! goto_dir left "$source"; then
+        step "$format: open the source and destination listers" 1
+        continue
+    fi
+    read -r left _ <<< "$(lister_window left)"
+    before=$(windows_now)
+    opened_format() {
+        [[ $(xd getwindowname "$left") == "XADopus: item.$format" && $(windows_now) == "$before" ]]
+    }
+    double_row "$ROW1"
+    r=1; wait_until "$(scaled 10)" opened_format && r=0
+    step "$format: double-click opens in the original lister" $r
+    if [[ $r != 0 ]]; then
+        xd key Escape
+        continue
+    fi
+
+    member=child.txt
+    case $format in
+        gz) ;;
+        xz) member=item ;;
+        *) double_row "$ROW1"; wait_screen "$(scaled 10)" 1 ;;
+    esac
+    click_row "$ROW1"
+    click "$BUTTON_COPY"
+    picked_format_member() {
+        cmp -s "$A/source/nested/child.txt" "$dest/$member" &&
+            [[ $(find "$dest" -mindepth 1 | wc -l) == 1 ]]
+    }
+    r=1; wait_until "$(scaled 15)" picked_format_member && r=0
+    step "$format: Copy extracts only the selected file" $r
+
+    case $format in gz|xz) ;; *) click "754 116"; pause 1 ;; esac
+    click "754 116"
+    returned_from_format() { [[ $(xd getwindowname "$left") == ROOT:*"src-$format" ]]; }
+    r=1; wait_until "$(scaled 10)" returned_from_format && r=0
+    step "$format: Parent returns to the containing directory" $r
+done
+
+mkdir -p "$A/whole-7z"
+r=1
+if goto_dir right "$A/whole-7z" && goto_dir left "$A/src-7z"; then
+    click_row "$ROW1"
+    dopus_cmd "+XADExtract"
+    extracted_7z() { diff -r "$A/source" "$A/whole-7z"; }
+    wait_until "$(scaled 15)" extracted_7z && r=0
+fi
+step "XADExtract extracts the whole 7z archive" $r
+
+# XAD must report an unrecognised archive before it changes the source
+# lister. The error requester uses the screen passed to the module.
+mkdir -p "$A/unreadable-archive"
+printf 'This file contains no archive data.\n' > "$A/unreadable-archive/broken.lha"
+archive_error() { named_window '^Error$'; }
+archive_error_gone() { ! archive_error >/dev/null; }
+r=1
+if goto_dir left "$A/unreadable-archive"; then
+    click_row "$ROW1"
+    dopus_cmd "+XADOpenInLister"
+    if wait_until "$(scaled 15)" archive_error; then
+        read -r error_window _ <<< "$(archive_error)"
+        xd windowfocus "$error_window" key Return
+        wait_until "$(scaled 10)" archive_error_gone && showing left unreadable-archive && alive && r=0
+    fi
+fi
+step "an unrecognised archive reports the error and leaves its source lister usable" $r
 
 finish gui-scenario

@@ -69,6 +69,8 @@ DirEntry *create_file_entry(DirBuffer *,
 							NetworkInfo *);
 #endif
 DirEntry *create_file_entry_fib(DirBuffer *, BPTR, struct FileInfoBlock *, short, char *, char *, NetworkInfo *);
+DirEntry *
+create_file_entry_fib_named(DirBuffer *, BPTR, struct FileInfoBlock *, char *, short, char *, char *, NetworkInfo *);
 DirEntry *copy_file_entry(DirBuffer *, DirEntry *);
 DirEntry *add_file_entry(DirBuffer *, DirEntry *, DirEntry *);
 void remove_file_entry(DirBuffer *, DirEntry *);

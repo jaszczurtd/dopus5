@@ -107,25 +107,29 @@ PathNode *function_add_path(FunctionHandle *handle, PathList *list, Lister *list
 }
 
 // Build source path
-void function_build_source(FunctionHandle *handle, FunctionEntry *entry, char *buffer)
+BOOL function_build_source(FunctionHandle *handle, FunctionEntry *entry, char *buffer)
 {
+	size_t len;
+
+	if (!entry || !(len = strlen(entry->name)))
+		return FALSE;
+
 	// Is entry a device?
-	if (entry->type > 0 && entry->name[strlen(entry->name) - 1] == ':')
+	if (entry->type > 0 && len < FUNC_PATH_LEN && entry->name[len - 1] == ':')
 	{
 		// This is the new source path
 		strcpy(handle->source_path, entry->name);
 	}
 
 	// Build source path
-	strcpy(buffer, handle->source_path);
-	AddPart(buffer, entry->name, 256);
-}
-
-// Build destination path
-void function_build_dest(FunctionHandle *handle, FunctionEntry *entry, char *buffer)
-{
-	strcpy(buffer, handle->dest_path);
-	AddPart(buffer, entry->name, 256);
+	if (strlen(handle->source_path) < FUNC_PATH_LEN)
+	{
+		strcpy(buffer, handle->source_path);
+		if (AddPart(buffer, entry->name, FUNC_PATH_LEN))
+			return TRUE;
+	}
+	function_error_text(handle, ERROR_LINE_TOO_LONG);
+	return FALSE;
 }
 
 // Get the current path

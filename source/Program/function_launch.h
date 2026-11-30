@@ -105,7 +105,7 @@ typedef struct _InstructionParsed
 typedef struct _PathNode
 {
 	struct MinNode node;
-	char path_buf[512];
+	char path_buf[DOPUS_PATH_BUFFER(512)];
 	char *path;
 	Lister *lister;
 	short dual_side;
@@ -193,8 +193,36 @@ typedef struct
 #else
 	struct FileInfoBlock *fib;
 	NetworkInfo *network;
+	#ifdef DOPUS_AXRT
+	char *name;		 // Name of the change, FC_NAME_LEN bytes
+	char *new_name;	 // New name of FM_Name, FC_NAME_LEN bytes
+	#endif
 #endif
 } FileChange;
+
+// Longest path with a name that the functions build (function_build_source(),
+// the strings of Copy, Rename and Change, the paths of a recursion): on Linux
+// a name may be 255 bytes long in a path of its own
+#ifdef DOPUS_AXRT
+	#define FUNC_PATH_LEN DOPUS_PATH_SIZE
+#else
+	#define FUNC_PATH_LEN 256
+#endif
+
+// The name of a change and the new name of FM_Name: on Linux in buffers of
+// their own, as names of up to 255
+// bytes do not fit in fib_FileName (108) and fib_Comment (80)
+#ifdef DOPUS_AXRT
+	#define FC_NAME_LEN 1024
+	#define FC_NAME(c) ((c)->name)
+	#define FC_NEWNAME(c) ((c)->new_name)
+	#define FC_NEWNAME_LEN FC_NAME_LEN
+#else
+	#define FC_NAME_LEN sizeof(((struct FileInfoBlock *)0)->fib_FileName)
+	#define FC_NAME(c) ((c)->fib->fib_FileName)
+	#define FC_NEWNAME(c) ((c)->fib->fib_Comment)
+	#define FC_NEWNAME_LEN sizeof(((struct FileInfoBlock *)0)->fib_Comment)
+#endif
 
 #ifndef __amigaos3__
 	#pragma pack()
@@ -224,8 +252,8 @@ typedef struct _FunctionHandle
 	ULONG data;				 // Function data
 	ULONG flags;			 // Function flags
 
-	char source_path[512];	// Source path
-	char dest_path[512];	// Destination path
+	char source_path[DOPUS_PATH_BUFFER(512)];  // Source path
+	char dest_path[DOPUS_PATH_BUFFER(512)];	   // Destination path
 
 	int entry_count;			   // Total number of entries
 	struct List entry_list;		   // Entries to work on
@@ -268,7 +296,7 @@ typedef struct _FunctionHandle
 
 	InstructionParsed *cur_instruction;	 // Currently executing instruction
 
-	char recurse_path[512];	 // Pathname of recursed entry
+	char recurse_path[DOPUS_PATH_BUFFER(512)];	// Pathname of recursed entry
 	int recurse_count;		 // Count of recursed files
 #ifdef USE_64BIT
 	UQUAD recurse_bytes;
@@ -277,7 +305,7 @@ typedef struct _FunctionHandle
 #endif
 	int recurse_depth;	// Recurse depth
 
-	char work_buffer[1024];	 // A buffer to do things in
+	char work_buffer[2 * DOPUS_PATH_BUFFER(512)];  // A buffer to do things in
 
 	PathList source_paths;	// List of source paths
 	PathList dest_paths;	// List of destination paths
@@ -295,8 +323,8 @@ typedef struct _FunctionHandle
 
 	struct FileInfoBlock recurse_info;	// Info on last recursed entry
 
-	char last_filename[512];  // Last filename used
-	char dest_last_filename[512];  // Last destination filename used
+	char last_filename[DOPUS_PATH_BUFFER(512)];		  // Last filename used
+	char dest_last_filename[DOPUS_PATH_BUFFER(512)];  // Last destination filename used
 
 	APTR script_file;		// External script file
 	char script_name[80];	// Script file name
@@ -556,8 +584,7 @@ void function_text(FunctionHandle *handle, char *text);
 		(int)function_request_args(handle, message, __args);           \
 	})
 int function_request_args(FunctionHandle *, char *, IPTR *);
-void function_build_source(FunctionHandle *handle, FunctionEntry *entry, char *buffer);
-void function_build_dest(FunctionHandle *handle, FunctionEntry *entry, char *buffer);
+BOOL function_build_source(FunctionHandle *handle, FunctionEntry *entry, char *buffer);
 PathNode *function_path_current(PathList *);
 Lister *function_lister_current(PathList *);
 PathNode *function_path_next(PathList *);
@@ -591,7 +618,12 @@ short func_requester(FunctionHandle *handle,
 
 FileChangeList *function_find_filechanges(FunctionHandle *, FileChangeList *, char *, Lister *, short *);
 FileChangeList *function_add_filechanges(FunctionHandle *, char *, Lister *);
-FileChange *function_filechange_addfile(FunctionHandle *, char *, struct FileInfoBlock *, NetworkInfo *, Lister *);
+FileChange *function_filechange_addfile(FunctionHandle *,
+										char *,
+										struct FileInfoBlock *,
+										NetworkInfo *,
+										Lister *,
+										const char *);
 FileChange *function_filechange_loadfile(FunctionHandle *, char *, char *, short);
 void function_filechange_reloadfile(FunctionHandle *, char *, char *, short);
 FileChange *function_filechange_delfile(FunctionHandle *, char *, char *, Lister *, BOOL);

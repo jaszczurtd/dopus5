@@ -23,6 +23,10 @@ For more information on Directory Opus for Windows please see:
 
 #include "diskinfo.h"
 #include "math_replace.h"
+#ifdef DOPUS_AXRT
+	#include <string.h>
+	#include <dopus/linux_mounts.h>
+#endif
 
 // Show disk information
 int LIBFUNC L_Module_Entry(REG(a0, struct List *files),
@@ -267,6 +271,9 @@ BOOL diskinfo_info(diskinfo_data *data)
 #endif
 	struct Rectangle rect;
 	short id;
+#ifdef DOPUS_AXRT
+	char linux_type[32], linux_dev[96];
+#endif
 
 	// Lock disk
 	if (!(lock = Lock(data->path, ACCESS_READ)))
@@ -302,13 +309,28 @@ BOOL diskinfo_info(diskinfo_data *data)
 
 	// Display type
 	get_dostype_string(disktype, data->buffer);
+#ifdef DOPUS_AXRT
+	// Linux: the type of the file system and the device of the mount the
+	// disk is on (the runtime calls every volume an old DOS file system)
+	linux_dev[0] = 0;
+	{
+		char name[256], host[256];
+
+		if (NameFromLock(lock, name, sizeof(name)) && linux_mount_host_path(name, host, sizeof(host)) &&
+			linux_mount_of(host, linux_dev, sizeof(linux_dev), linux_type, sizeof(linux_type), 0, 0))
+			strcpy(data->buffer, linux_type);
+	}
+#endif
 	SetGadgetValue(data->objlist, GAD_TYPE, (IPTR)data->buffer);
 
 	// Clear buffer
 	*data->buffer = 0;
+#ifdef DOPUS_AXRT
+	strcpy(data->buffer, linux_dev);
+#endif
 
 	// Got device?
-	if (device)
+	if (device && !*data->buffer)
 	{
 		struct FileSysStartupMsg *startup;
 

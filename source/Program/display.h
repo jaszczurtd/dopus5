@@ -402,6 +402,9 @@ void display_popup(short);
 struct MenuItem *find_menu_item(struct Menu *menu, UWORD id);
 void display_build_user_menu(void);
 void display_reset_menus(BOOL main_only, BOOL fix_only);
+#ifdef DOPUS_AXRT
+void display_clock(void);
+#endif
 void display_get_menu(struct Window *window);
 void display_free_menu(struct Window *window);
 void display_fix_menu(struct Window *window, long type, APTR);

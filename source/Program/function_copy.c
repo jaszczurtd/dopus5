@@ -121,8 +121,8 @@ DOPUS_FUNC(function_copy)
 #endif
 	CopyData *data;
 	struct DateStamp top_date = {0, 0, 0};
-	char top_name[256] = {0};
-	char filepath[512] = {0};
+	char top_name[FUNC_PATH_LEN] = {0};
+	char filepath[DOPUS_PATH_BUFFER(512)] = {0};
 
 	// Get function
 	function = command->function;
@@ -260,12 +260,12 @@ DOPUS_FUNC(function_copy)
 		PWF_FILENAME | PWF_FILESIZE | PWF_INFO | PWF_GRAPH);
 
 	// Allocate memory for strings
-	if (!(source_file = AllocVec(1280, MEMF_CLEAR)))
+	if (!(source_file = AllocVec(FUNC_PATH_LEN * 5, MEMF_CLEAR)))
 		return 0;
-	dest_file = source_file + 256;
-	dest_name = dest_file + 256;
-	new_name = dest_name + 256;
-	source_no_icon = new_name + 256;
+	dest_file = source_file + FUNC_PATH_LEN;
+	dest_name = dest_file + FUNC_PATH_LEN;
+	new_name = dest_name + FUNC_PATH_LEN;
+	source_no_icon = new_name + FUNC_PATH_LEN;
 
 	// Get data pointers
 	data = (CopyData *)handle->inst_data;
@@ -395,7 +395,13 @@ DOPUS_FUNC(function_copy)
 				{
 					// Build destination path
 					strcpy(handle->work_buffer, path->path);
-					AddPart(handle->work_buffer, handle->d_info->fib_FileName, 512);
+					if (!AddPart(handle->work_buffer, handle->d_info->fib_FileName, sizeof(path->path_buf)))
+					{
+						FreeDiskObject(icon);
+						function_error_text(handle, ERROR_LINE_TOO_LONG);
+						ret = 0;
+						break;
+					}
 
 					// Create directory
 					if ((lock = OriginalCreateDir(handle->work_buffer)))
@@ -423,12 +429,13 @@ DOPUS_FUNC(function_copy)
 						}
 
 						// Add new directory
-						function_filechange_addfile(handle, path->path, handle->s_info, 0, 0);
+						function_filechange_addfile(
+							handle, path->path, handle->s_info, 0, 0, handle->d_info->fib_FileName);
 					}
 
 					// Fix path node
 					strcpy(path->path_buf, path->path);
-					AddPart(path->path_buf, handle->d_info->fib_FileName, 512);
+					AddPart(path->path_buf, handle->d_info->fib_FileName, sizeof(path->path_buf));
 					path->flags |= LISTNF_CHANGED;
 				}
 
@@ -446,7 +453,11 @@ DOPUS_FUNC(function_copy)
 		}
 
 		// Build source name
-		function_build_source(handle, entry, source_file);
+		if (!function_build_source(handle, entry, source_file))
+		{
+			ret = 0;
+			break;
+		}
 
 		// Get destination filename
 		strcpy(dest_name, entry->name);
@@ -464,9 +475,17 @@ DOPUS_FUNC(function_copy)
 					// An icon entry?
 					if (entry->flags & FUNCENTF_ICON)
 					{
+						size_t name_len = strlen(new_name);
+
 						// Get new name, tack a .info to the end
-						strcpy(dest_name, new_name);
-						strcat(dest_name, ".info");
+						if (name_len > FUNC_PATH_LEN - sizeof(".info"))
+						{
+							function_error_text(handle, ERROR_LINE_TOO_LONG);
+							ret = 0;
+							break;
+						}
+						memcpy(dest_name, new_name, name_len);
+						memcpy(dest_name + name_len, ".info", sizeof(".info"));
 					}
 
 					// Normal entry
@@ -480,8 +499,18 @@ DOPUS_FUNC(function_copy)
 								instruction->funcargs->FA_Arguments[COPYAS_NEWNAME])
 							{
 								// Get names
-								strcpy(old_name_edit, (char *)instruction->funcargs->FA_Arguments[COPYAS_NAME]);
-								strcpy(new_name_edit, (char *)instruction->funcargs->FA_Arguments[COPYAS_NEWNAME]);
+								const char *old_pattern = (char *)instruction->funcargs->FA_Arguments[COPYAS_NAME];
+								const char *new_pattern = (char *)instruction->funcargs->FA_Arguments[COPYAS_NEWNAME];
+
+								if (strlen(old_pattern) >= sizeof(data->func.copy.old_name_edit) ||
+									strlen(new_pattern) >= sizeof(data->func.copy.new_name_edit))
+								{
+									function_error_text(handle, ERROR_LINE_TOO_LONG);
+									ret = 0;
+									break;
+								}
+								strcpy(old_name_edit, old_pattern);
+								strcpy(new_name_edit, new_pattern);
 								ret = 1;
 							}
 
@@ -555,8 +584,19 @@ DOPUS_FUNC(function_copy)
 						// Wildcard copy?
 						if (data->func.copy.wild_copy)
 						{
-							// Get new name
-							file_ok = rename_get_wild(old_name_edit, new_name_edit, entry->name, dest_name);
+							int match = rename_get_wild(old_name_edit,
+														new_name_edit,
+														entry->name,
+														dest_name,
+														sizeof(data->func.copy.new_name_edit));
+
+							if (match < 0)
+							{
+								function_error_text(handle, ERROR_LINE_TOO_LONG);
+								ret = 0;
+								break;
+							}
+							file_ok = match > 0;
 						}
 
 						// Still ok?
@@ -570,8 +610,12 @@ DOPUS_FUNC(function_copy)
 				}
 
 				// Otherwise, make change to first part of destination
-				else if (old_name)
-					strreplace(dest_name, old_name, new_name, 0);
+				else if (old_name && strreplace(dest_name, FUNC_PATH_LEN, old_name, new_name, FALSE) < 0)
+				{
+					function_error_text(handle, ERROR_LINE_TOO_LONG);
+					ret = 0;
+					break;
+				}
 			}
 
 			// Encrypt?
@@ -643,10 +687,8 @@ DOPUS_FUNC(function_copy)
 					// Get top level destination path
 					strcpy(filepath, handle->dest_path);
 					// Add destination directory name to path
-					AddPart(filepath, top_name, sizeof(filepath));
-
-					// Set the directory date
-					SetFileDate((CONST_STRPTR)filepath, &top_date);
+					if (AddPart(filepath, top_name, sizeof(filepath)))
+						SetFileDate((CONST_STRPTR)filepath, &top_date);
 
 					// Update directory date in destination lister
 					function_filechange_modify(handle, handle->dest_path, top_name, FM_Date, &top_date, TAG_DONE);
@@ -709,8 +751,18 @@ DOPUS_FUNC(function_copy)
 			{
 				// Get destination path
 				strcpy(handle->dest_path, path->path);
+				if (strlen(handle->dest_path) >= FUNC_PATH_LEN)
+				{
+					ret = -1;
+					break;
+				}
 				strcpy(dest_file, handle->dest_path);
-				AddPart(dest_file, dest_name, 256);
+				if (!AddPart(dest_file, dest_name, FUNC_PATH_LEN))
+				{
+					function_error_text(handle, ERROR_LINE_TOO_LONG);
+					ret = -1;
+					break;
+				}
 
 				// If there's multiple destinations, or flagged, change info
 				if (dest_count > 1 || change_info)
@@ -884,8 +936,10 @@ DOPUS_FUNC(function_copy)
 										else
 											handle->d_info->fib_DirEntryType = ST_LINKDIR;
 
-										// Use new filename
-										strcpy(handle->d_info->fib_FileName, FilePart(dest_file));
+										// Use new filename (cut to what the FileInfoBlock holds)
+										stccpy(handle->d_info->fib_FileName,
+											   FilePart(dest_file),
+											   sizeof(handle->d_info->fib_FileName));
 										ret = 1;
 									}
 									break;
@@ -948,7 +1002,8 @@ DOPUS_FUNC(function_copy)
 									}
 
 									// Icon operation?
-									if (handle->flags & FUNCF_ICONS && !(isicon(source_file)))
+									if (handle->flags & FUNCF_ICONS && !(isicon(source_file)) &&
+										strlen(source_file) + sizeof(".info") <= FUNC_PATH_LEN)
 									{
 										BPTR lock;
 										char *ptr;
@@ -989,7 +1044,7 @@ DOPUS_FUNC(function_copy)
 						if (entry->flags & FUNCENTF_TOP_LEVEL)
 						{
 							// Add file
-							function_filechange_addfile(handle, path->path, handle->d_info, 0, 0);
+							function_filechange_addfile(handle, path->path, handle->d_info, 0, 0, FilePart(dest_file));
 						}
 
 						// Update free space?
@@ -1037,14 +1092,11 @@ DOPUS_FUNC(function_copy)
 							// Get top level destination path
 							strcpy(filepath, handle->dest_path);
 							// Add top destination directory name to path
-							AddPart(filepath, top_name, sizeof(filepath));
-
 							// Add remainder of destination path
 							file = strchr(entry->name, '/');
-							strcat(filepath, file);
-
-							// Set the directory date
-							SetFileDate((CONST_STRPTR)filepath, &handle->recurse_info.fib_Date);
+							if (file && AddPart(filepath, top_name, sizeof(filepath)) &&
+								AddPart(filepath, file + 1, sizeof(filepath)))
+								SetFileDate((CONST_STRPTR)filepath, &handle->recurse_info.fib_Date);
 						}
 					}
 				}

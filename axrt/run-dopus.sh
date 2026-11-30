@@ -3,11 +3,39 @@
 set -euo pipefail
 bundle=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
 cd "$bundle"
+
+# Seed the shared Environment once, from the bundle the user launches first.
+unset DOPUS_ENVIRONMENT_DIR
+env_file=
+portable=${DOPUS_PORTABLE:-0}
+for arg in "$@"; do
+    [[ ${arg^^} != ENVIRONMENT=* ]] || portable=1
+done
+if [[ $portable != 1 ]]; then
+    config=${XDG_CONFIG_HOME:-}
+    [[ $config == /* ]] || config=${HOME:?HOME is required}/.config
+    profile=$config/dopus5/Environment
+    mkdir -m 700 -p -- "$profile"
+    env_file=$profile/default
+    if [[ ! -f $env_file ]]; then
+        seed=$(mktemp -- "$profile/.default.XXXXXX")
+        trap 'rm -f -- "$seed"' EXIT
+        cp -- "$bundle/DOpus5/Environment/default" "$seed"
+        if ! ln -T -- "$seed" "$env_file" 2>/dev/null && [[ ! -f $env_file ]]; then
+            printf 'run-dopus: cannot initialise Environment at %s\n' "$env_file" >&2
+            exit 1
+        fi
+        rm -f -- "$seed"
+        trap - EXIT
+    fi
+    export DOPUS_ENVIRONMENT_DIR=$profile
+fi
+
 # The fonts of the Linux desktop go into USERSYS before the runtime reads its
 # font preferences (linuxfonts.py, with the session's environment); if that
 # fails, the fonts of AxRT stay
 if [[ -f linuxfonts.py ]]; then
-    python3 linuxfonts.py "$bundle" || echo "run-dopus: linuxfonts.py failed, the fonts of AxRT stay" >&2
+    python3 linuxfonts.py "$bundle" "$env_file" || echo "run-dopus: linuxfonts.py failed, the fonts of AxRT stay" >&2
 fi
 # Linux programs started from DOpus get the session's values of the variables
 # changed here back (Program/linux_launch_host.c): "+value", or "-" if unset

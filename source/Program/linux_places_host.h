@@ -18,5 +18,13 @@ int placeshost_user_dir(const char *key, char *out, int len);
    (RAM Disk: shared with Linux programs), from AXRT_RAM_MOUNT; 0 when RAM:
    is the private memory of this process or the path does not fit. */
 int placeshost_ram_dir(char *out, int len);
+/* The kind of drive the mounted device source (from /proc/self/mounts, e.g.
+   /dev/sdb1) is on, from /sys/block: USB, optical, another removable one,
+   or a fixed disk; a source that is no block device counts as removable */
+#define PLACESHOST_DISK 0
+#define PLACESHOST_USB 1
+#define PLACESHOST_OPTICAL 2
+#define PLACESHOST_REMOVABLE 3
+int placeshost_media_kind(const char *source);
 
 #endif

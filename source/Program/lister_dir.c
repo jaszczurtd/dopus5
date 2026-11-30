@@ -191,6 +191,7 @@ BOOL lister_resort(Lister *lister, short type)
 
 		// Clear counts
 		buffer->buf_TotalEntries[0] = 0;
+		LISTER_LINES_CLEAR(buffer);
 		buffer->buf_TotalFiles[0] = 0;
 		buffer->buf_TotalDirs[0] = 0;
 		buffer->buf_TotalBytes[0] = 0;

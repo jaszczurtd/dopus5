@@ -1327,10 +1327,13 @@ unsigned long LIBFUNC L_Config_Environment(REG(a0, Cfg_Environment *env),
 			change_flags[0] |= CONFIG_CHANGE_LIST_DISPLAY | CONFIG_CHANGE_LIST_FONT | CONFIG_CHANGE_ICON_FONT |
 							   CONFIG_CHANGE_ICON_FONT_WINDOWS;
 
-		// The window frames of the Linux desktop turned on or off: the
-		// listers open their windows again (listers_update() in
-		// Program/main_reset.c), the editors take them when they open next
+		// Reopen desktop windows with the newly selected frames.
 		if ((data->config->env_flags ^ env->env->env_flags) & ENVF_LINUX_FRAMES)
+			change_flags[1] |= CONFIG_CHANGE_LINUX_FRAMES;
+
+		// Another number of rows for long names: the listers open again and
+		// lay out their names (Program/dirlist_scroll.c)
+		if (data->config->env_name_rows != env->env->env_name_rows)
 			change_flags[0] |= CONFIG_CHANGE_LIST_DISPLAY | CONFIG_CHANGE_LIST_FONT;
 	#endif
 
@@ -2012,6 +2015,15 @@ void _config_env_set(config_env_data *data, short option)
 		SetGadgetValue(
 			data->option_list, GAD_ENVIRONMENT_STRIPED_ROWS, data->config->env_flags & ENVF_STRIPED_ROWS);
 
+#ifdef DOPUS_AXRT
+		// Most rows of a long name (0 in an older environment: 3)
+		SetGadgetValue(data->option_list,
+					   GAD_ENVIRONMENT_NAME_ROWS,
+					   (data->config->env_name_rows >= 1 && data->config->env_name_rows <= 9)
+						   ? (ULONG)data->config->env_name_rows
+						   : 3);
+#endif
+
 		// Live folder updates / DOS patches (dopus/DOSPatch ENVARC: var)
 		SetGadgetValue(data->option_list, GAD_ENVIRONMENT_DOS_PATCH, data->dos_patch_state);
 		break;
@@ -2548,6 +2560,22 @@ void _config_env_store(config_env_data *data, short option)
 			data->config->env_flags |= ENVF_STRIPED_ROWS;
 		else
 			data->config->env_flags &= ~ENVF_STRIPED_ROWS;
+
+#ifdef DOPUS_AXRT
+		// Most rows of a long name, 1-9
+		{
+			LONG val;
+
+			UpdateGadgetValue(data->option_list, NULL, GAD_ENVIRONMENT_NAME_ROWS);
+			val = (LONG)GetGadgetValue(data->option_list, GAD_ENVIRONMENT_NAME_ROWS);
+
+			if (val < 1)
+				val = 1;
+			if (val > 9)
+				val = 9;
+			data->config->env_name_rows = (UBYTE)val;
+		}
+#endif
 
 		// Live folder updates / DOS patches: track current state and only
 		// flag for write-back if the *net* change vs. the dialog-open
@@ -3136,7 +3164,7 @@ BOOL config_env_popkey(config_env_data *data)
 // Load environment
 void config_env_load(config_env_data *data, UWORD id)
 {
-	char path[256];
+	char path[DOPUS_PATH_SIZE];
 	short ret = 0, ask = 1;
 	CFG_ENVR *work;
 
@@ -3213,7 +3241,8 @@ void config_env_load(config_env_data *data, UWORD id)
 			struct OpenEnvironmentData *opendata;
 
 			// Get filename
-			if (ask && !(config_filereq(data->window, MSG_ENVIRONMENT_OPEN, path, "DOpus5:Environment/", 0)))
+			if (ask && !(config_filereq_sized(
+						   data->window, MSG_ENVIRONMENT_OPEN, path, "DOpus5:Environment/", 0, sizeof(path))))
 				break;
 
 			// Initialise open structure
@@ -3355,7 +3384,7 @@ void config_env_load(config_env_data *data, UWORD id)
 // Save
 BOOL config_env_save(config_env_data *data, short saveas)
 {
-	char path[256];
+	char path[DOPUS_PATH_SIZE];
 	long ret = 1;
 	BOOL retry = 0, res = 0;
 
@@ -3372,7 +3401,7 @@ BOOL config_env_save(config_env_data *data, short saveas)
 		if (retry || saveas || !config_valid_path(path))
 		{
 			// Get filename
-			if (!config_filereq(data->window, MSG_ENVIRONMENT_SAVE, path, "DOpus5:Environment/", 1))
+			if (!config_filereq_sized(data->window, MSG_ENVIRONMENT_SAVE, path, "DOpus5:Environment/", 1, sizeof(path)))
 				break;
 		}
 

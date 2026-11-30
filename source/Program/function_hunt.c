@@ -118,7 +118,11 @@ DOPUS_FUNC(function_hunt)
 				BOOL match = 0;
 
 				// Build full path
-				function_build_source(handle, entry, handle->work_buffer + 512);
+				if (!function_build_source(handle, entry, handle->work_buffer + 512))
+				{
+					ret = 0;
+					break;
+				}
 
 				// Match comments?
 				if (data->comment)

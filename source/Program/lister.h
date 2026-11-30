@@ -212,7 +212,12 @@ enum {
 #define LISTER_SHOW_BUFFER_BASE_FLAGS(flags) ((ULONG)(flags) & LISTER_SHOW_BUFFER_FLAGS_MASK)
 
 // Maximum length we can display in a window
-#define MAXDISPLAYLENGTH 256
+#ifdef DOPUS_AXRT
+	// names of Linux of up to 255 bytes, with the other columns beside them
+	#define MAXDISPLAYLENGTH 512
+#else
+	#define MAXDISPLAYLENGTH 256
+#endif
 
 #ifndef __amigaos3__
 	#pragma pack(2)
@@ -599,6 +604,7 @@ extern UWORD lister_popup_data[];
 #define REFRESHF_PATH (1 << 12)
 #define REFRESHF_SORTSEL (1 << 13)
 #define REFRESHF_COLOUR (1 << 14)
+#define REFRESHF_INVALID_PATH (1 << 15)	 // Discard entries after an unrepresentable rename
 
 enum { PP_PARENT = 1, PP_ROOT, PP_DEVICE_LIST, PP_BUFFER_LIST, PP_REREAD_DIR, PP_BASE };
 
@@ -725,10 +731,20 @@ void update_lister_global(char *path);
 // lister_show.c
 void lister_display_dir(Lister *);
 void display_entry(struct DirectoryEntry *, Lister *, int);
-void lister_draw_entry(Lister *, struct DirectoryEntry *, short, short, short, short, short);
-void setdispcol(struct DirectoryEntry *, Lister *, short);
-void getdispcol(struct DirectoryEntry *, Lister *, short, short *, short *);
-void builddisplaystring(struct DirectoryEntry *, char *, Lister *, struct DirectoryBuffer *);
+void getdispcol(struct DirectoryEntry *, Lister *, long, short *, short *);
+void builddisplaystring(struct DirectoryEntry *, char *, size_t, Lister *, struct DirectoryBuffer *, short sub);
+#ifdef DOPUS_AXRT
+	// Most rows of one name in the text view of a lister
+	#define LISTER_NAME_ROWS_MAX 9
+short lister_name_rows(struct RastPort *rp,
+					   BOOL prop,
+					   short width,
+					   char *name,
+					   short max,
+					   short *start,
+					   short *len,
+					   BOOL *dots);
+#endif
 void entry_highlight(Lister *, short);
 void lister_update_name(Lister *);
 void lister_refresh_display(Lister *, ULONG);
@@ -893,7 +909,6 @@ BOOL lister_want_gauge(Lister *);
 struct Window *lister_valid_window(Lister *);
 void lister_zoom_window(Lister *);
 
-struct BitMap *builddisplaystring_prop(struct DirectoryEntry *, char *, Lister *, short);
 
 UWORD lister_listerpopup(Lister *, UWORD);
 

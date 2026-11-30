@@ -52,7 +52,11 @@ void main_handle_reset(ULONG *flags, APTR data)
 	}
 
 	// All windows need resetting?
-	else if (flags[0] & CONFIG_CHANGE_PALETTE)
+	else if ((flags[0] & CONFIG_CHANGE_PALETTE)
+#ifdef DOPUS_AXRT
+			 || (flags[1] & CONFIG_CHANGE_LINUX_FRAMES)
+#endif
+	)
 	{
 		close_display(CLOSE_WINDOW | CLOSE_CHILDREN | CLOSE_STOREPOS, FALSE);
 		if (flags[0] & CONFIG_CHANGE_LIST_DISPLAY)

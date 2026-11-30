@@ -2,7 +2,7 @@
 # Clean build of AxRuntime and DOpus5 (x86_64-axrt) from pinned sources.
 #
 #   build-all.sh [--install-deps] [--axrt-archive <file>] [--axrt-patch <file>]
-#                [--test]
+#                [--ports-sources <dir>] [--test]
 #
 # Steps: build dependencies (optional apt install), AxRuntime at AXRT_SHA,
 # xadmaster library from AROS-Contrib at CONTRIB_SHA, DOpus5 from the
@@ -18,6 +18,13 @@
 # The alt-runtime branch of deadwood2/AROS is rebased from time to time, so
 # AXRT_SHA can disappear from GitHub. --axrt-archive takes a tar(.gz) made by
 # `git archive AXRT_SHA` instead; the commit id stored in it must match.
+#
+# The %fetch rules of the AxRT build download the sources of its ports into
+# $WORK/portssources once. Seed zlib from the AROS source cache so the AROS
+# patch applies even if Chromium changes its moving lkgr branch.
+# --ports-sources fills $WORK/portssources from a directory with the files of
+# a build that worked (its logs/portssources.sha256 lists them) before the
+# build; files already there stay.
 set -euo pipefail
 export LC_ALL=C.UTF-8
 
@@ -25,6 +32,8 @@ AXRT_REPO=https://github.com/deadwood2/AROS.git
 AXRT_SHA=02753ed87d22c5431a4c4e3bd12a9c7e62195449
 CONTRIB_REPO=https://github.com/aros-development-team/contrib.git
 CONTRIB_SHA=a164e1ce270da2e4fda9480d61f7e73f7a11efb6
+ZLIB_CACHE=https://raw.githubusercontent.com/aros-development-team/external-sources/d4b2569b8374ce07aec4498dcf279b79e395225c/zlib.tar.gz
+ZLIB_SHA256=9298ad1c8498a60cd10f97b5724955fcac4f0343ecdc1ec80ceecfe43cd92cc5
 
 # Ubuntu 24.04 / Linux Mint 22 package names: the AxRT INSTALL.md list,
 # what the AxRT fetch script unpacks and patches with (a plain Ubuntu lacks
@@ -33,17 +42,19 @@ DEPS=(git gcc g++ make gawk bison flex bzip2 netpbm autoconf automake
       libx11-dev libxext-dev libc6-dev liblzo2-dev libxxf86vm-dev libpng-dev
       gcc-multilib libsdl1.2-dev byacc python3-mako libxcursor-dev cmake
       genisoimage dh-make yasm curl nasm xorriso mtools libjpeg-dev
-      libxinerama-dev unzip patch xz-utils rsync patchelf libarchive-tools
-      valgrind ca-certificates)
-# run-tests.sh: X server, input and screenshots, pgrep, the MIME database
-TEST_DEPS=(xvfb xdotool x11-apps x11-utils procps shared-mime-info)
+      libxinerama-dev unzip patch xz-utils rsync patchelf libarchive-dev libarchive-tools
+      valgrind ca-certificates libgtk-3-dev pkg-config)
+# run-tests.sh: X server, input and screenshots, pgrep, the MIME database,
+# SVG icons drawn by the dialog helper (gui-themeicons.sh)
+TEST_DEPS=(xvfb xdotool x11-apps x11-utils procps shared-mime-info librsvg2-common)
 
 DOPUS_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 WORK=${WORK:-$HOME/axrt-work}
 JOBS=${JOBS:-$(nproc)}
 install_deps=no
 axrt_archive=
-axrt_patch=
+axrt_patch=$DOPUS_DIR/axrt/patches/axruntime.diff
+ports_sources=
 run_tests=no
 
 while [[ $# -gt 0 ]]; do
@@ -51,10 +62,16 @@ while [[ $# -gt 0 ]]; do
     --install-deps) install_deps=yes; shift ;;
     --axrt-archive) axrt_archive=$(realpath "$2"); shift 2 ;;
     --axrt-patch) axrt_patch=$(realpath "$2"); shift 2 ;;
+    --ports-sources) ports_sources=$(realpath "$2"); shift 2 ;;
     --test) run_tests=yes; shift ;;
     *) echo "build-all: unknown argument $1" >&2; exit 2 ;;
     esac
 done
+
+if [[ -n $ports_sources && ! -d $ports_sources ]]; then
+    echo "build-all: no directory $ports_sources" >&2
+    exit 2
+fi
 
 BUILD=$WORK/alt-runtimelinux-x86_64-d
 SDK=$BUILD/bin/runtimelinux-x86_64/AROS/Development
@@ -114,15 +131,17 @@ else
     fetch_commit AROS "$AXRT_REPO" "$AXRT_SHA"
 fi
 
-if [[ -n $axrt_patch ]]; then
-    step "apply local AxRuntime changes"
-    git -C AROS apply --check "$axrt_patch"
-    git -C AROS apply "$axrt_patch"
-    cp "$axrt_patch" "$LOGS/axrt.patch"
-    sha256sum "$LOGS/axrt.patch" > "$LOGS/axrt-patch.sha256"
-else
-    rm -f "$LOGS/axrt.patch" "$LOGS/axrt-patch.sha256"
+step "apply AxRuntime changes"
+git -C AROS apply --check "$axrt_patch"
+git -C AROS apply "$axrt_patch"
+chooser_patch=$DOPUS_DIR/axrt/patches/file-chooser.diff
+if ! git -C AROS apply --reverse --check "$chooser_patch" 2>/dev/null; then
+    git -C AROS apply --check "$chooser_patch"
+    git -C AROS apply "$chooser_patch"
 fi
+cp "$axrt_patch" "$LOGS/axrt.patch"
+cp "$chooser_patch" "$LOGS/file-chooser.patch"
+(cd "$LOGS" && sha256sum axrt.patch file-chooser.patch > axrt-patch.sha256)
 
 step "AROS-Contrib xad sources $CONTRIB_SHA"
 fetch_commit AROS/contrib "$CONTRIB_REPO" "$CONTRIB_SHA" workbench/libs/xad
@@ -140,14 +159,26 @@ find AROS \( -path AROS/.git -o -path AROS/contrib/.git \) -prune -o -print0 |
 step "AxRuntime configure and build (log: $LOGS/axrt-build.log)"
 rm -rf "$BUILD"
 mkdir -p "$BUILD" "$WORK/portssources"
+if [[ -n $ports_sources ]]; then
+    cp -a --update=none "$ports_sources/." "$WORK/portssources/"
+fi
+if [[ ! -f $WORK/portssources/zlib.tar.gz ]]; then
+    (
+        cd "$WORK/portssources"
+        archive=$(mktemp zlib.XXXXXX)
+        trap 'rm -f -- "$archive"' EXIT
+        curl -fLsS --retry 2 -o "$archive" "$ZLIB_CACHE"
+        printf '%s  %s\n' "$ZLIB_SHA256" "$archive" | sha256sum -c -
+        mv -- "$archive" zlib.tar.gz
+    )
+fi
 # errexit does not apply inside a subshell that is the left side of ||, so the
 # steps are chained with &&.
 # Workaround: the AxRT rule that copies axrt.ld into Development/lib does not
 # create that directory (the axrt.specs rule next to it does, see
 # arch/all-runtime/axrt/mmakefile.src); with parallel make the copy can run
 # first and fail. Creating the directory up front removes the race. The local
-# AxRuntime changes (--axrt-patch) fix the rule itself; the step stays for
-# builds of the pinned commit without a patch.
+# bundled runtime patch fixes the rule itself. Keep this for custom patches.
 (
     cd "$BUILD" &&
     ../AROS/configure --target=runtimelinux-x86_64 \

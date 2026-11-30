@@ -48,7 +48,7 @@ typedef struct _IFFHandle
 	struct IOClipReq *iff_ClipReq;	// Clipboard request
 
 	BPTR iff_SafeFile;		// Safe file
-	char iff_TempName[20];	// Temporary name
+	char *iff_BackupName;	// Full temporary path
 	LONG iff_Success;		// Indicates success
 	BOOL iff_Async;			// Using AsyncIO
 

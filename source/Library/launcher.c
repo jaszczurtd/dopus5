@@ -1621,8 +1621,14 @@ BOOL doslist_get(struct LibData *data, struct MinList *list, APTR memory, ULONG 
 				found->dle_Node.ln_Type = dos->dol_Type;
 				found->dle_Node.ln_Pri = DL_ADDED;
 
-				// Get device and unit
+				// AxRT handler startup data can contain a host path.
+#ifdef DOPUS_AXRT
+				found->dle_DeviceName[0] = 0;
+				found->dle_DeviceUnit = 0;
+#else
+				// Get the Amiga device and unit
 				GetDeviceUnit(dos->dol_misc.dol_handler.dol_Startup, found->dle_DeviceName, &found->dle_DeviceUnit);
+#endif
 				// Add to list
 				AddHead((struct List *)list, (struct Node *)found);
 			}

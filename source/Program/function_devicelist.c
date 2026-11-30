@@ -23,6 +23,9 @@ For more information on Directory Opus for Windows please see:
 
 #include "dopus.h"
 #include "linux_places.h"
+#ifdef DOPUS_AXRT
+	#include <dopus/linux_mounts.h>
+#endif
 
 #ifndef __amigaos3__
 	#pragma pack(2)
@@ -36,7 +39,11 @@ struct device_data
 	struct DosList *dos;	// DOS list pointer
 	struct DateStamp date;	// Date
 	short valid;			// Validating?
+#ifdef DOPUS_AXRT
+	char fsys[16];	// File system (Linux: the type of the mount)
+#else
 	char fsys[6];			// File system
+#endif
 };
 #ifndef __amigaos3__
 	#pragma pack()
@@ -101,6 +108,46 @@ static void devlist_lock_name(BPTR lock, char *buffer, long len)
 	#define DEVLIST_PLACE(type) 0
 #endif
 
+#ifdef DOPUS_AXRT
+// FULL list on Linux: a place shows its directory of the Linux file system,
+// the type of the file system and the device it is on
+// ("/home/user/Music  ext4 /dev/sda2")
+static void devlist_linux_place(char *buffer, long len)
+{
+	char host[256], type[32], dev[96], text[400];
+
+	if (!linux_mount_host_path(buffer, host, sizeof(host)))
+		return;
+	if (strlen(host) > 1 && host[strlen(host) - 1] == '/')
+		host[strlen(host) - 1] = 0;
+	stccpy(text, host, sizeof(text));
+	if (linux_mount_of(host, dev, sizeof(dev), type, sizeof(type), 0, 0))
+	{
+		strcat(text, "  ");
+		strcat(text, type);
+		strcat(text, " ");
+		strcat(text, dev);
+	}
+	stccpy(buffer, text, len);
+}
+
+// The type of the Linux file system a volume is on (the root of ROOT:, the
+// directory of RAM Disk:); FALSE when it is no volume on Linux
+static BOOL devlist_linux_fsys(const char *device_name, char *fsys, short len)
+{
+	char name[256], host[256];
+	BPTR lock;
+	BOOL ok = FALSE;
+
+	if (!(lock = Lock((char *)device_name, ACCESS_READ)))
+		return FALSE;
+	if (NameFromLock(lock, name, sizeof(name)) && linux_mount_host_path(name, host, sizeof(host)))
+		ok = linux_mount_of(host, 0, 0, fsys, len, 0, 0);
+	UnLock(lock);
+	return ok;
+}
+#endif
+
 // Full name of the target of an assign of the DOS list for the FULL list
 static void devlist_entry_name(struct DosList *entry, char *buffer, long len)
 {
@@ -109,6 +156,9 @@ static void devlist_entry_name(struct DosList *entry, char *buffer, long len)
 		stccpy(buffer, (char *)entry->dol_misc.dol_assign.dol_AssignName, len);
 	else
 		devlist_lock_name(entry->dol_Lock, buffer, len);
+#ifdef DOPUS_AXRT
+	devlist_linux_place(buffer, len);
+#endif
 }
 
 // DEVICELIST internal function
@@ -574,16 +624,23 @@ DOPUS_FUNC(function_devicelist)
 							if (!disktype)
 								disktype = info->id_DiskType;
 
-							// Get filesystem string
-							data->fsys[0] = (char)((disktype >> 24) & 0xff);
-							data->fsys[1] = (char)((disktype >> 16) & 0xff);
-							data->fsys[2] = (char)((disktype >> 8) & 0xff);
+#ifdef DOPUS_AXRT
+							// Linux: the type of the file system of the mount
+							// (the runtime calls every volume DOS0)
+							if (!devlist_linux_fsys((char *)(node + 1), data->fsys, sizeof(data->fsys)))
+#endif
+							{
+								// Get filesystem string
+								data->fsys[0] = (char)((disktype >> 24) & 0xff);
+								data->fsys[1] = (char)((disktype >> 16) & 0xff);
+								data->fsys[2] = (char)((disktype >> 8) & 0xff);
 
-							// Last character might be either a number or a letter
-							data->fsys[3] = (char)(disktype & 0xff);
-							if (data->fsys[3] < 10)
-								data->fsys[3] += '0';
-							data->fsys[4] = 0;
+								// Last character might be either a number or a letter
+								data->fsys[3] = (char)(disktype & 0xff);
+								if (data->fsys[3] < 10)
+									data->fsys[3] += '0';
+								data->fsys[4] = 0;
+							}
 						}
 
 						// Store pointer to data

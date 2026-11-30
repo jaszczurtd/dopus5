@@ -469,6 +469,7 @@ enum {
 	GAD_ENVIRONMENT_TERMINAL_KEEP,	// Linux: the terminal stays open after a command
 	GAD_ENVIRONMENT_LINUX_FONTS,	// Linux: listers, icons and banks in the font of the desktop
 	GAD_ENVIRONMENT_LINUX_FRAMES,	// Linux: listers and editors in the frames of the window manager
+	GAD_ENVIRONMENT_NAME_ROWS,		// Linux: most rows of a long name in a lister
 #endif
 };
 

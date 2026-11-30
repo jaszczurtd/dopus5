@@ -22,6 +22,9 @@ For more information on Directory Opus for Windows please see:
 */
 
 #include "dopus.h"
+#ifdef DOPUS_AXRT
+	#include "linux_launch.h"
+#endif
 #include <devices/scsidisk.h>
 #include <exec/errors.h>
 
@@ -169,6 +172,10 @@ static BOOL disk_eject_inhibit(EjectTarget *target, BOOL inhibit)
 // Can this disk be offered for ejection?
 BOOL disk_eject_available(char *name)
 {
+#ifdef DOPUS_AXRT
+	if (linux_eject_available(name))
+		return TRUE;
+#endif
 	return disk_eject_target(name, 0);
 }
 
@@ -436,6 +443,31 @@ void backdrop_eject(BackdropInfo *info, BackdropObject *icon)
 	}
 
 	unlock_listlock(&info->objects);
+
+#ifdef DOPUS_AXRT
+	// Media of the Linux desktop are assigns here (linux_places.c): the
+	// desktop's eject (gio) for each; the desktop follows the unmount
+	{
+		BOOL ejected = FALSE;
+
+		lock_listlock(&info->objects, 0);
+		for (object = (BackdropObject *)info->objects.list.lh_Head; object->node.ln_Succ;
+			 object = (BackdropObject *)object->node.ln_Succ)
+		{
+			if (object->type == BDO_DISK && object->device_name && ((!icon && object->state) || icon == object) &&
+				linux_eject(object->device_name))
+				ejected = TRUE;
+			if (icon == object)
+				break;
+		}
+		unlock_listlock(&info->objects);
+		if (ejected)
+		{
+			FreeVec(names);
+			return;
+		}
+	}
+#endif
 
 	// Nothing to eject
 	if (!names)

@@ -27,6 +27,7 @@ fails=0
 LIST_X=240
 ROW1=149 ROW2=157 ROW3=165 ROW4=173
 BUTTON_ALL="754 68"
+BUTTON_NONE="754 80"
 BUTTON_COPY="754 92"
 BUTTON_DELETE="754 128"
 BUTTON_MAKEDIR="754 224"
@@ -51,6 +52,16 @@ places_count() {
         [[ $dir =~ ^/(media|run/media|mnt)/ ]] && names+=("$(basename "$(printf '%b' "$dir")")")
     done < /proc/self/mounts
     printf '%s\n' "${names[@]}" | sort -fu | wc -l
+}
+
+# linux_frames <0|1>: the window frames of the Linux desktop as DOpus tells
+# the library (dopus/LinuxFrames; ENV: of AxRT is SYS:Prefs/Env-Archive of
+# the run directory), set directly: the simple requesters show as dialogs of
+# the desktop while the open windows keep their frames
+RUN_DIR=${TEST_WORK%/*}/run
+linux_frames() {
+    mkdir -p "$RUN_DIR/USERSYS/Prefs/Env-Archive/dopus" &&
+        printf '%s' "$1" > "$RUN_DIR/USERSYS/Prefs/Env-Archive/dopus/LinuxFrames"
 }
 
 # pause <seconds>: wait, longer in slow runs
@@ -128,7 +139,7 @@ screen_menu() {
 env_editor() { xd search --onlyvisible --name '^Environment$' 2>/dev/null | head -n 1; }
 no_env_editor() { [[ -z $(env_editor) ]]; }
 open_env_editor() {
-    screen_menu 158 186 128
+    screen_menu 158 186 96
     wait_until "$(scaled 20)" env_editor || return 1
     pause 2
     eval "$(window_shell "$(env_editor)")"
@@ -142,6 +153,8 @@ env_page() {
 }
 # The Lister Display page and its options of the Linux desktop
 ENV_LISTER_PAGE=11 ENV_LINUX_FONTS=(233 200) ENV_LINUX_FRAMES=(233 224)
+# Name rows of the Lister Display page (an integer beside Striped Rows)
+ENV_NAME_ROWS=(361 272)
 env_option() {
     open_env_editor || return 1
     env_page "$1"
@@ -195,6 +208,15 @@ close_bank() {
     wait_until "$(scaled 10)" no_test_bank_window "$2"
 }
 
+# right_lister: a second lister on the right when there is none (a double
+# click on the screen background opens one)
+right_lister() {
+    lister_window right > /dev/null && return 0
+    xd mousemove 1100 600 click --repeat 2 --delay 200 1
+    wait_until "$(scaled 10)" lister_window right > /dev/null; pause 2
+    lister_window right > /dev/null
+}
+
 # activate_lister <left|right>: a click on the lister's title bar; the
 # functions of a bank then take it as the source
 activate_lister() {
@@ -219,6 +241,21 @@ click_row() { local y; for y in "$@"; do xd mousemove "$LIST_X" "$y" click 1; pa
 
 # click "<x> <y>"
 click() { local xy; read -r -a xy <<< "$1"; xd mousemove "${xy[0]}" "${xy[1]}" click 1; }
+
+# printed_path <x> <y>: the host path of the file a click there selects
+# (alone), as Print hands it to lp (the lp of run-tests.sh records it in
+# $TEST_WORK/lp.log); empty: none
+printed_path() {
+    : > "$TEST_WORK/lp.log"
+    click "$BUTTON_NONE"; pause 0.5
+    xd mousemove "$1" "$2" click 1; pause 0.3
+    dopus_cmd "+Print"
+    wait_until "$(scaled 10)" test -s "$TEST_WORK/lp.log"
+    sed -n 's/^[^|]*|-- //p' "$TEST_WORK/lp.log" | tail -n 1
+}
+
+# printed_entry <x> <y>: the name of that file
+printed_entry() { printed_path "$1" "$2" | xargs -r -d '\n' basename; }
 
 # running <pid>: the process exists and is not a zombie (DOpus is a child of
 # run-tests.sh, which reaps it only at the end)
@@ -303,6 +340,18 @@ screen_part() {
     xwd -root -silent 2>/dev/null | xwdtopnm 2>/dev/null |
         pnmcut -left "$1" -top "$2" -width "$3" -height "$4" 2>/dev/null
 }
+
+# Colours of the icon theme fixture (tests/theme.py) on the screen:
+# theme_counts prints "<icon name> <pixels> <x> <y>" for each of them (x y
+# the middle of those pixels, "- -" without any), theme_pixels <name> the
+# pixels of one, theme_centre <name> "x y" of one (nothing without pixels)
+THEME_PY=$(dirname "${BASH_SOURCE[0]}")/theme.py
+theme_counts() {
+    xwd -root -silent > "$TEST_WORK/theme-screen.xwd" 2>/dev/null &&
+        python3 "$THEME_PY" count "$TEST_WORK/theme-screen.xwd"
+}
+theme_pixels() { theme_counts | awk -v n="$1" '$1 == n { print $2 }'; }
+theme_centre() { theme_counts | awk -v n="$1" '$1 == n && $3 != "-" { print $3, $4 }'; }
 
 # changed_centre <a.pnm> <b.pnm>: "x y", the middle of the pixels that differ
 # between two pictures of the same size from screen_part (from their top

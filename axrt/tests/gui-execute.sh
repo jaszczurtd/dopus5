@@ -3,7 +3,7 @@
 # runs them in the directory of the source lister; its Terminal button runs
 # them in the terminal of the desktop, the Linux command runs one with the
 # selected files as arguments, User Menu packs files with it, and NewShell
-# opens the terminal. run-tests.sh puts a recording x-terminal-emulator first
+# of the Opus menu opens the terminal in the home directory. run-tests.sh puts a recording x-terminal-emulator first
 # in PATH ("<working directory>|<arguments>" in
 # $TEST_WORK/x-terminal-emulator.log), which runs the command it gets after
 # -e with its output in $TEST_WORK/x-terminal-emulator.out.
@@ -81,11 +81,12 @@ if wait_until "$(scaled 20)" requester_window; then
 fi
 step "User Menu Pack tar.gz packs the selected files in a terminal" $r "($(tar -tzf "$A" 2>/dev/null | tr '\n' ' '))"
 
-# NewShell (Opus menu): the terminal alone, in that directory
+# NewShell (Opus menu): the terminal alone, in the home directory (HOME of
+# the run), not in the directory of the source lister
 : > "$TERM_LOG"
 screen_menu 15 60 84
 termed() { grep -qF "$1" "$TERM_LOG" 2>/dev/null; }
-r=1; wait_until "$(scaled 10)" termed "$S|" && [[ $(tail -n 1 "$TERM_LOG") == "$S|" ]] && r=0
-step "NewShell opens the terminal of the desktop" $r "($(tail -n 1 "$TERM_LOG" 2>/dev/null))"
+r=1; wait_until "$(scaled 10)" termed "$HOME|" && [[ $(tail -n 1 "$TERM_LOG") == "$HOME|" ]] && r=0
+step "NewShell of the Opus menu opens the terminal of the desktop in the home directory" $r "($(tail -n 1 "$TERM_LOG" 2>/dev/null))"
 
 finish gui-execute

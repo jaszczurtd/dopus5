@@ -63,7 +63,7 @@ typedef struct
 struct filetype_info
 {
 	char fti_path[256 + 1];
-	char fti_filename[30 + 1];		 /* Null terminated. Max 30 chars used for now */
+	char fti_filename[256];			 /* A Linux file name is up to 255 bytes */
 	LONG fti_iff_type;				 /* IFF FORM type */
 	ULONG fti_datatype_group;		 /* Group that the DataType is in */
 	ULONG fti_datatype_ID;			 /* ID for DataType (same as IFF FORM type) */

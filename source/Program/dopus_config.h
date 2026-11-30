@@ -24,6 +24,8 @@ For more information on Directory Opus for Windows please see:
 #ifndef _DOPUS_CONFIGURATION
 #define _DOPUS_CONFIGURATION
 
+#include <dopus/path_size.h>
+
 #ifndef __amigaos3__
 	#pragma pack(2)
 #endif
@@ -511,7 +513,13 @@ typedef struct
 	// background pen is used.
 	UBYTE stripe_col[2];	// Lister alternate row colours
 
-	ULONG pad[13];	// Save recompilation
+	// Linux port (DOPUS_AXRT): the most rows of a long name in the text view
+	// of a lister, 1-9 (Program/dirlist_scroll.c). Four bytes of pad: 0 in an
+	// older environment means the default of 3, no version change
+	UBYTE env_name_rows;
+	UBYTE env_pad_19[3];
+
+	ULONG pad[12];	// Save recompilation
 
 	char env_BackgroundPic[4][256];	 // Background pictures
 	UWORD env_BackgroundFlags[4];	 // Background flags
@@ -877,7 +885,7 @@ typedef struct
 	struct SignalSemaphore lock;  // Lock
 
 	CFG_ENVR *env;	 // Environment data
-	char path[256];	 // Current environment path
+	char path[DOPUS_PATH_SIZE];	 // Current environment path
 
 	ULONG pad[65];
 

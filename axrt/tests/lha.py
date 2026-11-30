@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""lha.py <archive> <file>...: an LHA archive of the files (stored by their
-names without the directory), for the XAD tests (gui-scenario.sh): Linux
-systems seldom have an LHA packer. Method -lh0- (stored, no compression)
+"""lha.py [--root <directory>] <archive> <file>...: an LHA archive for
+the XAD tests (gui-scenario.sh), using paths relative to --root if supplied.
+Method -lh0- (stored, no compression)
 with level 0 headers, which every LHA reader takes; the file times are
 those of the files (MS-DOS format, local time)."""
+import argparse
 import os
 import struct
 import sys
@@ -26,20 +27,23 @@ def dos_time(t):
             tm.tm_hour << 11 | tm.tm_min << 5 | tm.tm_sec // 2)
 
 
-def entry(path):
+def entry(path, root):
     data = open(path, "rb").read()
-    name = os.path.basename(path).encode("latin-1")
+    name = (os.path.relpath(path, root) if root else os.path.basename(path)).encode("latin-1")
     body = (b"-lh0-" + struct.pack("<IIIBBB", len(data), len(data), dos_time(os.path.getmtime(path)),
                                    0x20, 0, len(name)) + name + struct.pack("<H", crc16(data)))
     return struct.pack("<BB", len(body), sum(body) & 0xFF) + body + data
 
 
 def main(args):
-    if len(args) < 2:
-        sys.exit(__doc__)
-    with open(args[0], "wb") as out:
-        for path in args[1:]:
-            out.write(entry(path))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--root")
+    parser.add_argument("archive")
+    parser.add_argument("files", nargs="+")
+    options = parser.parse_args(args)
+    with open(options.archive, "wb") as out:
+        for path in options.files:
+            out.write(entry(path, options.root))
         out.write(b"\0")
 
 

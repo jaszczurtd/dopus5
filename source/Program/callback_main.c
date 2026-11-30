@@ -151,5 +151,5 @@ long ASM SAVEDS HookFileRequest(REG(a0, struct Window *parent),
 								REG(d0, ULONG flags),
 								REG(d1, char *pattern))
 {
-	return request_file(parent, title, pathname, initial_path, flags, pattern);
+	return request_file(parent, title, pathname, initial_path, flags, pattern, 256);
 }

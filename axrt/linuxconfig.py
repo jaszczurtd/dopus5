@@ -9,6 +9,9 @@ so the stock ones that call Amiga programs become their Linux counterparts:
   Version FILE FULL    file
   newshell             the internal command Linux TERMINAL
 
+The stock Archive, XAD double-click opens in the current lister and also
+recognizes TAR and compressed streams that the Linux reader supports.
+
 Only instructions with exactly the stock text change, so those a user wrote
 stay; files that are no button bank or filetype (IFF FORM with FUNC chunks,
 layout in usermenu.py) stay as they are. Prints the number of changed
@@ -35,6 +38,11 @@ LINUX = {
     "newshell": (INST_COMMAND, "Linux TERMINAL"),
 }
 FUNC_HEAD = 22  # CFG_FUNC before the instructions
+FUNC_TYPE = 16  # CFG_FUNC.func_type
+DOUBLE_CLICK = b"\0\x02"
+XAD_TYPE_NAME = b"Archive, XAD"
+XAD_STOCK_PATTERN = b"#?.(7z|lha|lzh|lzx|rar|xz|zip)"
+XAD_LINUX_PATTERN = b"#?.(7z|lha|lzh|lzx|rar|xz|zip|gz|gzip|tar|tgz|bz2|tbz|tbz2|txz|zst|tzst)"
 
 
 def convert_func(chunk):
@@ -60,8 +68,20 @@ def convert(path):
         return 0
     items, changed = chunks(data), 0
     body = data[8:12]
+    xad_type = False
     for cid, chunk in items:
+        if cid == b"TYPE":
+            xad_type = (data[8:12] == b"OPUS" and
+                        chunk[:32].split(b"\0", 1)[0] == XAD_TYPE_NAME and
+                        chunk[32:40].split(b"\0", 1)[0] == b"XAD")
+            if xad_type and XAD_STOCK_PATTERN + b"\xff" in chunk:
+                chunk = chunk.replace(XAD_STOCK_PATTERN + b"\xff", XAD_LINUX_PATTERN + b"\xff", 1)
+                changed += 1
         if cid == b"FUNC":
+            if (xad_type and chunk[FUNC_TYPE:FUNC_TYPE + 2] == DOUBLE_CLICK and
+                    chunk[FUNC_HEAD:] == b"XADOpen\0\0\0"):
+                chunk = chunk[:FUNC_HEAD] + b"XADOpenInLister\0\0\0"
+                changed += 1
             chunk, n = convert_func(chunk)
             changed += n
         body += cid + struct.pack(">I", len(chunk)) + chunk + (b"\0" if len(chunk) & 1 else b"")

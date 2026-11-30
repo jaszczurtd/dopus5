@@ -279,6 +279,29 @@ void backdrop_snapshot(BackdropInfo *info, BOOL unsnapshot, BOOL all, BackdropOb
 				else
 					beep = 1;
 			}
+
+			// File of the desktop folder: the position goes to the position
+			// list too, not into a .info next to the Linux file (which would
+			// then show its frozen image instead of the icon theme's)
+			else if (object->type == BDO_LEFT_OUT && object->flags & BDOF_DESKTOP_FOLDER &&
+					 info->flags & BDIF_MAIN_DESKTOP)
+			{
+				char key[300];
+
+				lsprintf(key, "desktop:%s", (IPTR)object->name);
+				if (PositionDiskStore(key, x, y))
+				{
+					if (unsnapshot)
+						object->flags &= ~BDOF_CUSTOM_POS;
+					else
+					{
+						object->custom_pos = ((ULONG)(UWORD)x << 16) | (UWORD)y;
+						object->flags |= BDOF_CUSTOM_POS;
+					}
+				}
+				else
+					beep = 1;
+			}
 #endif
 
 #ifdef DISTINCT_OK

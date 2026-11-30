@@ -40,6 +40,7 @@ void show_list_selector(Lister *lister, short line, BOOL erase)
 	short left, top, width, height, image_width, image_height, fpen = 1, bpen = 0;
 	const unsigned short *image;
 	DirEntry *entry;
+	long index;
 
 	// Get width and height
 	width = KEY_SEL_OFFSET;
@@ -115,8 +116,8 @@ void show_list_selector(Lister *lister, short line, BOOL erase)
 	}
 
 	// Get selector line entry, and set correct colours
-	if ((entry = get_entry_ord(&lister->cur_buffer->entry_list, line + lister->cur_buffer->buf_VertOffset)))
-		getdispcol(entry, lister, line, &fpen, &bpen);
+	if ((entry = lister_entry_at_line(lister->cur_buffer, line + lister->cur_buffer->buf_VertOffset, 0, &index)))
+		getdispcol(entry, lister, index, &fpen, &bpen);
 
 	// Erase?
 	if (erase || lister->cur_buffer->buf_TotalEntries[0] < 1)

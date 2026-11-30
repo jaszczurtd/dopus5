@@ -1,4 +1,7 @@
 #include "config_lib.h"
+#ifdef DOPUS_AXRT
+	#include <dopus/linux_filechooser.h>
+#endif
 
 // Build a sub-option list
 Att_List *build_sub_options(const SubOptionHandle *list)
@@ -81,41 +84,66 @@ BOOL config_valid_path(char *path)
 // File requester
 BOOL config_filereq(struct Window *window, ULONG title, char *path, char *defpath, short flags)
 {
-	char *ptr = 0;
-	char file[40];
-	BOOL ok;
+	return config_filereq_sized(window, title, path, defpath, flags, 256);
+}
+
+BOOL config_filereq_sized(struct Window *window,
+						  ULONG title,
+						  char *path,
+						  char *defpath,
+						  short flags,
+						  unsigned int capacity)
+{
+	struct FileRequester *request = DATA(window)->request;
+	char *initial, *file = NULL;
+	BOOL ok = FALSE;
+
+	if (!(initial = AllocVec(capacity * 2, MEMF_CLEAR)))
+		return FALSE;
 
 	// Invalid path?
 	if (!*path)
-		stccpy(path, defpath, 256);
+		stccpy(initial, defpath, capacity);
 
 	// Get filename
-	else if ((ptr = FilePart(path)))
+	else
 	{
-		stccpy(file, ptr, sizeof(file));
-		*ptr = 0;
-		ptr = file;
+		char *part;
+
+		stccpy(initial, path, capacity);
+		part = FilePart(initial);
+		if (part)
+		{
+			file = initial + capacity;
+			strcpy(file, part);
+			*part = 0;
+		}
 	}
 
 	// Display file requester
-	if ((ok = AslRequestTags(DATA(window)->request,
-							 ASLFR_Window,
-							 window,
-							 ASLFR_TitleText,
-							 GetString(locale, title),
-							 ASLFR_InitialFile,
-							 (ptr) ? ptr : "",
-							 ASLFR_InitialDrawer,
-							 path,
-							 ASLFR_Flags1,
-							 FRF_PRIVATEIDCMP | ((flags & 1) ? FRF_DOSAVEMODE : 0),
-							 TAG_END)))
+	if (AslRequestTags(request,
+					   ASLFR_Window,
+					   window,
+					   ASLFR_TitleText,
+					   GetString(locale, title),
+					   ASLFR_InitialFile,
+					   file ? file : "",
+					   ASLFR_InitialDrawer,
+					   initial,
+					   ASLFR_Flags1,
+					   FRF_PRIVATEIDCMP | ((flags & 1) ? FRF_DOSAVEMODE : 0),
+#ifdef DOPUS_AXRT
+					   AXRT_ASL_FILE_CAPACITY,
+					   (IPTR)capacity,
+#endif
+					   TAG_END) &&
+		request->fr_Drawer && request->fr_File && strlen(request->fr_Drawer) < capacity)
 	{
-		// Get new path
-		stccpy(path, DATA(window)->request->fr_Drawer, 256);
-		AddPart(path, DATA(window)->request->fr_File, 256);
+		strcpy(initial, request->fr_Drawer);
+		if ((ok = AddPart(initial, request->fr_File, capacity)))
+			strcpy(path, initial);
 	}
-
+	FreeVec(initial);
 	return ok;
 }
 

@@ -22,6 +22,7 @@ For more information on Directory Opus for Windows please see:
 */
 
 #include "dopus.h"
+#include <dopus/linux_frames.h>
 
 // Open a button bank display
 BOOL buttons_open(Buttons *buttons, struct Screen *screen, short flags)
@@ -29,6 +30,9 @@ BOOL buttons_open(Buttons *buttons, struct Screen *screen, short flags)
 	BOOL border = 1, simple = 1;
 	struct Gadget *gadget = 0;
 	short width_extra = 0, height_extra = 0;
+#ifdef DOPUS_AXRT
+	BOOL host_frame;
+#endif
 
 	// Store path as last saved if we don't have one
 	if (!buttons->last_saved[0] && buttons->bank)
@@ -180,6 +184,9 @@ BOOL buttons_open(Buttons *buttons, struct Screen *screen, short flags)
 	buttons->drag_gadget.GadgetID = DRAG_GADGET;
 
 	// Borderless?
+#ifdef DOPUS_AXRT
+	host_frame = border && !(buttons->flags & BUTTONF_TOOLBAR) && linux_frames_on();
+#endif
 	if (!border)
 	{
 		// Fill out dragging gadget
@@ -210,7 +217,11 @@ BOOL buttons_open(Buttons *buttons, struct Screen *screen, short flags)
 	}
 
 	// Otherwise, create iconify gadget
-	else if (!(buttons->flags & BUTTONF_TOOLBAR))
+	else if (!(buttons->flags & BUTTONF_TOOLBAR)
+#ifdef DOPUS_AXRT
+			 && !host_frame
+#endif
+	)
 		gadget = create_iconify_gadget(screen, &buttons->boopsi_list, FALSE);
 
 	// Open button window
@@ -238,6 +249,10 @@ BOOL buttons_open(Buttons *buttons, struct Screen *screen, short flags)
 				  IDCMP_MENUVERIFY | IDCMP_MOUSEBUTTONS | IDCMP_MOUSEMOVE | IDCMP_RAWKEY | IDCMP_REFRESHWINDOW,
 			  WA_Borderless,
 			  !border,
+#ifdef DOPUS_AXRT
+			  WA_HostDecoration,
+			  host_frame,
+#endif
 			  WA_CloseGadget,
 			  border,
 			  WA_DepthGadget,

@@ -521,8 +521,8 @@ BOOL set_list_selector(Lister *lister, long pos)
 	// Bounds check new position
 	if (pos > lister->text_height - 1)
 		pos = lister->text_height - 1;
-	if (lister->cur_buffer->buf_VertOffset + pos >= lister->cur_buffer->buf_TotalEntries[0])
-		pos = lister->cur_buffer->buf_TotalEntries[0] - lister->cur_buffer->buf_VertOffset - 1;
+	if (lister->cur_buffer->buf_VertOffset + pos >= lister_total_lines(lister->cur_buffer))
+		pos = lister_total_lines(lister->cur_buffer) - lister->cur_buffer->buf_VertOffset - 1;
 	if (pos < 0)
 		pos = 0;
 

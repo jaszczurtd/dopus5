@@ -419,7 +419,7 @@ static DirEntry *lister_highlight_panel(Lister *lister, short x, short y, DragIn
 		if (y > lister->text_area.rect.MaxY && y < lister->text_area.rect.MaxY + lister->text_area.font->tf_YSize)
 		{
 			// Ok to scroll?
-			if (lister->cur_buffer->buf_VertOffset + lister->text_height < lister->cur_buffer->buf_TotalEntries[0])
+			if (lister->cur_buffer->buf_VertOffset + lister->text_height < lister_total_lines(lister->cur_buffer))
 			{
 				scroll = 1;
 				line = lister->last_highpos;
@@ -440,22 +440,22 @@ static DirEntry *lister_highlight_panel(Lister *lister, short x, short y, DragIn
 		// Is mouse within text area?
 		else if (point_in_element(&lister->text_area, x, y))
 		{
-			short num;
+			long num;
+			short sub;
 
 			// Get line clicked on
 			line = (y - lister->text_area.rect.MinY) / lister->text_area.font->tf_YSize;
 			num = line + lister->cur_buffer->buf_VertOffset;
 
-			// Valid entry?
-			if (num >= 0 && num < lister->cur_buffer->buf_TotalEntries[0])
+			// Valid entry? (line becomes its first row)
+			if (num >= 0 && num < lister_total_lines(lister->cur_buffer))
 			{
 				// Find entry
-				for (entry = (DirEntry *)lister->cur_buffer->entry_list.mlh_Head; num > 0 && entry->de_Node.dn_Succ;
-					 entry = (DirEntry *)entry->de_Node.dn_Succ, num--)
-					;
+				if ((entry = lister_entry_at_line(lister->cur_buffer, num, &sub, 0)))
+					line -= sub;
 
 				// Invalid entry, or not a directory?
-				if (!entry->de_Node.dn_Succ || entry->de_Node.dn_Type <= 0)
+				if (!entry || !entry->de_Node.dn_Succ || entry->de_Node.dn_Type <= 0)
 					entry = 0;
 			}
 		}

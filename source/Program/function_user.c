@@ -200,7 +200,11 @@ DOPUS_FUNC(function_user)
 		}
 
 		// Build source name
-		function_build_source(handle, entry, handle->work_buffer);
+		if (!function_build_source(handle, entry, handle->work_buffer))
+		{
+			function_end_entry(handle, entry, 0);
+			continue;
+		}
 
 		// Match filetype for this file
 		if ((type = filetype_identify(handle->work_buffer, action, 0, 0)))

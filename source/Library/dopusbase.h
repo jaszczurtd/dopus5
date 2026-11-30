@@ -89,6 +89,7 @@ For more information on Directory Opus for Windows please see:
 #define WINDOW_ICONIFY (1 << 13)	   // Iconify gadget
 #ifdef DOPUS_AXRT
 	#define WINDOW_HOST_FRAME (1 << 14)	 // Linux: the frame of the window manager when dopus/LinuxFrames is 1
+	#define WINDOW_HOST_TRANSIENT (1 << 15)	 // Linux: keep a modal window above its parent
 #else
 	#define WINDOW_HOST_FRAME 0
 #endif

@@ -7,6 +7,7 @@
    DOPUS_HOST_ variables, and run in the given directory without the file
    descriptors of DOpus. Prints
    "result: PASS" when every check passes. */
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
@@ -15,6 +16,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include "linux_launch_host.h"
+#include "linux_host_env.h"
 
 static int failed;
 
@@ -55,6 +57,52 @@ static int env_has_prefix(char **env, const char *prefix)
 	return 0;
 }
 
+static void check_long_names(const char *dir)
+{
+	char prefix[108], names[3][256], path[4096], out[256];
+	int seen = 0;
+	DIR *stream;
+	struct dirent *entry;
+
+	memset(prefix, 'a', sizeof(prefix) - 1);
+	prefix[sizeof(prefix) - 1] = 0;
+	snprintf(names[0], sizeof(names[0]), "%s", prefix);
+	snprintf(names[1], sizeof(names[1]), "%s-first", prefix);
+	snprintf(names[2], sizeof(names[2]), "%s-second", prefix);
+	for (int i = 0; i < 3; i++)
+	{
+		snprintf(path, sizeof(path), "%s/%s", dir, names[i]);
+		write_file(path, "fixture\n", 0644);
+	}
+	check(launchhost_full_name(dir, prefix, 0, out, sizeof(out)) < 0,
+		  "a truncated name without its directory position is ambiguous");
+
+	if ((stream = opendir(dir)))
+	{
+		while ((entry = readdir(stream)))
+		{
+			for (int i = 0; i < 3; i++)
+			{
+				if (strcmp(entry->d_name, names[i]) == 0)
+				{
+					int result = launchhost_full_name(dir, prefix, telldir(stream), out, sizeof(out));
+
+					if ((!i && result == 0) || (i && result == 1 && !strcmp(out, names[i])))
+						seen++;
+				}
+			}
+		}
+		closedir(stream);
+	}
+	check(seen == 3, "directory positions distinguish all names with the same 107-byte prefix");
+
+	for (int i = 0; i < 3; i++)
+	{
+		snprintf(path, sizeof(path), "%s/%s", dir, names[i]);
+		unlink(path);
+	}
+}
+
 int main(int argc, char **argv)
 {
 	char path[4096], out[4096], line[4096];
@@ -67,6 +115,17 @@ int main(int argc, char **argv)
 		return 2;
 	}
 	mkdir(argv[3], 0755);
+	check_long_names(argv[3]);
+
+	{
+		char *success[] = {"/bin/sh", "-c", "exit 0", 0};
+		char *failure[] = {"/bin/sh", "-c", "exit 7", 0};
+		int exit_ok;
+
+		check(launchhost_spawn_wait(0, success, &exit_ok) == 0 && exit_ok, "wait reports a successful child");
+		check(launchhost_spawn_wait(0, failure, &exit_ok) == 0 && !exit_ok,
+			  "wait distinguishes a failed child from a failed start");
+	}
 
 	check(launchhost_kind(argv[1]) == LAUNCH_AXRT, "AxRT program goes to LoadSeg()");
 	check(launchhost_kind("/proc/self/exe") == LAUNCH_NATIVE, "Linux program runs natively");
@@ -93,7 +152,7 @@ int main(int argc, char **argv)
 	unsetenv("NEW_SET");
 	setenv("DOPUS_HOST_NEW_SET", "+a=b", 1);
 	setenv("KEEP_ME", "kept", 1);
-	if ((env = launchhost_environ()))
+	if ((env = hostenv_environ()))
 	{
 		check(env_count(env, "LC_ALL=pl_PL.UTF-8") == 1 && !env_count(env, "LC_ALL=C.UTF-8"),
 			  "saved value replaces a variable");
@@ -101,7 +160,7 @@ int main(int argc, char **argv)
 		check(env_count(env, "NEW_SET=a=b") == 1, "variable set in the session comes back");
 		check(env_count(env, "KEEP_ME=kept") == 1, "other variables stay");
 		check(!env_has_prefix(env, "DOPUS_HOST_"), "no DOPUS_HOST_ variables");
-		launchhost_environ_free(env);
+		hostenv_free(env);
 	}
 	else
 		check(0, "environment");

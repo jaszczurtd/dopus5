@@ -139,45 +139,39 @@ void flush_port(struct MsgPort *port)
 		ReplyFreeMsg(msg);
 }
 
-// Replace the beginning of a string
-BOOL strreplace(char *string, char *old_part, char *new_part, BOOL path)
+// Replace the beginning of a string. A match that does not fit returns -1.
+int strreplace(char *string, size_t capacity, const char *old_part, const char *new_part, BOOL path)
 {
-	short old_part_len;
-	char *tempbuf = 0;
-
-	// Get length of old part to replace
-	old_part_len = strlen(old_part);
+	size_t old_part_len = strlen(old_part), suffix_len, new_part_len;
 
 	// See if string matches old part at the start
-	if (strnicmp(string, old_part, old_part_len) != 0)
+	if (!old_part_len || strnicmp(string, (char *)old_part, old_part_len) != 0)
 		return 0;
+
+#ifdef DOPUS_AXRT
+	if (path)
+	{
+		// Volume names are case-insensitive. Linux path components may not be.
+		const char *colon = strchr(old_part, ':');
+		size_t volume_len = colon ? (size_t)(colon + 1 - old_part) : 0;
+
+		if (strncmp(string + volume_len, old_part + volume_len, old_part_len - volume_len))
+			return 0;
+	}
+#endif
 
 	// Check path if necessary
-	if (path && string[old_part_len] != 0 && string[old_part_len - 1] != '/' && string[old_part_len - 1] != ':')
+	if (path && string[old_part_len] && string[old_part_len] != '/' && old_part[old_part_len - 1] != '/' &&
+		old_part[old_part_len - 1] != ':')
 		return 0;
 
-	// See if string is longer than the old part
-	if (strlen(string) > old_part_len)
-	{
-		// Allocate temporary buffer
-		if ((tempbuf = AllocVec(strlen(string + old_part_len) + 1, 0)))
-		{
-			// Store remainder of string
-			strcpy(tempbuf, string + old_part_len);
-		}
-	}
+	suffix_len = strlen(string + old_part_len) + 1;
+	new_part_len = strlen(new_part);
+	if (new_part_len >= capacity || suffix_len > capacity - new_part_len)
+		return -1;
 
-	// Copy new part into string buffer
-	strcpy(string, new_part);
-
-	// Any remainder?
-	if (tempbuf)
-	{
-		// Add remainder and free buffer
-		strcat(string, tempbuf);
-		FreeVec(tempbuf);
-	}
-
+	memmove(string + new_part_len, string + old_part_len, suffix_len);
+	memcpy(string, new_part, new_part_len);
 	return 1;
 }
 
@@ -393,25 +387,24 @@ BOOL VolumePresent(DirBuffer *buffer)
 }
 
 // Copy a string and add ' for literal wildcards
-void fix_literals(char *dest, char *srce)
+BOOL fix_literals(char *dest, size_t capacity, const char *srce)
 {
-	// Go through string
-	while (*srce)
+	while (*srce && capacity > 1)
 	{
-		// Check for wildcard character
-		if (*srce == '*' || *srce == '#' || *srce == '?' || *srce == '(' || *srce == ')' || *srce == '|' ||
-			*srce == '~' || *srce == '[' || *srce == ']' || *srce == '\'')
+		if (strchr("*#?()|~[]'", *srce))
 		{
-			// Add ' to make litera
+			if (capacity < 3)
+				break;
 			*dest++ = '\'';
+			--capacity;
 		}
-
-		// Copy character
 		*dest++ = *srce++;
+		--capacity;
 	}
 
-	// Null-terminate
-	*dest = 0;
+	if (capacity)
+		*dest = 0;
+	return !*srce && capacity != 0;
 }
 
 // Error saving requester

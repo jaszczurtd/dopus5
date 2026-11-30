@@ -196,6 +196,17 @@ int check_special_buffer(Lister *lister, BOOL active)
 {
 	if (lister->cur_buffer == lister->special_buffer)
 	{
+		// A panel of a dual lister that showed the device list from its start
+		// (lister_dual_capture_view()) has no buffer to return to: a new one
+		if (!lister->old_buffer)
+		{
+			lock_listlock(&GUI->buffer_list, TRUE);
+			lister->old_buffer = lister_new_buffer(lister);
+			unlock_listlock(&GUI->buffer_list);
+			if (!lister->old_buffer)
+				return 0;
+		}
+
 		// Return to normal
 		lister->cur_buffer = lister->old_buffer;
 

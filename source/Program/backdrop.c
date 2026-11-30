@@ -24,6 +24,11 @@ For more information on Directory Opus for Windows please see:
 #include <proto/diskfont.h>
 
 #include "dopus.h"
+#ifdef DOPUS_AXRT
+	#include "linux_mime.h"
+	#include "linux_places.h"
+	#include "linux_places_host.h"
+#endif
 
 // Create a new backdrop handle
 BackdropInfo *backdrop_new(IPCData *ipc, ULONG flags)
@@ -320,6 +325,31 @@ void backdrop_free_icon(BackdropInfo *info, struct DiskObject *icon)
 }
 
 // Get icon for an object
+#ifdef DOPUS_AXRT
+// The image of the Linux icon theme for a volume of the desktop without an
+// icon of its own: a medium by the kind of its drive (/sys/block), ROOT:,
+// RAM Disk: and a bad disk as hard disks
+static struct DiskObject *backdrop_linux_volume_icon(BackdropObject *object, struct DiskObject *icon)
+{
+	static const char *const disk[] = {"drive-harddisk"};
+	static const char *const usb[] = {"drive-removable-media-usb", "drive-removable-media", "drive-harddisk"};
+	static const char *const optical[] = {"media-optical", "drive-optical", "drive-harddisk"};
+	static const char *const removable[] = {"drive-removable-media", "media-removable", "drive-harddisk"};
+
+	switch ((object->type == BDO_DISK) ? places_media_kind(object->device_name) : PLACESHOST_DISK)
+	{
+	case PLACESHOST_USB:
+		return named_icon_apply(icon, usb, 3);
+	case PLACESHOST_OPTICAL:
+		return named_icon_apply(icon, optical, 3);
+	case PLACESHOST_REMOVABLE:
+		return named_icon_apply(icon, removable, 3);
+	default:
+		return named_icon_apply(icon, disk, 1);
+	}
+}
+#endif
+
 void backdrop_get_icon(BackdropInfo *info, BackdropObject *object, short flags)
 {
 	short x, y, border_x = 0, border_y_top = 0;
@@ -353,6 +383,10 @@ void backdrop_get_icon(BackdropInfo *info, BackdropObject *object, short flags)
 			// Get default disk
 			if (!object->icon && !(object->icon = GetCachedDefDiskObject(WBKICK)))
 				object->icon = GetCachedDefDiskObject(WBDISK);
+#ifdef DOPUS_AXRT
+			if (object->icon && !(flags & GETICON_KEEP))
+				object->icon = backdrop_linux_volume_icon(object, object->icon);
+#endif
 		}
 
 		// Default directory icon?
@@ -377,6 +411,9 @@ void backdrop_get_icon(BackdropInfo *info, BackdropObject *object, short flags)
 				if (!object->icon)
 				{
 					BOOL ok = 1;
+#ifdef DOPUS_AXRT
+					BOOL own = FALSE;
+#endif
 					Cfg_Filetype *type = 0;
 					char name[256], *ptr;
 
@@ -393,6 +430,9 @@ void backdrop_get_icon(BackdropInfo *info, BackdropObject *object, short flags)
 						{
 							// Try for filetype icon first
 							object->icon = GetCachedDiskObject(name, 0);
+#ifdef DOPUS_AXRT
+							own = (object->icon != 0);
+#endif
 						}
 					}
 
@@ -414,6 +454,11 @@ void backdrop_get_icon(BackdropInfo *info, BackdropObject *object, short flags)
 						// Get disk icon
 						if (ok)
 							object->icon = GetCachedDiskObject("Disk", 0);
+#ifdef DOPUS_AXRT
+						// A Disk.info of the volume is its own icon (shown
+						// as it is); def_ram and the defaults are stand-ins
+						own = (object->icon != 0);
+#endif
 
 #ifdef __AROS__
 						// maybe it's the Ram Disk?
@@ -462,6 +507,12 @@ void backdrop_get_icon(BackdropInfo *info, BackdropObject *object, short flags)
 						if (object->icon)
 							object->flags |= BDOF_FAKE_ICON;
 					}
+#ifdef DOPUS_AXRT
+					// Linux: a volume without an icon of its own shows the
+					// image of the icon theme
+					if (object->icon && !own)
+						object->icon = backdrop_linux_volume_icon(object, object->icon);
+#endif
 				}
 			}
 
@@ -507,6 +558,17 @@ void backdrop_get_icon(BackdropInfo *info, BackdropObject *object, short flags)
 						object->flags |= BDOF_FAKE_ICON;
 					}
 				}
+
+#ifdef DOPUS_AXRT
+				// Linux: a group shows the folder of the icon theme (its icon
+				// is the one DOpus gave it)
+				if (object->icon && object->type == BDO_GROUP)
+				{
+					static const char *const folder[] = {"folder"};
+
+					object->icon = named_icon_apply(object->icon, folder, 1);
+				}
+#endif
 
 				// Got group icon?
 				if (object->icon && object->type == BDO_GROUP)
@@ -597,6 +659,21 @@ void backdrop_get_icon(BackdropInfo *info, BackdropObject *object, short flags)
 			}
 			else
 				object->flags &= ~BDOF_CUSTOM_POS;
+		}
+
+		// File of the desktop folder: its position from the position list
+		// (backdrop_snapshot.c), unless a .info of its own has one
+		else if (object->type == BDO_LEFT_OUT && object->flags & BDOF_DESKTOP_FOLDER && info->flags & BDIF_MAIN_DESKTOP)
+		{
+			char key[300];
+			short x, y;
+
+			lsprintf(key, "desktop:%s", (IPTR)object->name);
+			if (PositionDiskFind(key, &x, &y))
+			{
+				object->custom_pos = ((ULONG)(UWORD)x << 16) | (UWORD)y;
+				object->flags |= BDOF_CUSTOM_POS;
+			}
 		}
 #endif
 

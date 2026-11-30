@@ -35,7 +35,8 @@ DOPUS_FUNC(function_loadenvironment)
 		BPTR lock;
 
 		// Build full name
-		function_build_source(handle, entry, handle->work_buffer);
+		if (!function_build_source(handle, entry, handle->work_buffer))
+			return 0;
 
 		// See if file exists
 		if ((lock = Lock(handle->work_buffer, ACCESS_READ)))

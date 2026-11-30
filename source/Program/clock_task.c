@@ -24,6 +24,7 @@ For more information on Directory Opus for Windows please see:
 */
 
 #include "dopus.h"
+#include <dopus/linux_frames.h>
 #include <proto/input.h>
 #include <proto/SysInfo.h>
 #include <libraries/SysInfo.h>
@@ -528,6 +529,9 @@ IPC_EntryCode(clock_proc)
 #endif
 	struct SysInfo *si = 0;
 	BOOL titlebar = FALSE;
+#ifdef DOPUS_AXRT
+	BOOL hidden_mode = FALSE;
+#endif
 #if defined(__amigaos3__) && defined(CLOCK_USE_SCREENTITLE)
 	char last_screen_title[TITLE_SIZE] = {0};
 	struct Window *last_title_window = 0;
@@ -574,16 +578,30 @@ IPC_EntryCode(clock_proc)
 					case IPC_SHOW:
 						// D(bug("IPC_SHOW received\n"));
 
+#ifdef DOPUS_AXRT
+						if (!imsg->flags && !(DOPUS_ATOMIC_LOAD(GUI->flags) & GUIF_CLOCK))
+							break;
+#endif
+
 						// Not already open?
 						if (!window && !titlebar)
 						{
 							short len;
 							BOOL show_seconds = TRUE;
 							struct Screen *screen;
+#ifdef DOPUS_AXRT
+							BOOL host_frame = linux_frames_on() && !imsg->flags;
+#endif
 
 							// Get screen pointer
 							screen = (struct Screen *)imsg->data;
 							hide_clock = imsg->flags;
+#ifdef DOPUS_AXRT
+							// The screen of AxRT has no title bar: the clock
+							// always has its own window
+							hidden_mode = hide_clock;
+							hide_clock = TRUE;
+#endif
 
 							// No screen?
 							if (!screen)
@@ -692,39 +710,46 @@ IPC_EntryCode(clock_proc)
 							}
 
 							// Otherwise, open window
-							else if (!(window =
-										   OpenWindowTags(0,
-														  WA_Left,
-														  environment->env->clock_left,
-														  WA_Top,
-														  environment->env->clock_top,
-														  WA_Width,
-														  len + 50,
-														  WA_Height,
-														  screen->WBorTop + screen->RastPort.Font->tf_YSize + 1,
-														  WA_IDCMP,
-														  IDCMP_CLOSEWINDOW | IDCMP_CHANGEWINDOW | IDCMP_MOUSEBUTTONS,
-														  WA_DragBar,
-														  TRUE,
-														  WA_DepthGadget,
-														  TRUE,
-														  WA_CloseGadget,
-														  TRUE,
-														  WA_SimpleRefresh,
-														  TRUE,
-														  WA_NoCareRefresh,
-														  TRUE,
-														  WA_NewLookMenus,
-														  TRUE,
-														  WA_RMBTrap,
-														  TRUE,
-														  WA_PubScreen,
-														  screen,
-														  WA_PubScreenFallBack,
-														  TRUE,
-														  WA_WindowName,
-														  DOPUS_WIN_NAME,
-														  TAG_END)))
+							else if (!(window = OpenWindowTags(
+										   0,
+										   WA_Left,
+										   environment->env->clock_left,
+										   WA_Top,
+										   environment->env->clock_top,
+										   WA_Width,
+										   len + 50,
+										   WA_Height,
+#ifdef DOPUS_AXRT
+										   host_frame ? screen->WBorLeft + screen->WBorBottom + 1 :
+#endif
+													  screen->WBorTop + screen->RastPort.Font->tf_YSize + 1,
+										   WA_IDCMP,
+										   IDCMP_CLOSEWINDOW | IDCMP_CHANGEWINDOW | IDCMP_MOUSEBUTTONS,
+										   WA_DragBar,
+										   TRUE,
+										   WA_DepthGadget,
+										   TRUE,
+										   WA_CloseGadget,
+										   TRUE,
+										   WA_SimpleRefresh,
+										   TRUE,
+										   WA_NoCareRefresh,
+										   TRUE,
+										   WA_NewLookMenus,
+										   TRUE,
+										   WA_RMBTrap,
+										   TRUE,
+										   WA_PubScreen,
+										   screen,
+										   WA_PubScreenFallBack,
+										   TRUE,
+										   WA_WindowName,
+										   DOPUS_WIN_NAME,
+#ifdef DOPUS_AXRT
+										   WA_HostDecoration,
+										   host_frame,
+#endif
+										   TAG_END)))
 								quit = 1;
 
 							// Successful?
@@ -824,6 +849,15 @@ IPC_EntryCode(clock_proc)
 						// Close window?
 						if (copy_msg.Class == IDCMP_CLOSEWINDOW)
 						{
+#ifdef DOPUS_AXRT
+							// The clock of the Settings menu: closing it turns
+							// it off (the main process hides the window)
+							if (!hidden_mode)
+							{
+								IPC_Command(&main_ipc, MAINCMD_COMMAND, MENU_CLOCK, 0, 0, 0);
+								continue;
+							}
+#endif
 							if (!(misc_startup("dopus_quit", MENU_QUIT, window, 0, 1)))
 								quit = 1;
 						}
@@ -839,6 +873,10 @@ IPC_EntryCode(clock_proc)
 						// Right button press
 						else if (copy_msg.Class == IDCMP_MOUSEBUTTONS && copy_msg.Code == MENUDOWN)
 						{
+#ifdef DOPUS_AXRT
+							if (!hidden_mode)
+								continue;
+#endif
 							// Signal main program
 							IPC_Command(&main_ipc, IPC_SHOW, 0, 0, 0, 0);
 						}
