@@ -336,6 +336,14 @@ BOOL backdrop_popup(BackdropInfo *info, short x, short y, UWORD qual, long bpfla
 		popup_get_appicon(menu, (AppEntry *)object->misc_data);
 	}
 
+#ifdef DOPUS_AXRT
+	if (info->lister && filename && !entry && handle)
+	{
+		PopUpSeparator(menu);
+		PopUpNewItem(menu, MSG_LISTER_COPY_PATH, MENU_LISTER_COPY_PATH, POPUPF_LOCALE);
+	}
+#endif
+
 	// Check for and remove trailing separators
 	for (item = (PopUpItem *)menu->ph_Menu.item_list.mlh_TailPred; item->node.mln_Pred;)
 	{
@@ -497,6 +505,24 @@ BOOL backdrop_popup(BackdropInfo *info, short x, short y, UWORD qual, long bpfla
 		// Got filename?
 		else if (filename)
 		{
+#ifdef DOPUS_AXRT
+			if (res == MENU_LISTER_COPY_PATH)
+			{
+				char *path = AllocVec(DOPUS_PATH_SIZE, 0);
+
+				if (path && linux_host_path(filename, path, DOPUS_PATH_SIZE))
+				{
+					struct ClipHandle *clip = OpenClipBoard(0);
+
+					if (clip)
+					{
+						WriteClipString(clip, path, -1);
+						CloseClipBoard(clip);
+					}
+				}
+				FreeVec(path);
+			}
+#endif
 			// Send back code; this is kludgy, but it works
 			filename[0] = 0;
 			filename[1] = 0;

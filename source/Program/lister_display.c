@@ -22,6 +22,7 @@ For more information on Directory Opus for Windows please see:
 */
 
 #include "dopus.h"
+#include <dopus/lister_spacing.h>
 
 #define STATUS_BUTTON_WIDTH 20
 
@@ -207,10 +208,8 @@ void lister_init_display(Lister *lister)
 			a = 2;
 		lister->scroll_border.MinX = lister->text_area.rect.MinX + a;
 		lister->scroll_border.MaxX = lister->text_area.rect.MaxX - a;
-		lister->scroll_border.MinY =
-			lister->text_area.rect.MinY + ((lister->text_height / 3) * lister->window->RPort->TxHeight);
-		lister->scroll_border.MaxY =
-			lister->text_area.rect.MaxY - ((lister->text_height / 3) * lister->window->RPort->TxHeight);
+		lister->scroll_border.MinY = lister->text_area.rect.MinY + ((lister->text_height / 3) * lister->row_height);
+		lister->scroll_border.MaxY = lister->text_area.rect.MaxY - ((lister->text_height / 3) * lister->row_height);
 
 		// Need to add path field?
 		if (!(lister->flags & LISTERF_PATH_FIELD))
@@ -352,6 +351,18 @@ void lister_refresh(Lister *lister, unsigned short mode)
 	}
 }
 
+short lister_text_row_height(const Lister *lister, short list_height)
+{
+	short font_height = lister->window->RPort->TxHeight;
+	short row_height = font_height + lister_spacing_pixels(environment->env->env_lister_spacing);
+	short available = list_height - 2;
+
+	// Fit the first row in a small window whenever the font itself fits.
+	if (available >= font_height && available < row_height)
+		return available;
+	return row_height;
+}
+
 // Initialise file list area size
 void lister_init_filelist(Lister *lister)
 {
@@ -388,11 +399,13 @@ void lister_init_filelist(Lister *lister)
 	lister->text_width = (lister->more_flags & LISTERF_PROP_FONT)
 							 ? width
 							 : ((width / lister->window->RPort->TxWidth) * lister->window->RPort->TxWidth);
-	lister->text_height = (lister->list_area.box.Height - 2) / lister->window->RPort->TxHeight;
+	lister->row_height = lister_text_row_height(lister, lister->list_area.box.Height);
+	lister->text_height =
+		(lister->list_area.box.Height > 2) ? (lister->list_area.box.Height - 2) / lister->row_height : 0;
 
 	// Initialise lister text area
 	lister->text_area.box.Width = lister->text_width;
-	lister->text_area.box.Height = lister->text_height * lister->window->RPort->TxHeight;
+	lister->text_area.box.Height = lister->text_height * lister->row_height;
 	lister->text_area.box.Left = lister->list_area.box.Left + 1;
 	if (lister->flags & LISTERF_KEY_SELECTION)
 		lister->text_area.box.Left += KEY_SEL_OFFSET;

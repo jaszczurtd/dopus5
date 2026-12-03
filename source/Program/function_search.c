@@ -23,6 +23,10 @@ For more information on Directory Opus for Windows please see:
 
 #include "dopus.h"
 
+#ifdef DOPUS_AXRT
+	#include "linux_form.h"
+#endif
+
 typedef struct
 {
 	char search_text[80];
@@ -354,6 +358,65 @@ DOPUS_FUNC(function_search)
 	return ret;
 }
 
+#ifdef DOPUS_AXRT
+static int search_native(FunctionHandle *handle, SearchData *data, struct Window *parent)
+{
+	const char *buttons[] = {GetString(&locale, MSG_OK_BUTTON), GetString(&locale, MSG_CANCEL_BUTTON)};
+	const char *results[] = {GetString(&locale, MSG_SEARCH_PROMPT),
+							 GetString(&locale, MSG_SEARCH_LEAVE_SELECTED),
+							 GetString(&locale, MSG_SEARCH_OUTPUT)};
+	struct DialogField fields[] = {
+		{.page = "",
+		 .label = "",
+		 .kind = DIALOG_FIELD_TEXT,
+		 .text = data->search_text,
+		 .maximum = sizeof(data->search_text) - 1},
+		{.page = "",
+		 .label = GetString(&locale, MSG_SEARCH_NO_CASE),
+		 .kind = DIALOG_FIELD_CHECK,
+		 .maximum = 1,
+		 .number = !!(data->search_flags & SEARCH_NOCASE)},
+		{.page = "",
+		 .label = GetString(&locale, MSG_SEARCH_WILD),
+		 .kind = DIALOG_FIELD_CHECK,
+		 .maximum = 1,
+		 .number = !!(data->search_flags & SEARCH_WILDCARD)},
+		{.page = "",
+		 .label = GetString(&locale, MSG_SEARCH_ONLYWORD),
+		 .kind = DIALOG_FIELD_CHECK,
+		 .maximum = 1,
+		 .number = !!(data->search_flags & SEARCH_ONLYWORDS)},
+		{.page = "",
+		 .label = "When a file matches",
+		 .kind = DIALOG_FIELD_COMBO,
+		 .maximum = 2,
+		 .choices = results,
+		 .number = data->search_result},
+	};
+	struct DialogForm form = {.title = GetString(&locale, MSG_ENTER_SEARCH_STRING),
+							  .buttons = buttons,
+							  .fields = fields,
+							  .parent = (IPTR)parent,
+							  .button_count = 2,
+							  .field_count = sizeof(fields) / sizeof(fields[0]),
+							  .default_button = 0,
+							  .cancel_button = 1,
+							  .modal = parent != NULL};
+	SearchData pending = *data;
+	char state[4][2];
+	char *values[] = {pending.search_text, state[0], state[1], state[2], state[3]};
+	const size_t capacities[] = {sizeof(pending.search_text), 2, 2, 2, 2};
+	int response = function_linux_form(handle, &form, values, capacities);
+	if (response != 0)
+		return response < 0 ? -1 : 0;
+	pending.search_flags = (state[0][0] == '1' ? SEARCH_NOCASE : 0) | (state[1][0] == '1' ? SEARCH_WILDCARD : 0) |
+						   (state[2][0] == '1' ? SEARCH_ONLYWORDS : 0);
+	pending.search_result = state[3][0] - '0';
+	*data = pending;
+	return 1;
+}
+#endif
+
 // Get search data
 static int search_get_data(FunctionHandle *handle, SearchData *data)
 {
@@ -362,9 +425,15 @@ static int search_get_data(FunctionHandle *handle, SearchData *data)
 	ObjectList *objlist;
 	Lister *lister;
 	short cancel = 1;
+	lister = function_lister_current(&handle->source_paths);
+#ifdef DOPUS_AXRT
+	int native_result = search_native(handle, data, lister ? lister->window : NULL);
+	if (native_result >= 0)
+		return native_result;
+#endif
 
 	// Fill out new window
-	if ((lister = function_lister_current(&handle->source_paths)))
+	if (lister)
 	{
 		new_win.parent = lister->window;
 		new_win.flags = 0;

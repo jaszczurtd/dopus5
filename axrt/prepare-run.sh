@@ -41,6 +41,46 @@ bash -e "$work/AROS/arch/all-runtimelinux/boot/deb/libaxrt/buildusersys.sh" \
     "$runtime" "$work/AROS" "$output/USERSYS"
 [[ -d $output/USERSYS/Locale ]] || { echo "AxRuntime needs the USERSYS fixes" >&2; exit 1; }
 bsdtar -xf "$repo/archive/basedata.lha" -C "$output"
+# The original full-colour Workbench AppIcon, including its alpha channel.
+# AxRT reads these CARDINALs before creating any window on the Linux desktop.
+PYTHONDONTWRITEBYTECODE=1 python3 - "$repo/archive/tools/magicwb_iconset.py" "$output" <<'PY'
+import runpy
+import struct
+import sys
+import zlib
+from pathlib import Path
+
+icons = runpy.run_path(sys.argv[1])
+output = Path(sys.argv[2])
+icon = (output / "DOpus5/Icons/AppIcon.info").read_bytes()
+form = icon.find(b"FORM")
+if form < 0 or icon[form + 8:form + 12] != b"ICON":
+    raise SystemExit("AppIcon.info has no colour icon")
+end = form + 8 + struct.unpack_from(">I", icon, form + 4)[0]
+if end > len(icon):
+    raise SystemExit("Truncated colour icon")
+width = height = 0
+for kind, offset, size in icons["chunks"](icon, form + 12, end):
+    if offset + size > end:
+        raise SystemExit("Truncated colour icon chunk")
+    if kind == b"FACE" and size >= 2:
+        width, height = (value + 1 for value in icon[offset:offset + 2])
+    if kind == b"ARGB" and width and height:
+        codec, length, _ = struct.unpack_from(">IIH", icon, offset)
+        if size < 10 or codec != 1 or length + 11 != size:
+            raise SystemExit("Invalid ARGB icon")
+        expected = width * height * 4
+        decoder = zlib.decompressobj()
+        pixels = decoder.decompress(icon[offset + 10:offset + size], expected + 1)
+        if not decoder.eof or len(pixels) != expected:
+            raise SystemExit("Invalid ARGB pixel data")
+        # File bytes are in ARGB order. X11 wants native CARDINAL words.
+        argb = b"".join(pixels[i:i + 4][::-1] for i in range(0, expected, 4))
+        (output / "window-icon.argb").write_bytes(struct.pack("<II", width, height) + argb)
+        break
+else:
+    raise SystemExit("AppIcon.info has no ARGB image")
+PY
 # An active filetype takes a double-click before the Linux desktop does
 # (Program/linux_launch.c). basedata.lha activates many (text, pictures,
 # sounds, documents ...); on AxRT only those whose commands DOpus runs itself
@@ -100,7 +140,7 @@ exec_path=${exec_path//%/%%}
 exec_path=${exec_path//\\/\\\\}
 # Keep the executable field free of field codes: GLib checks it before
 # expanding %% in arguments, so a percent sign in its path would fail.
-printf '[Desktop Entry]\nType=Application\nName=Directory Opus\nExec=/usr/bin/env "%s"\nTerminal=false\n' \
+printf '[Desktop Entry]\nType=Application\nName=Linux Opus\nExec=/usr/bin/env "%s"\nTerminal=false\n' \
     "$exec_path" > "$output/dopus5-axrt.desktop"
 echo "Run: $output/run-dopus"
 echo "Autostart: copy $output/dopus5-axrt.desktop to ~/.config/autostart/"

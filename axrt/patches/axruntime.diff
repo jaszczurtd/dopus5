@@ -1,6 +1,6 @@
 diff --git a/.githooks/commit-msg b/.githooks/commit-msg
 new file mode 100755
-index 0000000000..bb183cd3c6
+index 0000000..bb183cd
 --- /dev/null
 +++ b/.githooks/commit-msg
 @@ -0,0 +1,42 @@
@@ -48,7 +48,7 @@ index 0000000000..bb183cd3c6
 +exit 0
 diff --git a/.githooks/pre-commit b/.githooks/pre-commit
 new file mode 100755
-index 0000000000..4e0cfc5aa9
+index 0000000..4e0cfc5
 --- /dev/null
 +++ b/.githooks/pre-commit
 @@ -0,0 +1,172 @@
@@ -225,7 +225,7 @@ index 0000000000..4e0cfc5aa9
 +if __name__ == "__main__":
 +    sys.exit(main())
 diff --git a/arch/all-hosted/filesys/emul_handler/emul_handler.c b/arch/all-hosted/filesys/emul_handler/emul_handler.c
-index b82e2f19c5..b61b2ed300 100644
+index b82e2f1..b5ac2de 100644
 --- a/arch/all-hosted/filesys/emul_handler/emul_handler.c
 +++ b/arch/all-hosted/filesys/emul_handler/emul_handler.c
 @@ -131,6 +131,19 @@ static LONG makefilename(struct emulbase *emulbase, char **dest, char **part, st
@@ -466,7 +466,7 @@ index b82e2f19c5..b61b2ed300 100644
              {
                  STRPTR source = FilePart(ln);
  
-@@ -679,6 +853,356 @@ static struct filehandle *new_volume(struct emulbase *emulbase, const char *path
+@@ -679,6 +853,407 @@ static struct filehandle *new_volume(struct emulbase *emulbase, const char *path
      return NULL;
  }
  
@@ -475,7 +475,8 @@ index b82e2f19c5..b61b2ed300 100644
 + * ACTION_ADD_NOTIFY on top of Linux inotify (AxRT). A reader task waits for
 + * host events and queues them; the handler process turns them into the
 + * NotifyRequest's message or signal. A request on a directory fires for any
-+ * change inside it; a request on a file watches the parent directory and
++ * change inside it, and for its own deletion or move, which its parent
++ * directory reports; a request on a file watches the parent directory and
 + * fires for that name. NRF_WAIT_REPLY sends one message at a time and
 + * remembers a change that arrives meanwhile.
 + */
@@ -488,6 +489,7 @@ index b82e2f19c5..b61b2ed300 100644
 +    struct MinNode node;
 +    int wd;
 +    struct MinList reqs;
++    int parents;                    /* directory requests it is the parent of */
 +};
 +
 +struct emul_nreq
@@ -496,6 +498,8 @@ index b82e2f19c5..b61b2ed300 100644
 +    struct NotifyRequest *nr;
 +    struct emul_nwatch *watch;
 +    char *filename;                 /* NULL: the directory itself */
++    struct emul_nwatch *parent;     /* a directory: the watch of its parent */
++    char *dirname;                  /* a directory: its name in the parent */
 +    BOOL pending;
 +};
 +
@@ -666,14 +670,75 @@ index b82e2f19c5..b61b2ed300 100644
 +
 +            for (i = 0; i < n && !hit; i++)
 +            {
-+                if (ev[i].wd != w->wd)
-+                    continue;
-+                if (!req->filename || (!ev[i].dir && !strcmp(ev[i].name, req->filename)))
++                if (ev[i].wd == w->wd &&
++                    (!req->filename || (!ev[i].dir && !strcmp(ev[i].name, req->filename))))
++                    hit = TRUE;
++
++                /* The directory itself deleted or moved away */
++                else if (req->parent && ev[i].wd == req->parent->wd && !ev[i].dir &&
++                         !strcmp(ev[i].name, req->dirname))
 +                    hit = TRUE;
 +            }
 +            if (hit)
 +                notify_send(en, req);
 +        }
++    }
++}
++
++/* The watch of an inotify descriptor, a new one if there is none yet:
++   inotify returns the same descriptor for the same directory */
++static struct emul_nwatch *notify_watch(struct emul_notify *en, int wd)
++{
++    struct emul_nwatch *w;
++
++    ForeachNode(&en->watches, w)
++        if (w->wd == wd)
++            return w;
++    if (!(w = AllocVec(sizeof(*w), MEMF_PUBLIC | MEMF_CLEAR)))
++    {
++        EmulNotify_RmWatch(en->fd, wd);
++        return NULL;
++    }
++    w->wd = wd;
++    NEWLIST((struct List *)&w->reqs);
++    AddTail((struct List *)&en->watches, (struct Node *)&w->node);
++    return w;
++}
++
++/* A watch no request uses, also not as a parent, goes */
++static void notify_watch_release(struct emul_notify *en, struct emul_nwatch *w)
++{
++    if (!IsListEmpty((struct List *)&w->reqs) || w->parents)
++        return;
++    EmulNotify_RmWatch(en->fd, w->wd);
++    Remove((struct Node *)&w->node);
++    FreeVec(w);
++}
++
++/* A directory also watches its parent, which hears the deletion of a
++   directory a process still has open at once (no parent: nothing) */
++static void notify_add_parent(struct emul_notify *en, struct emul_nreq *req, const char *host)
++{
++    const char *slash = strrchr(host, '/');
++    char *parent;
++    int wd, len;
++
++    if (!slash || !slash[1] || !(req->dirname = AllocVec(strlen(slash + 1) + 1, MEMF_ANY)))
++        return;
++    strcpy(req->dirname, slash + 1);
++    len = (slash == host) ? 1 : slash - host;
++    if ((parent = AllocVec(len + 1, MEMF_ANY)))
++    {
++        CopyMem(host, parent, len);
++        parent[len] = 0;
++        if ((wd = EmulNotify_AddParentWatch(en->fd, parent)) >= 0 && (req->parent = notify_watch(en, wd)))
++            req->parent->parents++;
++        FreeVec(parent);
++    }
++    if (!req->parent)
++    {
++        FreeVec(req->dirname);
++        req->dirname = NULL;
 +    }
 +}
 +
@@ -724,37 +789,21 @@ index b82e2f19c5..b61b2ed300 100644
 +            *slash = 0;
 +    }
 +
-+    wd = EmulNotify_AddWatch(en->fd, host);
-+    FreeVec(host);
-+    if (wd < 0)
++    if ((wd = EmulNotify_AddWatch(en->fd, host)) < 0 || !(w = notify_watch(en, wd)))
 +    {
++        FreeVec(host);
 +        FreeVec(req->filename);
 +        FreeVec(req);
-+        *err = ERROR_OBJECT_NOT_FOUND;
++        *err = (wd < 0) ? ERROR_OBJECT_NOT_FOUND : ERROR_NO_FREE_STORE;
 +        return DOSFALSE;
-+    }
-+
-+    /* inotify returns the same descriptor for the same directory */
-+    ForeachNode(&en->watches, w)
-+        if (w->wd == wd)
-+            break;
-+    if (!w->node.mln_Succ)
-+    {
-+        if (!(w = AllocVec(sizeof(*w), MEMF_PUBLIC | MEMF_CLEAR)))
-+        {
-+            FreeVec(req->filename);
-+            FreeVec(req);
-+            *err = ERROR_NO_FREE_STORE;
-+            return DOSFALSE;
-+        }
-+        w->wd = wd;
-+        NEWLIST((struct List *)&w->reqs);
-+        AddTail((struct List *)&en->watches, (struct Node *)&w->node);
 +    }
 +
 +    req->nr = nr;
 +    req->watch = w;
 +    AddTail((struct List *)&w->reqs, (struct Node *)&req->node);
++    if (!req->filename)
++        notify_add_parent(en, req, host);
++    FreeVec(host);
 +
 +    if (nr->nr_Flags & NRF_NOTIFY_INITIAL)
 +        notify_send(en, req);
@@ -766,7 +815,7 @@ index b82e2f19c5..b61b2ed300 100644
 +static void notify_remove(struct filehandle *fhv, struct NotifyRequest *nr)
 +{
 +    struct emul_notify *en = fhv->notify;
-+    struct emul_nwatch *w;
++    struct emul_nwatch *w, *parent;
 +    struct emul_nreq *req;
 +    struct emul_nmsg *m;
 +
@@ -789,15 +838,17 @@ index b82e2f19c5..b61b2ed300 100644
 +            }
 +
 +            Remove((struct Node *)&req->node);
++            parent = req->parent;
++            if (parent)
++                parent->parents--;
 +            FreeVec(req->filename);
++            FreeVec(req->dirname);
 +            FreeVec(req);
 +
-+            if (IsListEmpty((struct List *)&w->reqs))
-+            {
-+                EmulNotify_RmWatch(en->fd, w->wd);
-+                Remove((struct Node *)&w->node);
-+                FreeVec(w);
-+            }
++            /* (a directory linked into itself is its own parent) */
++            notify_watch_release(en, w);
++            if (parent && parent != w)
++                notify_watch_release(en, parent);
 +            return;
 +        }
 +    }
@@ -823,7 +874,7 @@ index b82e2f19c5..b61b2ed300 100644
  #define FH_FROM(x) ((struct filehandle *)(x))
  #define FH_FROM_LOCK(x) \
          ({ BPTR _x = (BPTR)x; \
-@@ -764,6 +1288,53 @@ static void handlePacket(struct emulbase *emulbase, struct filehandle *fhv, stru
+@@ -764,6 +1339,53 @@ static void handlePacket(struct emulbase *emulbase, struct filehandle *fhv, stru
          }
          break;
  
@@ -877,7 +928,7 @@ index b82e2f19c5..b61b2ed300 100644
      case ACTION_SEEK:
          fh = FH_FROM(dp->dp_Arg1);
          DCMD(bug("[emul] %p ACTION_SEEK %p, mode %ld, offset %lu\n", fhv, fh, dp->dp_Arg3, dp->dp_Arg2));
-@@ -1020,6 +1591,16 @@ static void handlePacket(struct emulbase *emulbase, struct filehandle *fhv, stru
+@@ -1020,6 +1642,16 @@ static void handlePacket(struct emulbase *emulbase, struct filehandle *fhv, stru
          Res2 = set_protect(emulbase, fh, AROS_BSTR_ADDR(dp->dp_Arg3), dp->dp_Arg4);
          Res1 = (Res2 == 0) ? DOSTRUE : DOSFALSE;
          break;
@@ -894,7 +945,7 @@ index b82e2f19c5..b61b2ed300 100644
            
      case ACTION_PARENT:
          fh = FH_FROM_LOCK(dp->dp_Arg1);
-@@ -1131,6 +1712,18 @@ static void handlePacket(struct emulbase *emulbase, struct filehandle *fhv, stru
+@@ -1131,6 +1763,18 @@ static void handlePacket(struct emulbase *emulbase, struct filehandle *fhv, stru
          Res1 = DOSTRUE;
          break;
  
@@ -913,7 +964,7 @@ index b82e2f19c5..b61b2ed300 100644
  /* FIXME: not supported yet
      case ACTION_SET_COMMENT:
      case ACTION_MORE_CACHE:
-@@ -1214,11 +1807,44 @@ static void EmulHandler_work(struct ExecBase *SysBase)
+@@ -1214,11 +1858,44 @@ static void EmulHandler_work(struct ExecBase *SysBase)
      ReplyPkt(dp, DOSTRUE, 0);
  
      fhv->locks = 1;
@@ -959,7 +1010,7 @@ index b82e2f19c5..b61b2ed300 100644
      D(bug("EMUL: Closing volume %s\n", fhv->volumename));
      RemDosEntry(fhv->dl);
 diff --git a/arch/all-hosted/filesys/emul_handler/emul_init.c b/arch/all-hosted/filesys/emul_handler/emul_init.c
-index a89c87c1f6..bdc63eeb1a 100644
+index a89c87c..bdc63ee 100644
 --- a/arch/all-hosted/filesys/emul_handler/emul_init.c
 +++ b/arch/all-hosted/filesys/emul_handler/emul_init.c
 @@ -24,29 +24,19 @@
@@ -1053,7 +1104,7 @@ index a89c87c1f6..bdc63eeb1a 100644
  
  static LONG cleanup(struct emulbase *emulbase)
 diff --git a/arch/all-hosted/filesys/emul_handler/emul_intern.h b/arch/all-hosted/filesys/emul_handler/emul_intern.h
-index adae592835..89e1c10e00 100644
+index adae592..23d29a4 100644
 --- a/arch/all-hosted/filesys/emul_handler/emul_intern.h
 +++ b/arch/all-hosted/filesys/emul_handler/emul_intern.h
 @@ -27,6 +27,9 @@ struct filehandle
@@ -1066,7 +1117,7 @@ index adae592835..89e1c10e00 100644
      struct PlatformHandle ph;	/* Platform-specific data			    */
  };
  
-@@ -53,6 +56,23 @@ struct emulbase
+@@ -53,6 +56,24 @@ struct emulbase
  
  AROS_PROCP(EmulHandlerMain);
  
@@ -1081,6 +1132,7 @@ index adae592835..89e1c10e00 100644
 +};
 +int  EmulNotify_Init(void);
 +int  EmulNotify_AddWatch(int fd, const char *hostpath);
++int  EmulNotify_AddParentWatch(int fd, const char *hostpath);
 +void EmulNotify_RmWatch(int fd, int wd);
 +int  EmulNotify_Read(int fd, struct emul_nevent *events, int max);
 +void EmulNotify_Close(int fd);
@@ -1090,7 +1142,7 @@ index adae592835..89e1c10e00 100644
  /* File name manipulation functions (filenames.c) */
  BOOL shrink(char *filename);
  ULONG validate(const char *filename);
-@@ -79,6 +99,15 @@ SIPTR DoSeek(struct emulbase *emulbase, struct filehandle *fh, SIPTR Offset, ULO
+@@ -79,6 +100,15 @@ SIPTR DoSeek(struct emulbase *emulbase, struct filehandle *fh, SIPTR Offset, ULO
  LONG DoMkDir(struct emulbase *emulbase, struct filehandle *fh, ULONG protect);
  LONG DoDelete(struct emulbase *emulbase, char *name);
  LONG DoChMod(struct emulbase *emulbase, char *filename, ULONG prot);
@@ -1106,7 +1158,7 @@ index adae592835..89e1c10e00 100644
  LONG DoHardLink(struct emulbase *emulbase, char *fn, char *oldfile);
  LONG DoSymLink(struct emulbase *emulbase, char *dest, char *src);
  LONG DoRename(struct emulbase *emulbase, char *filename, char *newfilename);
-@@ -94,6 +123,13 @@ LONG DoExamineAll(struct emulbase *emulbase, struct filehandle *fh, struct ExAll
+@@ -94,6 +124,13 @@ LONG DoExamineAll(struct emulbase *emulbase, struct filehandle *fh, struct ExAll
                    struct ExAllControl *eac, ULONG size, ULONG type, struct DosLibrary *DOSBase);
  
  char *GetHomeDir(struct emulbase *emulbase, char *user);
@@ -1121,7 +1173,7 @@ index adae592835..89e1c10e00 100644
  BOOL CheckDir(struct emulbase *emulbase, char *name);
  
 diff --git a/arch/all-hosted/hidd/x11/mmakefile.src b/arch/all-hosted/hidd/x11/mmakefile.src
-index 003772d986..693f875651 100644
+index 003772d..693f875 100644
 --- a/arch/all-hosted/hidd/x11/mmakefile.src
 +++ b/arch/all-hosted/hidd/x11/mmakefile.src
 @@ -49,6 +49,8 @@ FILES :=  \
@@ -1134,7 +1186,7 @@ index 003772d986..693f875651 100644
      x11gfx_fullscreen \
      x11gfx_bitmapclass
 diff --git a/arch/all-hosted/hidd/x11/x11.c b/arch/all-hosted/hidd/x11/x11.c
-index bb2c0e47a8..517f57d0f3 100644
+index bb2c0e4..4693f39 100644
 --- a/arch/all-hosted/hidd/x11/x11.c
 +++ b/arch/all-hosted/hidd/x11/x11.c
 @@ -10,6 +10,7 @@
@@ -1407,7 +1459,7 @@ index bb2c0e47a8..517f57d0f3 100644
      }
  #endif
      return FALSE;
-@@ -419,9 +506,10 @@ VOID x11task_entry(struct x11task_params *xtpparam)
+@@ -419,9 +506,11 @@ VOID x11task_entry(struct x11task_params *xtpparam)
      ULONG notifysig;
      struct MinList nmsg_list;
      struct MinList xwindowlist;
@@ -1416,10 +1468,11 @@ index bb2c0e47a8..517f57d0f3 100644
      struct KeyReleaseInfo kri;
      kri.f12_down = FALSE;
 +    memset(kri.keys_down, 0, sizeof(kri.keys_down));
++    kri.buttons_down = 0;
      BOOL readxevents = TRUE;
  
      /* copy needed parameter's because they are allocated on the parent's stack */
-@@ -464,6 +552,7 @@ VOID x11task_entry(struct x11task_params *xtpparam)
+@@ -464,6 +553,7 @@ VOID x11task_entry(struct x11task_params *xtpparam)
      /* N.B : do not attempt to use xtpparam after this point! */
  
      hostclipboardmask = x11clipboard_init(xsd);
@@ -1427,7 +1480,7 @@ index bb2c0e47a8..517f57d0f3 100644
  
      for (;;)
      {
-@@ -476,7 +565,7 @@ VOID x11task_entry(struct x11task_params *xtpparam)
+@@ -476,7 +566,7 @@ VOID x11task_entry(struct x11task_params *xtpparam)
  
          DB2(bug("[X11] %s: waiting for signals...\n", __PRETTY_FUNCTION__));
  
@@ -1436,7 +1489,7 @@ index bb2c0e47a8..517f57d0f3 100644
  
          DB2(bug("[X11] %s: signal %08x received\n", __PRETTY_FUNCTION__, sigs));
  
-@@ -658,6 +747,11 @@ VOID x11task_entry(struct x11task_params *xtpparam)
+@@ -658,6 +748,11 @@ VOID x11task_entry(struct x11task_params *xtpparam)
              x11clipboard_handle_commands(xsd);
          }
  
@@ -1448,7 +1501,7 @@ index bb2c0e47a8..517f57d0f3 100644
          if (readxevents)
          {
          for (;;)
-@@ -693,6 +787,7 @@ VOID x11task_entry(struct x11task_params *xtpparam)
+@@ -693,6 +788,7 @@ VOID x11task_entry(struct x11task_params *xtpparam)
                  LOCK_X11
                  XCALL(XRefreshKeyboardMapping, (XMappingEvent*)&event);
                  UNLOCK_X11
@@ -1457,7 +1510,7 @@ index bb2c0e47a8..517f57d0f3 100644
                  continue;
              }
 diff --git a/arch/all-hosted/hidd/x11/x11.h b/arch/all-hosted/hidd/x11/x11.h
-index 81249d5788..fb1dc8d711 100644
+index 81249d5..fb1dc8d 100644
 --- a/arch/all-hosted/hidd/x11/x11.h
 +++ b/arch/all-hosted/hidd/x11/x11.h
 @@ -256,6 +256,8 @@ struct gfx_data
@@ -1485,7 +1538,7 @@ index 81249d5788..fb1dc8d711 100644
  
  #undef XSD
 diff --git a/arch/all-hosted/hidd/x11/x11_hostlib.c b/arch/all-hosted/hidd/x11/x11_hostlib.c
-index ea66cdcc11..f7c1a516f6 100644
+index ea66cdc..f7c1a51 100644
 --- a/arch/all-hosted/hidd/x11/x11_hostlib.c
 +++ b/arch/all-hosted/hidd/x11/x11_hostlib.c
 @@ -18,6 +18,11 @@ void *xcursor_handle = NULL;
@@ -1581,7 +1634,7 @@ index ea66cdcc11..f7c1a516f6 100644
  }
  
 diff --git a/arch/all-hosted/hidd/x11/x11_hostlib.h b/arch/all-hosted/hidd/x11/x11_hostlib.h
-index 212e6a5d0c..4bfcb0b7c5 100644
+index 212e6a5..4bfcb0b 100644
 --- a/arch/all-hosted/hidd/x11/x11_hostlib.h
 +++ b/arch/all-hosted/hidd/x11/x11_hostlib.h
 @@ -101,6 +101,14 @@ struct x11_func {
@@ -1651,7 +1704,7 @@ index 212e6a5d0c..4bfcb0b7c5 100644
  #endif
 diff --git a/arch/all-hosted/hidd/x11/x11_hotkeys.c b/arch/all-hosted/hidd/x11/x11_hotkeys.c
 new file mode 100644
-index 0000000000..13367e65e1
+index 0000000..13367e6
 --- /dev/null
 +++ b/arch/all-hosted/hidd/x11/x11_hotkeys.c
 @@ -0,0 +1,437 @@
@@ -2093,7 +2146,7 @@ index 0000000000..13367e65e1
 +    return TRUE;
 +}
 diff --git a/arch/all-hosted/hidd/x11/x11_init.c b/arch/all-hosted/hidd/x11/x11_init.c
-index 483f5d98fb..acf18240c7 100644
+index 483f5d9..acf1824 100644
 --- a/arch/all-hosted/hidd/x11/x11_init.c
 +++ b/arch/all-hosted/hidd/x11/x11_init.c
 @@ -71,10 +71,16 @@ static VOID freeclasses(struct x11_staticdata *xsd)
@@ -2123,7 +2176,7 @@ index 483f5d98fb..acf18240c7 100644
          xtp.ok_signal   = SIGBREAKF_CTRL_E;
 diff --git a/arch/all-hosted/hidd/x11/x11_xdnd.c b/arch/all-hosted/hidd/x11/x11_xdnd.c
 new file mode 100644
-index 0000000000..aa84d9546f
+index 0000000..aa84d95
 --- /dev/null
 +++ b/arch/all-hosted/hidd/x11/x11_xdnd.c
 @@ -0,0 +1,339 @@
@@ -2467,7 +2520,7 @@ index 0000000000..aa84d9546f
 +    return FALSE;
 +}
 diff --git a/arch/all-hosted/hidd/x11/x11gfx_bitmap.h b/arch/all-hosted/hidd/x11/x11gfx_bitmap.h
-index 7a48ab2e93..be4866241e 100644
+index 7a48ab2..be48662 100644
 --- a/arch/all-hosted/hidd/x11/x11gfx_bitmap.h
 +++ b/arch/all-hosted/hidd/x11/x11gfx_bitmap.h
 @@ -29,11 +29,18 @@ struct bitmap_data
@@ -2499,7 +2552,7 @@ index 7a48ab2e93..be4866241e 100644
  BOOL X11BM_InitPM(OOP_Class *cl, OOP_Object *o, struct TagItem *attrList);
  VOID X11BM_DisposePM(struct bitmap_data *data);
 diff --git a/arch/all-hosted/hidd/x11/x11gfx_bitmapclass.c b/arch/all-hosted/hidd/x11/x11gfx_bitmapclass.c
-index ef8a9a03e3..1767a1e7c5 100644
+index ef8a9a0..1767a1e 100644
 --- a/arch/all-hosted/hidd/x11/x11gfx_bitmapclass.c
 +++ b/arch/all-hosted/hidd/x11/x11gfx_bitmapclass.c
 @@ -79,6 +79,9 @@ OOP_Object *X11BM__Root__New(OOP_Class *cl, OOP_Object *o, struct pRoot_New *msg
@@ -2551,7 +2604,7 @@ index ef8a9a03e3..1767a1e7c5 100644
      XCALL(XFlush, data->display);
  
 diff --git a/arch/all-hosted/hidd/x11/x11gfx_hiddclass.c b/arch/all-hosted/hidd/x11/x11gfx_hiddclass.c
-index e5934573c3..4867788233 100644
+index e593457..4867788 100644
 --- a/arch/all-hosted/hidd/x11/x11gfx_hiddclass.c
 +++ b/arch/all-hosted/hidd/x11/x11gfx_hiddclass.c
 @@ -487,7 +487,6 @@ OOP_Object *X11Cl__Root__New(OOP_Class *cl, OOP_Object *o, struct pRoot_New *msg
@@ -2659,7 +2712,7 @@ index e5934573c3..4867788233 100644
  #endif
  }
 diff --git a/arch/all-hosted/hidd/x11/x11gfx_offbitmap.c b/arch/all-hosted/hidd/x11/x11gfx_offbitmap.c
-index 68b1a4692b..ecb2603a5e 100644
+index 68b1a46..ecb2603 100644
 --- a/arch/all-hosted/hidd/x11/x11gfx_offbitmap.c
 +++ b/arch/all-hosted/hidd/x11/x11gfx_offbitmap.c
 @@ -87,6 +87,10 @@ VOID X11BM_DisposePM(struct bitmap_data *data)
@@ -2674,7 +2727,7 @@ index 68b1a4692b..ecb2603a5e 100644
      {
          HostLib_Lock();
 diff --git a/arch/all-hosted/hidd/x11/x11gfx_onbitmap.c b/arch/all-hosted/hidd/x11/x11gfx_onbitmap.c
-index 3a6e2c7c8e..2f0002fe96 100644
+index 3a6e2c7..2f0002f 100644
 --- a/arch/all-hosted/hidd/x11/x11gfx_onbitmap.c
 +++ b/arch/all-hosted/hidd/x11/x11gfx_onbitmap.c
 @@ -10,6 +10,7 @@
@@ -2884,7 +2937,7 @@ index 3a6e2c7c8e..2f0002fe96 100644
  
  //void init_empty_cursor(Window w, GC gc, struct x11_staticdata *xsd)
 diff --git a/arch/all-mingw32/filesys/emul_handler/emul_host.c b/arch/all-mingw32/filesys/emul_handler/emul_host.c
-index 10a1f7b2d7..c899d258c5 100644
+index 10a1f7b..c899d25 100644
 --- a/arch/all-mingw32/filesys/emul_handler/emul_host.c
 +++ b/arch/all-mingw32/filesys/emul_handler/emul_host.c
 @@ -1095,6 +1095,12 @@ LONG DoStatFS(struct emulbase *emulbase, char *path, struct InfoData *id)
@@ -2901,7 +2954,7 @@ index 10a1f7b2d7..c899d258c5 100644
  {
      char home[260];
 diff --git a/arch/all-runtime/axrt/compiler/axrt.ld b/arch/all-runtime/axrt/compiler/axrt.ld
-index ca88da437c..06fe21da0f 100644
+index ca88da4..06fe21d 100644
 --- a/arch/all-runtime/axrt/compiler/axrt.ld
 +++ b/arch/all-runtime/axrt/compiler/axrt.ld
 @@ -1,6 +1,13 @@
@@ -2920,7 +2973,7 @@ index ca88da437c..06fe21da0f 100644
      . = ALIGN(8);
      HIDDEN(__LIBS_LIST__ = .);
 diff --git a/arch/all-runtime/axrt/mmakefile.src b/arch/all-runtime/axrt/mmakefile.src
-index d530a1268c..f733924ddb 100644
+index d530a12..f733924 100644
 --- a/arch/all-runtime/axrt/mmakefile.src
 +++ b/arch/all-runtime/axrt/mmakefile.src
 @@ -124,6 +124,7 @@ $(AROS_LIB)/axrt.specs : $(SRCDIR)/$(CURDIR)/compiler/axrt.specs
@@ -2932,7 +2985,7 @@ index d530a1268c..f733924ddb 100644
  
  %common
 diff --git a/arch/all-runtime/axrt/shims/util.c b/arch/all-runtime/axrt/shims/util.c
-index 3b237b22a5..0c46acfa63 100644
+index 3b237b2..0c46acf 100644
 --- a/arch/all-runtime/axrt/shims/util.c
 +++ b/arch/all-runtime/axrt/shims/util.c
 @@ -4,7 +4,9 @@
@@ -2974,7 +3027,7 @@ index 3b237b22a5..0c46acfa63 100644
              strreplace(hostpath, volume, adir);
          }
 diff --git a/arch/all-runtime/axrt/startup/rt_startup.c b/arch/all-runtime/axrt/startup/rt_startup.c
-index 5866295acc..59188cc9f6 100644
+index 5866295..59188cc 100644
 --- a/arch/all-runtime/axrt/startup/rt_startup.c
 +++ b/arch/all-runtime/axrt/startup/rt_startup.c
 @@ -11,6 +11,8 @@
@@ -3155,9 +3208,64 @@ index 5866295acc..59188cc9f6 100644
      setenv(ENV_AXRT_ROOT, RUNTIME_ROOT, 1);
      setenv("AXRTSYS", AXRTSYS, 1);
      setenv("USERSYS", USERSYS, 1);
+diff --git a/arch/all-runtime/axrt/startup/windowdecorclass.c b/arch/all-runtime/axrt/startup/windowdecorclass.c
+index 990c65a..a53c48f 100644
+--- a/arch/all-runtime/axrt/startup/windowdecorclass.c
++++ b/arch/all-runtime/axrt/startup/windowdecorclass.c
+@@ -11,6 +11,7 @@
+ #include <intuition/extensions.h>
+ #include <intuition/gadgetclass.h>
+ #include <graphics/rpattr.h>
++#include <graphics/utf8text.h>
+ #include <proto/arossupport.h>
+ #include <proto/intuition.h>
+ #include <proto/utility.h>
+@@ -335,8 +336,11 @@ static void DrawShapePartialTitleBar(struct WindowData *wd, struct NewLUT8Image
+  
+     if (hastitle)
+     {
++        struct RastPort measure = *rp;
+         titlelen = strlen(window->Title);
+-        textlen = TextFit(rp, window->Title, titlelen, &te, NULL, 1, window->Width-defwidth, window->BorderTop - 2);
++        if (UTF8Multibyte(window->Title, titlelen))
++            measure.Flags |= RPF_UTF8;
++        textlen = TextFit(&measure, window->Title, titlelen, &te, NULL, 1, window->Width-defwidth, window->BorderTop - 2);
+         if (textlen)
+         {
+             textpixellen = te.te_Extent.MaxX - te.te_Extent.MinX + 1;
+@@ -515,6 +519,8 @@ static VOID DrawPartialTitleBar(struct WindowData *wd, struct windecor_data *dat
+     if (hastitle)
+     {
+         titlelen = strlen(window->Title);
++        if (UTF8Multibyte(window->Title, titlelen))
++            rp->Flags |= RPF_UTF8;
+         textlen = TextFit(rp, window->Title, titlelen, &te, NULL, 1, window->Width-defwidth, window->BorderTop - 2);
+         if (textlen)
+         {
+@@ -890,7 +896,7 @@ static IPTR windecor_draw_winborder(Class *cl, Object *obj, struct wdpDrawWinBor
+     struct NewImage        *ni = NULL;
+     UWORD                  *pens = msg->wdp_Dri->dri_Pens;
+     ULONG                   bc, color, s_col, e_col, arc;
+-    UWORD                   bl, bt, br, bb, ww, wh;
++    LONG                    bl, bt, br, bb, ww, wh;
+     LONG    pen = -1;
+ 
+     D(bug("[Decoration:Win] %s(0x%p)\n", __func__, obj);)
+@@ -915,6 +921,11 @@ static IPTR windecor_draw_winborder(Class *cl, Object *obj, struct wdpDrawWinBor
+     ww = window->Width;
+     wh = window->Height;
+ 
++    /* An intermediate resize can leave the window smaller than its frame.
++       Wait for drawable geometry before sampling the border images. */
++    if (ww < 2 || wh < 2 || ww <= bl + br || wh <= bt + bb)
++        return TRUE;
++
+     color = 0x00cccccc;
+ 
+     if (window->Flags & (WFLG_WINDOWACTIVE | WFLG_TOOLBOX))
 diff --git a/arch/all-runtime/hidd/x11/x11_hotkeys.h b/arch/all-runtime/hidd/x11/x11_hotkeys.h
 new file mode 100644
-index 0000000000..7838c07b3b
+index 0000000..7838c07
 --- /dev/null
 +++ b/arch/all-runtime/hidd/x11/x11_hotkeys.h
 @@ -0,0 +1,36 @@
@@ -3198,7 +3306,7 @@ index 0000000000..7838c07b3b
 +
 +#endif
 diff --git a/arch/all-runtime/hidd/x11/x11_intui_bridge.h b/arch/all-runtime/hidd/x11/x11_intui_bridge.h
-index 2a11ae704c..8734512e81 100644
+index 2a11ae7..8734512 100644
 --- a/arch/all-runtime/hidd/x11/x11_intui_bridge.h
 +++ b/arch/all-runtime/hidd/x11/x11_intui_bridge.h
 @@ -26,11 +26,21 @@ struct FromX11Msg
@@ -3224,7 +3332,7 @@ index 2a11ae704c..8734512e81 100644
  
  #endif
 diff --git a/arch/all-runtimelinux/boot/deb/libaxrt/buildusersys.sh b/arch/all-runtimelinux/boot/deb/libaxrt/buildusersys.sh
-index 9332b735e0..c34c4cca08 100755
+index 9332b73..c34c4cc 100755
 --- a/arch/all-runtimelinux/boot/deb/libaxrt/buildusersys.sh
 +++ b/arch/all-runtimelinux/boot/deb/libaxrt/buildusersys.sh
 @@ -1,4 +1,5 @@
@@ -3293,7 +3401,7 @@ index 9332b735e0..c34c4cca08 100755
  
  # DataTypes
 diff --git a/arch/all-runtimelinux/exec/createpool.c b/arch/all-runtimelinux/exec/createpool.c
-index c33baf42c5..8947d7ed4e 100644
+index c33baf4..8947d7e 100644
 --- a/arch/all-runtimelinux/exec/createpool.c
 +++ b/arch/all-runtimelinux/exec/createpool.c
 @@ -78,7 +78,14 @@
@@ -3313,7 +3421,7 @@ index c33baf42c5..8947d7ed4e 100644
  
      AROS_LIBFUNC_EXIT
 diff --git a/arch/all-runtimelinux/exec/deletepool.c b/arch/all-runtimelinux/exec/deletepool.c
-index 75e012b041..f87eb05e42 100644
+index 75e012b..f87eb05 100644
 --- a/arch/all-runtimelinux/exec/deletepool.c
 +++ b/arch/all-runtimelinux/exec/deletepool.c
 @@ -52,7 +52,17 @@
@@ -3336,7 +3444,7 @@ index 75e012b041..f87eb05e42 100644
      AROS_LIBFUNC_EXIT
  } /* DeletePool */
 diff --git a/arch/all-runtimelinux/exec/memory_nommu.c b/arch/all-runtimelinux/exec/memory_nommu.c
-index 59c2650a01..94f25ca9da 100644
+index 59c2650..94f25ca 100644
 --- a/arch/all-runtimelinux/exec/memory_nommu.c
 +++ b/arch/all-runtimelinux/exec/memory_nommu.c
 @@ -20,6 +20,10 @@
@@ -3409,7 +3517,7 @@ index 59c2650a01..94f25ca9da 100644
      else
      {
 diff --git a/arch/all-runtimelinux/exec/newstackswap.c b/arch/all-runtimelinux/exec/newstackswap.c
-index b35d5f7d59..77ebf7f28f 100644
+index b35d5f7..77ebf7f 100644
 --- a/arch/all-runtimelinux/exec/newstackswap.c
 +++ b/arch/all-runtimelinux/exec/newstackswap.c
 @@ -22,6 +22,19 @@
@@ -3462,7 +3570,7 @@ index b35d5f7d59..77ebf7f28f 100644
      me->tc_SPUpper = spupper;
      Enable();
 diff --git a/arch/all-runtimelinux/intuition/DESIGN b/arch/all-runtimelinux/intuition/DESIGN
-index 422b503a16..b8e75c571e 100644
+index 422b503..b8e75c5 100644
 --- a/arch/all-runtimelinux/intuition/DESIGN
 +++ b/arch/all-runtimelinux/intuition/DESIGN
 @@ -14,6 +14,17 @@ Codebase needs to support following 2 use cases:
@@ -3484,10 +3592,17 @@ index 422b503a16..b8e75c571e 100644
  
      In this case Intuition (as Window Manager) will create border/parent window that will be following Intuition
 diff --git a/arch/all-runtimelinux/intuition/intuition_x.c b/arch/all-runtimelinux/intuition/intuition_x.c
-index 2b6f056dce..82c1061d59 100644
+index 2b6f056..6eba2f1 100644
 --- a/arch/all-runtimelinux/intuition/intuition_x.c
 +++ b/arch/all-runtimelinux/intuition/intuition_x.c
-@@ -6,6 +6,9 @@
+@@ -2,12 +2,19 @@
+     Copyright (C) 2022, The AROS Development Team. All rights reserved.
+ */
+ 
++#include <stdio.h>
++#include <stdlib.h>
++
+ #include <proto/exec.h>
  #include <proto/intuition.h>
  #include <proto/graphics.h>
  #include <proto/layers.h>
@@ -3496,8 +3611,11 @@ index 2b6f056dce..82c1061d59 100644
 +#include <dos/dostags.h>
  
  #include <intuition/intuition.h>
++#include <graphics/utf8text.h>
  
-@@ -17,6 +20,8 @@
+ #include "intuition_intern.h"
+ #include "intuition_x.h"
+@@ -17,6 +24,8 @@
  #include <X11/Xlib.h>
  #include <X11/Xutil.h>
  #include <X11/Xatom.h>
@@ -3506,7 +3624,7 @@ index 2b6f056dce..82c1061d59 100644
  #include "../../arch/all-runtime/hidd/x11/x11_intui_bridge.h"
  #define X11_TYPES_H
  #include "../../arch/all-hosted/hidd/x11/x11.h"
-@@ -38,15 +43,28 @@ enum
+@@ -38,15 +47,29 @@ enum
      ATOM__NET_WM_WINDOW_TYPE_DESKTOP,
      ATOM__NET_WM_WINDOW_TYPE_NORMAL,
      ATOM__NET_WM_WINDOW_TYPE_DOCK,
@@ -3514,6 +3632,7 @@ index 2b6f056dce..82c1061d59 100644
 +    ATOM__NET_WM_STATE_SKIP_TASKBAR,
 +    ATOM__NET_WM_STATE_SKIP_PAGER,
 +    ATOM__NET_WM_NAME,
++    ATOM__NET_WM_ICON,
 +    ATOM_UTF8_STRING,
  
      ATOM__MOTIF_WM_HINTS,
@@ -3535,7 +3654,7 @@ index 2b6f056dce..82c1061d59 100644
  #define VALID_X             (1 << 8)
  #define VALID_Y             (1 << 9)
  #define VALID_WIDTH         (1 << 10)
-@@ -55,13 +73,95 @@ enum
+@@ -55,13 +78,97 @@ enum
  
  #define likely(x)           __builtin_expect(!!(x), 1)
  
@@ -3555,6 +3674,8 @@ index 2b6f056dce..82c1061d59 100644
 +#define MWM_DECOR_MAXIMIZE      (1L << 6)
 +
  static Atom atoms[ATOM_LAST];
++static unsigned long *application_icon;
++static int application_icon_length;
  static Display *sendeventxd;
  
 +/* glibc: base name of the program's executable */
@@ -3631,7 +3752,7 @@ index 2b6f056dce..82c1061d59 100644
  static struct Window *FindWindow(struct IntuitionBase *IntuitionBase, Window xwindow)
  {
      struct Window *win;
-@@ -138,6 +238,12 @@ VOID HandleFromX11(struct IntuitionBase *IntuitionBase)
+@@ -138,6 +245,12 @@ VOID HandleFromX11(struct IntuitionBase *IntuitionBase)
                      /* Only move */
                      DoMoveSizeWindow(win, (WORD)dest_x, (WORD)dest_y, win->Width, win->Height, FALSE, IntuitionBase);
                  }
@@ -3644,7 +3765,7 @@ index 2b6f056dce..82c1061d59 100644
                  else
                  {
                      /* Only re-size */
-@@ -146,8 +252,21 @@ VOID HandleFromX11(struct IntuitionBase *IntuitionBase)
+@@ -146,8 +259,21 @@ VOID HandleFromX11(struct IntuitionBase *IntuitionBase)
              }
              break;
          }
@@ -3666,7 +3787,7 @@ index 2b6f056dce..82c1061d59 100644
              if (win) ih_fire_intuimessage(win,
                                   IDCMP_CLOSEWINDOW,
                                   0,
-@@ -221,6 +340,28 @@ VOID HandleFromX11(struct IntuitionBase *IntuitionBase)
+@@ -221,6 +347,76 @@ VOID HandleFromX11(struct IntuitionBase *IntuitionBase)
      }
  }
  
@@ -3692,10 +3813,67 @@ index 2b6f056dce..82c1061d59 100644
 +    return ((struct Layer *(*)(struct Layer_Info *, LONG, LONG, struct Library *))old_WhichLayer)(li, x, y, LayersBase);
 +}
 +
++static unsigned long iconword(const unsigned char *bytes)
++{
++    return (unsigned long)bytes[0] | (unsigned long)bytes[1] << 8 |
++           (unsigned long)bytes[2] << 16 | (unsigned long)bytes[3] << 24;
++}
++
++/* AXRT_WINDOW_ICON names a file of little-endian EWMH CARDINALs: one
++   width, height and a row-major array of ARGB pixels. Xlib needs one
++   unsigned long for each 32-bit property value, including on LP64. */
++static void loadapplicationicon(void)
++{
++    const char *path = getenv("AXRT_WINDOW_ICON");
++    FILE *file;
++    unsigned char dimensions[8], pixel[4];
++    unsigned int width, height;
++    unsigned long *icon;
++    int length, i;
++
++    if (!path || !(file = fopen(path, "rb")))
++        return;
++
++    if (fread(dimensions, sizeof(dimensions), 1, file) == 1)
++    {
++        width = iconword(dimensions);
++        height = iconword(dimensions + 4);
++        if (width > 0 && width <= 128 && height > 0 && height <= 128)
++        {
++            length = 2 + width * height;
++            if ((icon = malloc(length * sizeof(*icon))))
++            {
++                icon[0] = width;
++                icon[1] = height;
++                for (i = 2; i < length && fread(pixel, sizeof(pixel), 1, file) == 1; ++i)
++                    icon[i] = iconword(pixel);
++
++                if (i == length && fgetc(file) == EOF && !ferror(file))
++                {
++                    application_icon = icon;
++                    application_icon_length = length;
++                }
++                else
++                    free(icon);
++            }
++        }
++    }
++    fclose(file);
++}
++
  VOID StartupIntuitionX(struct IntuitionBase *IntuitionBase)
  {
      struct Task *x11task = NULL;
-@@ -255,16 +396,35 @@ VOID StartupIntuitionX(struct IntuitionBase *IntuitionBase)
+@@ -239,6 +435,8 @@ VOID StartupIntuitionX(struct IntuitionBase *IntuitionBase)
+        send immediately, even with XFlush() */
+     sendeventxd = XOpenDisplay(NULL);
+ 
++    loadapplicationicon();
++
+     /* Cache Atoms */
+     Display *xd = sendeventxd;
+ 
+@@ -255,16 +453,36 @@ VOID StartupIntuitionX(struct IntuitionBase *IntuitionBase)
      atoms[ATOM__NET_WM_WINDOW_TYPE_DESKTOP] = XInternAtom(xd, "_NET_WM_WINDOW_TYPE_DESKTOP",    True);
      atoms[ATOM__NET_WM_WINDOW_TYPE_NORMAL]  = XInternAtom(xd, "_NET_WM_WINDOW_TYPE_NORMAL",     True);
      atoms[ATOM__NET_WM_WINDOW_TYPE_DOCK]    = XInternAtom(xd, "_NET_WM_WINDOW_TYPE_DOCK",       True);
@@ -3705,6 +3883,7 @@ index 2b6f056dce..82c1061d59 100644
 +    atoms[ATOM__NET_WM_STATE_SKIP_TASKBAR]  = XInternAtom(xd, "_NET_WM_STATE_SKIP_TASKBAR",     False);
 +    atoms[ATOM__NET_WM_STATE_SKIP_PAGER]    = XInternAtom(xd, "_NET_WM_STATE_SKIP_PAGER",       False);
 +    atoms[ATOM__NET_WM_NAME]                = XInternAtom(xd, "_NET_WM_NAME",                   False);
++    atoms[ATOM__NET_WM_ICON]                = XInternAtom(xd, "_NET_WM_ICON",                   False);
 +    atoms[ATOM_UTF8_STRING]                 = XInternAtom(xd, "UTF8_STRING",                    False);
  
      atoms[ATOM__MOTIF_WM_HINTS]             = XInternAtom(xd, "_MOTIF_WM_HINTS",                True);
@@ -3731,7 +3910,7 @@ index 2b6f056dce..82c1061d59 100644
  }
  
  
-@@ -277,11 +437,45 @@ static VOID sendxevent(XEvent *event, struct IntuitionBase *IntuitionBase)
+@@ -277,11 +495,45 @@ static VOID sendxevent(XEvent *event, struct IntuitionBase *IntuitionBase)
      XFlush(xd);
  }
  
@@ -3778,7 +3957,7 @@ index 2b6f056dce..82c1061d59 100644
      {
          XEvent event;
  
-@@ -313,6 +507,70 @@ VOID SendToWM_Close(struct Window *win, struct IntuitionBase *IntuitionBase)
+@@ -313,6 +565,70 @@ VOID SendToWM_Close(struct Window *win, struct IntuitionBase *IntuitionBase)
      }
  }
  
@@ -3849,7 +4028,7 @@ index 2b6f056dce..82c1061d59 100644
  VOID SendToWM_Activate(struct Window *win, struct IntuitionBase *IntuitionBase)
  {
      XEvent event;
-@@ -362,7 +620,7 @@ VOID SendToWM_Move(struct Window *win, WORD new_left, WORD new_top, struct Intui
+@@ -362,7 +678,7 @@ VOID SendToWM_Move(struct Window *win, WORD new_left, WORD new_top, struct Intui
  {
      Window w = IW(win)->XWindow;
  
@@ -3858,7 +4037,7 @@ index 2b6f056dce..82c1061d59 100644
      {
          XEvent event;
  
-@@ -371,7 +629,10 @@ VOID SendToWM_Move(struct Window *win, WORD new_left, WORD new_top, struct Intui
+@@ -371,7 +687,10 @@ VOID SendToWM_Move(struct Window *win, WORD new_left, WORD new_top, struct Intui
          event.xclient.window = w;
          event.xclient.message_type = atoms[ATOM__NET_MOVERESIZE_WINDOW];
          event.xclient.format = 32;
@@ -3870,7 +4049,7 @@ index 2b6f056dce..82c1061d59 100644
          event.xclient.data.l[1] = new_left;
          event.xclient.data.l[2] = new_top;
  
-@@ -390,7 +651,7 @@ VOID SendToWM_Resize(struct Window *win, WORD new_width, WORD new_height, struct
+@@ -390,7 +709,7 @@ VOID SendToWM_Resize(struct Window *win, WORD new_width, WORD new_height, struct
  {
      Window w = IW(win)->XWindow;
  
@@ -3879,7 +4058,7 @@ index 2b6f056dce..82c1061d59 100644
      {
          XEvent event;
  
-@@ -399,7 +660,8 @@ VOID SendToWM_Resize(struct Window *win, WORD new_width, WORD new_height, struct
+@@ -399,7 +718,8 @@ VOID SendToWM_Resize(struct Window *win, WORD new_width, WORD new_height, struct
          event.xclient.window = w;
          event.xclient.message_type = atoms[ATOM__NET_MOVERESIZE_WINDOW];
          event.xclient.format = 32;
@@ -3889,7 +4068,7 @@ index 2b6f056dce..82c1061d59 100644
          event.xclient.data.l[1] = 0;
          event.xclient.data.l[2] = 0;
          event.xclient.data.l[3] = new_width;
-@@ -474,6 +736,61 @@ static struct Layer *int_searchchildren(Window w, struct IntuitionBase *Intuitio
+@@ -474,6 +794,61 @@ static struct Layer *int_searchchildren(Window w, struct IntuitionBase *Intuitio
      return l;
  }
  
@@ -3951,7 +4130,7 @@ index 2b6f056dce..82c1061d59 100644
  struct Layer *WhichLayer_X11(struct Layer_Info *li, LONG x, LONG y, struct IntuitionBase *IntuitionBase)
  {
      struct Layer *l = NULL;
-@@ -589,6 +906,48 @@ VOID OpenScreenBarXWindow(struct BitMap *screenBitmap, struct BitMap **barBitMap
+@@ -589,6 +964,55 @@ VOID OpenScreenBarXWindow(struct BitMap *screenBitmap, struct BitMap **barBitMap
      int_completewindowopening(xw, screenBitmap, width, height, barBitMap, layerInfo, IntuitionBase);
  }
  
@@ -3971,6 +4150,13 @@ index 2b6f056dce..82c1061d59 100644
 +    }
 +
 +    XStoreName(xd, xw, (const char *)title);
++    size_t length = strlen(title);
++    if (UTF8Multibyte(title, length))
++    {
++        XChangeProperty(xd, xw, atoms[ATOM__NET_WM_NAME], atoms[ATOM_UTF8_STRING],
++                        8, PropModeReplace, (const unsigned char *)title, length);
++        return;
++    }
 +    for (; *title && n + 2 <= (int)sizeof(utf8); title++)
 +    {
 +        UBYTE c = *title;
@@ -4000,7 +4186,7 @@ index 2b6f056dce..82c1061d59 100644
  VOID SendToWM_SetScreenBarTitle(struct Window *win, struct IntuitionBase *IntuitionBase)
  {
      if (atoms[ATOM__IWM_SCREEN_TITLE] != None)
-@@ -601,8 +960,19 @@ VOID SendToWM_SetScreenBarTitle(struct Window *win, struct IntuitionBase *Intuit
+@@ -601,8 +1025,19 @@ VOID SendToWM_SetScreenBarTitle(struct Window *win, struct IntuitionBase *Intuit
      }
  }
  
@@ -4022,13 +4208,16 @@ index 2b6f056dce..82c1061d59 100644
  {
      Display *xd;
      Window xw;
-@@ -618,11 +988,12 @@ VOID OpenXWindow(struct Window *win, struct BitMap **windowBitMap, struct Layer_
+@@ -618,11 +1053,15 @@ VOID OpenXWindow(struct Window *win, struct BitMap **windowBitMap, struct Layer_
      xs = DefaultScreen(xd);
      xw = XCreateSimpleWindow(xd, RootWindow(xd, xs), win->LeftEdge, win->TopEdge, win->Width, win->Height, 0,
                              BlackPixel(xd, xs), WhitePixel(xd, xs));
 -    if (win->Title)
 -        XStoreName(xd, xw, win->Title);
 +    storewindowtitle(xd, xw, win->Title);
++    if (application_icon)
++        XChangeProperty(xd, xw, atoms[ATOM__NET_WM_ICON], XA_CARDINAL, 32, PropModeReplace,
++                        (unsigned char *)application_icon, application_icon_length);
  
 +    /* EnterWindowMask: the crossing after a drag the window manager took over
 +       tells the x11 HIDD that the button is up (SendToWM_MoveResizeDrag()) */
@@ -4038,7 +4227,7 @@ index 2b6f056dce..82c1061d59 100644
  
      wm_delete_window = atoms[ATOM_WM_DELETE_WINDOW];
      XSetWMProtocols(xd, xw, &wm_delete_window, 1);
-@@ -633,20 +1004,31 @@ VOID OpenXWindow(struct Window *win, struct BitMap **windowBitMap, struct Layer_
+@@ -633,20 +1072,31 @@ VOID OpenXWindow(struct Window *win, struct BitMap **windowBitMap, struct Layer_
      hints->y        = win->TopEdge;
      hints->width    = win->Width;
      hints->height   = win->Height;
@@ -4074,7 +4263,7 @@ index 2b6f056dce..82c1061d59 100644
          window_type_value = atoms[ATOM__NET_WM_WINDOW_TYPE_DOCK];
  
      if (win->Flags & WFLG_BACKDROP)
-@@ -654,7 +1036,22 @@ VOID OpenXWindow(struct Window *win, struct BitMap **windowBitMap, struct Layer_
+@@ -654,7 +1104,22 @@ VOID OpenXWindow(struct Window *win, struct BitMap **windowBitMap, struct Layer_
  
      XChangeProperty(xd, xw, atoms[ATOM__NET_WM_WINDOW_TYPE], XA_ATOM, 32, PropModeReplace, (unsigned char *) &window_type_value, 1);
  
@@ -4098,7 +4287,7 @@ index 2b6f056dce..82c1061d59 100644
      {
          struct
          {
-@@ -666,11 +1063,56 @@ VOID OpenXWindow(struct Window *win, struct BitMap **windowBitMap, struct Layer_
+@@ -666,11 +1131,56 @@ VOID OpenXWindow(struct Window *win, struct BitMap **windowBitMap, struct Layer_
          } mwmHints;
  
          Atom _motif_wm_hints = atoms[ATOM__MOTIF_WM_HINTS];
@@ -4156,7 +4345,7 @@ index 2b6f056dce..82c1061d59 100644
      int_completewindowopening(xw, win->WScreen->RastPort.BitMap, win->Width, win->Height, windowBitMap, layerInfo, IntuitionBase);
  
      IW(win)->XWindow = xw;
-@@ -731,6 +1173,10 @@ VOID XWindowLimits(struct Window *win, struct IntuitionBase *IntuitionBase)
+@@ -731,6 +1241,10 @@ VOID XWindowLimits(struct Window *win, struct IntuitionBase *IntuitionBase)
  
      XSetWMNormalHints(xd, xw, hints);
      XFree(hints);
@@ -4168,7 +4357,7 @@ index 2b6f056dce..82c1061d59 100644
  
  
 diff --git a/arch/all-runtimelinux/intuition/intuition_x.h b/arch/all-runtimelinux/intuition/intuition_x.h
-index ac50a1886e..f554448efc 100644
+index ac50a18..f554448 100644
 --- a/arch/all-runtimelinux/intuition/intuition_x.h
 +++ b/arch/all-runtimelinux/intuition/intuition_x.h
 @@ -23,10 +23,17 @@ VOID SendToWM_Restack(struct Window *win, WORD topbottom, struct IntuitionBase *
@@ -4192,7 +4381,7 @@ index ac50a1886e..f554448efc 100644
  VOID GetXScreenDimensions(WORD *width, WORD *height, struct IntuitionBase *IntuitionBase);
  BOOL IsXWindowMinimized(struct Window *win, struct IntuitionBase *IntuitionBase);
 diff --git a/arch/all-unix/battclock/battclock_init.c b/arch/all-unix/battclock/battclock_init.c
-index 896b2b4ca8..3ad133eaea 100644
+index 896b2b4..3ad133e 100644
 --- a/arch/all-unix/battclock/battclock_init.c
 +++ b/arch/all-unix/battclock/battclock_init.c
 @@ -32,6 +32,9 @@ static const char *Symbols[] = {
@@ -4233,7 +4422,7 @@ index 896b2b4ca8..3ad133eaea 100644
      }
      return 0;
 diff --git a/arch/all-unix/battclock/battclock_intern.h b/arch/all-unix/battclock/battclock_intern.h
-index 4c601fb8a6..b968f0ef40 100644
+index 4c601fb..b968f0e 100644
 --- a/arch/all-unix/battclock/battclock_intern.h
 +++ b/arch/all-unix/battclock/battclock_intern.h
 @@ -20,8 +20,14 @@ struct BattclockInterface
@@ -4254,7 +4443,7 @@ index 4c601fb8a6..b968f0ef40 100644
 +
  #endif //BATTCLOCK_INTERN_H
 diff --git a/arch/all-unix/battclock/readbattclock.c b/arch/all-unix/battclock/readbattclock.c
-index 5ebb614358..891619c97e 100644
+index 5ebb614..891619c 100644
 --- a/arch/all-unix/battclock/readbattclock.c
 +++ b/arch/all-unix/battclock/readbattclock.c
 @@ -18,7 +18,7 @@ AROS_LH0(ULONG, ReadBattClock, struct BattClockBase *, BattClockBase, 2, Battclo
@@ -4276,7 +4465,7 @@ index 5ebb614358..891619c97e 100644
  
      date.year  = tm->tm_year + 1900;
 diff --git a/arch/all-unix/filesys/emul_handler/emul_host.c b/arch/all-unix/filesys/emul_handler/emul_host.c
-index 47ef8b660c..080c4a95d0 100644
+index 47ef8b6..080c4a9 100644
 --- a/arch/all-unix/filesys/emul_handler/emul_host.c
 +++ b/arch/all-unix/filesys/emul_handler/emul_host.c
 @@ -65,6 +65,46 @@ static LONG u2a[][2]=
@@ -5000,7 +5189,7 @@ index 47ef8b660c..080c4a95d0 100644
 +}
 +#endif
 diff --git a/arch/all-unix/filesys/emul_handler/emul_host.h b/arch/all-unix/filesys/emul_handler/emul_host.h
-index 2779e6ded4..fd211bae30 100644
+index 2779e6d..fd211ba 100644
 --- a/arch/all-unix/filesys/emul_handler/emul_host.h
 +++ b/arch/all-unix/filesys/emul_handler/emul_host.h
 @@ -7,10 +7,30 @@
@@ -5035,10 +5224,10 @@ index 2779e6ded4..fd211bae30 100644
  
  struct Emul_PlatformData
 diff --git a/arch/all-unix/filesys/emul_handler/emul_host_unix.c b/arch/all-unix/filesys/emul_handler/emul_host_unix.c
-index da0bff800f..9e2c3bc582 100644
+index da0bff8..d747598 100644
 --- a/arch/all-unix/filesys/emul_handler/emul_host_unix.c
 +++ b/arch/all-unix/filesys/emul_handler/emul_host_unix.c
-@@ -180,3 +180,86 @@ static int host_cleanup(struct emulbase *emulbase)
+@@ -180,3 +180,97 @@ static int host_cleanup(struct emulbase *emulbase)
  
  ADD2EXPUNGELIB(host_cleanup, 0);
   
@@ -5066,6 +5255,17 @@ index da0bff800f..9e2c3bc582 100644
 +int EmulNotify_AddWatch(int fd, const char *hostpath)
 +{
 +    return inotify_add_watch(fd, hostpath, EMUL_NOTIFY_MASK);
++}
++
++/*
++ * The parent of a watched directory. A directory that a process still has
++ * open (a lock of this handler is an open directory) gets IN_DELETE_SELF
++ * only after the last close, but its parent hears the deletion at once.
++ * IN_MASK_ADD keeps the events of a watch the parent may have of its own.
++ */
++int EmulNotify_AddParentWatch(int fd, const char *hostpath)
++{
++    return inotify_add_watch(fd, hostpath, IN_DELETE | IN_MOVED_FROM | IN_MASK_ADD);
 +}
 +
 +void EmulNotify_RmWatch(int fd, int wd)
@@ -5126,7 +5326,7 @@ index da0bff800f..9e2c3bc582 100644
 +}
 +#endif
 diff --git a/arch/all-unix/timer/timer_init.c b/arch/all-unix/timer/timer_init.c
-index 0d2369a065..fdfaf09dac 100644
+index 0d2369a..fdfaf09 100644
 --- a/arch/all-unix/timer/timer_init.c
 +++ b/arch/all-unix/timer/timer_init.c
 @@ -64,9 +64,11 @@ static void TimerTick(struct TimerBase *TimerBase, struct ExecBase *SysBase)
@@ -5142,7 +5342,7 @@ index 0d2369a065..fdfaf09dac 100644
      handleMicroHZ(TimerBase, SysBase);
  
 diff --git a/arch/i386-all/hidd/gfx/rgbconv_avx.c b/arch/i386-all/hidd/gfx/rgbconv_avx.c
-index eeaa4f509e..2dea857dc8 100644
+index eeaa4f5..2dea857 100644
 --- a/arch/i386-all/hidd/gfx/rgbconv_avx.c
 +++ b/arch/i386-all/hidd/gfx/rgbconv_avx.c
 @@ -209,7 +209,9 @@ ARCHCONVERTFUNCH(AVX,BGR24,XRGB32)
@@ -5157,7 +5357,7 @@ index eeaa4f509e..2dea857dc8 100644
              __m128i lo = _mm_loadu_si128((__m128i *)&src[x * 3]);
  #if !defined(_mm256_set_m128i)
 diff --git a/compiler/arossupport/createseglist.c b/compiler/arossupport/createseglist.c
-index dc8a536116..d9999759c5 100644
+index dc8a536..d999975 100644
 --- a/compiler/arossupport/createseglist.c
 +++ b/compiler/arossupport/createseglist.c
 @@ -55,12 +55,18 @@ struct phony_segment
@@ -5181,8 +5381,131 @@ index dc8a536116..d9999759c5 100644
      segtmp->Next = (BPTR)0;
      __AROS_SET_FULLJMP(Code, function);
  
+diff --git a/compiler/include/graphics/utf8text.h b/compiler/include/graphics/utf8text.h
+new file mode 100644
+index 0000000..c47a2a6
+--- /dev/null
++++ b/compiler/include/graphics/utf8text.h
+@@ -0,0 +1,117 @@
++#ifndef GRAPHICS_UTF8TEXT_H
++#define GRAPHICS_UTF8TEXT_H
++
++#include <exec/types.h>
++#include <graphics/text.h>
++#include <utility/tagitem.h>
++
++/* On AxRT, counts and positions in a UTF-8 RastPort are still byte offsets. */
++#define RPF_UTF8 (1U << 15)
++
++/* TextFontExtension tag pointing to the font's 256 native Unicode values. */
++#define TA_AxRTCodePage (TAG_USER + 0x41585401)
++
++static inline ULONG UTF8Sequence(const char *text, ULONG size)
++{
++    const UBYTE *s = (const UBYTE *)text;
++    ULONG n, i;
++
++    if (!size)
++        return 0;
++    if (s[0] < 0x80)
++        return 1;
++    if (s[0] < 0xc2 || s[0] > 0xf4)
++        return 0;
++    n = s[0] < 0xe0 ? 2 : s[0] < 0xf0 ? 3 : 4;
++    if (size < n ||
++        (s[0] == 0xe0 && s[1] < 0xa0) || (s[0] == 0xed && s[1] > 0x9f) ||
++        (s[0] == 0xf0 && s[1] < 0x90) || (s[0] == 0xf4 && s[1] > 0x8f))
++        return 0;
++    for (i = 1; i < n; ++i)
++        if ((s[i] & 0xc0) != 0x80)
++            return 0;
++    return n;
++}
++
++/* Legacy strings and Linux names containing invalid byte sequences can
++   continue to use the caller's existing single-byte font. */
++static inline BOOL UTF8Multibyte(const char *text, ULONG size)
++{
++    BOOL multibyte = FALSE;
++    ULONG n;
++
++    while (size)
++    {
++        if (!(n = UTF8Sequence(text, size)))
++            return FALSE;
++        if (n > 1)
++            multibyte = TRUE;
++        text += n;
++        size -= n;
++    }
++    return multibyte;
++}
++
++/* Every byte belongs to a complete UTF-8 sequence (plain ASCII included). */
++static inline BOOL UTF8Valid(const char *text, ULONG size)
++{
++    ULONG n;
++
++    while (size)
++    {
++        if (!(n = UTF8Sequence(text, size)))
++            return FALSE;
++        text += n;
++        size -= n;
++    }
++    return TRUE;
++}
++
++/* Start of the character before byte offset pos of valid UTF-8 text. */
++static inline ULONG UTF8Previous(const char *text, ULONG pos)
++{
++    if (!pos)
++        return 0;
++    for (--pos; pos && ((UBYTE)text[pos] & 0xc0) == 0x80; --pos)
++        ;
++    return pos;
++}
++
++/* The UTF-8 bytes of a character typed as one byte of the font's code page
++   (TA_AxRTCodePage; Latin-1 for a font without one). Returns the number of
++   bytes written to out (1 to 3), or 0 when the byte has no character. */
++static inline ULONG UTF8FromNative(const struct TextFont *font, UBYTE byte, char *out)
++{
++    ULONG ch = byte;
++
++    if (font && (font->tf_Style & FSF_TAGGED))
++    {
++        const struct TextFontExtension *ext = (const struct TextFontExtension *)font->tf_Extension;
++        const struct TagItem *item;
++
++        for (item = ext && ext->tfe_BackPtr == font ? ext->tfe_Tags : NULL; item && item->ti_Tag != TAG_DONE; ++item)
++            if (item->ti_Tag == TA_AxRTCodePage)
++            {
++                ch = ((const UWORD *)item->ti_Data)[byte];
++                break;
++            }
++    }
++    if (!ch)
++        return 0;
++    if (ch < 0x80)
++    {
++        out[0] = (char)ch;
++        return 1;
++    }
++    if (ch < 0x800)
++    {
++        out[0] = (char)(0xc0 | (ch >> 6));
++        out[1] = (char)(0x80 | (ch & 0x3f));
++        return 2;
++    }
++    out[0] = (char)(0xe0 | (ch >> 12));
++    out[1] = (char)(0x80 | ((ch >> 6) & 0x3f));
++    out[2] = (char)(0x80 | (ch & 0x3f));
++    return 3;
++}
++#endif
 diff --git a/compiler/include/intuition/extensions.h b/compiler/include/intuition/extensions.h
-index 5e520a8f67..a86401c326 100644
+index 5e520a8..a86401c 100644
 --- a/compiler/include/intuition/extensions.h
 +++ b/compiler/include/intuition/extensions.h
 @@ -28,6 +28,17 @@
@@ -5203,8 +5526,20 @@ index 5e520a8f67..a86401c326 100644
  
  /*= WA_ExtraTitlebarGadgets ================================================*/
  /*- Flags ------------------------------------------------------------------*/
+diff --git a/compiler/include/intuition/sghooks.h b/compiler/include/intuition/sghooks.h
+index ef1c0d4..3a97da6 100644
+--- a/compiler/include/intuition/sghooks.h
++++ b/compiler/include/intuition/sghooks.h
+@@ -59,6 +59,7 @@ struct SGWork
+ #define SGM_FIXEDFIELD	(1L << 1)
+ #define SGM_NOFILTER	(1L << 2)
+ #define SGM_EXITHELP	(1L << 7)
++#define SGM_UTF8	(1L << 16) /* AxRT: display valid UTF-8 in a byte-addressed field */
+ 
+ /* For internal use */
+ #define SGM_NOCHANGE	(1L << 3)
 diff --git a/rom/devs/gameport/gameport.c b/rom/devs/gameport/gameport.c
-index 4ff9a69bc8..f47dcd7848 100644
+index 4ff9a69..f47dcd7 100644
 --- a/rom/devs/gameport/gameport.c
 +++ b/rom/devs/gameport/gameport.c
 @@ -136,6 +136,18 @@ static int GM_UNIQUENAME(init)(LIBBASETYPEPTR GPBase)
@@ -5275,7 +5610,7 @@ index 4ff9a69bc8..f47dcd7848 100644
  }
  
 diff --git a/rom/devs/gameport/gameport_intern.h b/rom/devs/gameport/gameport_intern.h
-index 7a1e50fc0a..5cc4b75840 100644
+index 7a1e50f..5cc4b75 100644
 --- a/rom/devs/gameport/gameport_intern.h
 +++ b/rom/devs/gameport/gameport_intern.h
 @@ -51,8 +51,41 @@ struct GameportBase
@@ -5321,7 +5656,7 @@ index 7a1e50fc0a..5cc4b75840 100644
  #undef HiddInputAB
  #endif
 diff --git a/rom/devs/keyboard/abstractkeycodes.h b/rom/devs/keyboard/abstractkeycodes.h
-index 902a12252b..c3523aab0e 100644
+index 902a122..c3523aa 100644
 --- a/rom/devs/keyboard/abstractkeycodes.h
 +++ b/rom/devs/keyboard/abstractkeycodes.h
 @@ -50,4 +50,18 @@
@@ -5344,7 +5679,7 @@ index 902a12252b..c3523aab0e 100644
 +
  #endif /* ABSTRACTKEYCODES_H */
 diff --git a/rom/devs/keyboard/keyboard.c b/rom/devs/keyboard/keyboard.c
-index 72187ffbbf..c839cd8bc8 100644
+index 72187ff..c839cd8 100644
 --- a/rom/devs/keyboard/keyboard.c
 +++ b/rom/devs/keyboard/keyboard.c
 @@ -51,18 +51,7 @@
@@ -5456,7 +5791,7 @@ index 72187ffbbf..c839cd8bc8 100644
  }
  
 diff --git a/rom/devs/keyboard/keyboard_intern.h b/rom/devs/keyboard/keyboard_intern.h
-index 99e30d9f84..34555b6098 100644
+index 99e30d9..34555b6 100644
 --- a/rom/devs/keyboard/keyboard_intern.h
 +++ b/rom/devs/keyboard/keyboard_intern.h
 @@ -69,8 +69,43 @@ struct KeyboardBase
@@ -5504,7 +5839,7 @@ index 99e30d9f84..34555b6098 100644
  typedef struct KBUnit
  {
 diff --git a/rom/dos/checksignal.c b/rom/dos/checksignal.c
-index 50577b02e6..c2845b1ebb 100644
+index 50577b0..c2845b1 100644
 --- a/rom/dos/checksignal.c
 +++ b/rom/dos/checksignal.c
 @@ -47,20 +47,14 @@
@@ -5537,7 +5872,7 @@ index 50577b02e6..c2845b1ebb 100644
      return rcvd;
  
 diff --git a/rom/dos/createnewproc.c b/rom/dos/createnewproc.c
-index 2eece8ceda..9e6c4c13b8 100644
+index 2eece8c..9e6c4c1 100644
 --- a/rom/dos/createnewproc.c
 +++ b/rom/dos/createnewproc.c
 @@ -316,7 +316,10 @@ void internal_ChildFree(APTR tid, struct DosLibrary * DOSBase);
@@ -5553,7 +5888,7 @@ index 2eece8ceda..9e6c4c13b8 100644
  
              defaults[8].ti_Data = (IPTR)curdir;
 diff --git a/rom/dos/dos.conf b/rom/dos/dos.conf
-index 6eb621d8eb..9f2069f298 100644
+index 6eb621d..9f2069f 100644
 --- a/rom/dos/dos.conf
 +++ b/rom/dos/dos.conf
 @@ -228,7 +228,12 @@ BOOL SetOwner(CONST_STRPTR name, ULONG owner_info) (D1,D2)
@@ -5571,7 +5906,7 @@ index 6eb621d8eb..9f2069f298 100644
  # private11()()
  # private12()()
 diff --git a/rom/dos/exit.c b/rom/dos/exit.c
-index 8cda85acb8..e507161b37 100644
+index 8cda85a..e507161 100644
 --- a/rom/dos/exit.c
 +++ b/rom/dos/exit.c
 @@ -129,8 +129,19 @@ ULONG CallEntry(STRPTR argptr, ULONG argsize, LONG_FUNC entry, struct Process *m
@@ -5594,8 +5929,86 @@ index 8cda85acb8..e507161b37 100644
          return AROS_UFC3(ULONG, entry,
                           AROS_UFCA(STRPTR, argptr, A0),
                           AROS_UFCA(ULONG, argsize, D0),
+diff --git a/rom/dos/getvar.c b/rom/dos/getvar.c
+index 72588a2..3420041 100644
+--- a/rom/dos/getvar.c
++++ b/rom/dos/getvar.c
+@@ -14,6 +14,9 @@
+ 
+ static LONG getvar_from(const char *name, const char *volume, STRPTR buffer, LONG size, LONG flags, struct DosLibrary *DOSBase);
+ 
++/* getvar_from(): the variable exists but could not be read; IoErr() tells why */
++#define GETVAR_READ_ERROR (-2)
++
+ /*****************************************************************************
+ 
+     NAME */
+@@ -131,7 +134,7 @@ static LONG getvar_from(const char *name, const char *volume, STRPTR buffer, LON
+                 {
+                     int j = 0;
+ 
+-                    while ((buffer[j] != '\n') && (j < i))
++                    while (j < i && buffer[j] != '\n')
+                     {
+                         j++;
+                     }
+@@ -180,11 +183,18 @@ static LONG getvar_from(const char *name, const char *volume, STRPTR buffer, LON
+             if (ret >= 0)
+                 return ret;
+ 
++            /* A variable that could not be read is not taken from ENVARC:
++               instead: that copy may be old, and IoErr() has the error */
++            if (ret == GETVAR_READ_ERROR)
++                return -1;
++
+             /* If not found in ENV:, look in ENVARC: */
+             ret = getvar_from(name, "ENVARC:", buffer, size, flags, DOSBase);
+ 
+             if (ret >= 0)
+                 return ret;
++            if (ret == GETVAR_READ_ERROR)
++                return -1;
+ 
+         } /* ! local file only */
+     } /* name and buffer */
+@@ -226,13 +236,25 @@ static LONG getvar_from(const char *name, const char *volume, STRPTR buffer, LON
+         }
+         else
+         {
++            LONG error = IoErr();
++
+             D(bug("GetVar: can't find size\n"));
+ 
+-            return -1;
++            Close(file);
++            SetIoErr(error);
++            return GETVAR_READ_ERROR;
+         }
+ 
+         /* We return the number of bytes actually read. */
+         i = Read(file, buffer, size);
++        if (i < 0)
++        {
++            LONG error = IoErr();
++
++            Close(file);
++            SetIoErr(error);
++            return GETVAR_READ_ERROR;
++        }
+         Close(file);
+ 
+         /* were we supposed to stop after the first "\n"?
+@@ -242,7 +264,7 @@ static LONG getvar_from(const char *name, const char *volume, STRPTR buffer, LON
+             int j = 0;
+             /* lets search for the first '\n' (if any) in the
+              * string and replace it by '\0'. */
+-            while ((buffer[j] != '\n') && (j < i))
++            while (j < i && buffer[j] != '\n')
+             {
+                 j++;
+             }
 diff --git a/rom/dos/internalloadseg_elf.c b/rom/dos/internalloadseg_elf.c
-index 400dbf02b8..4fa1ef56e2 100644
+index 400dbf0..4fa1ef5 100644
 --- a/rom/dos/internalloadseg_elf.c
 +++ b/rom/dos/internalloadseg_elf.c
 @@ -914,12 +914,18 @@ BPTR InternalLoadSeg_ELF
@@ -5650,7 +6063,7 @@ index 400dbf02b8..4fa1ef56e2 100644
 +#undef SRB_RETURN
  }
 diff --git a/rom/dos/mmakefile.src b/rom/dos/mmakefile.src
-index 990934bcfe..b7f6222a79 100644
+index 990934b..b7f6222 100644
 --- a/rom/dos/mmakefile.src
 +++ b/rom/dos/mmakefile.src
 @@ -56,9 +56,9 @@ FUNCTIONS := abortpkt addbuffers adddosentry addpart addsegment \
@@ -5667,7 +6080,7 @@ index 990934bcfe..b7f6222a79 100644
  	     strtodate strtolong systemtaglist ungetc unloadseg unlock \
 diff --git a/rom/dos/seek64.c b/rom/dos/seek64.c
 new file mode 100644
-index 0000000000..7427fa1f43
+index 0000000..7427fa1
 --- /dev/null
 +++ b/rom/dos/seek64.c
 @@ -0,0 +1,88 @@
@@ -5761,7 +6174,7 @@ index 0000000000..7427fa1f43
 +} /* Seek64 */
 diff --git a/rom/dos/setfilesize64.c b/rom/dos/setfilesize64.c
 new file mode 100644
-index 0000000000..d77a161257
+index 0000000..d77a161
 --- /dev/null
 +++ b/rom/dos/setfilesize64.c
 @@ -0,0 +1,68 @@
@@ -5834,7 +6247,7 @@ index 0000000000..d77a161257
 +    AROS_LIBFUNC_EXIT
 +} /* SetFileSize64 */
 diff --git a/rom/exec/allocpooled.c b/rom/exec/allocpooled.c
-index fb85882d65..ddeef50116 100644
+index fb85882..ddeef50 100644
 --- a/rom/exec/allocpooled.c
 +++ b/rom/exec/allocpooled.c
 @@ -67,11 +67,23 @@
@@ -5863,7 +6276,7 @@ index fb85882d65..ddeef50116 100644
      AROS_LIBFUNC_EXIT
      
 diff --git a/rom/exec/etask.h b/rom/exec/etask.h
-index 81ffc0444d..fd825fcb8a 100644
+index 81ffc04..fd825fc 100644
 --- a/rom/exec/etask.h
 +++ b/rom/exec/etask.h
 @@ -69,6 +69,9 @@ struct IntETask
@@ -5877,7 +6290,7 @@ index 81ffc0444d..fd825fcb8a 100644
  
  #define GetIntETask(task)   ((struct IntETask *)GetETask(task))
 diff --git a/rom/exec/exec.conf b/rom/exec/exec.conf
-index 7a6d449075..15bf998e68 100644
+index 7a6d449..15bf998 100644
 --- a/rom/exec/exec.conf
 +++ b/rom/exec/exec.conf
 @@ -161,8 +161,8 @@ void RawPutChar(UBYTE chr) (D0)
@@ -5893,7 +6306,7 @@ index 7a6d449075..15bf998e68 100644
  void InitSemaphore(struct SignalSemaphore *sigSem) (A0)
 diff --git a/rom/exec/exec_hostpri.c b/rom/exec/exec_hostpri.c
 new file mode 100644
-index 0000000000..0fa6dc3f67
+index 0000000..0fa6dc3
 --- /dev/null
 +++ b/rom/exec/exec_hostpri.c
 @@ -0,0 +1,121 @@
@@ -6019,7 +6432,7 @@ index 0000000000..0fa6dc3f67
 +    pthread_mutex_unlock(&et->iet_SignalMutex);
 +}
 diff --git a/rom/exec/exec_init.c b/rom/exec/exec_init.c
-index 3e3beb7380..65fec2b5a8 100644
+index 3e3beb7..65fec2b 100644
 --- a/rom/exec/exec_init.c
 +++ b/rom/exec/exec_init.c
 @@ -219,6 +219,7 @@ AROS_UFH3S(struct ExecBase *, GM_UNIQUENAME(init),
@@ -6042,7 +6455,7 @@ index 3e3beb7380..65fec2b5a8 100644
      Permit();
      DINIT("Enabling Exec Interrupts...\n");
 diff --git a/rom/exec/exec_locks.c b/rom/exec/exec_locks.c
-index 6f4dcae747..27ce3be020 100644
+index 6f4dcae..27ce3be 100644
 --- a/rom/exec/exec_locks.c
 +++ b/rom/exec/exec_locks.c
 @@ -15,6 +15,7 @@
@@ -6463,7 +6876,7 @@ index 6f4dcae747..27ce3be020 100644
 +}
 diff --git a/rom/exec/exec_sanitizer.h b/rom/exec/exec_sanitizer.h
 new file mode 100644
-index 0000000000..7f5d48a6c4
+index 0000000..7f5d48a
 --- /dev/null
 +++ b/rom/exec/exec_sanitizer.h
 @@ -0,0 +1,110 @@
@@ -6578,7 +6991,7 @@ index 0000000000..7f5d48a6c4
 +
 +#endif /* EXEC_SANITIZER_H */
 diff --git a/rom/exec/exec_util.c b/rom/exec/exec_util.c
-index 5ad0a40f25..23f56f9eba 100644
+index 5ad0a40..23f56f9 100644
 --- a/rom/exec/exec_util.c
 +++ b/rom/exec/exec_util.c
 @@ -19,6 +19,11 @@
@@ -6677,7 +7090,7 @@ index 5ad0a40f25..23f56f9eba 100644
 +    axrt_san_acquire(&et->iet_SignalPins);
 +}
 diff --git a/rom/exec/exec_util.h b/rom/exec/exec_util.h
-index 6d7149c35f..0da9b5c881 100644
+index 6d7149c..0da9b5c 100644
 --- a/rom/exec/exec_util.h
 +++ b/rom/exec/exec_util.h
 @@ -130,6 +130,31 @@ IPTR *InternalFindResident(const UBYTE *name, IPTR *list);
@@ -6713,7 +7126,7 @@ index 6d7149c35f..0da9b5c881 100644
  LONG AllocTaskSignal(struct Task *ThisTask, LONG signalNum, struct ExecBase *SysBase);
  
 diff --git a/rom/exec/forbid.c b/rom/exec/forbid.c
-index 4c2befa25d..8fea57cd9d 100644
+index 4c2befa..8fea57c 100644
 --- a/rom/exec/forbid.c
 +++ b/rom/exec/forbid.c
 @@ -12,6 +12,7 @@
@@ -6733,7 +7146,7 @@ index 4c2befa25d..8fea57cd9d 100644
  
      D(bug("[Exec] Forbid: TDNESTCOUNT = %d\n", TDNESTCOUNT_GET);)
 diff --git a/rom/exec/freepooled.c b/rom/exec/freepooled.c
-index 6515af70ac..47d7c5dc73 100644
+index 6515af7..47d7c5d 100644
 --- a/rom/exec/freepooled.c
 +++ b/rom/exec/freepooled.c
 @@ -53,14 +53,19 @@
@@ -6760,7 +7173,7 @@ index 6515af70ac..47d7c5dc73 100644
      AROS_LIBFUNC_EXIT
  } /* FreePooled */
 diff --git a/rom/exec/initsemaphore.c b/rom/exec/initsemaphore.c
-index c96aa9e898..29fa81df70 100644
+index c96aa9e..29fa81d 100644
 --- a/rom/exec/initsemaphore.c
 +++ b/rom/exec/initsemaphore.c
 @@ -8,6 +8,8 @@
@@ -6783,7 +7196,7 @@ index c96aa9e898..29fa81df70 100644
  } /* InitSemaphore */
  
 diff --git a/rom/exec/memory.h b/rom/exec/memory.h
-index 1e4764eeea..d14fcf711b 100644
+index 1e4764e..d14fcf7 100644
 --- a/rom/exec/memory.h
 +++ b/rom/exec/memory.h
 @@ -9,6 +9,7 @@
@@ -6816,7 +7229,7 @@ index 1e4764eeea..d14fcf711b 100644
  
  struct ProtectedPool
 diff --git a/rom/exec/mmakefile.src b/rom/exec/mmakefile.src
-index a4179c10d6..fa8835afdb 100644
+index a4179c1..fa8835a 100644
 --- a/rom/exec/mmakefile.src
 +++ b/rom/exec/mmakefile.src
 @@ -42,7 +42,7 @@ INIT_FILES := exec_init prepareexecbase
@@ -6829,7 +7242,7 @@ index a4179c10d6..fa8835afdb 100644
  %get_archincludes modname=kernel \
      includeflag=TARGET_KERNEL_INCLUDES maindir=rom/kernel
 diff --git a/rom/exec/newaddtask.c b/rom/exec/newaddtask.c
-index 459c8f1086..52c9f04208 100644
+index 459c8f1..52c9f04 100644
 --- a/rom/exec/newaddtask.c
 +++ b/rom/exec/newaddtask.c
 @@ -36,6 +36,7 @@ struct TaskParameters
@@ -6923,7 +7336,7 @@ index 459c8f1086..52c9f04208 100644
  
  static void process_tags(struct TagItem *tagList, struct TaskParameters *params)
 diff --git a/rom/exec/permit.c b/rom/exec/permit.c
-index 64adf6ddf3..d3a1607796 100644
+index 64adf6d..d3a1607 100644
 --- a/rom/exec/permit.c
 +++ b/rom/exec/permit.c
 @@ -14,6 +14,7 @@
@@ -6943,7 +7356,7 @@ index 64adf6ddf3..d3a1607796 100644
      D(bug("[Exec] Permit: TDNESTCOUNT = %d\n", TDNESTCOUNT_GET));
  
 diff --git a/rom/exec/procure.c b/rom/exec/procure.c
-index ac23d51a2c..a0299f1232 100644
+index ac23d51..a0299f1 100644
 --- a/rom/exec/procure.c
 +++ b/rom/exec/procure.c
 @@ -8,6 +8,9 @@
@@ -6973,7 +7386,7 @@ index ac23d51a2c..a0299f1232 100644
  
      return 0;
 diff --git a/rom/exec/putmsg.c b/rom/exec/putmsg.c
-index d3a2393300..43772823e4 100644
+index d3a2393..4377282 100644
 --- a/rom/exec/putmsg.c
 +++ b/rom/exec/putmsg.c
 @@ -60,23 +60,33 @@
@@ -7097,7 +7510,7 @@ index d3a2393300..43772823e4 100644
 +    InternalPutMsgType(port, message, 0, SysBase);
 +}
 diff --git a/rom/exec/releasesemaphore.c b/rom/exec/releasesemaphore.c
-index a5c4cc4fe7..4ed60fed83 100644
+index a5c4cc4..4ed60fe 100644
 --- a/rom/exec/releasesemaphore.c
 +++ b/rom/exec/releasesemaphore.c
 @@ -15,6 +15,8 @@
@@ -7173,7 +7586,7 @@ index a5c4cc4fe7..4ed60fed83 100644
      AROS_LIBFUNC_EXIT
  } /* ReleaseSemaphore */
 diff --git a/rom/exec/remport.c b/rom/exec/remport.c
-index 613314193a..548b1b8f00 100644
+index 6133141..548b1b8 100644
 --- a/rom/exec/remport.c
 +++ b/rom/exec/remport.c
 @@ -8,6 +8,8 @@
@@ -7208,7 +7621,7 @@ index 613314193a..548b1b8f00 100644
      AROS_LIBFUNC_EXIT
  } /* RemPort */
 diff --git a/rom/exec/remresource.c b/rom/exec/remresource.c
-index d4efce3070..59ec9393af 100644
+index d4efce3..59ec939 100644
 --- a/rom/exec/remresource.c
 +++ b/rom/exec/remresource.c
 @@ -7,6 +7,9 @@
@@ -7237,7 +7650,7 @@ index d4efce3070..59ec9393af 100644
  } /* RemResource */
  
 diff --git a/rom/exec/remsemaphore.c b/rom/exec/remsemaphore.c
-index 7c399d61fe..695e87be1d 100644
+index 7c399d6..695e87b 100644
 --- a/rom/exec/remsemaphore.c
 +++ b/rom/exec/remsemaphore.c
 @@ -46,9 +46,14 @@
@@ -7257,7 +7670,7 @@ index 7c399d61fe..695e87be1d 100644
      /* All done. */
      Permit();
 diff --git a/rom/exec/remtask.c b/rom/exec/remtask.c
-index b5867a817c..b0caa949f3 100644
+index b5867a8..b0caa94 100644
 --- a/rom/exec/remtask.c
 +++ b/rom/exec/remtask.c
 @@ -82,6 +82,8 @@
@@ -7302,7 +7715,7 @@ index b5867a817c..b0caa949f3 100644
          }
          else
 diff --git a/rom/exec/replymsg.c b/rom/exec/replymsg.c
-index 13b09275e7..768689e6f6 100644
+index 13b0927..768689e 100644
 --- a/rom/exec/replymsg.c
 +++ b/rom/exec/replymsg.c
 @@ -57,10 +57,8 @@
@@ -7319,7 +7732,7 @@ index 13b09275e7..768689e6f6 100644
  
      AROS_LIBFUNC_EXIT
 diff --git a/rom/exec/semaphores.c b/rom/exec/semaphores.c
-index 182f09cade..ddaf2d8597 100644
+index 182f09c..ddaf2d8 100644
 --- a/rom/exec/semaphores.c
 +++ b/rom/exec/semaphores.c
 @@ -12,6 +12,7 @@
@@ -7413,7 +7826,7 @@ index 182f09cade..ddaf2d8597 100644
      return retval;
  }
 diff --git a/rom/exec/settaskpri.c b/rom/exec/settaskpri.c
-index ed8fd3f9e7..8dcadd6f94 100644
+index ed8fd3f..8dcadd6 100644
 --- a/rom/exec/settaskpri.c
 +++ b/rom/exec/settaskpri.c
 @@ -16,6 +16,7 @@
@@ -7435,7 +7848,7 @@ index ed8fd3f9e7..8dcadd6f94 100644
  
      AROS_LIBFUNC_EXIT
 diff --git a/rom/exec/vacate.c b/rom/exec/vacate.c
-index 89f700205e..233bb59df9 100644
+index 89f7002..233bb59 100644
 --- a/rom/exec/vacate.c
 +++ b/rom/exec/vacate.c
 @@ -8,6 +8,10 @@
@@ -7489,7 +7902,7 @@ index 89f700205e..233bb59df9 100644
  
      /* All done. */
 diff --git a/rom/exec/wait.c b/rom/exec/wait.c
-index 0f066b0db6..124c055485 100644
+index 0f066b0..124c055 100644
 --- a/rom/exec/wait.c
 +++ b/rom/exec/wait.c
 @@ -14,6 +14,7 @@
@@ -7563,7 +7976,7 @@ index 0f066b0db6..124c055485 100644
      return rcvd;
  
 diff --git a/rom/exec/waitio.c b/rom/exec/waitio.c
-index f7420647bd..dec2bded49 100644
+index f742064..dec2bde 100644
 --- a/rom/exec/waitio.c
 +++ b/rom/exec/waitio.c
 @@ -8,6 +8,8 @@
@@ -7600,7 +8013,7 @@ index f7420647bd..dec2bded49 100644
      }
  
 diff --git a/rom/graphics/addvsprite.c b/rom/graphics/addvsprite.c
-index d1de424d21..62b48abed6 100644
+index d1de424..62b48ab 100644
 --- a/rom/graphics/addvsprite.c
 +++ b/rom/graphics/addvsprite.c
 @@ -81,9 +81,12 @@
@@ -7619,7 +8032,7 @@ index d1de424d21..62b48abed6 100644
          AROS_LIBFUNC_EXIT
  
 diff --git a/rom/graphics/drawglist.c b/rom/graphics/drawglist.c
-index d868f967fe..c8e51372c0 100644
+index d868f96..c8e5137 100644
 --- a/rom/graphics/drawglist.c
 +++ b/rom/graphics/drawglist.c
 @@ -101,6 +101,14 @@
@@ -7670,7 +8083,7 @@ index d868f967fe..c8e51372c0 100644
                                  AfterPathVSprite = CurVSprite->NextVSprite;
                          }
 diff --git a/rom/graphics/graphics_init.c b/rom/graphics/graphics_init.c
-index 112bd94cb1..a999805408 100644
+index 112bd94..a999805 100644
 --- a/rom/graphics/graphics_init.c
 +++ b/rom/graphics/graphics_init.c
 @@ -134,6 +134,18 @@ static int GfxOpen(struct GfxBase *LIBBASE)
@@ -7709,7 +8122,7 @@ index 112bd94cb1..a999805408 100644
      return 0;
  
 diff --git a/rom/graphics/graphics_intern.h b/rom/graphics/graphics_intern.h
-index 4c2a91192f..dd1a236f26 100644
+index 4c2a911..dd1a236 100644
 --- a/rom/graphics/graphics_intern.h
 +++ b/rom/graphics/graphics_intern.h
 @@ -16,6 +16,7 @@
@@ -7766,8 +8179,37 @@ index 4c2a91192f..dd1a236f26 100644
  /* FIXME: Remove these #define xxxBase hacks
     Do not use this in new code !
  */
+diff --git a/rom/graphics/mmakefile.src b/rom/graphics/mmakefile.src
+index 4bc6138..bf9f5c8 100644
+--- a/rom/graphics/mmakefile.src
++++ b/rom/graphics/mmakefile.src
+@@ -1,12 +1,10 @@
+ 
+ include $(SRCDIR)/config/aros.cfg
+ 
+-USER_INCLUDES := -I$(SRCDIR)/rom/cgfx
++USER_INCLUDES := -I$(SRCDIR)/rom/cgfx $(shell pkg-config --cflags pangocairo)
+ USER_CFLAGS :=  $(AROSROM_MODULE_CFLAGS)
+-USER_CPPFLAGS := \
+-               -DUSE_EXEC_DEBUG \
+-	       -D__OOP_NOMETHODBASES__
+-USER_LDFLAGS := -noclibs
++USER_CPPFLAGS := -DUSE_EXEC_DEBUG -D__OOP_NOMETHODBASES__
++USER_LDFLAGS := -noclibs $(shell pkg-config --libs pangocairo)
+ 
+ FILES	  := \
+ 	intregions \
+@@ -210,6 +208,8 @@ FUNCTIONS := \
+ 	xorregionregion \
+ 	xorregionregionnd
+ 
++FILES += utf8text
++
+ #MM kernel-graphics-includes : \
+ #MM     kernel-exec-includes \
+ #MM     kernel-oop-includes \
 diff --git a/rom/graphics/readpixel.c b/rom/graphics/readpixel.c
-index 4dabe830a8..767de5b310 100644
+index 4dabe83..767de5b 100644
 --- a/rom/graphics/readpixel.c
 +++ b/rom/graphics/readpixel.c
 @@ -72,13 +72,18 @@ static LONG pix_read_lut8(APTR prlr_data, OOP_Object *bm, OOP_Object *gc,
@@ -7791,7 +8233,7 @@ index 4dabe830a8..767de5b310 100644
          prlrd.pixlut = NULL;
  
 diff --git a/rom/graphics/remvsprite.c b/rom/graphics/remvsprite.c
-index 11d396f1b2..dd27702906 100644
+index 11d396f..dd27702 100644
 --- a/rom/graphics/remvsprite.c
 +++ b/rom/graphics/remvsprite.c
 @@ -82,6 +82,12 @@
@@ -7807,8 +8249,462 @@ index 11d396f1b2..dd27702906 100644
          /*
           * Are only the head and the tail VSprite left?
           */
+diff --git a/rom/graphics/text.c b/rom/graphics/text.c
+index 5c9233c..0f66ff5 100644
+--- a/rom/graphics/text.c
++++ b/rom/graphics/text.c
+@@ -5,6 +5,9 @@
+     Desc: Graphics function Text()
+ */
+ #include "graphics_intern.h"
++#include <graphics/utf8text.h>
++
++void utf8_draw(struct RastPort *, const char *, ULONG, struct GfxBase *);
+ #include <graphics/rastport.h>
+ #include <string.h>
+ #include <proto/cybergraphics.h>
+@@ -67,6 +70,12 @@ void ColorFontBasedText(struct RastPort *rp, CONST_STRPTR text, ULONG len,
+ {
+     AROS_LIBFUNC_INIT
+ 
++    if (rp->Flags & RPF_UTF8)
++    {
++        utf8_draw(rp, string, count, GfxBase);
++        return;
++    }
++
+     if (count)
+     {
+         struct ColorTextFont *ctf = (struct ColorTextFont *)rp->Font;
+diff --git a/rom/graphics/textextent.c b/rom/graphics/textextent.c
+index 3fe6cc3..cf13b02 100644
+--- a/rom/graphics/textextent.c
++++ b/rom/graphics/textextent.c
+@@ -4,6 +4,9 @@
+     Desc: Calculate the size a text needs in a specific rastport.
+ */
+ #include "graphics_intern.h"
++#include <graphics/utf8text.h>
++
++WORD utf8_extent(struct RastPort *, const char *, ULONG, struct TextExtent *, struct GfxBase *);
+ #include <graphics/rastport.h>
+ 
+ /*****************************************************************************
+@@ -67,6 +70,12 @@
+ {
+     AROS_LIBFUNC_INIT
+ 
++    if (rp->Flags & RPF_UTF8)
++    {
++        utf8_extent(rp, string, count, textExtent, GfxBase);
++        return;
++    }
++
+     struct TextFont *tf = rp->Font;
+ 
+     textExtent->te_Width = TextLength(rp, string, count);
+diff --git a/rom/graphics/textfit.c b/rom/graphics/textfit.c
+index fa2aea0..5bf3787 100644
+--- a/rom/graphics/textfit.c
++++ b/rom/graphics/textfit.c
+@@ -4,6 +4,10 @@
+     Desc: Tell how many characters will fit into a box.
+ */
+ #include "graphics_intern.h"
++#include <graphics/utf8text.h>
++
++ULONG utf8_fit(struct RastPort *, const char *, ULONG, struct TextExtent *,
++               const struct TextExtent *, int, ULONG, ULONG, struct GfxBase *);
+ 
+ /*****************************************************************************
+ 
+@@ -67,6 +71,10 @@
+ {
+     AROS_LIBFUNC_INIT
+ 
++    if (rp->Flags & RPF_UTF8)
++        return utf8_fit(rp, string, strLen, textExtent, constrainingExtent, strDirection,
++                        constrainingBitWidth, constrainingBitHeight, GfxBase);
++
+     struct TextFont *tf = rp->Font;
+     ULONG retval = 0;
+ 
+diff --git a/rom/graphics/textlength.c b/rom/graphics/textlength.c
+index e843e44..ebe2c59 100644
+--- a/rom/graphics/textlength.c
++++ b/rom/graphics/textlength.c
+@@ -4,6 +4,9 @@
+     Desc: Graphics function TextLength()
+ */
+ #include "graphics_intern.h"
++#include <graphics/utf8text.h>
++
++WORD utf8_extent(struct RastPort *, const char *, ULONG, struct TextExtent *, struct GfxBase *);
+ 
+ #undef NUMCHARS
+ #define NUMCHARS(tf) ((tf->tf_HiChar - tf->tf_LoChar) + 2)
+@@ -51,6 +54,9 @@
+ {
+     AROS_LIBFUNC_INIT
+ 
++    if (rp->Flags & RPF_UTF8)
++        return utf8_extent(rp, string, count, NULL, GfxBase);
++
+     struct TextFont *tf = rp->Font;
+     WORD strlen;
+ 
+diff --git a/rom/graphics/utf8text.c b/rom/graphics/utf8text.c
+new file mode 100644
+index 0000000..a7b7798
+--- /dev/null
++++ b/rom/graphics/utf8text.c
+@@ -0,0 +1,344 @@
++/* UTF-8 for opt-in RastPorts on AxRuntime. Keep the active font's glyphs
++   where available and use Pango for fallback and complex shaping. */
++#include <limits.h>
++#include <pango/pangocairo.h>
++
++#include "graphics_intern.h"
++#undef CyberGfxBase
++#include <graphics/utf8text.h>
++#include <proto/graphics.h>
++#include <proto/exec.h>
++#include <proto/cybergraphics.h>
++
++struct UTF8Layout
++{
++    PangoLayout *layout;
++    double scale;
++};
++
++static struct UTF8Layout openlayout(const struct RastPort *rp)
++{
++    PangoContext *context = pango_font_map_create_context(pango_cairo_font_map_get_default());
++    BOOL fixed = !(rp->Font->tf_Flags & FPF_PROPORTIONAL);
++    PangoFontDescription *font = pango_font_description_from_string(fixed ? "Monospace" : "Sans");
++    PangoFontMetrics *metrics;
++    double nominal = rp->TxHeight * (double)PANGO_SCALE, size = nominal;
++    int ascent, descent;
++    struct UTF8Layout result = {pango_layout_new(context), 1.0};
++
++    if (rp->AlgoStyle & FSF_BOLD)
++        pango_font_description_set_weight(font, PANGO_WEIGHT_BOLD);
++    if (rp->AlgoStyle & FSF_ITALIC)
++        pango_font_description_set_style(font, PANGO_STYLE_ITALIC);
++
++    pango_font_description_set_absolute_size(font, size);
++    metrics = pango_context_get_metrics(context, font, NULL);
++    ascent = pango_font_metrics_get_ascent(metrics);
++    descent = pango_font_metrics_get_descent(metrics);
++    if (ascent > 0)
++        size = MIN(size, nominal * rp->TxBaseline * PANGO_SCALE / ascent);
++    if (descent > 0)
++        size = MIN(size, nominal * (rp->TxHeight - rp->TxBaseline) * PANGO_SCALE / descent);
++    pango_font_metrics_unref(metrics);
++
++    pango_font_description_set_absolute_size(font, MAX(size, PANGO_SCALE));
++    pango_layout_set_font_description(result.layout, font);
++    pango_layout_set_single_paragraph_mode(result.layout, TRUE);
++    pango_font_description_free(font);
++    g_object_unref(context);
++
++    /* Keep Latin cells in a fixed-width run aligned with the Amiga font.
++       Pango can give wide and combining characters their own widths. */
++    if (fixed)
++    {
++        int width;
++        pango_layout_set_text(result.layout, "0", 1);
++        pango_layout_get_size(result.layout, &width, NULL);
++        if (width)
++            result.scale = (rp->TxWidth + rp->TxSpacing) * (double)PANGO_SCALE / width;
++    }
++    return result;
++}
++
++static ULONG valid_prefix(const char *text, ULONG size)
++{
++    const char *valid;
++    if (!size)
++        return 0;
++    if (g_utf8_validate(text, size, &valid))
++        return size;
++    return valid - text;
++}
++
++/* Offset of the longest valid UTF-8 tail of text: from the end back to the
++   last byte that is no part of a complete sequence (a region may start
++   inside a character or hold invalid bytes) */
++static ULONG valid_suffix_start(const char *text, ULONG size)
++{
++    ULONG pos = 0, start = 0;
++
++    while (pos < size)
++    {
++        const char *next;
++
++        if (g_utf8_validate(text + pos, size - pos, &next))
++            break;
++        /* Skip the bad byte and go on after it */
++        pos = (next - text) + 1;
++        start = pos;
++    }
++    return start;
++}
++
++static WORD layout_width(const struct UTF8Layout *layout, const char *text, ULONG count)
++{
++    int width;
++
++    pango_layout_set_text(layout->layout, text, count);
++    pango_layout_get_size(layout->layout, &width, NULL);
++    return MIN((int)(width * layout->scale / PANGO_SCALE + 0.5), SHRT_MAX);
++}
++
++static void setextent(struct RastPort *rp, struct TextExtent *extent, WORD width)
++{
++    extent->te_Width = width;
++    extent->te_Height = rp->TxHeight;
++    extent->te_Extent.MinX = 0;
++    extent->te_Extent.MaxX = width - 1;
++    extent->te_Extent.MinY = -rp->TxBaseline;
++    extent->te_Extent.MaxY = rp->TxHeight - rp->TxBaseline - 1;
++}
++
++/* Drawing a native glyph must use the same byte as graphics.library would
++   use outside UTF-8 mode. Tagged fonts also expose their actual code page. */
++static const UWORD *font_codepage(const struct TextFont *font)
++{
++    struct TextFontExtension *ext = (struct TextFontExtension *)font->tf_Extension;
++    if ((font->tf_Style & FSF_TAGGED) && ext && ext->tfe_BackPtr == font)
++        for (const struct TagItem *item = ext->tfe_Tags; item && item->ti_Tag != TAG_DONE; ++item)
++            if (item->ti_Tag == TA_AxRTCodePage)
++                return (const UWORD *)item->ti_Data;
++    return NULL;
++}
++
++static int native_byte(const struct TextFont *font, const UWORD *codepage, gunichar ch)
++{
++    if (ch >= 0x20 && ch <= 0x7e && ch >= font->tf_LoChar && ch <= font->tf_HiChar &&
++        (!codepage || codepage[ch] == ch))
++        return ch;
++    if (codepage && ch >= 0xa0 && ch <= 0xffff)
++        for (int i = font->tf_LoChar; i <= font->tf_HiChar; ++i)
++            if (codepage[i] == ch)
++                return i;
++    return -1;
++}
++
++static BOOL native_runs(const char *text, ULONG count)
++{
++    PangoDirection direction = PANGO_DIRECTION_LTR;
++    gsize characters = g_utf8_strlen(text, count);
++    guint8 *levels;
++    BOOL simple = TRUE;
++
++    if (characters == count)
++        return TRUE;
++    /* Keep combining sequences, joiners and bidirectional text together. */
++    for (const char *p = text; p < text + count; p = g_utf8_next_char(p))
++    {
++        gunichar ch = g_utf8_get_char(p);
++        GUnicodeType type = g_unichar_type(ch);
++        if (pango_is_zero_width(ch) || type == G_UNICODE_NON_SPACING_MARK ||
++            type == G_UNICODE_SPACING_MARK || type == G_UNICODE_ENCLOSING_MARK)
++            return FALSE;
++    }
++
++    levels = pango_log2vis_get_embedding_levels(text, count, &direction);
++    if (!levels)
++        return FALSE;
++    for (gsize i = 0; i < characters; ++i)
++        if (levels[i])
++        {
++            simple = FALSE;
++            break;
++        }
++    g_free(levels);
++    return simple;
++}
++
++static void draw_fallback(struct RastPort *rp, const struct UTF8Layout *layout,
++                          WORD width, struct GfxBase *GfxBase, struct Library *CyberGfxBase)
++{
++    if (!width)
++        return;
++    if (CyberGfxBase)
++    {
++        cairo_surface_t *mask = cairo_image_surface_create(CAIRO_FORMAT_A8, width, rp->TxHeight);
++        if (cairo_surface_status(mask) == CAIRO_STATUS_SUCCESS)
++        {
++            cairo_t *cr = cairo_create(mask);
++            cairo_scale(cr, layout->scale, 1.0);
++            cairo_set_source_rgba(cr, 1.0, 1.0, 1.0, 1.0);
++            cairo_move_to(cr, 0, rp->TxBaseline - pango_layout_get_baseline(layout->layout) / (double)PANGO_SCALE);
++            pango_cairo_show_layout(cr, layout->layout);
++            cairo_destroy(cr);
++            cairo_surface_flush(mask);
++            BltTemplateAlpha(cairo_image_surface_get_data(mask), 0, cairo_image_surface_get_stride(mask),
++                             rp, rp->cp_x, rp->cp_y - rp->TxBaseline, width, rp->TxHeight);
++        }
++        cairo_surface_destroy(mask);
++    }
++    Move(rp, rp->cp_x + width, rp->cp_y);
++}
++
++static WORD utf8_runs(struct RastPort *rp, const char *text, ULONG count, BOOL simple,
++                      struct UTF8Layout *layout, struct GfxBase *GfxBase, BOOL draw)
++{
++    const char *end = text + count;
++    const UWORD *codepage = simple ? font_codepage(rp->Font) : NULL;
++    ULONG total = 0;
++    struct Library *CyberGfxBase = NULL;
++    BOOL tried_cybergraphics = FALSE;
++
++    while (text < end && total < SHRT_MAX)
++    {
++        char bytes[128];
++        unsigned int used = 0;
++        int glyph;
++        WORD width;
++        while (simple && text < end && used < sizeof(bytes) &&
++               (glyph = native_byte(rp->Font, codepage, g_utf8_get_char(text))) >= 0)
++        {
++            bytes[used++] = (char)glyph;
++            text = g_utf8_next_char(text);
++        }
++        if (used)
++        {
++            UWORD flags = rp->Flags;
++            rp->Flags &= ~RPF_UTF8;
++            width = TextLength(rp, bytes, used);
++            if (draw)
++                Text(rp, bytes, used);
++            rp->Flags = flags;
++        }
++        else
++        {
++            const char *start = text;
++            if (simple)
++            {
++                do
++                    text = g_utf8_next_char(text);
++                while (text < end && native_byte(rp->Font, codepage, g_utf8_get_char(text)) < 0);
++            }
++            else
++                text = end;
++
++            if (!layout->layout)
++                *layout = openlayout(rp);
++            width = layout_width(layout, start, text - start);
++            if (draw)
++            {
++                if (!tried_cybergraphics)
++                {
++                    CyberGfxBase = OpenLibrary("cybergraphics.library", 0);
++                    tried_cybergraphics = TRUE;
++                }
++                draw_fallback(rp, layout, width, GfxBase, CyberGfxBase);
++            }
++        }
++        total += MAX(width, 0);
++    }
++    if (CyberGfxBase)
++        CloseLibrary(CyberGfxBase);
++    return MIN(total, SHRT_MAX);
++}
++
++WORD utf8_extent(struct RastPort *rp, const char *text, ULONG count, struct TextExtent *extent,
++                 struct GfxBase *GfxBase)
++{
++    WORD width = 0;
++    if (rp->TxHeight && (count = valid_prefix(text, count)))
++    {
++        struct RastPort measure = *rp;
++        struct UTF8Layout layout = {0};
++        width = utf8_runs(&measure, text, count, native_runs(text, count), &layout, GfxBase, FALSE);
++        if (layout.layout)
++            g_object_unref(layout.layout);
++    }
++    if (extent)
++        setextent(rp, extent, width);
++    return width;
++}
++
++/* Round a proposed byte count down to a complete prefix or suffix. */
++static ULONG complete_count(const char *text, ULONG size, ULONG count, BOOL backward)
++{
++    while (count && count < size && ((UBYTE)text[backward ? size - count : count] & 0xc0) == 0x80)
++        --count;
++    return count;
++}
++
++ULONG utf8_fit(struct RastPort *rp, const char *text, ULONG count, struct TextExtent *extent,
++               const struct TextExtent *constraint, int direction, ULONG width, ULONG height, struct GfxBase *GfxBase)
++{
++    BOOL backward = direction < 0;
++    ULONG lower = 0, upper;
++    WORD chosen;
++    struct UTF8Layout layout = {0};
++    struct RastPort measure = *rp;
++    setextent(rp, extent, 0);
++    if (!count || !rp->TxHeight || height < rp->TxHeight)
++        return 0;
++    if (constraint)
++    {
++        if (constraint->te_Height < rp->TxHeight || constraint->te_Extent.MinX > 0 ||
++            constraint->te_Extent.MinY > extent->te_Extent.MinY ||
++            constraint->te_Extent.MaxY < extent->te_Extent.MaxY ||
++            constraint->te_Width <= 0 || constraint->te_Extent.MaxX < 0)
++            return 0;
++        width = MIN(width, (ULONG)constraint->te_Width);
++        width = MIN(width, (ULONG)constraint->te_Extent.MaxX + 1);
++    }
++
++    if (backward)
++    {
++        /* Fitting from the end: the valid tail of the region counts */
++        ULONG start;
++
++        text -= count - 1;
++        start = valid_suffix_start(text, count);
++        text += start;
++        count -= start;
++    }
++    else
++        count = valid_prefix(text, count);
++    upper = count;
++    while (lower < upper)
++    {
++        ULONG middle = lower + (upper - lower + 1) / 2;
++        ULONG n = complete_count(text, count, middle, backward);
++        const char *part = backward ? text + count - n : text;
++        WORD measured = utf8_runs(&measure, part, n, native_runs(part, n), &layout, GfxBase, FALSE);
++
++        if (measured <= width)
++            lower = middle;
++        else
++            upper = middle - 1;
++    }
++    lower = complete_count(text, count, lower, backward);
++    const char *part = backward ? text + count - lower : text;
++    chosen = utf8_runs(&measure, part, lower, native_runs(part, lower), &layout, GfxBase, FALSE);
++    setextent(rp, extent, chosen);
++    if (layout.layout)
++        g_object_unref(layout.layout);
++    return lower;
++}
++
++void utf8_draw(struct RastPort *rp, const char *text, ULONG count, struct GfxBase *GfxBase)
++{
++    struct UTF8Layout layout = {0};
++    if (!rp->TxHeight || !(count = valid_prefix(text, count)))
++        return;
++    utf8_runs(rp, text, count, native_runs(text, count), &layout, GfxBase, TRUE);
++    if (layout.layout)
++        g_object_unref(layout.layout);
++}
 diff --git a/rom/graphics/waittof.c b/rom/graphics/waittof.c
-index 9cde5d8544..9d7b9b49c9 100644
+index 9cde5d8..9d7b9b4 100644
 --- a/rom/graphics/waittof.c
 +++ b/rom/graphics/waittof.c
 @@ -56,9 +56,13 @@
@@ -7826,7 +8722,7 @@ index 9cde5d8544..9d7b9b49c9 100644
      Enable();
  
 diff --git a/rom/hidds/gfx/gfx_bitmapclass.c b/rom/hidds/gfx/gfx_bitmapclass.c
-index 43d5e82927..733ecd83ec 100644
+index 43d5e82..733ecd8 100644
 --- a/rom/hidds/gfx/gfx_bitmapclass.c
 +++ b/rom/hidds/gfx/gfx_bitmapclass.c
 @@ -3211,7 +3211,10 @@ static void JAM1TemplateBuffered(ULONG *xbuf, UWORD starty, UWORD width, UWORD h
@@ -7866,7 +8762,7 @@ index 43d5e82927..733ecd83ec 100644
          }
  
 diff --git a/rom/hidds/gfx/gfx_bitmapmemblit.c b/rom/hidds/gfx/gfx_bitmapmemblit.c
-index 4424b83cf9..1b01264670 100644
+index 4424b83..1b01264 100644
 --- a/rom/hidds/gfx/gfx_bitmapmemblit.c
 +++ b/rom/hidds/gfx/gfx_bitmapmemblit.c
 @@ -868,7 +868,8 @@ VOID BM__Hidd_BitMap__PutMemTemplate8(OOP_Class *cl, OOP_Object *o, struct pHidd
@@ -8110,7 +9006,7 @@ index 4424b83cf9..1b01264670 100644
                  } /* for(x = 0; x < msg->width; x++) */
                  break;
 diff --git a/rom/hidds/gfx/gfx_hiddclass.c b/rom/hidds/gfx/gfx_hiddclass.c
-index a33d1cdddc..efe334a16d 100644
+index a33d1cd..efe334a 100644
 --- a/rom/hidds/gfx/gfx_hiddclass.c
 +++ b/rom/hidds/gfx/gfx_hiddclass.c
 @@ -1919,8 +1919,8 @@ static HIDDT_ModeID *querymode(struct modequery *mq)
@@ -8125,7 +9021,7 @@ index a33d1cdddc..efe334a16d 100644
  
      /* Check that the mode is really usable */
 diff --git a/rom/hidds/gfx/include/gfx.h b/rom/hidds/gfx/include/gfx.h
-index a27f01a056..a91cff8776 100644
+index a27f01a..a91cff8 100644
 --- a/rom/hidds/gfx/include/gfx.h
 +++ b/rom/hidds/gfx/include/gfx.h
 @@ -34,6 +34,12 @@ typedef OOP_Object *HIDDT_GC;
@@ -8142,7 +9038,7 @@ index a27f01a056..a91cff8776 100644
  #define tHidd_Gfx_QuerModeBASE          (tHidd_Gfx_BASE + 0x1000)
  #define tHidd_Gfx_CursorBASE            (tHidd_Gfx_BASE + 0x2000)
 diff --git a/rom/intuition/changewindowbox.c b/rom/intuition/changewindowbox.c
-index 7123289ee1..b8a6fc9c2b 100644
+index 7123289..b8a6fc9 100644
 --- a/rom/intuition/changewindowbox.c
 +++ b/rom/intuition/changewindowbox.c
 @@ -7,6 +7,7 @@
@@ -8180,7 +9076,7 @@ index 7123289ee1..b8a6fc9c2b 100644
 +    SendToWM_Resize(window, msg->width, msg->height, IntuitionBase);
  }
 diff --git a/rom/intuition/closewindow.c b/rom/intuition/closewindow.c
-index 378815c90a..1aace628b7 100644
+index 378815c..1aace62 100644
 --- a/rom/intuition/closewindow.c
 +++ b/rom/intuition/closewindow.c
 @@ -458,6 +458,8 @@ void intui_CloseWindow (struct Window * w,
@@ -8203,7 +9099,7 @@ index 378815c90a..1aace628b7 100644
          DisposeObject(IW(w)->pointer);
  
 diff --git a/rom/intuition/endrequest.c b/rom/intuition/endrequest.c
-index 8206531718..52c2b8a54c 100644
+index 8206531..52c2b8a 100644
 --- a/rom/intuition/endrequest.c
 +++ b/rom/intuition/endrequest.c
 @@ -5,7 +5,10 @@
@@ -8265,7 +9161,7 @@ index 8206531718..52c2b8a54c 100644
      //jDc: intuition68k doesn't care (tested)
      //if (requester->Flags & REQACTIVE)
 diff --git a/rom/intuition/hidewindow.c b/rom/intuition/hidewindow.c
-index cf9539f83f..bcd7a9ac3b 100644
+index cf9539f..bcd7a9a 100644
 --- a/rom/intuition/hidewindow.c
 +++ b/rom/intuition/hidewindow.c
 @@ -130,7 +130,8 @@ static VOID int_hidewindow(struct HideWindowActionMsg *msg,
@@ -8279,7 +9175,7 @@ index cf9539f83f..bcd7a9ac3b 100644
  
          UNLOCK_REFRESH(screen);
 diff --git a/rom/intuition/inputhandler.c b/rom/intuition/inputhandler.c
-index aa258cdf17..1572e88eba 100644
+index aa258cd..1572e88 100644
 --- a/rom/intuition/inputhandler.c
 +++ b/rom/intuition/inputhandler.c
 @@ -752,8 +752,8 @@ static struct Gadget *Process_RawMouse(struct InputEvent *ie, struct IIHData *ii
@@ -8305,7 +9201,7 @@ index aa258cdf17..1572e88eba 100644
  
                  break;
 diff --git a/rom/intuition/inputhandler_support.c b/rom/intuition/inputhandler_support.c
-index 98639ccdbb..ab007d4d96 100644
+index 98639cc..ab007d4 100644
 --- a/rom/intuition/inputhandler_support.c
 +++ b/rom/intuition/inputhandler_support.c
 @@ -662,8 +662,11 @@ struct Gadget *HandleCustomGadgetRetVal(IPTR retval, struct GadgetInfo *gi, stru
@@ -8334,7 +9230,7 @@ index 98639ccdbb..ab007d4d96 100644
  
              retval = Locked_DoMethodA (win, gad, (Msg)&gpi, IntuitionBase);
 diff --git a/rom/intuition/intuition_intern.h b/rom/intuition/intuition_intern.h
-index 1fc5311162..2ebbbda9e2 100644
+index 1fc5311..2ebbbda 100644
 --- a/rom/intuition/intuition_intern.h
 +++ b/rom/intuition/intuition_intern.h
 @@ -862,7 +862,7 @@ struct IntIntuiMessage
@@ -8376,7 +9272,7 @@ index 1fc5311162..2ebbbda9e2 100644
      /* The current width and height of the rubber band frame */
      ULONG   	     width;
 diff --git a/rom/intuition/monitorclass.c b/rom/intuition/monitorclass.c
-index 9a18632018..e92982d744 100644
+index 9a18632..e92982d 100644
 --- a/rom/intuition/monitorclass.c
 +++ b/rom/intuition/monitorclass.c
 @@ -90,9 +90,17 @@ static void SetPointerPos(struct IMonitorNode *data, struct IntuitionBase *Intui
@@ -8467,7 +9363,7 @@ index 9a18632018..e92982d744 100644
  
      return res;
 diff --git a/rom/intuition/openwindow.c b/rom/intuition/openwindow.c
-index 1e1d425935..fd0a66007a 100644
+index 1e1d425..fd0a660 100644
 --- a/rom/intuition/openwindow.c
 +++ b/rom/intuition/openwindow.c
 @@ -46,6 +46,7 @@ struct OpenWindowActionMsg
@@ -8585,7 +9481,7 @@ index 1e1d425935..fd0a66007a 100644
              msg->success = TRUE;
              ReturnVoid("int_openwindow");
 diff --git a/rom/intuition/request.c b/rom/intuition/request.c
-index 2ae07412af..11f417787b 100644
+index 2ae0741..11f4177 100644
 --- a/rom/intuition/request.c
 +++ b/rom/intuition/request.c
 @@ -138,6 +138,30 @@ static VOID int_request(struct RequestActionMsg *msg,
@@ -8620,7 +9516,7 @@ index 2ae07412af..11f417787b 100644
      {
          requester->ReqLayer = CreateUpfrontHookLayer(
 diff --git a/rom/intuition/requesters.c b/rom/intuition/requesters.c
-index 72b4de0161..288e3040be 100644
+index 72b4de0..288e304 100644
 --- a/rom/intuition/requesters.c
 +++ b/rom/intuition/requesters.c
 @@ -86,7 +86,12 @@ static void ReqPrintIText(struct Screen *scr, struct DrawInfo *dri,
@@ -8638,7 +9534,7 @@ index 72b4de0161..288e3040be 100644
      if ((requester->Flags & NOREQBACKFILL) == 0)
          SetRast(rp, requester->BackFill);
 diff --git a/rom/intuition/sendintuimessage.c b/rom/intuition/sendintuimessage.c
-index 0b5f1ec16f..357cb4b327 100644
+index 0b5f1ec..357cb4b 100644
 --- a/rom/intuition/sendintuimessage.c
 +++ b/rom/intuition/sendintuimessage.c
 @@ -164,7 +164,7 @@ kprintf("======= setting messagecache\n");
@@ -8651,7 +9547,7 @@ index 0b5f1ec16f..357cb4b327 100644
          DEBUG_SENDINTUIMESSAGE(dprintf("SendIntuiMessage: Class 0x%lx Code 0x%lx Qual 0x%lx Mouse %d,%d IAddress 0x%lx\n", imsg->Class, imsg->Code, imsg->Qualifier, imsg->MouseX, imsg->MouseY, imsg->IAddress));
  
 diff --git a/rom/intuition/setwindowtitles.c b/rom/intuition/setwindowtitles.c
-index 46690d3afb..566a410863 100644
+index 46690d3..566a410 100644
 --- a/rom/intuition/setwindowtitles.c
 +++ b/rom/intuition/setwindowtitles.c
 @@ -118,6 +118,10 @@ static VOID int_setwindowtitles(struct SetWindowTitlesActionMsg *msg,
@@ -8666,7 +9562,7 @@ index 46690d3afb..566a410863 100644
      if (screenTitle != (CONST_STRPTR)~0)
      {
 diff --git a/rom/intuition/showwindow.c b/rom/intuition/showwindow.c
-index d8aa0aee35..6f41d1b435 100644
+index d8aa0ae..6f41d1b 100644
 --- a/rom/intuition/showwindow.c
 +++ b/rom/intuition/showwindow.c
 @@ -128,7 +128,8 @@ static VOID int_showwindow(struct ShowWindowActionMsg *msg,
@@ -8679,11 +9575,343 @@ index d8aa0aee35..6f41d1b435 100644
          }
  
          CheckLayers(screen, IntuitionBase);
+diff --git a/rom/intuition/strgadgets.c b/rom/intuition/strgadgets.c
+index c6fcc7b..a16888b 100644
+--- a/rom/intuition/strgadgets.c
++++ b/rom/intuition/strgadgets.c
+@@ -6,6 +6,7 @@
+ #include <proto/exec.h>
+ #include <proto/intuition.h>
+ #include <proto/graphics.h>
++#include <graphics/utf8text.h>
+ #include <proto/utility.h>
+ #include <proto/keymap.h>
+ #include <intuition/screens.h>
+@@ -203,22 +204,25 @@ void UpdateDisp(struct Gadget       *gad,
+     else /* Cursor equal to the right of disppos [ 2) or 3) ] */
+     {
+         UWORD strsize;
++        WORD end = strinfo->BufferPos + 1;
++        if (rp->Flags & RPF_UTF8)
++        {
++            while (end < strinfo->NumChars && ((UBYTE)strinfo->Buffer[end] & 0xc0) == 0x80)
++                ++end;
++        }
+ 
+         /* How many pixels are there from current 1st displayed to the cursor ? */
+         strsize = TextLength(rp,
+                              strinfo->Buffer + strinfo->DispPos,
+-                             strinfo->BufferPos - strinfo->DispPos + 1);
++                             end - strinfo->DispPos);
+ 
+         /* 2) More than fits into the gadget ? */
+         if (strsize > bbox->Width)
+         {
+             /* Compute new DispPos such that the cursor is at the right */
+-            strinfo->DispPos = strinfo->BufferPos
+-                               - TextFit(rp,
+-                                         &(strinfo->Buffer[strinfo->BufferPos]),
+-                                         strinfo->NumChars, &te, NULL, -1,
+-                                         bbox->Width, rp->Font->tf_YSize)
+-                               + 1;
++            WORD count = (rp->Flags & RPF_UTF8) ? end : strinfo->NumChars;
++            strinfo->DispPos = end - TextFit(rp, strinfo->Buffer + end - 1, count, &te, NULL, -1,
++                                            bbox->Width, rp->Font->tf_YSize);
+ 
+             D(bug("cursor right of visible area, new disppos: %d\n", strinfo->DispPos));
+         }
+@@ -234,6 +238,13 @@ void UpdateDisp(struct Gadget       *gad,
+ 
+     }
+ 
++    if (rp->Flags & RPF_UTF8)
++    {
++        strinfo->DispPos = MIN(strinfo->DispPos, strinfo->BufferPos);
++        while (strinfo->DispPos > 0 && ((UBYTE)strinfo->Buffer[strinfo->DispPos] & 0xc0) == 0x80)
++            --strinfo->DispPos;
++    }
++
+     /* Update the DispCount */
+     /* It might be necessary with special handling for centre aligned gads */
+     dispstr = &(strinfo->Buffer[strinfo->DispPos]);
+@@ -361,7 +372,11 @@ STATIC VOID GetPensAndFont(struct Gadget *gad,
+     {
+         struct StringExtend *strext;
+ 
+-        strext = ((struct StringInfo *)gad->SpecialInfo)->Extension;
++        struct StringInfo *info = (struct StringInfo *)gad->SpecialInfo;
++
++        strext = info->Extension;
++        if ((strext->InitialModes & SGM_UTF8) && UTF8Multibyte(info->Buffer, strlen(info->Buffer)))
++            rp->Flags |= RPF_UTF8;
+ 
+         if (strext->Font)
+         {
+@@ -683,11 +698,16 @@ STATIC ULONG DoSGHClick(struct SGWork *sgw, struct IntuitionBase *IntuitionBase)
+ 
+         struct TextExtent te;
+         STRPTR            dispstr = strinfo->Buffer + strinfo->DispPos;
++        UWORD             oldflags = rp->Flags;
+ 
++        /* AxRT: measure as UTF8 text the way GetPensAndFont() draws it */
++        if ((sgw->Modes & SGM_UTF8) && UTF8Multibyte(strinfo->Buffer, strlen(strinfo->Buffer)))
++            rp->Flags |= RPF_UTF8;
+         sgw->BufferPos =   strinfo->DispPos
+                            + TextFit(rp, dispstr, sgw->NumChars - strinfo->DispPos,
+                                      &te, NULL, 1,
+                                      mousex - text_left, rp->Font->tf_YSize);
++        rp->Flags = oldflags;
+         D(bug("sghclick: click inside text.\n"));
+     }
+     else /* Click not inside text */
+@@ -734,6 +754,49 @@ VOID MoveCharsLeft(STRPTR str, UWORD first, UWORD last, UWORD steps)
+ 
+ /*****************************************************************************************/
+ 
++/* AxRT: an SGM_UTF8 field that holds valid UTF-8 is drawn a character at a
++   time (GetPensAndFont()), so the cursor moves and the keys delete and insert
++   whole characters there; offsets stay byte offsets. */
++STATIC BOOL SGUtf8(struct SGWork *sgw)
++{
++    return (sgw->Modes & SGM_UTF8) && UTF8Valid(sgw->WorkBuffer, sgw->NumChars);
++}
++
++/* Bytes of the character at pos (1 outside UTF-8 mode) */
++STATIC UWORD SGCharBytes(struct SGWork *sgw, BOOL utf8, UWORD pos)
++{
++    ULONG n = utf8 ? UTF8Sequence(sgw->WorkBuffer + pos, sgw->NumChars - pos) : 1;
++
++    return n ? n : 1;
++}
++
++/* Bytes of the character before pos (1 outside UTF-8 mode) */
++STATIC UWORD SGPrevBytes(struct SGWork *sgw, BOOL utf8, UWORD pos)
++{
++    return utf8 ? pos - UTF8Previous(sgw->WorkBuffer, pos) : 1;
++}
++
++/* Font the field draws with */
++STATIC struct TextFont *SGFont(struct SGWork *sgw, struct IntuitionBase *IntuitionBase)
++{
++    struct StringInfo *strinfo = sgw->StringInfo;
++    struct Window *window = sgw->GadgetInfo->gi_Window;
++    struct TextFont *font = NULL;
++
++    if ((sgw->Gadget->Flags & GFLG_STRINGEXTEND) && strinfo->Extension->Font)
++        font = strinfo->Extension->Font;
++    else if (window)
++    {
++        struct DrawInfo *dri = GetScreenDrawInfo(window->WScreen);
++
++        font = dri->dri_Font;
++        FreeScreenDrawInfo(window->WScreen, dri);
++    }
++    return font;
++}
++
++/*****************************************************************************************/
++
+ STATIC ULONG DoSGHKey(struct SGWork *sgw, struct IntuitionBase *IntuitionBase)
+ {
+ 
+@@ -742,6 +805,7 @@ STATIC ULONG DoSGHKey(struct SGWork *sgw, struct IntuitionBase *IntuitionBase)
+     struct StringInfo   *strinfo;
+     UBYTE                letter;
+     ULONG                qual;
++    BOOL                 utf8 = SGUtf8(sgw);
+ 
+     EnterFunc(bug("DoSGHKey(sgw=%p)\n", sgw));
+ 
+@@ -771,7 +835,7 @@ STATIC ULONG DoSGHKey(struct SGWork *sgw, struct IntuitionBase *IntuitionBase)
+             if (sgw->BufferPos > 0)
+             {
+                 sgw->EditOp = EO_MOVECURSOR;
+-                sgw->BufferPos --;
++                sgw->BufferPos -= SGPrevBytes(sgw, utf8, sgw->BufferPos);
+             }
+         }
+         else if ((letter == CURSORRIGHT) && (!(qual & SHIFT)))
+@@ -781,7 +845,7 @@ STATIC ULONG DoSGHKey(struct SGWork *sgw, struct IntuitionBase *IntuitionBase)
+             if (sgw->BufferPos < sgw->NumChars)
+             {
+                 sgw->EditOp = EO_MOVECURSOR;
+-                sgw->BufferPos ++;
++                sgw->BufferPos += SGCharBytes(sgw, utf8, sgw->BufferPos);
+ 
+             }
+         }
+@@ -891,7 +955,7 @@ STATIC ULONG DoSGHKey(struct SGWork *sgw, struct IntuitionBase *IntuitionBase)
+                     D(bug("sghkey: CTRL-B\n"));
+                     if (sgw->BufferPos > 0)
+                     {
+-                        sgw->BufferPos--;
++                        sgw->BufferPos -= SGPrevBytes(sgw, utf8, sgw->BufferPos);
+                         sgw->EditOp = EO_MOVECURSOR;
+                     }
+                 }
+@@ -902,8 +966,10 @@ STATIC ULONG DoSGHKey(struct SGWork *sgw, struct IntuitionBase *IntuitionBase)
+                         D(bug("sghkey: CTRL-D\n"));
+                         if (sgw->BufferPos != sgw->NumChars)
+                         {
+-                            MoveCharsLeft(sgw->WorkBuffer, sgw->BufferPos + 1, sgw->NumChars - 1, 1);
+-                            sgw->NumChars --;
++                            UWORD steps = SGCharBytes(sgw, utf8, sgw->BufferPos);
++
++                            MoveCharsLeft(sgw->WorkBuffer, sgw->BufferPos + steps, sgw->NumChars - 1, steps);
++                            sgw->NumChars -= steps;
+                             sgw->EditOp = EO_DELFORWARD;
+                         }
+                     }
+@@ -925,7 +991,7 @@ STATIC ULONG DoSGHKey(struct SGWork *sgw, struct IntuitionBase *IntuitionBase)
+                                 D(bug("sghkey: CTRL-F\n"));
+                                 if (sgw->BufferPos != sgw->NumChars)
+                                 {
+-                                    sgw->BufferPos++;
++                                    sgw->BufferPos += SGCharBytes(sgw, utf8, sgw->BufferPos);
+                                     sgw->EditOp = EO_MOVECURSOR;
+                                 }
+                             }
+@@ -941,7 +1007,7 @@ STATIC ULONG DoSGHKey(struct SGWork *sgw, struct IntuitionBase *IntuitionBase)
+                                         D(bug("sghkey: SGM_FIXEDFIELD\n"));
+                                         if (sgw->BufferPos > 0)
+                                         {
+-                                            sgw->BufferPos--;
++                                            sgw->BufferPos -= SGPrevBytes(sgw, utf8, sgw->BufferPos);
+                                             sgw->EditOp = EO_MOVECURSOR;
+                                         }
+                                     }
+@@ -950,12 +1016,13 @@ STATIC ULONG DoSGHKey(struct SGWork *sgw, struct IntuitionBase *IntuitionBase)
+                                         if (sgw->BufferPos > 0)
+                                         {
+                                             int len;
++                                            UWORD steps = SGPrevBytes(sgw, utf8, sgw->BufferPos);
+                                             len = sgw->NumChars - sgw->BufferPos;
+-                                            memcpy(&sgw->WorkBuffer[sgw->BufferPos-1],&sgw->WorkBuffer[sgw->BufferPos],len);
++                                            memmove(&sgw->WorkBuffer[sgw->BufferPos-steps],&sgw->WorkBuffer[sgw->BufferPos],len);
+ 
+-                                            sgw->BufferPos--;
++                                            sgw->BufferPos -= steps;
+                                             sgw->WorkBuffer[sgw->BufferPos + len] = 0;
+-                                            sgw->NumChars--;
++                                            sgw->NumChars -= steps;
+                                             sgw->EditOp = EO_DELBACKWARD;
+                                         }
+                                     }
+@@ -1095,9 +1162,9 @@ STATIC ULONG DoSGHKey(struct SGWork *sgw, struct IntuitionBase *IntuitionBase)
+                     }
+                     else
+                     {
+-                        sgw->NumChars --;
+-                        sgw->BufferPos --;
+-                        steps = 1;
++                        steps = SGPrevBytes(sgw, utf8, sgw->BufferPos);
++                        sgw->NumChars -= steps;
++                        sgw->BufferPos -= steps;
+                     }
+                     MoveCharsLeft(sgw->WorkBuffer, first, last, steps);
+                     sgw->EditOp = EO_DELBACKWARD;
+@@ -1115,8 +1182,10 @@ STATIC ULONG DoSGHKey(struct SGWork *sgw, struct IntuitionBase *IntuitionBase)
+                     }
+                     else
+                     {
+-                        MoveCharsLeft(sgw->WorkBuffer, sgw->BufferPos + 1, sgw->NumChars - 1, 1);
+-                        sgw->NumChars --;
++                        UWORD steps = SGCharBytes(sgw, utf8, sgw->BufferPos);
++
++                        MoveCharsLeft(sgw->WorkBuffer, sgw->BufferPos + steps, sgw->NumChars - 1, steps);
++                        sgw->NumChars -= steps;
+                     }
+                     sgw->EditOp = EO_DELFORWARD;
+                 }
+@@ -1165,7 +1234,36 @@ STATIC ULONG DoSGHKey(struct SGWork *sgw, struct IntuitionBase *IntuitionBase)
+                     }
+                 } /* if (integer or string gadget) */
+ 
+-                if (sgw->EditOp != EO_BADFORMAT)
++                if (sgw->EditOp != EO_BADFORMAT && utf8 && letter >= 0x80)
++                {
++                    /* AxRT: the character of the field's font, as UTF-8 */
++                    char seq[3];
++                    UWORD n = UTF8FromNative(SGFont(sgw, IntuitionBase), letter, seq);
++                    UWORD old = 0, i;
++
++                    if ((sgw->Modes & SGM_REPLACE) && sgw->WorkBuffer[sgw->BufferPos])
++                        old = SGCharBytes(sgw, utf8, sgw->BufferPos);
++                    if (!n)
++                        sgw->EditOp = EO_BADFORMAT;
++                    else if (sgw->NumChars - old + n > strinfo->MaxChars - 1)
++                        sgw->EditOp = EO_NOOP;
++                    else
++                    {
++                        if (old)
++                        {
++                            MoveCharsLeft(sgw->WorkBuffer, sgw->BufferPos + old, sgw->NumChars - 1, old);
++                            sgw->NumChars -= old;
++                        }
++                        for (i = sgw->NumChars; i > sgw->BufferPos; i --)
++                            sgw->WorkBuffer[i + n - 1] = sgw->WorkBuffer[i - 1];
++                        for (i = 0; i < n; i ++)
++                            sgw->WorkBuffer[sgw->BufferPos + i] = seq[i];
++                        sgw->NumChars += n;
++                        sgw->BufferPos += n;
++                        sgw->EditOp = old ? EO_REPLACECHAR : EO_INSERTCHAR;
++                    }
++                }
++                else if (sgw->EditOp != EO_BADFORMAT)
+                 {
+ 
+                     if ((sgw->Modes & SGM_REPLACE) && (sgw->WorkBuffer[sgw->BufferPos]))
+@@ -1418,9 +1516,14 @@ VOID UpdateStrGadget(struct Gadget  *gad,
+         {
+             SetABPenDrMd(rp, pens[STRTEXTPEN], pens[CURSORPEN], JAM2);
+             Move(rp, text_left, text_top);
+-            Text(rp,
+-                 dispstr + cursoroffset,
+-                 1 );
++            if (rp->Flags & RPF_UTF8)
++            {
++                ULONG size = UTF8Sequence(dispstr + cursoroffset, strinfo->NumChars - strinfo->BufferPos);
++                if (size)
++                    Text(rp, dispstr + cursoroffset, size);
++            }
++            else
++                Text(rp, dispstr + cursoroffset, 1);
+         }
+         else
+         {
 diff --git a/rom/intuition/windecorclass.c b/rom/intuition/windecorclass.c
-index f96860f1c9..1e22289bbc 100644
+index f96860f..6f799d2 100644
 --- a/rom/intuition/windecorclass.c
 +++ b/rom/intuition/windecorclass.c
-@@ -1146,7 +1146,9 @@ IPTR WinDecorClass__WDM_DRAW_WINBORDER(Class *cl, Object *obj, struct wdpDrawWin
+@@ -28,6 +28,7 @@
+ #include <proto/exec.h>
+ #include <proto/intuition.h>
+ #include <proto/graphics.h>
++#include <graphics/utf8text.h>
+ #include <proto/utility.h>
+ 
+ #include <proto/alib.h>
+@@ -976,7 +977,11 @@ IPTR INTERNAL_WDM_DRAW_WINTITLE(Class *cl, Object *obj, struct wdpDrawWinBorder
+         tf = DRI(msg->wdp_Dri)->dri_Font;
+         SetFont(rp, tf);
+ 
++        UWORD flags = rp->Flags;
++
+         titlelen = strlen(window->Title);
++        if (UTF8Multibyte(window->Title, titlelen))
++            rp->Flags |= RPF_UTF8;
+         textlen = TextFit(rp
+                           , window->Title
+                           , titlelen
+@@ -996,6 +1001,7 @@ IPTR INTERNAL_WDM_DRAW_WINTITLE(Class *cl, Object *obj, struct wdpDrawWinBorder
+             Move(rp, left, ypad + tf->tf_Baseline + ((window->BorderTop - tf->tf_YSize) >> 1));
+             Text(rp, window->Title, textlen);
+         }
++        rp->Flags = flags;
+     }
+ 
+     return TRUE;
+@@ -1146,7 +1152,9 @@ IPTR WinDecorClass__WDM_DRAW_WINBORDER(Class *cl, Object *obj, struct wdpDrawWin
          Draw(rp, right, window->BorderTop - 2);
      }
  
@@ -8695,7 +9923,7 @@ index f96860f1c9..1e22289bbc 100644
      return TRUE;
  }
 diff --git a/rom/intuition/windowclasses.c b/rom/intuition/windowclasses.c
-index 307a015507..bd04900245 100644
+index 307a015..bd04900 100644
 --- a/rom/intuition/windowclasses.c
 +++ b/rom/intuition/windowclasses.c
 @@ -362,6 +362,21 @@ IPTR DragBarClass__GM_GOACTIVE(Class *cl, struct Gadget *g, struct gpInput *msg)
@@ -8784,7 +10012,7 @@ index 307a015507..bd04900245 100644
          if (OPAQUESIZE && data->drag_canceled)
          {
 diff --git a/rom/lddemon/lddemon.c b/rom/lddemon/lddemon.c
-index 9ca69d7d1c..95654d2bc9 100644
+index 9ca69d7..95654d2 100644
 --- a/rom/lddemon/lddemon.c
 +++ b/rom/lddemon/lddemon.c
 @@ -509,10 +509,14 @@ static void LDReleaseObject(struct LDObjectNode *object, struct ExecBase *SysBas
@@ -8861,7 +10089,7 @@ index 9ca69d7d1c..95654d2bc9 100644
              struct Library *nextDev = (struct Library *)library->lib_Node.ln_Succ;
              RemDevice((struct Device *)library);
 diff --git a/rom/oop/support.c b/rom/oop/support.c
-index a447bcb04d..8aaa27c8b2 100644
+index a447bcb..8aaa27c 100644
 --- a/rom/oop/support.c
 +++ b/rom/oop/support.c
 @@ -139,7 +139,8 @@ BOOL init_methodbase(CONST_STRPTR interface_id, ULONG methodbase, ULONG *methodb
@@ -8884,7 +10112,7 @@ index a447bcb04d..8aaa27c8b2 100644
          }
      }
 diff --git a/rom/timer/getsystime.c b/rom/timer/getsystime.c
-index 6a224594d3..7deb7b8e46 100644
+index 6a22459..7deb7b8 100644
 --- a/rom/timer/getsystime.c
 +++ b/rom/timer/getsystime.c
 @@ -55,8 +55,10 @@
@@ -8899,7 +10127,7 @@ index 6a224594d3..7deb7b8e46 100644
      Enable();
  
 diff --git a/rom/timer/getuptime.c b/rom/timer/getuptime.c
-index 2f2e876e7e..59b21979ac 100644
+index 2f2e876..59b2197 100644
 --- a/rom/timer/getuptime.c
 +++ b/rom/timer/getuptime.c
 @@ -57,8 +57,10 @@
@@ -8914,7 +10142,7 @@ index 2f2e876e7e..59b21979ac 100644
      Enable();
  
 diff --git a/rom/timer/lowlevel.c b/rom/timer/lowlevel.c
-index 80f6384bad..6972bc85fc 100644
+index 80f6384..6972bc8 100644
 --- a/rom/timer/lowlevel.c
 +++ b/rom/timer/lowlevel.c
 @@ -132,8 +132,10 @@ BOOL common_BeginIO(struct timerequest *timereq, struct TimerBase *TimerBase)
@@ -9001,7 +10229,7 @@ index 80f6384bad..6972bc85fc 100644
  
                  replyit = FALSE;
 diff --git a/rom/timer/timer_intern.h b/rom/timer/timer_intern.h
-index a86fec3f82..e9c1050dc0 100644
+index a86fec3..e9c1050 100644
 --- a/rom/timer/timer_intern.h
 +++ b/rom/timer/timer_intern.h
 @@ -85,6 +85,36 @@ void TimerProcessVBlank(struct TimerBase *TimerBase, struct ExecBase *SysBase, B
@@ -9042,7 +10270,7 @@ index a86fec3f82..e9c1050dc0 100644
  static inline void vblank_Cause(struct ExecBase *SysBase)
  {
 diff --git a/workbench/c/shellcommands/EndCLI.c b/workbench/c/shellcommands/EndCLI.c
-index 360deb17d6..2efd5a4287 100644
+index 360deb1..2efd5a4 100644
 --- a/workbench/c/shellcommands/EndCLI.c
 +++ b/workbench/c/shellcommands/EndCLI.c
 @@ -60,6 +60,14 @@ AROS_SH0(EndCLI, 41.3)
@@ -9061,7 +10289,7 @@ index 360deb17d6..2efd5a4287 100644
  
          cli->cli_Background = DOSTRUE;
 diff --git a/workbench/c/shellcommands/Execute.c b/workbench/c/shellcommands/Execute.c
-index 3146b6f6d5..14fc57b4d9 100644
+index 3146b6f..14fc57b 100644
 --- a/workbench/c/shellcommands/Execute.c
 +++ b/workbench/c/shellcommands/Execute.c
 @@ -145,12 +145,29 @@ AROS_SHA(STRPTR, ,ARGUMENTS, /F, NULL))
@@ -9098,7 +10326,7 @@ index 3146b6f6d5..14fc57b4d9 100644
          if (tmpfile)
          {
 diff --git a/workbench/classes/datatypes/picture/pictureclass.c b/workbench/classes/datatypes/picture/pictureclass.c
-index eea8560790..24d61fecb5 100644
+index eea8560..24d61fe 100644
 --- a/workbench/classes/datatypes/picture/pictureclass.c
 +++ b/workbench/classes/datatypes/picture/pictureclass.c
 @@ -1430,6 +1430,18 @@ IPTR DT_FrameBox(struct IClass *cl, struct Gadget *g, struct dtFrameBox *msg)
@@ -9121,7 +10349,7 @@ index eea8560790..24d61fecb5 100644
      if(msg->dtf_FrameInfo)
      {
 diff --git a/workbench/devs/clipboard/clipboard.c b/workbench/devs/clipboard/clipboard.c
-index 49de4ca65c..15c9fb711a 100644
+index 49de4ca..15c9fb7 100644
 --- a/workbench/devs/clipboard/clipboard.c
 +++ b/workbench/devs/clipboard/clipboard.c
 @@ -108,6 +108,121 @@ static const UWORD putch[] = {0x16c0, 0x4e75};
@@ -9332,7 +10560,7 @@ index 49de4ca65c..15c9fb711a 100644
          if(CBUn->cu_PostRequesters.mlh_Head->mln_Succ != NULL)
          {
 diff --git a/workbench/devs/clipboard/clipboard_intern.h b/workbench/devs/clipboard/clipboard_intern.h
-index 7157fdb251..45953f5b78 100644
+index 7157fdb..45953f5 100644
 --- a/workbench/devs/clipboard/clipboard_intern.h
 +++ b/workbench/devs/clipboard/clipboard_intern.h
 @@ -49,6 +49,8 @@ struct ClipboardUnit
@@ -9345,7 +10573,7 @@ index 7157fdb251..45953f5b78 100644
      struct SatisfyMsg       cu_Satisfy;
      struct MsgPort         *cu_PostPort;    /* Port to post message to when a
 diff --git a/workbench/libs/asl/aslrequest.c b/workbench/libs/asl/aslrequest.c
-index 49b9ed5ce5..fa66da1783 100644
+index 49b9ed5..fa66da1 100644
 --- a/workbench/libs/asl/aslrequest.c
 +++ b/workbench/libs/asl/aslrequest.c
 @@ -10,12 +10,126 @@
@@ -9492,7 +10720,7 @@ index 49b9ed5ce5..fa66da1783 100644
  
 diff --git a/workbench/libs/asl/axrt_filechooser.h b/workbench/libs/asl/axrt_filechooser.h
 new file mode 100644
-index 0000000000..6d23effff3
+index 0000000..6d23eff
 --- /dev/null
 +++ b/workbench/libs/asl/axrt_filechooser.h
 @@ -0,0 +1,30 @@
@@ -9527,7 +10755,7 @@ index 0000000000..6d23effff3
 +
 +#endif
 diff --git a/workbench/libs/asl/filereqhooks.c b/workbench/libs/asl/filereqhooks.c
-index 2360116915..8ed7a2a6fc 100644
+index 2360116..8ed7a2a 100644
 --- a/workbench/libs/asl/filereqhooks.c
 +++ b/workbench/libs/asl/filereqhooks.c
 @@ -1469,7 +1469,12 @@ STATIC ULONG FRHandleEvents(struct LayoutData *ld, struct AslBase_intern *AslBas
@@ -9545,7 +10773,7 @@ index 2360116915..8ed7a2a6fc 100644
                              FRSetFile(ifreq->ifr_File, ld, AslBase);
                          }
 diff --git a/workbench/libs/asl/filereqsupport.c b/workbench/libs/asl/filereqsupport.c
-index 438c086455..4fe9c7a02c 100644
+index 438c086..4fe9c7a 100644
 --- a/workbench/libs/asl/filereqsupport.c
 +++ b/workbench/libs/asl/filereqsupport.c
 @@ -729,6 +729,16 @@ BOOL FRGetVolumes(struct LayoutData *ld, struct AslBase_intern *AslBase)
@@ -9566,7 +10794,7 @@ index 438c086455..4fe9c7a02c 100644
          {
              if (dlist->dol_Name)
 diff --git a/workbench/libs/commodities/activatecxobj.c b/workbench/libs/commodities/activatecxobj.c
-index 05b477a143..043943cf0c 100644
+index 05b477a..043943c 100644
 --- a/workbench/libs/commodities/activatecxobj.c
 +++ b/workbench/libs/commodities/activatecxobj.c
 @@ -91,6 +91,8 @@
@@ -9579,7 +10807,7 @@ index 05b477a143..043943cf0c 100644
  
      AROS_LIBFUNC_EXIT
 diff --git a/workbench/libs/commodities/attachcxobj.c b/workbench/libs/commodities/attachcxobj.c
-index 44971516a3..3f66116839 100644
+index 4497151..3f66116 100644
 --- a/workbench/libs/commodities/attachcxobj.c
 +++ b/workbench/libs/commodities/attachcxobj.c
 @@ -80,6 +80,8 @@
@@ -9592,7 +10820,7 @@ index 44971516a3..3f66116839 100644
      AROS_LIBFUNC_EXIT
  } /* AttachCxObject */
 diff --git a/workbench/libs/commodities/commodities_init.c b/workbench/libs/commodities/commodities_init.c
-index e9b7fe1988..499c83065a 100644
+index e9b7fe1..499c830 100644
 --- a/workbench/libs/commodities/commodities_init.c
 +++ b/workbench/libs/commodities/commodities_init.c
 @@ -83,6 +83,7 @@ BOOL InitCx(struct CommoditiesBase *CxBase)
@@ -9604,7 +10832,7 @@ index e9b7fe1988..499c83065a 100644
      NEWLIST(&CxBase->cx_MessageList);
      NEWLIST(&CxBase->cx_GeneratedInputEvents);
 diff --git a/workbench/libs/commodities/commodities_inputhandler.c b/workbench/libs/commodities/commodities_inputhandler.c
-index 62c8689f8c..c1a7a80276 100644
+index 62c8689..c1a7a80 100644
 --- a/workbench/libs/commodities/commodities_inputhandler.c
 +++ b/workbench/libs/commodities/commodities_inputhandler.c
 @@ -82,7 +82,16 @@ AROS_UFH2(struct InputEvent *, CxTree,
@@ -9626,7 +10854,7 @@ index 62c8689f8c..c1a7a80276 100644
      if (IsListEmpty(&CxBase->cx_BrokerList))
      {
 diff --git a/workbench/libs/commodities/cxintern.h b/workbench/libs/commodities/cxintern.h
-index ea8dbbd904..6ec1fa1cd2 100644
+index ea8dbbd..6ec1fa1 100644
 --- a/workbench/libs/commodities/cxintern.h
 +++ b/workbench/libs/commodities/cxintern.h
 @@ -126,6 +126,7 @@ struct CommoditiesBase
@@ -9647,7 +10875,7 @@ index ea8dbbd904..6ec1fa1cd2 100644
  
  /* Locate library bases */
 diff --git a/workbench/libs/commodities/enqueuecxobj.c b/workbench/libs/commodities/enqueuecxobj.c
-index c559f4b215..8a3509964b 100644
+index c559f4b..8a35099 100644
 --- a/workbench/libs/commodities/enqueuecxobj.c
 +++ b/workbench/libs/commodities/enqueuecxobj.c
 @@ -86,5 +86,7 @@
@@ -9660,7 +10888,7 @@ index c559f4b215..8a3509964b 100644
  } /* EnqueueCxObj */
 diff --git a/workbench/libs/commodities/hosthotkeys.c b/workbench/libs/commodities/hosthotkeys.c
 new file mode 100644
-index 0000000000..e7696df3d3
+index 0000000..e7696df
 --- /dev/null
 +++ b/workbench/libs/commodities/hosthotkeys.c
 @@ -0,0 +1,160 @@
@@ -9825,7 +11053,7 @@ index 0000000000..e7696df3d3
 +    FreeVec(ix);
 +}
 diff --git a/workbench/libs/commodities/insertcxobj.c b/workbench/libs/commodities/insertcxobj.c
-index 86dc28483f..e4776dca1c 100644
+index 86dc284..e4776dc 100644
 --- a/workbench/libs/commodities/insertcxobj.c
 +++ b/workbench/libs/commodities/insertcxobj.c
 @@ -84,5 +84,7 @@
@@ -9837,7 +11065,7 @@ index 86dc28483f..e4776dca1c 100644
      AROS_LIBFUNC_EXIT
  } /* InsertCxObj */
 diff --git a/workbench/libs/commodities/mmakefile.src b/workbench/libs/commodities/mmakefile.src
-index 7635a11e2a..3073da4bd6 100644
+index 7635a11..3073da4 100644
 --- a/workbench/libs/commodities/mmakefile.src
 +++ b/workbench/libs/commodities/mmakefile.src
 @@ -3,7 +3,7 @@ include $(SRCDIR)/config/aros.cfg
@@ -9850,7 +11078,7 @@ index 7635a11e2a..3073da4bd6 100644
  FUNCS := activatecxobj \
  	 addievents \
 diff --git a/workbench/libs/commodities/removecxobj.c b/workbench/libs/commodities/removecxobj.c
-index 7fa7449e29..55c4f44e90 100644
+index 7fa7449..55c4f44 100644
 --- a/workbench/libs/commodities/removecxobj.c
 +++ b/workbench/libs/commodities/removecxobj.c
 @@ -86,6 +86,8 @@ VOID RemoveHandler(struct CommoditiesBase *CxBase);
@@ -9863,7 +11091,7 @@ index 7fa7449e29..55c4f44e90 100644
  } /* RemoveCxObj */
  
 diff --git a/workbench/libs/commodities/setfilter.c b/workbench/libs/commodities/setfilter.c
-index 0eac93c6b4..5e48b1cc99 100644
+index 0eac93c..5e48b1c 100644
 --- a/workbench/libs/commodities/setfilter.c
 +++ b/workbench/libs/commodities/setfilter.c
 @@ -89,6 +89,8 @@
@@ -9876,7 +11104,7 @@ index 0eac93c6b4..5e48b1cc99 100644
      AROS_LIBFUNC_EXIT
  } /* SetFilter */
 diff --git a/workbench/libs/commodities/setfilterix.c b/workbench/libs/commodities/setfilterix.c
-index b06e09e2d4..e62c892291 100644
+index b06e09e..e62c892 100644
 --- a/workbench/libs/commodities/setfilterix.c
 +++ b/workbench/libs/commodities/setfilterix.c
 @@ -91,6 +91,8 @@
@@ -9888,8 +11116,75 @@ index b06e09e2d4..e62c892291 100644
      
      AROS_LIBFUNC_EXIT
  } /* SetFilterIX */
+diff --git a/workbench/libs/diskfont/bullet.c b/workbench/libs/diskfont/bullet.c
+index 970c06b..1b6f391 100644
+--- a/workbench/libs/diskfont/bullet.c
++++ b/workbench/libs/diskfont/bullet.c
+@@ -13,6 +13,10 @@
+ #include <diskfont/glyph.h>
+ #include <aros/macros.h>
+ #include <aros/debug.h>
++#include <graphics/utf8text.h>
++
++/* The freetype2 engine's optional 256-word mapping for single-byte glyphs. */
++#define FT_OutlineCodePage (OT_Level1 | OT_Indirect | 0x102)
+ 
+ #include <proto/exec.h>
+ #include <proto/dos.h>
+@@ -491,7 +495,7 @@ static BOOL OTAG_GetAAGlyphMaps(struct GlyphEngine *ge,
+ /****************************************************************************************/
+ 
+ struct AADiskFontHeader *OTAG_AllocFontStruct(STRPTR name, UWORD numchars, LONG gfxwidth,
+-                                              LONG fontheight, struct DiskfontBase *DiskfontBase)
++                                              LONG fontheight, BOOL has_codepage, struct DiskfontBase *DiskfontBase)
+ {
+     struct AADiskFontHeader *dfh;
+     APTR                     charkern;
+@@ -502,7 +506,8 @@ struct AADiskFontHeader *OTAG_AllocFontStruct(STRPTR name, UWORD numchars, LONG
+     BOOL                     ok = FALSE;
+ 
+     dfh = prevsegment = AllocSegment(prevsegment,
+-                                     sizeof(*dfh) + sizeof(struct TagItem) * 5,
++                                     sizeof(*dfh) + sizeof(struct TagItem) * 5 +
++                                         (has_codepage ? 256 * sizeof(UWORD) : 0),
+                                      MEMF_ANY | MEMF_CLEAR,
+                                      DiskfontBase);
+ 
+@@ -996,10 +1001,15 @@ struct TextFont *OTAG_ReadOutlineFont(struct TTextAttr *attr, struct TTextAttr *
+         return NULL;
+     }
+ 
++    const UWORD *codepage = NULL;
++    if (strcmp(enginename, "freetype2") == 0)
++        codepage = (const UWORD *)GetTagData(FT_OutlineCodePage, 0, otag->tags);
++
+     dfh = OTAG_AllocFontStruct(reqattr->tta_Name,
+                                hichar - lochar + 2,
+                                gfxwidth,
+                                reqattr->tta_YSize,
++                               codepage != NULL,
+                                DiskfontBase);
+     if (!dfh)
+     {
+@@ -1059,8 +1069,14 @@ struct TextFont *OTAG_ReadOutlineFont(struct TTextAttr *attr, struct TTextAttr *
+         tags[1].ti_Data = (xdpi << 16) | ydpi;
+         tags[2].ti_Tag  = OT_DotSize;
+         tags[2].ti_Data = (100 << 16) | 100;
+-        tags[3].ti_Tag  = TAG_DONE;
+-        tags[3].ti_Data = 0;
++        unsigned int end = 3;
++        if (codepage)
++        {
++            UWORD *copy = (UWORD *)(tags + 5);
++            CopyMem((APTR)codepage, copy, 256 * sizeof(*copy));
++            tags[end++] = (struct TagItem){TA_AxRTCodePage, (IPTR)copy};
++        }
++        tags[end] = (struct TagItem){TAG_DONE, 0};
+ 
+         ExtendFont(&dfh->dfh_TF.ctf_TF, tags);
+     }
 diff --git a/workbench/libs/icon/diskobjPNGio.c b/workbench/libs/icon/diskobjPNGio.c
-index f4ec0ce46c..64fa0c79de 100644
+index f4ec0ce..64fa0c7 100644
 --- a/workbench/libs/icon/diskobjPNGio.c
 +++ b/workbench/libs/icon/diskobjPNGio.c
 @@ -367,6 +367,8 @@ BOOL ReadIconPNG(struct DiskObject *dobj, BPTR file, struct IconBase *IconBase)
@@ -9913,7 +11208,7 @@ index f4ec0ce46c..64fa0c79de 100644
              if (!ok)
              {
 diff --git a/workbench/libs/icon/layouticon.c b/workbench/libs/icon/layouticon.c
-index 58b06e2d77..80cc18910f 100644
+index 58b06e2..80cc189 100644
 --- a/workbench/libs/icon/layouticon.c
 +++ b/workbench/libs/icon/layouticon.c
 @@ -107,6 +107,10 @@ static void ScaleRect(ULONG *Target, const ULONG *Source, int SrcWidth, int SrcH
@@ -9928,7 +11223,7 @@ index 58b06e2d77..80cc18910f 100644
          if (image->Pen) {
              for (j = 0; j < image->Pens; j++) {
 diff --git a/workbench/libs/locale/locale_init.c b/workbench/libs/locale/locale_init.c
-index a71ca7a12a..76c5bc6033 100644
+index a71ca7a..76c5bc6 100644
 --- a/workbench/libs/locale/locale_init.c
 +++ b/workbench/libs/locale/locale_init.c
 @@ -23,6 +23,41 @@ struct LocaleBase *globallocalebase = NULL;
@@ -9983,7 +11278,7 @@ index a71ca7a12a..76c5bc6033 100644
          /* Set lb_CurrentLocale *BEFORE* SetLocaleLanguage */
          IntLB(LIBBASE)->lb_CurrentLocale = IntLB(LIBBASE)->lb_DefaultLocale;
 diff --git a/workbench/libs/workbench/sendappwindowmessage.c b/workbench/libs/workbench/sendappwindowmessage.c
-index 3e840c16fd..8f9853beab 100644
+index 3e840c1..8f9853b 100644
 --- a/workbench/libs/workbench/sendappwindowmessage.c
 +++ b/workbench/libs/workbench/sendappwindowmessage.c
 @@ -69,89 +69,88 @@ static char *allocPath(char *str, APTR WorkbenchBase);

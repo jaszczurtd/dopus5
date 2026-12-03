@@ -1,6 +1,9 @@
 #include "config_lib.h"
 #include "config_menus.h"
 #include "config_buttons.h"
+#ifdef DOPUS_AXRT
+	#include "config_native.h"
+#endif
 
 IPTR LIBFUNC L_Config_Menus(REG(a0, IPCData *ipc),
 							 REG(a1, IPCData *owner_ipc),
@@ -10,6 +13,11 @@ IPTR LIBFUNC L_Config_Menus(REG(a0, IPCData *ipc),
 							 REG(d1, ULONG type),
 							 REG(d2, char *menu_path))
 {
+#ifdef DOPUS_AXRT
+	IPTR native_result;
+	if (type == MENUTYPE_USER && config_native_bank(ipc, def_bank, menu_path, "User Menus", FALSE, &native_result))
+		return native_result;
+#endif
 	config_menus_data *data;
 	IPCMessage *quit_msg = 0;
 	short undo_flag = 0, pending_quit = 0, save_flag = 0;

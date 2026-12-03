@@ -234,6 +234,18 @@ void _config_env_build_drive_list(config_env_data *data, short which)
 	data->desktop_drives[which] = list;
 }
 
+static Att_Node *find_hidden_drive(Att_List *list, const char *name)
+{
+	size_t length = strlen(name);
+	for (Att_Node *node = (Att_Node *)list->list.lh_Head; node->node.ln_Succ; node = (Att_Node *)node->node.ln_Succ)
+	{
+		const char *entry = node->node.ln_Name;
+		if (strcspn(entry, "\a") == length && !strnicmp(entry, name, length))
+			return node;
+	}
+	return NULL;
+}
+
 // Fix drives list
 void _config_env_fix_drive_list(config_env_data *data, short hide_type)
 {
@@ -265,8 +277,7 @@ void _config_env_fix_drive_list(config_env_data *data, short hide_type)
 		if (desk->data.dt_Type == hide_type)
 		{
 			// Find name in list
-			if ((node =
-					 (Att_Node *)FindNameI((struct List *)data->desktop_drives[which], (char *)(&desk->data.dt_Data))))
+			if ((node = find_hidden_drive(data->desktop_drives[which], (char *)(&desk->data.dt_Data))))
 			{
 				// Turn on
 				node->node.lve_Flags |= LVEF_SELECTED;
@@ -305,8 +316,7 @@ BOOL _config_env_update_drives_list(config_env_data *data, short hide_type)
 			BOOL keep = 1;
 
 			// Find name in list
-			if ((node =
-					 (Att_Node *)FindNameI((struct List *)data->desktop_drives[which], (char *)(&desk->data.dt_Data))))
+			if ((node = find_hidden_drive(data->desktop_drives[which], (char *)(&desk->data.dt_Data))))
 			{
 				// Deselected in list?
 				if (!(node->node.lve_Flags & LVEF_SELECTED))

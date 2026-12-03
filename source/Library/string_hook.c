@@ -25,6 +25,35 @@ For more information on Directory Opus for Windows please see:
 #include "string_hook.h"
 #include "clipboard.h"
 
+#ifdef DOPUS_AXRT
+	#include <graphics/utf8text.h>
+
+// A field of the runtime's UTF-8 mode (SGM_UTF8) draws valid UTF-8 a character
+// at a time, so the cursor keys move over whole characters there
+static BOOL string_hook_utf8(struct SGWork *work)
+{
+	return (work->Modes & SGM_UTF8) && UTF8Valid(work->PrevBuffer, work->StringInfo->NumChars);
+}
+
+// Bytes of the character at pos (1 outside UTF-8)
+static short string_hook_char_bytes(struct SGWork *work, short pos)
+{
+	ULONG n = (string_hook_utf8(work) && pos >= 0 && pos < work->StringInfo->NumChars)
+				  ? UTF8Sequence(work->PrevBuffer + pos, work->StringInfo->NumChars - pos)
+				  : 1;
+	return n ? n : 1;
+}
+
+// A position moved by a page lands on the start of a character
+static short string_hook_boundary(struct SGWork *work, short pos)
+{
+	if (string_hook_utf8(work))
+		while (pos > 0 && pos < work->StringInfo->NumChars && ((UBYTE)work->PrevBuffer[pos] & 0xc0) == 0x80)
+			--pos;
+	return pos;
+}
+#endif
+
 HookData *LIBFUNC L_GetEditHook(REG(d0, ULONG type), REG(d1, ULONG flags), REG(a0, struct TagItem *tags))
 {
 	HookData *hook;
@@ -634,7 +663,13 @@ ULONG ASM string_edit_hook(REG(a0, HookData *hook), REG(a2, struct SGWork *work)
 
 					// Normal one character left
 					else
+#ifdef DOPUS_AXRT
+						buffer_pos =
+							string_hook_utf8(work) ? (short)UTF8Previous(work->PrevBuffer, buffer_pos) : buffer_pos - 1;
+					buffer_pos = string_hook_boundary(work, buffer_pos);
+#else
 						--buffer_pos;
+#endif
 
 					// Store new buffer position
 					if (buffer_pos < 0)
@@ -683,7 +718,12 @@ ULONG ASM string_edit_hook(REG(a0, HookData *hook), REG(a2, struct SGWork *work)
 
 					// Normal one character right
 					else
+#ifdef DOPUS_AXRT
+						buffer_pos += string_hook_char_bytes(work, buffer_pos);
+					buffer_pos = string_hook_boundary(work, buffer_pos);
+#else
 						++buffer_pos;
+#endif
 
 					// Store new buffer position
 					if (buffer_pos > work->StringInfo->NumChars)
@@ -760,9 +800,17 @@ ULONG ASM string_edit_hook(REG(a0, HookData *hook), REG(a2, struct SGWork *work)
 	if (*msg != SGH_CLICK)
 		ret = 0;
 
+	if (signal)
+		string_edit_notify(hook, work);
+
+	return ret;
+}
+
+void string_edit_notify(HookData *hook, struct SGWork *work)
+{
 	// Copy of the new text for the task: Intuition writes the gadget's own
 	// buffer from the input task while the task may be reading it
-	if (signal && hook->change_copy && hook->change_copy_size && hook->change_lock)
+	if (hook->change_copy && hook->change_copy_size && hook->change_lock)
 	{
 		ObtainSemaphore(hook->change_lock);
 		stccpy(hook->change_copy, (char *)work->WorkBuffer, hook->change_copy_size);
@@ -770,8 +818,6 @@ ULONG ASM string_edit_hook(REG(a0, HookData *hook), REG(a2, struct SGWork *work)
 	}
 
 	// Task to signal?
-	if (signal && hook->change_task)
+	if (hook->change_task)
 		Signal(hook->change_task, 1 << hook->change_bit);
-
-	return ret;
 }

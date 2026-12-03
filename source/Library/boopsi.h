@@ -165,6 +165,14 @@ typedef struct
 	char *buffer;
 	struct Task *change_task;
 	short change_bit;
+#ifdef DOPUS_AXRT
+	struct Hook selection_hook;
+	struct Hook *original_hook;
+	short selection_anchor;
+	BOOL dragging;
+	BOOL extending_selection;
+	BOOL paste_mouse_selection;
+#endif
 } StringData;
 
 typedef struct

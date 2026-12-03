@@ -25,6 +25,10 @@ For more information on Directory Opus for Windows please see:
 
 #include "dopuslib.h"
 #include "layout_routines.h"
+#ifdef DOPUS_AXRT
+	#include "linux_dialog.h"
+	#include "linux_dialog_host.h"
+#endif
 
 enum {
 	GAD_SELECTION_LISTER,
@@ -126,6 +130,100 @@ const static ObjectDef _selection_list_objects[] =
 										   0,
 										   _selection_switch_tags};
 
+#ifdef DOPUS_AXRT
+static BOOL native_selection_list(Att_List *list,
+								  struct Window *parent,
+								  const char *title,
+								  short initial,
+								  const char *okay,
+								  const char *cancel,
+								  short *selection)
+{
+	char program[512], fonts[4];
+	Att_Node *node;
+	int count = 0;
+	BOOL shown = FALSE, chosen = FALSE;
+	short row = -1;
+
+	if (!linux_dialog_program(program, sizeof(program)))
+		return FALSE;
+	for (node = (Att_Node *)list->list.lh_Head; node->node.ln_Succ; node = (Att_Node *)node->node.ln_Succ)
+		if (++count == 32767)
+			return FALSE;
+	if (count == 0)
+		return FALSE;
+	const char **choices = AllocVec(count * sizeof(*choices), MEMF_ANY);
+	if (!choices)
+		return FALSE;
+	int i = 0;
+	for (node = (Att_Node *)list->list.lh_Head; node->node.ln_Succ; node = (Att_Node *)node->node.ln_Succ)
+		choices[i++] = node->node.ln_Name;
+
+	const char *buttons[] = {okay, cancel};
+	const struct DialogField field = {.page = "",
+									  .label = "",
+									  .kind = DIALOG_FIELD_LIST,
+									  .maximum = count - 1,
+									  .number = initial,
+									  .choices = choices};
+	const struct DialogForm form = {
+		.title = title,
+		.buttons = buttons,
+		.fields = &field,
+		.parent = (IPTR)parent,
+		.button_count = 2,
+		.field_count = 1,
+		.default_button = 0,
+		.cancel_button = 1,
+		.modal = parent && DOPUS_ATOMIC_LOAD(parent->FirstRequest),
+		.latin2 = GetVar("dopus/LinuxFonts", fonts, sizeof(fonts), GVF_GLOBAL_ONLY) > 0 && fonts[0] == '1',
+	};
+	DialogHost *dialog = dialoghost_form(program, &form);
+	FreeVec(choices);
+	if (!dialog)
+		return FALSE;
+
+	// Cancel, closing and quitting give -2, as the requester of Intuition
+	*selection = -2;
+	for (unsigned int idle = 0; shown || idle < 100;)
+	{
+		int value;
+		char text[16];
+		if (SetSignal(0, 0) & IPCSIG_QUIT)
+		{
+			SetSignal(0, IPCSIG_QUIT);
+			shown = TRUE;
+			break;
+		}
+		int event = dialoghost_read(dialog, 50, &value, text, sizeof(text));
+		if (event == DIALOGHOST_GONE || event == DIALOGHOST_CODE)
+			break;
+		if (event == DIALOGHOST_SHOWN)
+			shown = TRUE;
+		else if (event == DIALOGHOST_FIELD && value == 0)
+		{
+			char *end;
+			long index = strtol(text, &end, 10);
+			if (!*end && index >= -1 && index < count)
+			{
+				row = index;
+				chosen = TRUE;
+			}
+		}
+		else if (event == DIALOGHOST_BUTTON)
+		{
+			if (value == 0)
+				*selection = chosen ? row : -1;
+			break;
+		}
+		else if (event == DIALOGHOST_NONE)
+			++idle;
+	}
+	dialoghost_stop(dialog);
+	return shown;
+}
+#endif
+
 // Put up a list to pick things from
 short LIBFUNC L_SelectionList(REG(a0, Att_List *list),
 							  REG(a1, struct Window *parent),
@@ -156,6 +254,13 @@ short LIBFUNC L_SelectionList(REG(a0, Att_List *list),
 
 #if defined(__amigaos4__) || defined(__AROS__)
 	lib = dopuslibbase_global;
+#endif
+
+#ifdef DOPUS_AXRT
+	short native_selection;
+	if (!flags && list &&
+		native_selection_list(list, parent, title, selection, okay_txt, cancel_txt, &native_selection))
+		return native_selection;
 #endif
 
 	// Get dimensions

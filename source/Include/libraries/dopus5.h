@@ -2372,7 +2372,12 @@ typedef struct
 	// of a lister, 1-9 (Program/dirlist_scroll.c). Four bytes of pad: 0 in an
 	// older environment means the default of 3, no version change
 	UBYTE env_name_rows;
-	UBYTE env_pad_19[3];
+	UBYTE env_lister_spacing;  // Text row spacing in pixels + 1, zero for default
+	UBYTE env_lister_flags;	   // Linux port: ENVLF_* below, 0 in an older environment
+	UBYTE env_pad_19;
+#ifndef ENVLF_SIZE_UNITS
+	#define ENVLF_SIZE_UNITS (1 << 0)  // Sizes in KB, MB, GB, TB (of 1024) in the lister
+#endif
 
 	ULONG pad[12];	// Save recompilation
 

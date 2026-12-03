@@ -48,9 +48,43 @@ typedef ULONG _sfdc_vararg;
       LP7(0x42, ULONG, Config_ListerButtons , char *, ___name, a0, IPCData *, ___ipc, a1, IPCData *, ___owner, a2, struct Screen *, ___screen, a3, Cfg_ButtonBank *, ___bank, d0, ULONG, ___cmdlist, d1, LONG, ___init, d2,\
       , CONFIGOPUS_BASE_NAME)
 
-#define Config_Menu(___name, ___ipc, ___owner, ___screen, ___bank, ___title, ___cmdlist, ___def, ___hotkeys, ___scripts) \
-      LP10(0x48, ULONG, Config_Menu , char *, ___name, a0, IPCData *, ___ipc, a1, IPCData *, ___owner, a2, struct Screen *, ___screen, a3, Cfg_ButtonBank *, ___bank, d0, char *, ___title, d1, ULONG, ___cmdlist, d2, char *, ___def, d3, short, ___hotkeys, d4, Att_List *, ___scripts, d5,\
-      , CONFIGOPUS_BASE_NAME)
+#define Config_Menu(                                                                                     \
+	___name, ___ipc, ___owner, ___screen, ___bank, ___title, ___cmdlist, ___def, ___hotkeys, ___scripts) \
+	LP10(0x48,                                                                                           \
+		 IPTR,                                                                                           \
+		 Config_Menu,                                                                                    \
+		 char *,                                                                                         \
+		 ___name,                                                                                        \
+		 a0,                                                                                             \
+		 IPCData *,                                                                                      \
+		 ___ipc,                                                                                         \
+		 a1,                                                                                             \
+		 IPCData *,                                                                                      \
+		 ___owner,                                                                                       \
+		 a2,                                                                                             \
+		 struct Screen *,                                                                                \
+		 ___screen,                                                                                      \
+		 a3,                                                                                             \
+		 Cfg_ButtonBank *,                                                                               \
+		 ___bank,                                                                                        \
+		 d0,                                                                                             \
+		 char *,                                                                                         \
+		 ___title,                                                                                       \
+		 d1,                                                                                             \
+		 ULONG,                                                                                          \
+		 ___cmdlist,                                                                                     \
+		 d2,                                                                                             \
+		 char *,                                                                                         \
+		 ___def,                                                                                         \
+		 d3,                                                                                             \
+		 short,                                                                                          \
+		 ___hotkeys,                                                                                     \
+		 d4,                                                                                             \
+		 Att_List *,                                                                                     \
+		 ___scripts,                                                                                     \
+		 d5,                                                                                             \
+		 ,                                                                                               \
+		 CONFIGOPUS_BASE_NAME)
 
 #define Config_Menus(___ipc, ___owner, ___screen, ___menu, ___cmdlist, ___type, ___name) \
       LP7(0x4e, ULONG, Config_Menus , IPCData *, ___ipc, a0, IPCData *, ___owner, a1, struct Screen *, ___screen, a2, Cfg_ButtonBank *, ___menu, a3, ULONG, ___cmdlist, d0, ULONG, ___type, d1, char *, ___name, d2,\

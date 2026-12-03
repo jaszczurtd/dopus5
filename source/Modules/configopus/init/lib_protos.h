@@ -61,17 +61,17 @@ LIBPROTO(L_Config_ListerButtons,
          REG(d2, LONG initial));
 
 LIBPROTO(L_Config_Menu,
-		 ULONG,
+		 IPTR,
 		 REG(a0, char *menu_name),
 		 REG(a1, IPCData *ipc),
 		 REG(a2, IPCData *owner_ipc),
-         REG(a3, struct Screen *screen),
-         REG(d0, Cfg_ButtonBank *def_bank),
-         REG(d1, char *title),
-         REG(d2, IPTR command_list),
-         REG(d3, char *default_name),
-         REG(d4, short type),
-         REG(d5, Att_List *script_list));
+		 REG(a3, struct Screen *screen),
+		 REG(d0, Cfg_ButtonBank *def_bank),
+		 REG(d1, char *title),
+		 REG(d2, IPTR command_list),
+		 REG(d3, char *default_name),
+		 REG(d4, short type),
+		 REG(d5, Att_List *script_list));
 
 LIBPROTO(L_Config_Menus,
 		 IPTR,

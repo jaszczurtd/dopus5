@@ -671,6 +671,10 @@ BOOL lister_fix_horiz_len(Lister *lister)
 				length = buffer->date_length;
 				lister_check_max_length(lister, entry->de_DateBuf, &length, DISPLAY_DATE);
 				buffer->date_length = length;
+#ifdef DOPUS_AXRT
+				char date[LISTER_DATE_SIZE];
+				lister_check_max_length(lister, lister_display_date(entry, date), NULL, DISPLAY_DATE);
+#endif
 
 				// Check filetype size
 				if ((ptr = (char *)GetTagData(DE_Filetype, 0, entry->de_Tags)))
@@ -704,20 +708,15 @@ BOOL lister_fix_horiz_len(Lister *lister)
 				{
 					char buf[27];
 
-					// Convert to string
-					if (entry->de_Node.dn_Type <= ENTRY_FILE && entry->de_Size == 0)
-						strcpy(buf, string_empty);
+					// Convert to string (a directory of no size as a 0)
+					if (entry->de_Node.dn_Type > ENTRY_FILE && entry->de_Size == 0)
+						strcpy(buf, "0");
 					else
-#ifdef USE_64BIT
-						ItoaU64(&entry->de_Size,
-								buf,
-								sizeof(buf),
-								(environment->env->settings.date_flags & DATE_1000SEP) ? GUI->decimal_sep : 0);
-#else
-						Itoa(entry->de_Size,
-							 buf,
-							 (environment->env->settings.date_flags & DATE_1000SEP) ? GUI->decimal_sep : 0);
-#endif
+						lister_size_string(
+							entry,
+							buf,
+							sizeof(buf),
+							(environment->env->settings.date_flags & DATE_1000SEP) ? GUI->decimal_sep : 0);
 
 					// Check length
 					lister_check_max_length(lister, buf, &buffer->size_length, DISPLAY_SIZE);
@@ -794,10 +793,26 @@ void lister_check_max_length(Lister *lister, char *string, short *storage, short
 	if (!(lister->cur_buffer->buf_CustomWidthFlags & (1 << field)))
 	{
 		// Proportional font in lister?
-		if (lister->more_flags & LISTERF_PROP_FONT)
+		if ((lister->more_flags & LISTERF_PROP_FONT)
+#ifdef DOPUS_AXRT
+			|| lister_utf8_string(string)
+#endif
+		)
 		{
+#ifdef DOPUS_AXRT
+			struct RastPort measure = lister->text_area.rast;
+			lister_text_encoding(&measure, string);
+			len = (string) ? TextLength(&measure, string, len) : 0;
+
+			// A fixed font lays the columns out in whole cells: a UTF-8 name
+			// drawn with glyphs of another width takes whole cells too
+			if (!(lister->more_flags & LISTERF_PROP_FONT) && lister->text_area.rast.TxWidth > 0)
+				len = (len + lister->text_area.rast.TxWidth - 1) / lister->text_area.rast.TxWidth *
+					  lister->text_area.rast.TxWidth;
+#else
 			// Get length in pixels
 			len = (string) ? TextLength(&lister->text_area.rast, string, len) : 0;
+#endif
 		}
 
 		// Otherwise, calculate pixel width from font size
@@ -830,7 +845,11 @@ void lister_check_max_length_tabs(Lister *lister, char *string, short *storage, 
 	if (!(lister->cur_buffer->buf_CustomWidthFlags & (1 << field)))
 	{
 		// Get length in pixels
-		if ((len = TabbedTextExtent(&lister->text_area.rast, string, len, LISTER_TABSIZE, 0)) > 0)
+		struct RastPort measure = lister->text_area.rast;
+#ifdef DOPUS_AXRT
+		lister_text_encoding(&measure, string);
+#endif
+		if ((len = TabbedTextExtent(&measure, string, len, LISTER_TABSIZE, 0)) > 0)
 			len += lister->text_area.rast.TxWidth;
 
 		// Longest pixel length?
@@ -844,6 +863,14 @@ short lister_get_length(Lister *lister, char *string)
 {
 	short len;
 
+#ifdef DOPUS_AXRT
+	if (lister_utf8_string(string))
+	{
+		struct RastPort measure = lister->text_area.rast;
+		measure.Flags |= RPF_UTF8;
+		return TextLength(&measure, string, strlen(string));
+	}
+#endif
 	// Proportional font in lister?
 	if (lister->more_flags & LISTERF_PROP_FONT)
 	{

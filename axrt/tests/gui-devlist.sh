@@ -9,6 +9,7 @@
 # shellcheck source=lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
+devlist_before=$(lister_ids)
 dopus_cmd "+DeviceList"
 read -r -a g <<< "$(lister_window left)" || true
 shot=$TEST_WORK/devlist.xwd
@@ -42,6 +43,10 @@ dopus_cmd "+DeviceList"
 # have, and DOpus stopped. Back to names afterwards (View As, Name)
 view_as() { # <offset of the item from the click, downwards>
     local px=$((g[1] + 100)) py=$((g[2] + 10))
+    # DeviceList FULL opened listers of its own, wherever new listers go
+    # (after the Execute Command dialog of GTK over this lister's title):
+    # this lister first
+    xd windowraise "${g[0]}"; pause 0.5
     xd mousemove "$px" "$py" click 1; pause 1
     xd mousedown 3; sleep 0.5
     xd mousemove $((px + 40)) $((py + 44)); sleep 1
@@ -66,5 +71,12 @@ fi
 step "the device list in icon mode" $r
 step "the volumes in the device list in icon mode show drive-harddisk of the icon theme" $hd \
     "(${disks:-?} pixels before, ${n:-?} in icon mode)"
+
+# The listers DeviceList opened go again: the next tests find the left lister
+# by its place on the screen
+close_new_listers "$devlist_before"
+same_listers() { [[ $(lister_ids) == "$devlist_before" ]]; }
+r=1; wait_until "$(scaled 20)" same_listers && r=0
+step "the listers of the device list close" $r
 
 finish gui-devlist

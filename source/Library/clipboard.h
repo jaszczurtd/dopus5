@@ -36,6 +36,10 @@ typedef struct ClipData
 
 #define CLIP_PUTSTRING 2000
 #define CLIP_GETSTRING 2001
+#ifdef DOPUS_AXRT
+	#define CLIP_PUTSELECTION 2002
+	#define CLIP_GETSELECTION 2003
+#endif
 
 typedef struct ClipHandle
 {

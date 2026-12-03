@@ -5,7 +5,7 @@
 #
 #   run-tests.sh [--axrt-work <dir>] [--work <dir>] [--display <:n>]
 #                [--wm marco] [--only <list>] [--gui-tests <list>]
-#                [--copy-rounds <n>] [--sanitize <kind>]
+#                [--copy-rounds <n>] [--sanitize <kind>] [--deb <package>]
 #
 #   --axrt-work    AxRT work directory with the runtime build (default
 #                  ~/axrt-work, as build-all.sh leaves it)
@@ -27,6 +27,9 @@
 #   --sanitize     thread or address: the GUI tests on that diagnostic build
 #                  (make ... SANITIZE=<kind>); its reports count as failures.
 #                  Only with --only gui
+#   --deb          the tests on a package of make-deb.sh instead of the current
+#                  build: the package unpacked read-only, DOpus run from the
+#                  directory its command makes for the user
 #
 # The GUI tests need a 1280x800 screen without other windows in the middle:
 # use Xvfb unless you know the display is free. The run gets its own HOME and
@@ -47,6 +50,7 @@ gui_tests=
 copy_rounds=1
 sanitize=
 wm=
+deb=
 
 while [[ $# -gt 0 ]]; do
     case $1 in
@@ -58,6 +62,7 @@ while [[ $# -gt 0 ]]; do
     --copy-rounds) copy_rounds=$2; shift 2 ;;
     --sanitize) sanitize=$2; shift 2 ;;
     --wm) wm=$2; shift 2 ;;
+    --deb) deb=$(realpath -e "$2"); shift 2 ;;
     *) echo "run-tests: unknown argument $1" >&2; exit 2 ;;
     esac
 done
@@ -75,6 +80,7 @@ case $wm in
     ''|marco) ;;
     *) echo "run-tests: --wm takes marco" >&2; exit 2 ;;
 esac
+[[ -z $deb || -z $sanitize ]] || { echo "run-tests: --deb and --sanitize do not go together" >&2; exit 2; }
 
 sdk=$axrt_work/alt-runtimelinux-x86_64-d/bin/runtimelinux-x86_64/AROS/Development
 tools=(gcc python3 xdotool xwd xwininfo)
@@ -82,6 +88,7 @@ want memcheck && tools+=(valgrind)
 want probes && tools+=(xlogo xprop)
 [[ -z $display ]] && tools+=(Xvfb)
 [[ -n $wm ]] && tools+=("$wm" xprop xlogo wmctrl)
+[[ -n $deb ]] && tools+=(dpkg-deb)
 for t in "${tools[@]}"; do
     command -v "$t" > /dev/null || { echo "run-tests: $t is missing" >&2; exit 2; }
 done
@@ -97,15 +104,28 @@ record() { # record <name> <status>
     [[ $2 == 0 ]] || failed=$((failed + 1))
 }
 
+# the installation of an earlier --deb run is read-only
+[[ -d $work/root ]] && chmod -R u+w -- "$work"
 rm -rf "$work"
 mkdir -p "$work/logs" "$work/home" "$work/files" "$work/probes"
 logs=$work/logs
 run=$work/run
 echo "work directory: $work"
 
-# The run directory from the current build
-SANITIZE=$sanitize "$repo/axrt/prepare-run.sh" "$axrt_work" "$run" > "$logs/prepare-run.log" 2>&1 || {
-    tail -n 20 "$logs/prepare-run.log"; echo "run-tests: prepare-run.sh failed" >&2; exit 1; }
+if [[ -n $deb ]]; then
+    # The run directory of a system installation: the package unpacked and
+    # made read-only, and the user's directory that its command makes
+    # (axrt/make-deb.sh, run-dopus); the tests reach it as run
+    run=$work/home/.local/share/dopus5
+    { dpkg-deb -x "$deb" "$work/root" && chmod -R a-w -- "$work/root" &&
+        HOME=$work/home XDG_DATA_HOME=$work/home/.local/share DOPUS_INSTANCE_ONLY=1 \
+            "$work/root/usr/bin/linux-opus" && ln -s "$run" "$work/run"; } > "$logs/prepare-run.log" 2>&1 || {
+        tail -n 20 "$logs/prepare-run.log"; echo "run-tests: the installation of $deb failed" >&2; exit 1; }
+else
+    # The run directory from the current build
+    SANITIZE=$sanitize "$repo/axrt/prepare-run.sh" "$axrt_work" "$run" > "$logs/prepare-run.log" 2>&1 || {
+        tail -n 20 "$logs/prepare-run.log"; echo "run-tests: prepare-run.sh failed" >&2; exit 1; }
+fi
 
 # One global hotkey for gui-hotkey.sh: the first button of the default hotkey
 # bank (Read "Ram Disk:", Shift+Alt+R) gets BUTNF_GLOBAL in the flags of its
@@ -199,6 +219,10 @@ done
 # "Press Enter" ends at once)
 # shellcheck disable=SC2016 # $1, $@ and $TEST_WORK belong to the fake script
 printf '[ "$1" = -e ] && shift && exec "$@" >> "$TEST_WORK/x-terminal-emulator.out" 2>&1\n' >> "$work/bin/x-terminal-emulator"
+# lp also keeps what it prints in $TEST_WORK/lp.out: PrintDir hands it a
+# temporary file of the listing that DOpus deletes (gui-wrap.sh)
+# shellcheck disable=SC2016 # $f and $TEST_WORK belong to the fake script
+printf 'for f; do [ -f "$f" ] && cat "$f" >> "$TEST_WORK/lp.out"; done\n' >> "$work/bin/lp"
 # gsettings for the icon theme of the session (Program/linux_mime_host.c):
 # the name in $TEST_WORK/icon-theme while that file exists (gui-themeicons.sh
 # changes the theme in the session), every other call to the real program
@@ -210,13 +234,12 @@ printf '%s\n' '#!/bin/sh' \
     'exec /usr/bin/gsettings "$@"' > "$work/bin/gsettings"
 chmod +x "$work/bin/gsettings"
 export PATH=$work/bin:$PATH
-# the one desktop application of the run, for plain text and PNG pictures:
-# a double-click hands such files to xdg-open (gui-open.sh, gui-ramdisk.sh),
-# files of other types make DOpus ask
+# The desktop application of the run, for plain text, PNG pictures and MP4
+# video. Tests record which files reach xdg-open.
 mkdir -p "$XDG_DATA_HOME/applications"
-printf '[Desktop Entry]\nType=Application\nName=DOpus Test Viewer\nExec=true %%f\nMimeType=text/plain;image/png;\n' \
+printf '[Desktop Entry]\nType=Application\nName=DOpus Test Viewer\nExec=true %%f\nMimeType=text/plain;image/png;video/mp4;\n' \
     > "$XDG_DATA_HOME/applications/dopus-test-viewer.desktop"
-printf '[MIME Cache]\ntext/plain=dopus-test-viewer.desktop;\nimage/png=dopus-test-viewer.desktop;\n' \
+printf '[MIME Cache]\ntext/plain=dopus-test-viewer.desktop;\nimage/png=dopus-test-viewer.desktop;\nvideo/mp4=dopus-test-viewer.desktop;\n' \
     > "$XDG_DATA_HOME/applications/mimeinfo.cache"
 
 # running <pid>: the process exists and is not a zombie
@@ -282,7 +305,7 @@ fi
 start_dopus() {
     local log=$1 i
     shift
-    (cd "$run" && LD_LIBRARY_PATH=$run/lib AXRT_FORBID_DIAG=1000 exec "$@") > "$log" 2>&1 < /dev/null &
+    (cd "$run" && LD_LIBRARY_PATH=$run/lib AXRT_WINDOW_ICON=$run/window-icon.argb AXRT_FORBID_DIAG=1000 exec "$@") > "$log" 2>&1 < /dev/null &
     dopus_pid=$!
     for ((i = 0; i < ${START_LIMIT:-120}; i++)); do
         running "$dopus_pid" || return 1
@@ -886,6 +909,13 @@ if want gui; then
     echo "== GUI tests${sanitize:+ ($sanitize sanitizer)}"
     log=$logs/dopus-gui.log
     build_xwdlines || record "gui: xwdlines build" 1
+    export CLIPBOARD_PEER=$work/clipboard-peer
+    gcc -O2 -Wall -o "$CLIPBOARD_PEER" "$tests/clipboard-peer.c" -lX11 > "$logs/clipboard-peer-build.log" 2>&1 ||
+        record "gui: clipboard peer build" 1
+    # drawing into a part of a window, also with the same pixels (gui-gone.sh)
+    export DAMAGE_WATCH=$work/damage-watch
+    gcc -O2 -Wall -o "$DAMAGE_WATCH" "$tests/damage-watch.c" -lXdamage -lX11 > "$logs/damage-watch-build.log" 2>&1 ||
+        record "gui: damage-watch build" 1
     if [[ -n $sanitize ]]; then
         # the sanitizers make DOpus several times slower; run-dopus preloads
         # the runtime, one report file per process
@@ -928,6 +958,7 @@ if want gui; then
         [[ -n $wm ]] && gui_test "$log" gui-frames.sh
         # saves the environment
         gui_test "$log" gui-environment.sh
+        gui_test "$log" gui-banks.sh
         # closes the listers of the other tests: last
         gui_test "$log" gui-dual.sh
         stop_dopus gui 120
@@ -1017,6 +1048,8 @@ if want memcheck; then
         GUI_WAIT=6 GUI_PREFIX="memcheck: " gui_test "$log" gui-drag.sh
         # Show closes its own screen: the pointer the screen had must outlive it
         GUI_WAIT=6 GUI_PREFIX="memcheck: " gui_test "$log" gui-images.sh
+        # Restore in a bank editor after an environment load: no freed bank read
+        GUI_WAIT=6 GUI_PREFIX="memcheck: " gui_test "$log" gui-banks.sh
         cp "/proc/$dopus_pid/maps" "$logs/memcheck.maps" 2>/dev/null
         stop_dopus memcheck 600
     else
@@ -1074,7 +1107,7 @@ EOF
     switch=$fonts_switch
     env_file=$run/DOpus5/Environment/default
     # six rows in the lister (RAM Disk:): topaz puts all of them into a band
-    # of 52 pixels under the column titles, a font of the desktop at most
+    # of 62 pixels under the column titles, a font of the desktop at most
     # four
     for n in 1 2 3 4 5; do echo "$n" > "$AXRT_RAM_DIR/fonts-row-$n.txt"; done
     declare -A bank_height=([linux]=0 [axrt]=0)
@@ -1098,14 +1131,14 @@ EOF
             read -r -a g <<< "$(lister_window left)"
             rows=0
             if [[ ${#g[@]} == 5 ]] && xwd -root -silent > "$work/fonts-$mode.xwd"; then
-                rows=$("$XWDLINES" "$work/fonts-$mode.xwd" $((g[1] + 6)) $((g[2] + 95)) 190 52 2>/dev/null)
+                rows=$("$XWDLINES" "$work/fonts-$mode.xwd" $((g[1] + 6)) $((g[2] + 95)) 190 62 2>/dev/null)
             fi
             if [[ $mode == linux ]]; then
                 status=1; ((${rows:-0} >= 1 && ${rows:-0} <= 4)) && status=0
             else
                 status=1; ((${rows:-0} >= 6)) && status=0
             fi
-            record "fonts ($mode): rows of the lister in its band of 52 pixels ($rows)" $status
+            record "fonts ($mode): rows of the lister in its band of 62 pixels ($rows)" $status
             stop_dopus "fonts ($mode): DOpus started through run-dopus" 30
         else
             record "fonts ($mode): DOpus start through run-dopus" 1
@@ -1117,6 +1150,20 @@ EOF
         status=$?
         grep '^FAIL' "$logs/probe-fonts-$mode.log"
         record "fonts ($mode): the fonts a program of the runtime gets" $status
+        if [[ $mode == linux ]]; then
+            # UTF-8 text in Linux Desktop (Open Sans, 13 pixels), whose own
+            # code page holds the Polish letters (AxRT 088): the same glyphs
+            # with and without UTF-8 around them
+            if build_probe utf8text; then
+                (cd "$run" && LD_LIBRARY_PATH=$run/lib UTF8_DESKTOP_SIZE=13 timeout 120 "$work/probes/utf8text") \
+                    > "$logs/probe-utf8text-desktop.log" 2>&1 < /dev/null
+                grep -q "^result: PASS" "$logs/probe-utf8text-desktop.log"
+                status=$?
+            else
+                status=1
+            fi
+            record "fonts (linux): UTF-8 text in the font of the desktop keeps its glyphs" $status
+        fi
     done
     # the buttons of a bank in the font of the desktop (Open Sans 10, about
     # twice the rows of topaz 8)

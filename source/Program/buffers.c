@@ -101,6 +101,9 @@ BOOL buffer_freedir(DirBuffer *buffer, BOOL clear_handler)
 
 	// Clear buffer memory
 	ClearMemHandle(buffer->memory);
+#ifdef DOPUS_AXRT
+	buffer->buf_HostSigned = FALSE;
+#endif
 
 	// Reset buffer
 	NewList((struct List *)&buffer->entry_list);

@@ -450,8 +450,10 @@ static void host_drawer(const char *path, char *dir)
 		slash[(slash == dir) ? 1 : 0] = 0;
 }
 
+enum LinuxLaunchMode { LINUX_LAUNCH_RUN, LINUX_LAUNCH_OPEN, LINUX_LAUNCH_VIDEO };
+
 // Starts a Linux program in the drawer of the file, or xdg-open on it
-static short linux_launch(const char *name, BOOL documents)
+static short linux_launch(const char *name, enum LinuxLaunchMode mode)
 {
 	char *path, *dir;
 	char *argv[3];
@@ -467,7 +469,7 @@ static short linux_launch(const char *name, BOOL documents)
 		host_drawer(path, dir);
 
 		kind = launchhost_kind(path);
-		if (kind == LAUNCH_NATIVE)
+		if (kind == LAUNCH_NATIVE && mode != LINUX_LAUNCH_VIDEO)
 		{
 			argv[0] = path;
 			argv[1] = 0;
@@ -477,8 +479,11 @@ static short linux_launch(const char *name, BOOL documents)
 
 		// xdg-open fails quietly when the desktop has no program for the
 		// type; the caller asks what to do then
-		else if (kind == LAUNCH_DOCUMENT && documents)
+		else if (kind == LAUNCH_DOCUMENT && mode != LINUX_LAUNCH_RUN &&
+				 (mode == LINUX_LAUNCH_OPEN || appshost_is_video(path)))
 		{
+			if (mode == LINUX_LAUNCH_VIDEO)
+				ret = LINUX_OPEN_UNKNOWN;
 			if (!appshost_opens(path))
 				ret = LINUX_OPEN_UNKNOWN;
 			else
@@ -498,12 +503,17 @@ static short linux_launch(const char *name, BOOL documents)
 
 short linux_open_file(const char *name)
 {
-	return linux_launch(name, TRUE);
+	return linux_launch(name, LINUX_LAUNCH_OPEN);
+}
+
+short linux_open_video(const char *name)
+{
+	return linux_launch(name, LINUX_LAUNCH_VIDEO);
 }
 
 BOOL linux_run_native(const char *name)
 {
-	return linux_launch(name, FALSE) == LINUX_OPEN_STARTED;
+	return linux_launch(name, LINUX_LAUNCH_RUN) == LINUX_OPEN_STARTED;
 }
 
 // Results of linux_lister_dir()

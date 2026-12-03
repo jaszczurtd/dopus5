@@ -470,7 +470,9 @@ enum {
 	GAD_ENVIRONMENT_LINUX_FONTS,	// Linux: listers, icons and banks in the font of the desktop
 	GAD_ENVIRONMENT_LINUX_FRAMES,	// Linux: listers and editors in the frames of the window manager
 	GAD_ENVIRONMENT_NAME_ROWS,		// Linux: most rows of a long name in a lister
+	GAD_ENVIRONMENT_SIZE_UNITS,		// Linux: sizes in KB, MB, GB... in a lister
 #endif
+	GAD_ENVIRONMENT_LISTER_SPACING,
 };
 
 enum {

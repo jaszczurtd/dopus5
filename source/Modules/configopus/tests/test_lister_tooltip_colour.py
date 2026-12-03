@@ -2,6 +2,7 @@
 """Regression checks for configurable lister toolbar tooltip colours."""
 
 from pathlib import Path
+import re
 import unittest
 
 
@@ -30,7 +31,11 @@ class ListerTooltipColourTests(unittest.TestCase):
                 self.assertIn("#define CONFIG_VERSION_17 17", source)
                 self.assertIn("UBYTE tooltip_col[2];", source)
                 self.assertRegex(source, r"(?s)ENVCOL_GAUGE,\s*\n\s*ENVCOL_TOOLTIP,")
-                self.assertIn("ULONG pad[13];", source)
+                start = source.index("UBYTE tooltip_col[2];")
+                end = source.index("char env_BackgroundPic", start)
+                widths = {"UBYTE": 1, "ULONG": 4}
+                fields = re.findall(r"^\s*(UBYTE|ULONG)\s+\w+(?:\[(\d+)\])?;", source[start:end], re.M)
+                self.assertEqual(sum(widths[kind] * int(count or 1) for kind, count in fields), 56)
 
     def test_default_and_legacy_environment_initialise_tooltip_colours(self):
         source = read_source(CONFIG_DEFAULT_C)

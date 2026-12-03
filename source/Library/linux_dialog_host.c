@@ -110,7 +110,7 @@ static void text_number(Text *t, const char *key, unsigned long value, int hex)
 }
 
 /* "text" lines: the message line by line */
-static void text_message(Text *t, const char *message)
+static void text_lines(Text *t, const char *key, const char *message)
 {
 	const char *line = message ? message : "";
 
@@ -124,7 +124,7 @@ static void text_message(Text *t, const char *message)
 			t->failed = 1;
 			return;
 		}
-		text_item(t, "text", copy);
+		text_item(t, key, copy);
 		free(copy);
 		if (!line[n])
 			break;
@@ -234,7 +234,7 @@ DialogHost *dialoghost_start(const char *program,
 	if (!dialoghost_usable(program) || count < 1)
 		return 0;
 	common_request(&req, title, parent, modal, latin2);
-	text_message(&req, message);
+	text_lines(&req, "text", message);
 	for (i = 0; i < count; i++)
 		text_item(&req, "button", labels[i]);
 	if (okay >= 0)
@@ -288,6 +288,141 @@ DialogHost *dialoghost_choose(const char *program, const struct DialogChooser *c
 	return d;
 }
 
+DialogHost *dialoghost_form(const char *program, const struct DialogForm *form)
+{
+	Text req = {0};
+	DialogHost *d;
+	const char *page = NULL;
+
+	if (!dialoghost_usable(program) || form->field_count < 1 || form->field_count > DIALOG_FORM_FIELDS_MAX ||
+		form->button_count < 1)
+		return NULL;
+	common_request(&req, form->title, form->parent, form->modal, form->latin2);
+	if (form->message)
+		text_lines(&req, "text", form->message);
+	if (form->cancel_button >= 0)
+		text_number(&req, "cancel-response", form->cancel_button, 0);
+	if (form->default_button >= 0)
+		text_number(&req, "okay", form->default_button, 0);
+	if (form->changes_only)
+		text_number(&req, "changes-only", 1, 0);
+	if (form->focus_field > 0)
+		text_number(&req, "focus-field", form->focus_field, 0);
+	for (int i = 0; i < form->button_count; ++i)
+		text_item(&req, "button", form->buttons[i]);
+	for (int i = 0; i < form->field_count; ++i)
+	{
+		const struct DialogField *field = form->fields + i;
+		char spec[128];
+
+		if (!page || strcmp(page, field->page))
+		{
+			page = field->page;
+			text_item(&req, "page", page);
+		}
+		text_item(&req, "label", field->label);
+		if (field->require_toggle)
+		{
+			snprintf(spec, sizeof(spec), "%d", field->require_toggle);
+			text_item(&req, "require-toggle", spec);
+		}
+		if (dialog_field_is_text(field->kind))
+			text_path(&req, "value", field->text);
+		if (field->kind == DIALOG_FIELD_PATH_LIST || (field->text_options & DIALOG_TEXT_HISTORY))
+		{
+			for (int choice = 0; choice < field->choice_count; ++choice)
+				text_path(&req, "path-choice", field->choices[choice]);
+		}
+		else if (field->choices)
+			for (int choice = field->minimum; choice <= field->maximum; ++choice)
+				text_item(&req, "choice", field->choices[choice - field->minimum]);
+		snprintf(spec,
+				 sizeof(spec),
+				 "%d %d %d %d %u",
+				 field->kind,
+				 field->minimum,
+				 field->maximum,
+				 field->number,
+				 field->text_options);
+		text_item(&req, "field", spec);
+	}
+	text_add(&req, "show\n", 5);
+	d = start(program, &req);
+	free(req.data);
+	return d;
+}
+
+DialogHost *dialoghost_progress(const char *program, const char *title, unsigned long parent, int cancel, int latin2)
+{
+	Text req = {0};
+	DialogHost *d;
+
+	if (!dialoghost_usable(program))
+		return NULL;
+	common_request(&req, title, parent, 0, latin2);
+	text_number(&req, "progress", cancel ? 2 : 1, 0);
+	text_add(&req, "show\n", 5);
+	d = start(program, &req);
+	free(req.data);
+	return d;
+}
+
+DialogHost *dialoghost_about(const char *program, const struct DialogAbout *about)
+{
+	static const char digits[] = "0123456789abcdef";
+	Text req = {0};
+	DialogHost *d;
+	char dimensions[64];
+	char hex[CHOOSER_PATH_HEX];
+	size_t frame_size = ((about->width + 15) / 16) * 4 * about->height;
+
+	if (!dialoghost_usable(program) || frame_size * 2 >= sizeof(hex))
+		return NULL;
+	common_request(&req, about->title, 0, 0, about->latin2);
+	text_number(&req, "about", 1, 0);
+	text_lines(&req, "text", about->info);
+	text_lines(&req, "credits", about->credits);
+	snprintf(dimensions, sizeof(dimensions), "%u %u %u", about->width, about->height, about->frames);
+	text_item(&req, "logo", dimensions);
+	for (unsigned int frame = 0; frame < about->frames; ++frame)
+	{
+		const unsigned char *src = about->logo + frame * frame_size;
+		for (size_t i = 0; i < frame_size; ++i)
+		{
+			hex[i * 2] = digits[src[i] >> 4];
+			hex[i * 2 + 1] = digits[src[i] & 15];
+		}
+		hex[frame_size * 2] = 0;
+		text_item(&req, "logo-frame", hex);
+	}
+	text_add(&req, "show\n", 5);
+	d = start(program, &req);
+	free(req.data);
+	return d;
+}
+
+int dialoghost_progress_update(DialogHost *dialog, const struct DialogProgress *progress)
+{
+	const char *parts[] = {progress->title, progress->filename, progress->info, progress->info2, progress->info3};
+	char message[1024];
+	size_t used =
+		snprintf(message, sizeof(message), "progress-state %d %d", progress->file_percent, progress->total_percent);
+
+	for (size_t i = 0; i < sizeof(parts) / sizeof(parts[0]); i++)
+	{
+		const char *part = parts[i] ? parts[i] : "";
+		size_t size = strlen(part);
+		if (used + 2 * size + 3 > sizeof(message))
+			return 0;
+		message[used++] = ' ';
+		chooser_encode(message + used, part);
+		used += 2 * size;
+	}
+	message[used++] = '\n';
+	// A frozen progress window must not block the operation it describes.
+	return send(dialog->fd, message, used, MSG_NOSIGNAL | MSG_DONTWAIT) == (ssize_t)used;
+}
+
 /************************************ Answer ************************************/
 
 /* A whole line in the buffer: its event; the line leaves the buffer */
@@ -319,6 +454,19 @@ static int take_line(DialogHost *d, int *value, char *path, unsigned long capaci
 		event = chooser_decode(path, d->buf + 6, capacity) ? DIALOGHOST_MATCH : DIALOGHOST_GONE;
 	else if (path && !strncmp(d->buf, "pattern ", 8))
 		event = chooser_decode(path, d->buf + 8, capacity) ? DIALOGHOST_PATTERN : DIALOGHOST_GONE;
+	else if (path && (!strncmp(d->buf, "field ", 6) || !strncmp(d->buf, "items ", 6) || !strncmp(d->buf, "item ", 5)))
+	{
+		char *data;
+		char *start = strchr(d->buf, ' ') + 1;
+
+		*value = strtol(start, &data, 10);
+		if (data == start || *data != ' ' || !chooser_decode(path, data + 1, capacity))
+			event = DIALOGHOST_GONE;
+		else if (d->buf[0] == 'f')
+			event = DIALOGHOST_FIELD;
+		else
+			event = d->buf[4] == 's' ? DIALOGHOST_ITEMS : DIALOGHOST_ITEM;
+	}
 	memmove(d->buf, d->buf + len, d->used - len);
 	d->used -= len;
 	return event;
@@ -376,7 +524,13 @@ void dialoghost_filter_reply(DialogHost *d, int success)
 void dialoghost_activate(DialogHost *d)
 {
 	if (d && d->fd >= 0)
-		send_all(d->fd, "activate\n", 9);
+		send(d->fd, "activate\n", 9, MSG_NOSIGNAL | MSG_DONTWAIT);
+}
+
+void dialoghost_hide(DialogHost *d)
+{
+	if (d && d->fd >= 0)
+		send(d->fd, "hide\n", 5, MSG_NOSIGNAL | MSG_DONTWAIT);
 }
 
 void dialoghost_stop(DialogHost *d)
@@ -385,7 +539,7 @@ void dialoghost_stop(DialogHost *d)
 		return;
 	if (d->fd >= 0)
 	{
-		send_all(d->fd, "quit\n", 5);
+		send(d->fd, "quit\n", 5, MSG_NOSIGNAL | MSG_DONTWAIT);
 		close(d->fd);
 	}
 	if (d->pid > 0)

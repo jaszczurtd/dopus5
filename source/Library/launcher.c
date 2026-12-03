@@ -377,6 +377,9 @@ void SAVEDS launcher_proc(void)
 	struct MsgPort *reply_port;
 	IPCMessage *pending_quit = 0;
 	struct TimerHandle *timer, *secondtimer = 0;
+#ifdef DOPUS_AXRT
+	char *mouse_selection = NULL;
+#endif
 
 	// Do startup
 	if (!(ipc = L_IPC_ProcStartup((IPTR *)&data, 0)))
@@ -810,6 +813,32 @@ void SAVEDS launcher_proc(void)
 				//				do_mufs_logout((struct LoginPkt *)msg->data_free);
 			}
 
+#ifdef DOPUS_AXRT
+			// The mouse selection belongs to this process and is independent of Ctrl+C.
+			else if (msg->command == CLIP_PUTSELECTION || msg->command == CLIP_GETSELECTION)
+			{
+				ClipData *clip = msg->data;
+
+				clip->result = 0;
+				if (msg->command == CLIP_PUTSELECTION)
+				{
+					char *copy = AllocVec(clip->length + 1, 0);
+
+					if (copy)
+					{
+						memcpy(copy, clip->string, clip->length);
+						copy[clip->length] = 0;
+						FreeVec(mouse_selection);
+						mouse_selection = copy;
+					}
+				}
+				else if (mouse_selection)
+				{
+					stccpy(clip->string, mouse_selection, clip->length);
+					clip->result = strlen(clip->string);
+				}
+			}
+#endif
 			// Clip something
 			else if (msg->command == CLIP_PUTSTRING || msg->command == CLIP_GETSTRING)
 			{
@@ -955,6 +984,8 @@ void SAVEDS launcher_proc(void)
 	DeleteMsgPort(reply_port);
 
 #ifdef DOPUS_AXRT
+	FreeVec(mouse_selection);
+
 	// The port goes when no reply is outstanding; notifications are sent
 	// under patch_lock (wb.c), so none can start meanwhile. Otherwise it
 	// stays, and late replies must not signal this task once it is gone.

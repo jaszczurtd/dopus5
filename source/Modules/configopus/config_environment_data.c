@@ -14,10 +14,12 @@
 
 // environment window dimensions (wider on Linux: the fonts of the desktop
 // are wider than their nominal size, the page names and labels did not fit)
+// and one row higher than the 13 rows of the item list, for the row spacing
+// at the bottom of the Lister Display page
 #ifdef DOPUS_AXRT
-const ConfigWindow _config_environment_window = {{POS_CENTER, POS_CENTER, 86, 14}, {0, 0, 36, 64}};
+const ConfigWindow _config_environment_window = {{POS_CENTER, POS_CENTER, 86, 15}, {0, 0, 36, 64}};
 #else
-const ConfigWindow _config_environment_window = {{POS_CENTER, POS_CENTER, 68, 14}, {0, 0, 36, 64}};
+const ConfigWindow _config_environment_window = {{POS_CENTER, POS_CENTER, 68, 15}, {0, 0, 36, 64}};
 #endif
 
 // Palette slider callback hook
@@ -318,9 +320,9 @@ const ObjectDef _config_environment_objects[] =
 		{OD_GADGET,
 		 MY_LISTVIEW_KIND,
 #ifdef DOPUS_AXRT
-		 {0, 0, 26, 13},
+		 {0, 0, 26, 14},
 #else
-		 {0, 0, 18, 13},
+		 {0, 0, 18, 14},
 #endif
 		 {2, 2, 4, 52},
 		 0,
@@ -332,9 +334,9 @@ const ObjectDef _config_environment_objects[] =
 		{OD_AREA,
 		 0,
 #ifdef DOPUS_AXRT
-		 {26, 0, SIZE_MAXIMUM, 13},
+		 {26, 0, SIZE_MAXIMUM, 14},
 #else
-		 {18, 0, SIZE_MAXIMUM, 13},
+		 {18, 0, SIZE_MAXIMUM, 14},
 #endif
 		 {8, 2, -2, 52},
 		 0,
@@ -722,6 +724,30 @@ const ObjectDef _config_environment_objects[] =
 						 PLACETEXT_RIGHT,
 						 GAD_ENVIRONMENT_STRIPED_ROWS,
 						 _environment_relative_taglist},
+
+						// Text row spacing, on the last row of the edit area
+						// (14 rows high for it)
+						{OD_GADGET,
+						 INTEGER_KIND,
+						 {14, 12, 3, 1},
+						 {5, 52, 8, 6},
+						 MSG_ENVIRONMENT_LISTER_SPACING,
+						 PLACETEXT_RIGHT,
+						 GAD_ENVIRONMENT_LISTER_SPACING,
+						 _environment_icon_int_tags},
+
+#ifdef DOPUS_AXRT
+						// Linux: sizes in KB, MB, GB... (Program/lister_show.c),
+						// beside the row spacing
+						{OD_GADGET,
+						 CHECKBOX_KIND,
+						 {40, 12, 0, 1},
+						 {5, 52, 26, 6},
+						 MSG_LINUX_SIZE_UNITS,
+						 PLACETEXT_RIGHT,
+						 GAD_ENVIRONMENT_SIZE_UNITS,
+						 _environment_relative_taglist},
+#endif
 
 						{OD_END}},
 

@@ -42,6 +42,15 @@ modify it under the terms of the AROS Public License version 1.1.
 #define MAX_BUTTONS 16
 #define MAX_LINE (CHOOSER_PATH_HEX + 16)
 
+struct FormField
+{
+	char *page, *label, *text;
+	int kind, minimum, maximum, number, require_toggle;
+	unsigned int text_options;
+	GPtrArray *choices;
+	GtkWidget *input, *container, *browse, *entry;
+};
+
 static struct
 {
 	long pid;
@@ -50,9 +59,20 @@ static struct
 	char charset[32];
 	char *title;
 	GString *text;
+	GString *credits;
 	char *labels[MAX_BUTTONS];
 	int count;
 	int okay;
+	int progress;
+	int about;
+	unsigned int logo_width, logo_height, logo_frames;
+	GPtrArray *logo;
+	struct FormField fields[DIALOG_FORM_FIELDS_MAX];
+	unsigned int field_count;
+	char *form_page, *form_label, *form_value;
+	GPtrArray *form_choices;
+	int form_cancel, form_changes_only, form_toggle;
+	unsigned int form_focus;
 	int chooser, multiple, reject_icons, editable, filter;
 	unsigned int path_capacity;
 	char *accept_label, *cancel_label;
@@ -71,6 +91,8 @@ static GHashTable *filter_results;
 static GQueue pending_matches = G_QUEUE_INIT;
 static guint filter_work;
 static gboolean filter_disconnected;
+static GtkWidget *progress_labels[4], *progress_bars[2];
+static GtkWidget *form_stack;
 
 /************************************ Request ************************************/
 
@@ -97,6 +119,44 @@ static char *read_line(void)
 	return line;
 }
 
+/* The original logo uses two word-aligned, big-endian bitplanes. */
+static gboolean add_logo_frame(const char *hex)
+{
+	static const unsigned char palette[][4] = {{0, 0, 0, 0}, {0, 0, 0, 255}, {240, 240, 240, 255}, {243, 167, 0, 255}};
+	if (!req.logo || req.logo->len == req.logo_frames)
+		return FALSE;
+	unsigned int row_bytes = ((req.logo_width + 15) / 16) * 2;
+	unsigned int plane_size = row_bytes * req.logo_height;
+	if (strlen(hex) != plane_size * 4)
+		return FALSE;
+	unsigned char *planes = g_malloc(plane_size * 2);
+	for (unsigned int i = 0; i < plane_size * 2; ++i)
+	{
+		int hi = chooser_digit(hex[i * 2]);
+		int lo = chooser_digit(hex[i * 2 + 1]);
+		if (hi < 0 || lo < 0)
+		{
+			g_free(planes);
+			return FALSE;
+		}
+		planes[i] = hi * 16 + lo;
+	}
+	GdkPixbuf *frame = gdk_pixbuf_new(GDK_COLORSPACE_RGB, TRUE, 8, req.logo_width, req.logo_height);
+	int stride = gdk_pixbuf_get_rowstride(frame);
+	unsigned char *pixels = gdk_pixbuf_get_pixels(frame);
+	for (unsigned int y = 0; y < req.logo_height; ++y)
+		for (unsigned int x = 0; x < req.logo_width; ++x)
+		{
+			unsigned int bit = 7 - (x % 8);
+			unsigned int offset = y * row_bytes + x / 8;
+			unsigned int pen = ((planes[offset + plane_size] >> bit) & 1) * 2 + ((planes[offset] >> bit) & 1);
+			memcpy(pixels + y * stride + x * 4, palette[pen], 4);
+		}
+	g_free(planes);
+	g_ptr_array_add(req.logo, frame);
+	return TRUE;
+}
+
 /* Reads the request up to "show"; FALSE when it ended before */
 static gboolean read_request(void)
 {
@@ -104,8 +164,10 @@ static gboolean read_request(void)
 
 	strcpy(req.charset, "ISO-8859-1");
 	req.okay = -1;
+	req.form_cancel = -1;
 	req.path_capacity = 256;
 	req.text = g_string_new(0);
+	req.credits = g_string_new(0);
 	while ((line = read_line()))
 	{
 		char *value = strchr(line, ' ');
@@ -115,7 +177,8 @@ static gboolean read_request(void)
 		else
 			value = line + strlen(line);
 		if (!strcmp(line, "show"))
-			return req.chooser || req.count > 0;
+			return req.chooser || req.progress || req.count > 0 ||
+				   (req.about && req.logo && req.logo->len == req.logo_frames);
 		if (!strcmp(line, "pid"))
 			req.pid = strtol(value, 0, 10);
 		else if (!strcmp(line, "parent"))
@@ -136,6 +199,99 @@ static gboolean read_request(void)
 			req.labels[req.count++] = g_strdup(value);
 		else if (!strcmp(line, "okay"))
 			req.okay = atoi(value);
+		else if (!strcmp(line, "focus-field"))
+			req.form_focus = strtoul(value, NULL, 10);
+		else if (!strcmp(line, "progress"))
+			req.progress = atoi(value);
+		else if (!strcmp(line, "about"))
+			req.about = atoi(value);
+		else if (!strcmp(line, "logo"))
+		{
+			if (req.logo || sscanf(value, "%u %u %u", &req.logo_width, &req.logo_height, &req.logo_frames) != 3 ||
+				!req.logo_width || req.logo_width > 128 || !req.logo_height || req.logo_height > 128 ||
+				!req.logo_frames || req.logo_frames > 64)
+				return FALSE;
+			req.logo = g_ptr_array_new_with_free_func(g_object_unref);
+		}
+		else if (!strcmp(line, "logo-frame"))
+		{
+			if (!add_logo_frame(value))
+				return FALSE;
+		}
+		else if (!strcmp(line, "credits"))
+		{
+			g_string_append(req.credits, value);
+			g_string_append_c(req.credits, '\n');
+		}
+		else if (!strcmp(line, "page"))
+		{
+			g_free(req.form_page);
+			req.form_page = g_strdup(value);
+		}
+		else if (!strcmp(line, "label"))
+		{
+			g_free(req.form_label);
+			req.form_label = g_strdup(value);
+		}
+		else if (!strcmp(line, "cancel-response"))
+			req.form_cancel = atoi(value);
+		else if (!strcmp(line, "changes-only"))
+			req.form_changes_only = atoi(value) != 0;
+		else if (!strcmp(line, "require-toggle"))
+			req.form_toggle = atoi(value);
+		else if (!strcmp(line, "choice"))
+		{
+			if (!req.form_choices)
+				req.form_choices = g_ptr_array_new_with_free_func(g_free);
+			g_ptr_array_add(req.form_choices, g_strdup(value));
+		}
+		else if (!strcmp(line, "path-choice"))
+		{
+			char decoded[CHOOSER_PATH_BYTES];
+			if (!chooser_decode(decoded, value, sizeof(decoded)))
+				return FALSE;
+			if (!req.form_choices)
+				req.form_choices = g_ptr_array_new_with_free_func(g_free);
+			g_ptr_array_add(req.form_choices, g_strdup(decoded));
+		}
+		else if (!strcmp(line, "value"))
+		{
+			char decoded[CHOOSER_PATH_BYTES];
+
+			if (!chooser_decode(decoded, value, sizeof(decoded)))
+				return FALSE;
+			g_free(req.form_value);
+			req.form_value = g_strdup(decoded);
+		}
+		else if (!strcmp(line, "field"))
+		{
+			if (req.field_count == DIALOG_FORM_FIELDS_MAX || !req.form_page || !req.form_label)
+				return FALSE;
+			struct FormField *field = req.fields + req.field_count;
+
+			if (sscanf(value,
+					   "%d %d %d %d %u",
+					   &field->kind,
+					   &field->minimum,
+					   &field->maximum,
+					   &field->number,
+					   &field->text_options) < 4 ||
+				field->kind < DIALOG_FIELD_CHECK || field->kind > DIALOG_FIELD_METER ||
+				field->minimum > field->maximum ||
+				(dialog_field_is_text(field->kind) && (!req.form_value || field->maximum >= CHOOSER_PATH_BYTES)) ||
+				(field->kind == DIALOG_FIELD_PATH_LIST && field->maximum >= CHOOSER_PATH_BYTES))
+				return FALSE;
+			if ((field->kind == DIALOG_FIELD_COMBO || field->kind == DIALOG_FIELD_LIST) &&
+				(!req.form_choices || req.form_choices->len != (unsigned int)(field->maximum - field->minimum + 1)))
+				return FALSE;
+			field->page = g_strdup(req.form_page);
+			field->label = g_steal_pointer(&req.form_label);
+			field->text = g_steal_pointer(&req.form_value);
+			field->choices = g_steal_pointer(&req.form_choices);
+			field->require_toggle = req.form_toggle;
+			req.form_toggle = 0;
+			++req.field_count;
+		}
 		else if (!strcmp(line, "chooser"))
 			req.chooser = atoi(value);
 		else if (!strcmp(line, "multiple"))
@@ -175,8 +331,40 @@ static char *to_utf8(const char *s)
 	return u ? u : g_strdup("?");
 }
 
-/* The key of each button, as Library/simplerequest.c chooses it: the first
-   byte of the label (letters in lower case) that no button before it has */
+/* A label may mark its key with an underscore before it, as the GadTools
+   buttons of DOpus do ("_OK" of AsyncRequest()): the underscore goes and
+   that letter (in lower case) is the key the button asks for; two
+   underscores stay one */
+static unsigned char marked[MAX_BUTTONS];
+
+static void take_marked_keys(void)
+{
+	for (int pos = 0; pos < req.count; pos++)
+	{
+		char *in = req.labels[pos], *out = in;
+
+		marked[pos] = 0;
+		for (; *in; in++)
+		{
+			if (*in == '_' && in[1] == '_')
+				*out++ = *in++;
+			else if (*in == '_' && in[1])
+			{
+				unsigned char c = (unsigned char)in[1];
+
+				if (!marked[pos])
+					marked[pos] = (c >= 'A' && c <= 'Z') ? c + ('a' - 'A') : c;
+			}
+			else
+				*out++ = *in;
+		}
+		*out = 0;
+	}
+}
+
+/* The key of each button, as Library/simplerequest.c chooses it: the key a
+   label marks, else the first byte of the label (letters in lower case) that
+   no button before it has */
 static void choose_keys(void)
 {
 	unsigned char kbyte[MAX_BUTTONS];
@@ -188,7 +376,15 @@ static void choose_keys(void)
 
 		kbyte[pos] = 0;
 		keys[pos] = 0;
-		for (p = (const unsigned char *)req.labels[pos]; *p; p++)
+		if (marked[pos])
+		{
+			for (prior = 0; prior < pos; prior++)
+				if (kbyte[prior] == marked[pos])
+					break;
+			if (prior == pos)
+				kbyte[pos] = marked[pos];
+		}
+		for (p = (const unsigned char *)req.labels[pos]; *p && !kbyte[pos]; p++)
 		{
 			unsigned char c = *p;
 
@@ -337,7 +533,60 @@ static gboolean on_map(GtkWidget *w, GdkEvent *e, gpointer data)
 	return FALSE;
 }
 
-/* Later lines from DOpus: activate, quit (also the end of the input) */
+static void show_progress_state(const char *payload)
+{
+	char **fields = g_strsplit(payload, " ", -1);
+	char decoded[256];
+
+	if (g_strv_length(fields) == 7)
+	{
+		for (unsigned int i = 0; i < G_N_ELEMENTS(progress_bars); ++i)
+		{
+			int value = atoi(fields[i]);
+			gtk_progress_bar_set_fraction(GTK_PROGRESS_BAR(progress_bars[i]), CLAMP(value, 0, 100) / 100.0);
+			gtk_widget_set_visible(progress_bars[i], value >= 0);
+		}
+		if (chooser_decode(decoded, fields[2], sizeof(decoded)))
+		{
+			char *title = to_utf8(decoded);
+			gtk_window_set_title(GTK_WINDOW(dialog), title);
+			g_free(title);
+		}
+		for (unsigned int i = 0; i < G_N_ELEMENTS(progress_labels); ++i)
+		{
+			if (chooser_decode(decoded, fields[3 + i], sizeof(decoded)))
+			{
+				char *text = to_utf8(decoded);
+				gtk_label_set_text(GTK_LABEL(progress_labels[i]), text);
+				gtk_widget_set_visible(progress_labels[i], *text != 0);
+				g_free(text);
+			}
+		}
+	}
+	g_strfreev(fields);
+}
+
+/* Dialogs run inside the main loop (a picker of a form field, its error):
+   gtk_main_quit() cannot end them, so the end of the input ends the helper */
+static int nested_runs;
+
+static gint run_nested(GtkDialog *nested)
+{
+	++nested_runs;
+	gint response = gtk_dialog_run(nested);
+	--nested_runs;
+	return response;
+}
+
+static void input_ended(void)
+{
+	answered = TRUE;
+	if (nested_runs)
+		_exit(0);
+	gtk_main_quit();
+}
+
+/* Later lines from DOpus: activate, hide, quit (also the end of the input) */
 static gboolean on_input(GIOChannel *ch, GIOCondition cond, gpointer data)
 {
 	char *line = 0;
@@ -346,22 +595,25 @@ static gboolean on_input(GIOChannel *ch, GIOCondition cond, gpointer data)
 	(void)data;
 	if (cond & G_IO_IN && g_io_channel_read_line(ch, &line, &len, 0, 0) == G_IO_STATUS_NORMAL && line)
 	{
-		g_strchomp(line);
+		while (len && (line[len - 1] == '\n' || line[len - 1] == '\r'))
+			line[--len] = 0;
 		if (!strcmp(line, "activate"))
 			gtk_window_present(GTK_WINDOW(dialog));
+		else if (!strcmp(line, "hide"))
+			gtk_widget_hide(dialog);
+		else if (req.progress && g_str_has_prefix(line, "progress-state "))
+			show_progress_state(line + strlen("progress-state "));
 		else if (!strcmp(line, "quit"))
 		{
 			g_free(line);
-			answered = TRUE;
-			gtk_main_quit();
+			input_ended();
 			return FALSE;
 		}
 		g_free(line);
 		return TRUE;
 	}
 	g_free(line);
-	answered = TRUE;
-	gtk_main_quit();
+	input_ended();
 	return FALSE;
 }
 
@@ -467,6 +719,14 @@ static void place(GtkWidget *label)
 					width = size.width;
 					height = size.height;
 				}
+				if (req.progress)
+				{
+					int default_width;
+					gtk_window_get_default_size(GTK_WINDOW(dialog), &default_width, NULL);
+					width = MAX(width, default_width);
+					// Reserve room for the progress details, which arrive after mapping.
+					y += MAX(0, (a.height - 210) / 2);
+				}
 				if (monitor)
 				{
 					GdkRectangle area;
@@ -489,7 +749,22 @@ static void place(GtkWidget *label)
 	}
 	if (label)
 		wrap_message(label, gdk_display_get_monitor_at_window(gd, gtk_widget_get_window(dialog)));
-	if (!xid)
+	if (req.progress)
+	{
+		GdkMonitor *monitor = gdk_display_get_primary_monitor(gd);
+		if (!monitor)
+			monitor = gdk_display_get_monitor(gd, 0);
+		if (monitor)
+		{
+			GdkRectangle area;
+			int width;
+			gdk_monitor_get_workarea(monitor, &area);
+			gtk_window_get_default_size(GTK_WINDOW(dialog), &width, NULL);
+			gtk_window_move(
+				GTK_WINDOW(dialog), area.x + MAX(0, area.width - width - 12), area.y + MAX(0, area.height - 226));
+		}
+	}
+	else if (!xid)
 		gtk_window_set_position(GTK_WINDOW(dialog), GTK_WIN_POS_CENTER);
 }
 
@@ -820,7 +1095,818 @@ static void build_chooser(const char *title)
 	g_signal_connect(dialog, "response", G_CALLBACK(on_chooser_response), NULL);
 }
 
+static void append_form_paths(GString *reply, const struct FormField *field, unsigned int index)
+{
+	GtkTreeModel *model = gtk_tree_view_get_model(GTK_TREE_VIEW(field->input));
+	GtkTreeIter row;
+	GPtrArray *paths = g_ptr_array_new_with_free_func(g_free);
+	gboolean updated;
+	for (gboolean valid = gtk_tree_model_get_iter_first(model, &row); valid;
+		 valid = gtk_tree_model_iter_next(model, &row))
+	{
+		char *path = NULL;
+		gtk_tree_model_get(model, &row, 1, &path, -1);
+		g_ptr_array_add(paths, path);
+	}
+	updated = paths->len != (field->choices ? field->choices->len : 0);
+	for (unsigned int i = 0; !updated && i < paths->len; ++i)
+		updated = strcmp(g_ptr_array_index(paths, i), g_ptr_array_index(field->choices, i)) != 0;
+	if (updated || !req.form_changes_only)
+	{
+		char number[32], hex[CHOOSER_PATH_HEX];
+		snprintf(number, sizeof(number), "%u", paths->len);
+		chooser_encode(hex, number);
+		g_string_append_printf(reply, "items %u %s\n", index, hex);
+		for (unsigned int i = 0; i < paths->len; ++i)
+		{
+			chooser_encode(hex, g_ptr_array_index(paths, i));
+			g_string_append_printf(reply, "item %u %s\n", index, hex);
+		}
+	}
+	g_ptr_array_unref(paths);
+}
+
+static void on_form_response(GtkDialog *widget, int response, gpointer unused)
+{
+	(void)widget;
+	(void)unused;
+	if (response < 0 || response == req.form_cancel)
+	{
+		answer("code", 0);
+		return;
+	}
+
+	GString *reply = g_string_new(NULL);
+	for (unsigned int i = 0; i < req.field_count; ++i)
+	{
+		struct FormField *field = req.fields + i;
+		char number[32], hex[CHOOSER_PATH_HEX];
+		const char *value = number;
+		char *initial = NULL;
+		int selected = 0;
+		char *host_path = NULL;
+		if (field->kind == DIALOG_FIELD_PATH_LIST)
+		{
+			append_form_paths(reply, field, i);
+			continue;
+		}
+
+		switch (field->kind)
+		{
+		case DIALOG_FIELD_CHECK:
+			selected = gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(field->input));
+			break;
+		case DIALOG_FIELD_NUMBER:
+			gtk_spin_button_update(GTK_SPIN_BUTTON(field->input));
+			selected = gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(field->input));
+			break;
+		case DIALOG_FIELD_COMBO:
+			selected = field->minimum + gtk_combo_box_get_active(GTK_COMBO_BOX(field->input));
+			break;
+		case DIALOG_FIELD_METER:
+			selected = field->number;
+			break;
+		case DIALOG_FIELD_COLOR: {
+			GdkRGBA colour;
+			gtk_color_chooser_get_rgba(GTK_COLOR_CHOOSER(field->input), &colour);
+			selected = ((int)(colour.red * 255 + 0.5) << 16) | ((int)(colour.green * 255 + 0.5) << 8) |
+					   (int)(colour.blue * 255 + 0.5);
+			break;
+		}
+		case DIALOG_FIELD_LIST: {
+			GtkTreeModel *model;
+			GtkTreeIter row;
+			GtkTreeSelection *selection = gtk_tree_view_get_selection(GTK_TREE_VIEW(field->input));
+			selected = field->minimum - 1;
+			if (gtk_tree_selection_get_selected(selection, &model, &row))
+			{
+				GtkTreePath *path = gtk_tree_model_get_path(model, &row);
+				selected = field->minimum + gtk_tree_path_get_indices(path)[0];
+				gtk_tree_path_free(path);
+			}
+			break;
+		}
+		case DIALOG_FIELD_TEXT:
+		case DIALOG_FIELD_FILE:
+		case DIALOG_FIELD_DIRECTORY:
+			value = gtk_entry_get_text(GTK_ENTRY(field->input));
+			initial = to_utf8(field->text);
+			if (!strcmp(value, initial))
+				value = field->text;
+			else if ((field->kind == DIALOG_FIELD_FILE || field->kind == DIALOG_FIELD_DIRECTORY) && value[0] == '/')
+			{
+				host_path = g_strconcat("ROOT:", value + 1, NULL);
+				value = host_path;
+			}
+			break;
+		}
+		gboolean changed;
+		if (dialog_field_is_text(field->kind))
+			changed = strcmp(value, field->text) != 0;
+		else
+		{
+			changed = selected != field->number;
+			snprintf(number, sizeof(number), "%d", selected);
+		}
+		if (req.form_changes_only && !changed)
+		{
+			g_free(initial);
+			g_free(host_path);
+			continue;
+		}
+		const char *entry_error = NULL;
+		if (dialog_field_is_text(field->kind) && strlen(value) > (size_t)field->maximum)
+			entry_error = "The text is too long.";
+		else if ((field->text_options & DIALOG_TEXT_BASENAME) && changed && strpbrk(value, "/:"))
+			entry_error = "Enter a name without '/' or ':'.";
+		else if (host_path && strchr(host_path + 5, ':'))
+			entry_error = "Choose a path without ':'.";
+		if (entry_error)
+		{
+			gtk_stack_set_visible_child(GTK_STACK(form_stack), field->container);
+			gtk_entry_set_icon_from_icon_name(
+				GTK_ENTRY(field->input), GTK_ENTRY_ICON_SECONDARY, "dialog-error-symbolic");
+			gtk_entry_set_icon_tooltip_text(GTK_ENTRY(field->input), GTK_ENTRY_ICON_SECONDARY, entry_error);
+			gtk_widget_grab_focus(field->input);
+			g_free(initial);
+			g_free(host_path);
+			g_string_free(reply, TRUE);
+			return;
+		}
+		chooser_encode(hex, value);
+		g_string_append_printf(reply, "field %u %s\n", i, hex);
+		g_free(initial);
+		g_free(host_path);
+	}
+	fputs(reply->str, stdout);
+	g_string_free(reply, TRUE);
+	answer("button", response);
+}
+
+static void browse_form_path(GtkButton *button, gpointer user_data)
+{
+	(void)button;
+	struct FormField *field = user_data;
+	GtkEntry *entry = GTK_ENTRY(field->entry ? field->entry : field->input);
+	gboolean folder = field->kind == DIALOG_FIELD_DIRECTORY || field->kind == DIALOG_FIELD_PATH_LIST;
+	GtkFileChooserAction action = folder ? GTK_FILE_CHOOSER_ACTION_SELECT_FOLDER : GTK_FILE_CHOOSER_ACTION_OPEN;
+	GtkWidget *picker = gtk_file_chooser_dialog_new(folder ? "Choose a folder" : "Choose a file",
+													GTK_WINDOW(dialog),
+													action,
+													"_Cancel",
+													GTK_RESPONSE_CANCEL,
+													"_Select",
+													GTK_RESPONSE_ACCEPT,
+													NULL);
+	const char *current = gtk_entry_get_text(entry);
+	if (g_str_has_prefix(current, "ROOT:"))
+	{
+		char *path = g_strconcat("/", current + 5, NULL);
+		gtk_file_chooser_set_filename(GTK_FILE_CHOOSER(picker), path);
+		g_free(path);
+	}
+	if (run_nested(GTK_DIALOG(picker)) == GTK_RESPONSE_ACCEPT)
+	{
+		char *path = gtk_file_chooser_get_filename(GTK_FILE_CHOOSER(picker));
+		if (path && chooser_path_fits(path, field->maximum + 1, folder) && g_utf8_validate(path, -1, NULL))
+		{
+			char *location = g_strdup_printf("ROOT:%s%s", path + 1, folder && !g_str_has_suffix(path, "/") ? "/" : "");
+			gtk_entry_set_text(entry, location);
+			g_free(location);
+		}
+		else
+		{
+			GtkWidget *error = gtk_message_dialog_new(GTK_WINDOW(picker),
+													  GTK_DIALOG_MODAL,
+													  GTK_MESSAGE_ERROR,
+													  GTK_BUTTONS_CLOSE,
+													  "Choose a shorter path in UTF-8 with no colon.");
+			run_nested(GTK_DIALOG(error));
+			gtk_widget_destroy(error);
+		}
+		g_free(path);
+	}
+	gtk_widget_destroy(picker);
+}
+
+static void on_list_row_activated(GtkTreeView *view, GtkTreePath *path, GtkTreeViewColumn *column, gpointer unused)
+{
+	(void)view;
+	(void)path;
+	(void)column;
+	(void)unused;
+	if (req.okay >= 0)
+		gtk_dialog_response(GTK_DIALOG(dialog), req.okay);
+}
+
+/* The key a GTK label marks with an underscore before it, in lower case; 0
+   when it marks none (two underscores show one) */
+static gunichar marked_key(const char *label)
+{
+	for (const char *p = label; *p; p++)
+	{
+		if (*p == '_' && p[1] == '_')
+			p++;
+		else if (*p == '_' && p[1])
+			return g_unichar_tolower(g_utf8_get_char(p + 1));
+	}
+	return 0;
+}
+
+/* The label without the underscore of its key */
+static char *unmarked(const char *label)
+{
+	GString *out = g_string_new(0);
+	gboolean dropped = FALSE;
+
+	for (const char *p = label; *p; p++)
+	{
+		if (*p == '_' && p[1] == '_')
+			g_string_append_c(out, *p++);
+		else if (*p == '_' && p[1] && !dropped)
+		{
+			dropped = TRUE;
+			continue;
+		}
+		g_string_append_c(out, *p);
+	}
+	return g_string_free(out, FALSE);
+}
+
+/* The keys of the buttons of a form. GTK presses a button on Alt and its key
+   only when no other widget of the window has that key; otherwise it moves
+   the focus between them. So a key goes from a button when an earlier button
+   has it, and from the labels of the fields when any button has it */
+static gunichar form_keys[MAX_BUTTONS];
+
+static void take_form_keys(void)
+{
+	for (int i = 0; i < req.count; i++)
+	{
+		char *caption = to_utf8(req.labels[i]);
+
+		form_keys[i] = marked_key(caption);
+		for (int prior = 0; prior < i && form_keys[i]; prior++)
+			if (form_keys[prior] == form_keys[i])
+				form_keys[i] = 0;
+		g_free(caption);
+	}
+}
+
+/* A label for a widget of the form (button: its position, -1 for a field),
+   without its key when a button has that key */
+static char *form_caption(const char *label, int button)
+{
+	gunichar key = marked_key(label);
+
+	for (int i = 0; key && i < req.count; i++)
+		if (i != button && form_keys[i] == key)
+			return unmarked(label);
+	return g_strdup(label);
+}
+
+static void add_form_list(struct FormField *field, GtkGrid *grid, int row)
+{
+	GtkWidget *scroll = gtk_scrolled_window_new(NULL, NULL);
+	GtkListStore *items = gtk_list_store_new(1, G_TYPE_STRING);
+	GtkCellRenderer *renderer = gtk_cell_renderer_text_new();
+	gtk_cell_renderer_text_set_fixed_height_from_font(GTK_CELL_RENDERER_TEXT(renderer), 1);
+
+	for (unsigned int i = 0; i < field->choices->len; ++i)
+	{
+		GtkTreeIter entry;
+		char *text = to_utf8(g_ptr_array_index(field->choices, i));
+		gtk_list_store_insert_with_values(items, &entry, -1, 0, text, -1);
+		g_free(text);
+	}
+	field->input = gtk_tree_view_new_with_model(GTK_TREE_MODEL(items));
+	g_object_unref(items);
+	gtk_tree_view_insert_column_with_attributes(GTK_TREE_VIEW(field->input), -1, NULL, renderer, "text", 0, NULL);
+	gtk_tree_view_set_headers_visible(GTK_TREE_VIEW(field->input), FALSE);
+	gtk_tree_view_set_search_column(GTK_TREE_VIEW(field->input), 0);
+	if (field->number >= field->minimum && field->number <= field->maximum)
+	{
+		GtkTreePath *path = gtk_tree_path_new_from_indices(field->number - field->minimum, -1);
+		gtk_tree_view_set_cursor(GTK_TREE_VIEW(field->input), path, NULL, FALSE);
+		gtk_tree_path_free(path);
+	}
+	gtk_widget_set_hexpand(scroll, TRUE);
+	gtk_widget_set_vexpand(scroll, TRUE);
+	gtk_scrolled_window_set_min_content_height(GTK_SCROLLED_WINDOW(scroll), 240);
+	gtk_container_add(GTK_CONTAINER(scroll), field->input);
+	gtk_grid_attach(grid, scroll, 0, row, 2, 1);
+	g_signal_connect(field->input, "row-activated", G_CALLBACK(on_list_row_activated), NULL);
+}
+
+static void insert_path(GtkListStore *store, const char *path)
+{
+	GtkTreeIter row;
+	char *display = to_utf8(path);
+	gtk_list_store_insert_with_values(store, &row, -1, 0, display, 1, path, -1);
+	g_free(display);
+}
+
+static void add_path_row(GtkWidget *widget, gpointer user_data)
+{
+	(void)widget;
+	struct FormField *field = user_data;
+	GtkEntry *entry = GTK_ENTRY(field->entry);
+	const char *text = gtk_entry_get_text(entry);
+	char *path = text[0] == '/' ? g_strconcat("ROOT:", text + 1, NULL) : g_strdup(text);
+	if (*path && strlen(path) <= (size_t)field->maximum)
+	{
+		GtkTreeModel *model = gtk_tree_view_get_model(GTK_TREE_VIEW(field->input));
+		insert_path(GTK_LIST_STORE(model), path);
+		gtk_entry_set_text(entry, "");
+	}
+	g_free(path);
+}
+
+static void remove_path_row(GtkButton *button, gpointer user_data)
+{
+	(void)button;
+	struct FormField *field = user_data;
+	GtkTreeSelection *selection = gtk_tree_view_get_selection(GTK_TREE_VIEW(field->input));
+	GtkTreeModel *model;
+	GtkTreeIter row;
+	if (gtk_tree_selection_get_selected(selection, &model, &row))
+		gtk_list_store_remove(GTK_LIST_STORE(model), &row);
+}
+
+static void add_path_editor(struct FormField *field, GtkGrid *grid, int row)
+{
+	GtkWidget *editor = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
+	GtkWidget *actions = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+	GtkWidget *scroll = gtk_scrolled_window_new(NULL, NULL);
+	GtkListStore *paths = gtk_list_store_new(2, G_TYPE_STRING, G_TYPE_STRING);
+	char *add_label = form_caption("_Add", -1), *remove_label = form_caption("_Remove", -1);
+	GtkWidget *add = gtk_button_new_with_mnemonic(add_label);
+	GtkWidget *remove = gtk_button_new_with_mnemonic(remove_label);
+	GtkCellRenderer *renderer = gtk_cell_renderer_text_new();
+
+	g_free(add_label);
+	g_free(remove_label);
+
+	if (field->choices)
+		for (unsigned int i = 0; i < field->choices->len; ++i)
+			insert_path(paths, g_ptr_array_index(field->choices, i));
+	field->input = gtk_tree_view_new_with_model(GTK_TREE_MODEL(paths));
+	g_object_unref(paths);
+	gtk_tree_view_insert_column_with_attributes(GTK_TREE_VIEW(field->input), -1, NULL, renderer, "text", 0, NULL);
+	gtk_tree_view_set_headers_visible(GTK_TREE_VIEW(field->input), FALSE);
+	gtk_tree_view_set_reorderable(GTK_TREE_VIEW(field->input), TRUE);
+	gtk_scrolled_window_set_min_content_height(GTK_SCROLLED_WINDOW(scroll), 210);
+	gtk_container_add(GTK_CONTAINER(scroll), field->input);
+	gtk_box_pack_start(GTK_BOX(editor), scroll, TRUE, TRUE, 0);
+	field->entry = gtk_entry_new();
+	gtk_entry_set_placeholder_text(GTK_ENTRY(field->entry), "Add a directory");
+	atk_object_set_name(gtk_widget_get_accessible(field->entry), "Add a directory");
+	field->browse = gtk_button_new_with_label("Browse...");
+	gtk_box_pack_start(GTK_BOX(actions), field->entry, TRUE, TRUE, 0);
+	gtk_box_pack_start(GTK_BOX(actions), field->browse, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(actions), add, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(actions), remove, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(editor), actions, FALSE, FALSE, 0);
+	gtk_widget_set_hexpand(editor, TRUE);
+	gtk_grid_attach(grid, editor, 0, row, 2, 1);
+	g_signal_connect(field->browse, "clicked", G_CALLBACK(browse_form_path), field);
+	g_signal_connect(field->entry, "activate", G_CALLBACK(add_path_row), field);
+	g_signal_connect(add, "clicked", G_CALLBACK(add_path_row), field);
+	g_signal_connect(remove, "clicked", G_CALLBACK(remove_path_row), field);
+}
+
+static gboolean recall_history(GtkWidget *entry, GdkEventKey *event, gpointer data)
+{
+	struct FormField *field = data;
+	int count = field->choices ? (int)field->choices->len : 0;
+	if (!count || (event->state & (GDK_SHIFT_MASK | GDK_CONTROL_MASK | GDK_MOD1_MASK)) ||
+		(event->keyval != GDK_KEY_Up && event->keyval != GDK_KEY_Down))
+		return FALSE;
+	if (event->keyval == GDK_KEY_Up)
+		field->number = field->number < 0 ? count - 1 : MAX(0, field->number - 1);
+	else
+		field->number = MIN(count - 1, field->number + 1);
+	char *text = to_utf8(g_ptr_array_index(field->choices, field->number));
+	gtk_entry_set_text(GTK_ENTRY(entry), text);
+	gtk_editable_set_position(GTK_EDITABLE(entry), -1);
+	g_free(text);
+	return TRUE;
+}
+
+static void form_action_clicked(GtkButton *button, gpointer response)
+{
+	(void)button;
+	gtk_dialog_response(GTK_DIALOG(dialog), GPOINTER_TO_INT(response));
+}
+
+static GtkWidget *build_form(const char *title)
+{
+	GtkWidget *root = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+	GtkWidget *stack = gtk_stack_new();
+	GtkWidget *page_list = gtk_stack_sidebar_new();
+	GtkWidget *grid = NULL, *scroll = NULL;
+	GtkWidget *message = NULL;
+	const char *page = NULL;
+	int row = 0;
+
+	dialog = gtk_dialog_new();
+	form_stack = stack;
+	gtk_window_set_title(GTK_WINDOW(dialog), title);
+	const gboolean paged = req.fields[0].page[0] != 0;
+	gtk_window_set_default_size(GTK_WINDOW(dialog), paged ? 640 : 420, paged ? 440 : -1);
+	gtk_stack_sidebar_set_stack(GTK_STACK_SIDEBAR(page_list), GTK_STACK(stack));
+	GtkBox *content = GTK_BOX(gtk_dialog_get_content_area(GTK_DIALOG(dialog)));
+	if (req.text->len)
+	{
+		char *text = to_utf8(req.text->str);
+		message = gtk_label_new(text);
+		gtk_label_set_xalign(GTK_LABEL(message), 0);
+		gtk_widget_set_margin_start(message, 16);
+		gtk_widget_set_margin_end(message, 16);
+		gtk_widget_set_margin_top(message, 16);
+		gtk_box_pack_start(content, message, FALSE, FALSE, 0);
+		g_free(text);
+	}
+	gtk_box_pack_start(content, root, TRUE, TRUE, 0);
+	gtk_box_pack_start(GTK_BOX(root), page_list, FALSE, TRUE, 0);
+	gtk_widget_set_no_show_all(page_list, !paged);
+	gtk_box_pack_start(GTK_BOX(root), stack, TRUE, TRUE, 0);
+
+	take_form_keys();
+	for (unsigned int i = 0; i < req.field_count; ++i)
+	{
+		struct FormField *field = req.fields + i;
+		char *shown = to_utf8(field->label), *caption = form_caption(shown, -1);
+		GtkWidget *label = NULL;
+
+		g_free(shown);
+
+		if (!page || strcmp(page, field->page))
+		{
+			page = field->page;
+			char *name = to_utf8(page);
+			row = 0;
+			grid = gtk_grid_new();
+			gtk_grid_set_column_spacing(GTK_GRID(grid), 12);
+			gtk_grid_set_row_spacing(GTK_GRID(grid), 8);
+			gtk_container_set_border_width(GTK_CONTAINER(grid), 16);
+			if (paged)
+				gtk_widget_set_valign(grid, GTK_ALIGN_START);
+			scroll = grid;
+			if (paged)
+			{
+				scroll = gtk_scrolled_window_new(NULL, NULL);
+				gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(scroll), GTK_POLICY_AUTOMATIC, GTK_POLICY_AUTOMATIC);
+				gtk_container_add(GTK_CONTAINER(scroll), grid);
+			}
+			gtk_stack_add_titled(GTK_STACK(stack), scroll, name, name);
+			g_free(name);
+		}
+
+		field->container = scroll;
+		if (field->kind == DIALOG_FIELD_LIST)
+			add_form_list(field, GTK_GRID(grid), row);
+		else if (field->kind == DIALOG_FIELD_PATH_LIST)
+			add_path_editor(field, GTK_GRID(grid), row);
+		else if (field->kind == DIALOG_FIELD_CHECK)
+		{
+			field->input = gtk_check_button_new_with_mnemonic(caption);
+			field->number = field->number != 0;
+			gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(field->input), field->number);
+			gtk_grid_attach(GTK_GRID(grid), field->input, 0, row, 2, 1);
+		}
+		else
+		{
+			label = gtk_label_new_with_mnemonic(caption);
+			gtk_widget_set_halign(label, GTK_ALIGN_START);
+			gtk_grid_attach(GTK_GRID(grid), label, 0, row, 1, 1);
+			if (field->kind == DIALOG_FIELD_NUMBER)
+			{
+				field->number = CLAMP(field->number, field->minimum, field->maximum);
+				field->input = gtk_spin_button_new_with_range(field->minimum, field->maximum, 1);
+				gtk_spin_button_set_numeric(GTK_SPIN_BUTTON(field->input), TRUE);
+				gtk_spin_button_set_value(GTK_SPIN_BUTTON(field->input), field->number);
+				gtk_widget_set_halign(field->input, GTK_ALIGN_START);
+			}
+			else if (field->kind == DIALOG_FIELD_COMBO)
+			{
+				field->number = CLAMP(field->number, field->minimum, field->maximum);
+				field->input = gtk_combo_box_text_new();
+				for (unsigned int j = 0; j < field->choices->len; ++j)
+				{
+					char *option = to_utf8(g_ptr_array_index(field->choices, j));
+					gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(field->input), option);
+					g_free(option);
+				}
+				gtk_combo_box_set_active(GTK_COMBO_BOX(field->input), field->number - field->minimum);
+			}
+			else if (field->kind == DIALOG_FIELD_METER)
+			{
+				field->input = gtk_progress_bar_new();
+				gtk_progress_bar_set_fraction(GTK_PROGRESS_BAR(field->input), CLAMP(field->number, 0, 100) / 100.0);
+				gtk_progress_bar_set_show_text(GTK_PROGRESS_BAR(field->input), TRUE);
+			}
+			else if (field->kind == DIALOG_FIELD_COLOR)
+			{
+				GdkRGBA colour = {((field->number >> 16) & 255) / 255.0,
+								  ((field->number >> 8) & 255) / 255.0,
+								  (field->number & 255) / 255.0,
+								  1.0};
+				field->input = gtk_color_button_new_with_rgba(&colour);
+				gtk_color_button_set_title(GTK_COLOR_BUTTON(field->input), caption);
+				gtk_widget_set_halign(field->input, GTK_ALIGN_START);
+			}
+			else
+			{
+				char *text = to_utf8(field->text);
+				field->input = gtk_entry_new();
+				gtk_entry_set_max_length(GTK_ENTRY(field->input), field->maximum);
+				gtk_entry_set_width_chars(GTK_ENTRY(field->input), 12);
+				if (field->text_options & DIALOG_TEXT_PASSWORD)
+				{
+					gtk_entry_set_visibility(GTK_ENTRY(field->input), FALSE);
+					gtk_entry_set_input_purpose(GTK_ENTRY(field->input), GTK_INPUT_PURPOSE_PASSWORD);
+				}
+				if (field->text_options & DIALOG_TEXT_CENTER)
+					gtk_entry_set_alignment(GTK_ENTRY(field->input), 0.5);
+				else if (field->text_options & DIALOG_TEXT_RIGHT)
+					gtk_entry_set_alignment(GTK_ENTRY(field->input), 1.0);
+				gtk_entry_set_text(GTK_ENTRY(field->input), text);
+				if (field->text_options & DIALOG_TEXT_HISTORY)
+					g_signal_connect(field->input, "key-press-event", G_CALLBACK(recall_history), field);
+				if (field->text_options & DIALOG_TEXT_READ_ONLY)
+					gtk_editable_set_editable(GTK_EDITABLE(field->input), FALSE);
+				gtk_entry_set_activates_default(GTK_ENTRY(field->input), req.okay >= 0);
+				gtk_widget_set_hexpand(field->input, TRUE);
+				g_free(text);
+			}
+			gtk_label_set_mnemonic_widget(GTK_LABEL(label), field->input);
+			atk_object_set_name(gtk_widget_get_accessible(field->input), gtk_label_get_text(GTK_LABEL(label)));
+			gtk_grid_attach(GTK_GRID(grid), field->input, 1, row, 1, 1);
+			if (field->kind == DIALOG_FIELD_FILE || field->kind == DIALOG_FIELD_DIRECTORY)
+			{
+				field->browse = gtk_button_new_with_label("Browse...");
+				char *name = g_strdup_printf("Browse %s", gtk_label_get_text(GTK_LABEL(label)));
+				atk_object_set_name(gtk_widget_get_accessible(field->browse), name);
+				g_free(name);
+				gtk_grid_attach(GTK_GRID(grid), field->browse, 2, row, 1, 1);
+				g_signal_connect(field->browse, "clicked", G_CALLBACK(browse_form_path), field);
+			}
+		}
+		++row;
+		g_free(caption);
+	}
+	for (unsigned int i = 0; i < req.field_count; ++i)
+	{
+		struct FormField *field = req.fields + i;
+		int condition = field->require_toggle;
+		if (!condition || condition < -(int)req.field_count || condition > (int)req.field_count)
+			continue;
+		GtkWidget *toggle = req.fields[abs(condition) - 1].input;
+		if (GTK_IS_TOGGLE_BUTTON(toggle))
+		{
+			GBindingFlags flags = G_BINDING_SYNC_CREATE | (condition < 0 ? G_BINDING_INVERT_BOOLEAN : 0);
+			g_object_bind_property(toggle, "active", field->input, "sensitive", flags);
+			if (field->browse)
+				g_object_bind_property(toggle, "active", field->browse, "sensitive", flags);
+		}
+	}
+
+	GtkWidget *tools = NULL;
+	if (req.count > 8)
+	{
+		tools = gtk_flow_box_new();
+		gtk_flow_box_set_selection_mode(GTK_FLOW_BOX(tools), GTK_SELECTION_NONE);
+		gtk_flow_box_set_min_children_per_line(GTK_FLOW_BOX(tools), 2);
+		gtk_flow_box_set_max_children_per_line(GTK_FLOW_BOX(tools), 5);
+		gtk_flow_box_set_column_spacing(GTK_FLOW_BOX(tools), 6);
+		gtk_flow_box_set_row_spacing(GTK_FLOW_BOX(tools), 4);
+		gtk_widget_set_margin_start(tools, 12);
+		gtk_widget_set_margin_end(tools, 12);
+		gtk_widget_set_margin_bottom(tools, 6);
+		gtk_box_pack_start(content, tools, FALSE, TRUE, 0);
+	}
+	for (int i = 0; i < req.count; ++i)
+	{
+		char *shown = to_utf8(req.labels[i]), *caption = form_caption(shown, i);
+		g_free(shown);
+		if (tools && i >= 3)
+		{
+			GtkWidget *button = gtk_button_new_with_mnemonic(caption);
+			gtk_flow_box_insert(GTK_FLOW_BOX(tools), button, -1);
+			g_signal_connect(button, "clicked", G_CALLBACK(form_action_clicked), GINT_TO_POINTER(i));
+			if (req.okay == i)
+			{
+				gtk_widget_set_can_default(button, TRUE);
+				gtk_window_set_default(GTK_WINDOW(dialog), button);
+			}
+		}
+		else
+		{
+			GtkWidget *button = gtk_dialog_add_button(GTK_DIALOG(dialog), caption, i);
+			gtk_button_set_use_underline(GTK_BUTTON(button), TRUE);
+		}
+		g_free(caption);
+	}
+	if (req.okay >= 0 && req.okay < (tools ? 3 : req.count))
+		gtk_dialog_set_default_response(GTK_DIALOG(dialog), req.okay);
+	if (!paged)
+	{
+		const struct FormField *focus = &req.fields[req.form_focus < req.field_count ? req.form_focus : 0];
+		GtkWidget *widget = focus->input;
+		if (focus->kind == DIALOG_FIELD_LIST && focus->number < focus->minimum && req.okay >= 0)
+			widget = gtk_window_get_default_widget(GTK_WINDOW(dialog));
+		if (widget && gtk_widget_get_can_focus(widget))
+			gtk_window_set_focus(GTK_WINDOW(dialog), widget);
+	}
+	g_signal_connect(dialog, "response", G_CALLBACK(on_form_response), NULL);
+	return message;
+}
+
 /************************************ Main ************************************/
+
+static void on_progress_response(GtkDialog *widget, int response, gpointer unused)
+{
+	(void)response;
+	(void)unused;
+	if (req.progress != 2)
+		return;
+	printf("button 0\n");
+	fflush(stdout);
+	gtk_dialog_set_response_sensitive(widget, GTK_RESPONSE_CANCEL, FALSE);
+	gtk_window_set_deletable(GTK_WINDOW(widget), FALSE);
+	req.progress = 1;
+}
+
+static void build_progress(const char *title)
+{
+	GtkWidget *content = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
+
+	dialog = gtk_dialog_new();
+	gtk_window_set_title(GTK_WINDOW(dialog), title);
+	gtk_window_set_role(GTK_WINDOW(dialog), "dopus-progress");
+	gtk_window_set_focus_on_map(GTK_WINDOW(dialog), FALSE);
+	gtk_window_set_default_size(GTK_WINDOW(dialog), 420, -1);
+	gtk_container_set_border_width(GTK_CONTAINER(content), 16);
+	gtk_box_pack_start(GTK_BOX(gtk_dialog_get_content_area(GTK_DIALOG(dialog))), content, TRUE, TRUE, 0);
+	for (unsigned int i = 0; i < G_N_ELEMENTS(progress_labels); ++i)
+	{
+		progress_labels[i] = gtk_label_new(NULL);
+		gtk_label_set_xalign(GTK_LABEL(progress_labels[i]), 0);
+		gtk_label_set_ellipsize(GTK_LABEL(progress_labels[i]), PANGO_ELLIPSIZE_MIDDLE);
+		gtk_label_set_selectable(GTK_LABEL(progress_labels[i]), TRUE);
+		gtk_widget_set_no_show_all(progress_labels[i], TRUE);
+		gtk_box_pack_start(GTK_BOX(content), progress_labels[i], FALSE, FALSE, 0);
+	}
+	for (unsigned int i = 0; i < G_N_ELEMENTS(progress_bars); ++i)
+	{
+		progress_bars[i] = gtk_progress_bar_new();
+		gtk_progress_bar_set_show_text(GTK_PROGRESS_BAR(progress_bars[i]), TRUE);
+		gtk_widget_set_no_show_all(progress_bars[i], TRUE);
+		gtk_box_pack_start(GTK_BOX(content), progress_bars[i], FALSE, FALSE, 0);
+	}
+	if (req.progress == 2)
+		gtk_dialog_add_button(GTK_DIALOG(dialog), "_Abort", GTK_RESPONSE_CANCEL);
+	gtk_window_set_deletable(GTK_WINDOW(dialog), req.progress == 2);
+	g_signal_connect(dialog, "response", G_CALLBACK(on_progress_response), NULL);
+}
+
+static void load_app_icon(const char *program)
+{
+	char *dopus = g_path_get_dirname(program);
+	char *bundle = g_path_get_dirname(dopus);
+	char *path = g_build_filename(bundle, "window-icon.argb", NULL);
+	char *bytes = NULL;
+	gsize length = 0;
+
+	if (g_file_get_contents(path, &bytes, &length, NULL) && length >= 8)
+	{
+		guint32 width, height;
+		memcpy(&width, bytes, sizeof(width));
+		memcpy(&height, bytes + 4, sizeof(height));
+		width = GUINT32_FROM_LE(width);
+		height = GUINT32_FROM_LE(height);
+		if (width && height && width <= 128 && height <= 128 && length == 8 + width * height * 4)
+		{
+			GdkPixbuf *icon = gdk_pixbuf_new(GDK_COLORSPACE_RGB, TRUE, 8, width, height);
+			guchar *pixels = gdk_pixbuf_get_pixels(icon);
+			int stride = gdk_pixbuf_get_rowstride(icon);
+			for (unsigned int y = 0; y < height; y++)
+				for (unsigned int x = 0; x < width; x++)
+				{
+					const guchar *src = (const guchar *)bytes + 8 + (y * width + x) * 4;
+					guchar *dst = pixels + y * stride + x * 4;
+					dst[0] = src[2];
+					dst[1] = src[1];
+					dst[2] = src[0];
+					dst[3] = src[3];
+				}
+			gtk_window_set_default_icon(icon);
+			g_object_unref(icon);
+		}
+	}
+	g_free(bytes);
+	g_free(path);
+	g_free(bundle);
+	g_free(dopus);
+}
+
+static gboolean animate_logo(gpointer widget)
+{
+	static unsigned int frame;
+	if (gtk_widget_get_mapped(GTK_WIDGET(widget)))
+	{
+		frame = (frame + 1) % req.logo->len;
+		gtk_image_set_from_pixbuf(GTK_IMAGE(widget), g_ptr_array_index(req.logo, frame));
+	}
+	return G_SOURCE_CONTINUE;
+}
+
+static gint64 credits_resume;
+
+static gboolean pause_credits(GtkWidget *widget, GdkEvent *event, gpointer unused)
+{
+	(void)widget;
+	(void)event;
+	(void)unused;
+	credits_resume = g_get_monotonic_time() + 5 * G_TIME_SPAN_SECOND;
+	return FALSE;
+}
+
+static gboolean scroll_credits(gpointer widget)
+{
+	GtkWidget *scroll = widget;
+	if (!gtk_widget_get_mapped(scroll) || g_get_monotonic_time() < credits_resume)
+		return G_SOURCE_CONTINUE;
+
+	GtkAdjustment *position = gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(scroll));
+	double value = gtk_adjustment_get_value(position);
+	double limit = gtk_adjustment_get_upper(position) - gtk_adjustment_get_page_size(position);
+	if (limit > 0)
+	{
+		if (value >= limit)
+		{
+			gtk_adjustment_set_value(position, 0);
+			credits_resume = g_get_monotonic_time() + 2 * G_TIME_SPAN_SECOND;
+		}
+		else
+			gtk_adjustment_set_value(position, value + 1);
+	}
+	return G_SOURCE_CONTINUE;
+}
+
+static void build_about(const char *title)
+{
+	GtkWidget *header = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 16);
+	GtkWidget *scroll = gtk_scrolled_window_new(NULL, NULL);
+	GtkWidget *credits = gtk_text_view_new();
+	char *info = to_utf8(req.text->str);
+	char *people = to_utf8(req.credits->str);
+	GtkWidget *text = gtk_label_new(info);
+	GtkWidget *logo = gtk_image_new_from_pixbuf(g_ptr_array_index(req.logo, 0));
+
+	dialog = gtk_dialog_new_with_buttons(title, NULL, 0, "_Close", GTK_RESPONSE_CLOSE, NULL);
+	gtk_window_set_default_size(GTK_WINDOW(dialog), 540, 410);
+	GtkWidget *content = gtk_dialog_get_content_area(GTK_DIALOG(dialog));
+	gtk_box_set_spacing(GTK_BOX(content), 12);
+	gtk_container_set_border_width(GTK_CONTAINER(content), 12);
+	gtk_widget_set_valign(logo, GTK_ALIGN_START);
+	gtk_widget_set_margin_top(logo, 12);
+	gtk_box_pack_start(GTK_BOX(header), logo, FALSE, FALSE, 0);
+	gtk_label_set_selectable(GTK_LABEL(text), TRUE);
+	gtk_label_set_xalign(GTK_LABEL(text), 0);
+	gtk_label_set_width_chars(GTK_LABEL(text), 42);
+	gtk_label_set_line_wrap(GTK_LABEL(text), TRUE);
+	gtk_box_pack_start(GTK_BOX(header), text, TRUE, TRUE, 0);
+	gtk_box_pack_start(GTK_BOX(content), header, FALSE, FALSE, 0);
+
+	gtk_text_view_set_editable(GTK_TEXT_VIEW(credits), FALSE);
+	gtk_text_view_set_cursor_visible(GTK_TEXT_VIEW(credits), FALSE);
+	gtk_text_view_set_justification(GTK_TEXT_VIEW(credits), GTK_JUSTIFY_CENTER);
+	gtk_text_view_set_wrap_mode(GTK_TEXT_VIEW(credits), GTK_WRAP_WORD_CHAR);
+	gtk_text_view_set_left_margin(GTK_TEXT_VIEW(credits), 12);
+	gtk_text_view_set_right_margin(GTK_TEXT_VIEW(credits), 12);
+	gtk_text_view_set_top_margin(GTK_TEXT_VIEW(credits), 8);
+	gtk_text_buffer_set_text(gtk_text_view_get_buffer(GTK_TEXT_VIEW(credits)), people, -1);
+	gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(scroll), GTK_POLICY_AUTOMATIC, GTK_POLICY_AUTOMATIC);
+	gtk_scrolled_window_set_shadow_type(GTK_SCROLLED_WINDOW(scroll), GTK_SHADOW_IN);
+	gtk_scrolled_window_set_min_content_height(GTK_SCROLLED_WINDOW(scroll), 110);
+	gtk_scrolled_window_set_max_content_height(GTK_SCROLLED_WINDOW(scroll), 240);
+	gtk_scrolled_window_set_propagate_natural_height(GTK_SCROLLED_WINDOW(scroll), FALSE);
+	gtk_widget_set_vexpand(scroll, TRUE);
+	gtk_container_add(GTK_CONTAINER(scroll), credits);
+	gtk_box_pack_start(GTK_BOX(content), scroll, TRUE, TRUE, 0);
+	g_signal_connect(scroll, "scroll-event", G_CALLBACK(pause_credits), NULL);
+	g_signal_connect(credits, "button-press-event", G_CALLBACK(pause_credits), NULL);
+	g_signal_connect(credits, "key-press-event", G_CALLBACK(pause_credits), NULL);
+	gtk_dialog_set_default_response(GTK_DIALOG(dialog), GTK_RESPONSE_CLOSE);
+	g_signal_connect(dialog, "response", G_CALLBACK(on_response), NULL);
+	g_timeout_add(50, animate_logo, logo);
+	credits_resume = g_get_monotonic_time() + 4 * G_TIME_SPAN_SECOND;
+	g_timeout_add(40, scroll_credits, scroll);
+	g_free(info);
+	g_free(people);
+}
 
 int main(int argc, char **argv)
 {
@@ -836,6 +1922,7 @@ int main(int argc, char **argv)
 	g_set_prgname("dopus-dialog");
 	if (!gtk_init_check(&argc, &argv))
 		return 1;
+	load_app_icon(argv[0]);
 
 	title = to_utf8(req.title);
 	if (req.chooser)
@@ -843,8 +1930,24 @@ int main(int argc, char **argv)
 		build_chooser(title);
 		text = NULL;
 	}
+	else if (req.progress)
+	{
+		build_progress(title);
+		text = NULL;
+	}
+	else if (req.about)
+	{
+		build_about(title);
+		text = NULL;
+	}
+	else if (req.field_count)
+	{
+		label = build_form(title);
+		text = NULL;
+	}
 	else
 	{
+		take_marked_keys();
 		choose_keys();
 		text = to_utf8(req.text->str);
 
@@ -901,7 +2004,24 @@ int main(int argc, char **argv)
 
 	g_free(title);
 	g_free(text);
+	g_string_free(req.text, TRUE);
+	g_string_free(req.credits, TRUE);
+	if (req.logo)
+		g_ptr_array_unref(req.logo);
 	g_free(applied_pattern_text);
+	for (unsigned int i = 0; i < req.field_count; ++i)
+	{
+		g_free(req.fields[i].page);
+		g_free(req.fields[i].label);
+		g_free(req.fields[i].text);
+		if (req.fields[i].choices)
+			g_ptr_array_unref(req.fields[i].choices);
+	}
+	g_free(req.form_page);
+	g_free(req.form_label);
+	g_free(req.form_value);
+	if (req.form_choices)
+		g_ptr_array_unref(req.form_choices);
 	g_queue_clear_full(&pending_matches, g_free);
 	if (filter_results)
 		g_hash_table_destroy(filter_results);

@@ -28,6 +28,9 @@ int appshost_for_file(const char *path, LinuxApp *apps, int max, char *mime, int
    not shown in menus (NoDisplay) too */
 int appshost_opens(const char *path);
 
+/* Non-zero for a video file on the Linux file system. */
+int appshost_is_video(const char *path);
+
 /* All the applications of the Linux desktop that open files (their Exec line
    takes files or URLs), as the "other applications" of a Linux file
    manager's Open With dialog: desktop entries to be shown, the user's ones

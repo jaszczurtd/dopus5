@@ -23,6 +23,20 @@ For more information on Directory Opus for Windows please see:
 
 #include "dopus.h"
 
+#ifdef DOPUS_AXRT
+	#include "linux_date_host.h"
+
+char *lister_display_date(DirEntry *entry, char buffer[LISTER_DATE_SIZE])
+{
+	const struct DateStamp *stamp = &entry->de_Date;
+	int64_t seconds = (int64_t)stamp->ds_Days * 86400 + stamp->ds_Minute * 60 + stamp->ds_Tick / TICKS_PER_SECOND;
+
+	if (entry->de_DateBuf[0] && linux_date_format(buffer, LISTER_DATE_SIZE, seconds))
+		return buffer;
+	return entry->de_DateBuf;
+}
+#endif
+
 // Turn a DateStamp into a string
 void date_build_string(struct DateStamp *date, char *buffer, int pad)
 {

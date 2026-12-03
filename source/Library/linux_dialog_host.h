@@ -17,6 +17,8 @@ modify it under the terms of the AROS Public License version 1.1.
 
 typedef struct DialogHost DialogHost;
 
+#define DIALOG_FORM_FIELDS_MAX 512
+
 /* What dialoghost_poll() saw */
 #define DIALOGHOST_NONE 0	 /* nothing within the time */
 #define DIALOGHOST_SHOWN 1	 /* the dialog is on the screen */
@@ -25,6 +27,9 @@ typedef struct DialogHost DialogHost;
 #define DIALOGHOST_PATH 5	 /* one selected path */
 #define DIALOGHOST_MATCH 6	 /* match one file name */
 #define DIALOGHOST_PATTERN 7 /* change the editable pattern */
+#define DIALOGHOST_FIELD 8	 /* one form field: *value is its index */
+#define DIALOGHOST_ITEMS 9	 /* one list field and the number of its items */
+#define DIALOGHOST_ITEM 10	 /* one item of a list field */
 #define DIALOGHOST_GONE 4	 /* the helper ended without an answer */
 
 /* Is program (a host path) a file DOpus may run? */
@@ -62,11 +67,80 @@ DialogHost *dialoghost_choose(const char *program, const struct DialogChooser *c
 int dialoghost_read(DialogHost *d, int timeout_ms, int *value, char *path, unsigned long capacity);
 void dialoghost_filter_reply(DialogHost *d, int success);
 
+enum DialogFieldKind {
+	DIALOG_FIELD_CHECK = 1,
+	DIALOG_FIELD_NUMBER,
+	DIALOG_FIELD_TEXT,
+	DIALOG_FIELD_COMBO,
+	DIALOG_FIELD_FILE,
+	DIALOG_FIELD_DIRECTORY,
+	DIALOG_FIELD_LIST,
+	DIALOG_FIELD_COLOR,
+	DIALOG_FIELD_PATH_LIST,
+	DIALOG_FIELD_METER,
+};
+
+static inline int dialog_field_is_text(int kind)
+{
+	return kind == DIALOG_FIELD_TEXT || kind == DIALOG_FIELD_FILE || kind == DIALOG_FIELD_DIRECTORY;
+}
+
+struct DialogField
+{
+	const char *page, *label, *text;
+	int kind, minimum, maximum, number;
+	const char *const *choices;
+	int require_toggle;	 // 1-based checkbox index, negative when it must be off
+	int choice_count;	 // for editable lists, whose maximum is a path length
+	unsigned int text_options;
+};
+
+enum DialogTextOption {
+	DIALOG_TEXT_PASSWORD = 1,
+	DIALOG_TEXT_BASENAME = 2,
+	DIALOG_TEXT_CENTER = 4,
+	DIALOG_TEXT_RIGHT = 8,
+	DIALOG_TEXT_READ_ONLY = 16,
+	DIALOG_TEXT_HISTORY = 32,
+};
+
+struct DialogForm
+{
+	const char *title, *message;
+	const char *const *buttons;
+	const struct DialogField *fields;
+	unsigned long parent;
+	int button_count, field_count, default_button, cancel_button;
+	int modal, latin2, changes_only;
+	int focus_field;
+};
+
+DialogHost *dialoghost_form(const char *program, const struct DialogForm *form);
+
+struct DialogProgress
+{
+	const char *title, *filename, *info, *info2, *info3;
+	int file_percent, total_percent;
+};
+
+DialogHost *dialoghost_progress(const char *program, const char *title, unsigned long parent, int cancel, int latin2);
+int dialoghost_progress_update(DialogHost *dialog, const struct DialogProgress *progress);
+struct DialogAbout
+{
+	const char *title, *info, *credits;
+	const unsigned char *logo;
+	unsigned int width, height, frames;
+	int latin2; /* the texts are ISO-8859-2 (desktop fonts on), else ISO-8859-1 */
+};
+
+DialogHost *dialoghost_about(const char *program, const struct DialogAbout *about);
+
 /* Waits up to timeout_ms for news from the helper; returns DIALOGHOST_* */
 int dialoghost_poll(DialogHost *d, int timeout_ms, int *value);
 
 /* Brings the dialog to the front and activates it */
 void dialoghost_activate(DialogHost *d);
+void dialoghost_hide(DialogHost *d);
 
 /* Closes the dialog and ends the helper; frees d (0 is allowed) */
 void dialoghost_stop(DialogHost *d);

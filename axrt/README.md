@@ -125,6 +125,51 @@ make x86_64-axrt all AXRT_SDK=<axrt build>/bin/runtimelinux-x86_64/AROS/Developm
 Results land in `source/bin.x86_64-axrt`: `DirectoryOpus`, `dopus5.library`,
 20 `*.module` files, `DOpusRT5`, `LoadDB`, `viewfont` and `LoadDOpusLib`.
 
+## Debian package
+
+`axrt/make-deb.sh` makes `linux-opus_<version>_amd64.deb` in one go and
+ends with a status line, `make-deb: PASS <package>` or
+`make-deb: FAIL (<step>)`, and exit status 0 or 1:
+
+```sh
+axrt/make-deb.sh --work "$HOME/axrt-work"
+sudo apt install "$HOME"/axrt-work/deb/linux-opus_*_amd64.deb
+linux-opus
+```
+
+The script runs `build-all.sh`: apt installs the build packages that are
+missing (through `sudo`), the pinned AxRuntime gets built with the patches
+of `axrt/patches` (a runtime that `--work` already holds from the same
+sources and patches stays, unless `--clean-runtime`), and DOpus5 is built
+clean. Then it packages the run directory of `prepare-run.sh` and checks the
+package. `--out` chooses the output directory (default `<work>/deb`); a new
+package replaces the old ones there. The version is that of the program with
+the build time, so each build upgrades the one before; `VERSION` sets
+another, `DEB_MAINTAINER` ("Name <address>") the maintainer.
+
+The package installs the program, the runtime and the default settings in
+`/usr/lib/linux-opus`, the command `linux-opus`, a menu entry, an icon and a
+manual page; apt brings the libraries it needs (GTK 3, libarchive, X11,
+pango). The binaries keep their symbols, so stack traces stay readable.
+
+The installation is read-only, while DOpus and the runtime write into the
+directory they run from. So on its first start `linux-opus` makes the
+user's run directory, `${XDG_DATA_HOME:-$HOME/.local/share}/dopus5`:
+links to the runtime and the library directory in `/usr/lib/linux-opus`,
+and copies of everything under `DOpus5`, of `USERSYS` and of the icon sets.
+AxRT does not load a module through a link inside its path, and `DOpus5:`
+is the directory of the program itself, so these are copies. A new version
+of the package replaces the program, its libraries, modules and help in that
+directory; the settings (button banks, filetypes, environments, `USERSYS`)
+belong to the user and stay. The default Environment stays in
+`~/.config/dopus5`, shared with run directories of `prepare-run.sh`. To
+start again from the default settings, quit Linux Opus and remove
+`~/.local/share/dopus5`.
+
+To start Linux Opus after logging in, copy
+`/usr/share/applications/linux-opus.desktop` to `~/.config/autostart/`.
+`sudo apt remove linux-opus` leaves the user directories in place.
+
 ## Run in an X11 session
 
 Prepare a new directory from the matching build and data archive:
@@ -198,6 +243,34 @@ the switch from the shared Environment. In portable mode it reads
 switch off, the next start uses AxRT fonts for title bars, menus and
 requesters too.
 
+In a text lister, hold the right mouse button over a file or directory
+and choose **Copy Path** to copy its absolute Linux path. Drag across text
+in an Opus field to select it. **Ctrl+C** and **Ctrl+V** use the Linux
+clipboard. **Ctrl+A** selects the whole field. To paste a mouse selection
+into another Opus field, focus the field and click the middle button.
+
+Linux names hold UTF-8, and the file list, the lister titles and the path
+field show them that way. An in-place edit of a name (middle button on the
+entry) and the path field move over and delete whole characters, and a key
+beyond ASCII goes in as the character the font shows for it.
+
+A name longer than its column breaks into rows (**Name rows** on the Lister
+Display page of the Environment), a name with no space or punctuation at
+the end of the column. **Sizes in units** on the same page shows the Size
+column in KB, MB, GB and TB of 1024 bytes (2.6MB, 1.5GB) instead of bytes.
+
+Many windows open as dialogs of the desktop, drawn by `dopus-dialog`, a GTK
+3 helper in the run directory: the Environment editor (**Other pages...**
+opens the classic editor for the settings it does not show yet), the File
+Types, User Menus and Hotkeys lists with their editors, About, Disk Info,
+Protect, Select, Search, Execute Command, the progress bar, simple
+requesters (questions, names, confirmations; not those that ask for a
+number, keep a history or browse for a file) and selection lists. Without
+the helper, or when it does not show its window within five seconds, DOpus
+opens its own windows instead. Alt and the underlined letter press a
+button; when two buttons of a dialog mark the same letter, the first keeps
+it.
+
 DOpus quits as after **Quit** (without the requester) on `SIGTERM`, on
 `SIGINT` (Ctrl-C in the terminal that started it) and on `SIGHUP`. File
 requesters still open then end as with Cancel, and no new one opens, since
@@ -241,6 +314,8 @@ its own opens there (the directory DOpus starts in holds the files of the
 runtime). Its Volumes list shows the same places as the device list of a
 lister.
 
+The Linux taskbar uses the classic orange Opus icon for DOpus windows.
+
 For the main menu, activate an empty area of the DOpus backdrop and hold the
 right mouse button. Select **Opus > Execute Command** to run an internal
 command prefixed with `+`.
@@ -257,6 +332,8 @@ read, so a file you may not read gives an error requester instead.
 Pictures and sounds that datatypes recognise (PNG, JPEG, MP3 ...) open the
 same way, while the Amiga formats (ILBM, ANIM, 8SVX) stay with DOpus's
 Show and Play. **Run** on a Linux program starts it as a Linux process too.
+**Play** on a Linux video such as an MP4 opens it with the desktop's player.
+For audio, **Play** opens the DOpus sound player.
 Files of `RAM Disk:` open the same way, with their path in the directory of
 `RAM Disk:`; when `RAM:` is memory of DOpus, they open in the text viewer as
 before. `prepare-run.sh` leaves active only the filetypes whose commands
@@ -351,8 +428,11 @@ pager, while an Intuition menu stays a dock.
   user may not write, the task count, re-laying
   out a PNG icon, the picture datatypes on a PNG with and without alpha and
   a JPEG (the size from `DTM_FRAMEBOX` with a FrameInfo alone, as Show asks,
-  and the ARGB pixels), and starting a process whose parent's current
-  directory was deleted. `probes/windowbox.c` moves and resizes a
+  and the ARGB pixels), starting a process whose parent's current
+  directory was deleted, `GetVar()` on a variable that opens but cannot be
+  read (an error, not the copy in ENVARC:), and a clip that
+  `dopus5.library` writes short, which must still release the clipboard
+  unit for the next writer. `probes/windowbox.c` moves and resizes a
   borderless window without a size gadget with `ChangeWindowBox()`, as
   DOpus does with its button banks, and keeps it open while `run-tests.sh`
   measures the X window: on the bare display and once more with the atoms
@@ -414,7 +494,14 @@ pager, while an Intuition menu stays a dock.
   partly transparent ones blended with it, opens the PNG and the JPEG with
   Show and compares the window with the picture, and finds a PNG icon of
   a file in a lister in icon mode. `gui-gone.sh` deletes the directory a
-  lister shows and waits for the lister to show the directory above it.
+  lister shows, also an empty one, and waits for the lister to show the
+  directory above it; it also counts the drawing into the status row of a
+  lister during a reread (`tests/damage-watch.c`, through the X DAMAGE
+  extension, which sees a part drawn again with the same pixels) and opens
+  a second lister while the first rereads 6000 files: one ends as the
+  source, the other as the destination. It also moves into a drawer and
+  back while files on both sides change in ways the list does not show
+  (access time, the same mode again): the list is drawn once each way.
   `gui-shell.sh` loads a button bank of `tests/bank.py` with AmigaDOS
   instructions and checks the shell lines they make: names and paths with
   characters of the shell, `{s}`, `{d}`, `{o-}`, a terminal with wait for
@@ -492,6 +579,18 @@ pager, while an Intuition menu stays a dock.
 `--sanitize thread` (or `address`) with `--only gui` runs the GUI tests on
 the sanitizer build of the same name (see Diagnostics); any sanitizer report
 fails the run.
+
+`--deb <package>` runs the tests on a package of `make-deb.sh` instead of
+the current build: the package unpacked and made read-only, and DOpus run
+from the directory that `linux-opus` makes for the user. The tests reach
+that directory as `run` in the work directory.
+`tests/deb-chroot.sh <package> <new work directory>` installs a package on
+a clean Ubuntu 24.04 without root: an ubuntu-base chroot in a user
+namespace, where apt brings the dependencies. Linux Opus then starts twice on
+Xvfb and quits on `SIGTERM` with status 0, `dpkg --verify` finds the
+installed files unchanged, a simulated new version copies the program again
+and keeps a setting of the user, lintian reports no errors and removal takes
+the files away (`results` in the work directory, logs in `logs`).
 
 The GUI tests click at fixed positions of the default environment on a
 1280x800 screen, so they run with the fonts of AxRT: the script turns Fonts
@@ -629,12 +728,23 @@ Places where AxRT needs different code than AROS, guarded by `DOPUS_AXRT`:
   `Program/function_launch.c`, `Program/function_run.c`: a lister watches
   its directory with `StartNotify()` and rereads it after changes by Linux
   programs. Changes that arrive while the lister is busy are read once it
-  is free. A function started during either reread still takes that lister
-  as its source or destination (`lister_busy_for_function()`), waits for
-  the reread and then runs, instead of finding no lister. When the
-  directory is gone (deleted or moved by another program), the lister shows
-  the nearest directory above it that exists and makes that its current
-  directory, so the functions it starts can run.
+  is free, unless it has moved to another directory meanwhile. Such a
+  reread first compares the entries (names, sizes, dates, protection bits,
+  comments, owners) with the last read and stops when nothing changed, so
+  a new access time or the same mode set again leave the list as it is
+  (`Program/function_readdir.c`). A function started during either reread
+  still takes that lister as its source or destination
+  (`lister_busy_for_function()`), waits for
+  the reread and then runs, instead of finding no lister. A reread that
+  finds changes draws the list and the selection info once; the title bar
+  and the status row stay as they are, also when the reread takes long: the
+  lister keeps the colours of SRCE or DEST rather than turning grey, and a
+  lister opened meanwhile takes the free role. When the directory is gone
+  (deleted or moved by another program), the lister shows the nearest directory
+  above it that exists and makes that its current directory, so the
+  functions it starts can run. Linux reports the deletion of a directory
+  that a process still has open, as the lister does, only to its parent at
+  once: the emul-handler watches the parent of each watched directory too.
 - `Include/libraries/dopus5.h`, `Library/64bit.c`: file sizes above 2 GiB
   come from the runtime's 64-bit examine data; `join` uses 64-bit sizes.
 - `Modules/play/play_host.c`: playback through `pw-play`.

@@ -39,7 +39,7 @@ hidden_row() {
     open_env_editor || return 1
     env_click 33 $((42 + 16 * 3)); pause 1.5
     env_click 250 87; pause 0.5
-    env_click 49 305
+    env_click 49 "$ENV_BUTTONS_Y"
     wait_until "$(scaled 20)" no_env_editor
 }
 

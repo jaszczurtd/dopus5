@@ -22,6 +22,10 @@ For more information on Directory Opus for Windows please see:
 */
 
 #include "about.h"
+#ifdef DOPUS_AXRT
+	#include "../../Library/linux_dialog.h"
+	#include "../../Library/linux_dialog_host.h"
+#endif
 
 //#define MAKE_MESSAGE
 
@@ -40,6 +44,101 @@ void about_next_line(about_data *data);
 void get_message(about_data *data);
 
 short count = 0, first = 1;
+
+#ifdef DOPUS_AXRT
+static BOOL show_linux_about(struct List *files, IPCData *ipc)
+{
+	char program[512];
+	struct Node *node;
+	about_data data = {0};
+	size_t size = 1;
+	char *info, *dest;
+	DialogHost *dialog;
+	BOOL shown = FALSE, done = FALSE;
+	unsigned int idle = 0;
+
+	if (!linux_dialog_program(program, sizeof(program)))
+		return FALSE;
+	for (node = files->lh_Head; node->ln_Succ; node = node->ln_Succ)
+		size += strlen(node->ln_Name) + 1;
+	if (!(info = AllocVec(size, MEMF_ANY)))
+		return FALSE;
+	dest = info;
+	int index = 0;
+	for (node = files->lh_Head; node->ln_Succ; node = node->ln_Succ, ++index)
+	{
+		if (index == 4)
+			data.trans_info = node->ln_Name;
+		else
+		{
+			size_t length = strlen(node->ln_Name);
+			memcpy(dest, node->ln_Name, length);
+			dest += length;
+			*dest++ = '\n';
+		}
+	}
+	*dest = 0;
+	get_message(&data);
+	char fonts[4];
+	const struct DialogAbout about = {
+		"About Linux Opus",
+		info,
+		data.message,
+		(const unsigned char *)logo_image,
+		logo_width,
+		logo_height,
+		logo_frames,
+		GetVar("dopus/LinuxFonts", fonts, sizeof(fonts), GVF_GLOBAL_ONLY) > 0 && fonts[0] == '1'};
+	dialog = dialoghost_about(program, &about);
+	if (!dialog)
+		done = TRUE;
+
+	while (!done)
+	{
+		IPCMessage *message;
+		while ((message = (IPCMessage *)GetMsg(ipc->command_port)))
+		{
+			if (message->command == IPC_ABORT || message->command == IPC_QUIT)
+			{
+				shown = TRUE;
+				done = TRUE;
+			}
+			else if (message->command == IPC_HIDE)
+			{
+				dialoghost_stop(dialog);
+				dialog = NULL;
+			}
+			else if (message->command == IPC_SHOW && !dialog)
+			{
+				dialog = dialoghost_about(program, &about);
+				idle = 0;
+				done = !dialog;
+			}
+			else if (message->command == IPC_ACTIVATE)
+				dialoghost_activate(dialog);
+			IPC_Reply(message);
+		}
+		if (done)
+			break;
+		if (!dialog)
+		{
+			Wait(1UL << ipc->command_port->mp_SigBit);
+			continue;
+		}
+		int code;
+		int event = dialoghost_poll(dialog, 50, &code);
+		if (event == DIALOGHOST_SHOWN)
+			shown = TRUE;
+		else if (event == DIALOGHOST_GONE || event == DIALOGHOST_CODE || event == DIALOGHOST_BUTTON ||
+				 (!shown && event == DIALOGHOST_NONE && ++idle == 100))
+			done = TRUE;
+	}
+	dialoghost_stop(dialog);
+	FreeVec(data.message);
+	FreeVec(info);
+	return shown;
+}
+#endif
 
 int LIBFUNC L_Module_Entry(REG(a0, struct List *files),
 						   REG(a1, struct Screen *screen),
@@ -137,6 +236,14 @@ int LIBFUNC L_Module_Entry(REG(a0, struct List *files),
 
 		first = 0;
 	}
+
+#ifdef DOPUS_AXRT
+	if (show_linux_about(files, ipc))
+	{
+		count = 0;
+		return 1;
+	}
+#endif
 
 	// Get datatypes library
 	/*DataTypesBase=OpenLibrary("datatypes.library",0);

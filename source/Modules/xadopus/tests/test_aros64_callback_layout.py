@@ -9,6 +9,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[4]
 XADOPUS_H = ROOT / "source" / "Modules" / "xadopus" / "XADopus.h"
 XADOPUS_C = ROOT / "source" / "Modules" / "xadopus" / "XADopus.c"
+PATH_NODE_H = ROOT / "source" / "Include" / "dopus" / "path_node.h"
 
 
 def read_source(path):
@@ -16,7 +17,7 @@ def read_source(path):
 
 
 def struct_body(source, name):
-    pattern = r"struct\s+" + re.escape(name) + r"\s*\{(?P<body>.*?)\n\};"
+    pattern = r"struct\s+" + re.escape(name) + r"\s*\{(?P<body>.*?)\n\}(?:\s+\w+)?;"
     match = re.search(pattern, source, re.S)
     if not match:
         raise AssertionError(f"Could not find struct {name}")
@@ -26,9 +27,10 @@ def struct_body(source, name):
 class XADopusAROS64LayoutTests(unittest.TestCase):
     def test_callback_nodes_use_real_min_nodes(self):
         source = read_source(XADOPUS_H)
+        entry = struct_body(source, "function_entry")
+        path = struct_body(read_source(PATH_NODE_H), "_PathNode")
 
-        for name in ("function_entry", "path_node"):
-            body = struct_body(source, name)
+        for body in (entry, path):
             self.assertIn("struct MinNode node;", body)
             self.assertNotIn("ULONG pad[2]", body)
 

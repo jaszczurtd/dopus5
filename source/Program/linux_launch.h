@@ -73,6 +73,9 @@ void linux_terminal_setting(char *program, LONG len, BOOL *keep_open);
 // over.
 short linux_open_file(const char *name);
 
+// Open a Linux video. Other files are left to the Play module.
+short linux_open_video(const char *name);
+
 // Runs a Linux program or script as a Linux process; FALSE for anything
 // else (an AxRT program, a document) and when it could not be started
 BOOL linux_run_native(const char *name);

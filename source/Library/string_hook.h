@@ -45,5 +45,6 @@ typedef struct
 #endif
 
 ULONG ASM string_edit_hook(REG(a0, HookData *hook), REG(a2, struct SGWork *work), REG(a1, ULONG *msg));
+void string_edit_notify(HookData *hook, struct SGWork *work);
 
 #endif

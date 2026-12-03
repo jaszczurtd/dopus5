@@ -29,6 +29,104 @@ For more information on Directory Opus for Windows please see:
 #include <proto/multiuser.h>
 
 int read_dir(DirBuffer *, Lister *, FunctionHandle *, BPTR, struct InfoData *, ReselectionData *);
+
+static DirBuffer *function_read_buffer(Lister *lister, ULONG side);
+
+#ifdef DOPUS_AXRT
+// The entries of a directory in one value, whatever their order: name (the
+// whole name of Linux), size, type, protection, date, comment and owner of
+// each, as read_dir() reads them. A reread for a change notification that
+// finds the value of the last read leaves the buffer and the display alone:
+// the change was to nothing read_dir() reads (an access time, the same mode
+// or owner set again)
+typedef struct
+{
+	UQUAD sum;
+	ULONG count;
+} DirSignature;
+
+static UQUAD signature_bytes(UQUAD hash, const void *data, size_t size)
+{
+	const UBYTE *byte = data;
+
+	while (size--)
+	{
+		hash ^= *byte++;
+		hash *= 1099511628211ULL;
+	}
+	return hash;
+}
+
+static void signature_add(DirSignature *signature, BPTR lock, const char *path, struct FileInfoBlock *fib)
+{
+	char full[MAX_FILENAME_LEN];
+	const char *name = fib->fib_FileName;
+	UQUAD hash = 14695981039346656037ULL, size = GETFIBSIZE(fib);
+	LONG fields[] = {fib->fib_DirEntryType,
+					 (LONG)fib->fib_Protection,
+					 fib->fib_Date.ds_Days,
+					 fib->fib_Date.ds_Minute,
+					 fib->fib_Date.ds_Tick,
+					 fib->fib_OwnerUID,
+					 fib->fib_OwnerGID};
+
+	if (linux_full_name(lock, path, fib->fib_FileName, fib->fib_DiskKey, full, sizeof(full)) > 0)
+		name = full;
+	hash = signature_bytes(hash, name, strlen(name) + 1);
+	hash = signature_bytes(hash, &size, sizeof(size));
+	hash = signature_bytes(hash, fields, sizeof(fields));
+	hash = signature_bytes(hash, fib->fib_Comment, strlen(fib->fib_Comment) + 1);
+	signature->sum += hash;
+	++signature->count;
+}
+
+// The entries of the directory read again for a change notification match
+// the buffer's last read: nothing to do. Called from the FUNCTION PROCESS
+static BOOL read_dir_unchanged(Lister *lister, ULONG side, BPTR lock, const char *path)
+{
+	D_S(struct FileInfoBlock, fileinfo)
+	DirBuffer *buffer = function_read_buffer(lister, side);
+	DirSignature now = {0, 0}, last;
+	BOOL valid;
+
+	buffer_lock(buffer, FALSE);
+	valid = (buffer->flags & DWF_VALID) && !(buffer->flags & DWF_READING) && buffer->buf_HostSigned &&
+			!stricmp(buffer->buf_Path, path);
+	last.sum = buffer->buf_HostSignature;
+	last.count = buffer->buf_HostEntries;
+	buffer_unlock(buffer);
+	if (!valid)
+		return FALSE;
+
+	#ifdef USE_64BIT
+	if (!ExamineLock64(lock, (FileInfoBlock64 *)fileinfo))
+		return FALSE;
+	while (ExamineNext64(lock, (FileInfoBlock64 *)fileinfo))
+	#else
+	if (!Examine(lock, fileinfo))
+		return FALSE;
+	while (ExNext(lock, fileinfo))
+	#endif
+	{
+		// As read_dir(): directories have no size
+		if (fileinfo->fib_DirEntryType > 0)
+			SETFIBSIZE(fileinfo, 0);
+		signature_add(&now, lock, path, fileinfo);
+		if (now.count > last.count)
+			return FALSE;
+	}
+	return IoErr() == ERROR_NO_MORE_ENTRIES && now.count == last.count && now.sum == last.sum;
+}
+
+// A reread for a change notification draws what changed itself (or nothing):
+// the lister gets no other refresh when the function lets it go, which would
+// draw the same list again
+static void read_dir_no_refresh(FunctionHandle *handle)
+{
+	if (!IsListEmpty((struct List *)&handle->source_paths.list))
+		((PathNode *)handle->source_paths.list.mlh_Head)->flags |= LISTNF_NO_REFRESH;
+}
+#endif
 void readdir_check_format(Lister *lister, ULONG side, char *path, ListFormat *, BOOL);
 
 #ifdef DOPUS_AXRT
@@ -152,6 +250,16 @@ void function_read_directory(FunctionHandle *handle, Lister *lister, ULONG side,
 		function_error_text(handle, ERROR_LINE_TOO_LONG);
 		return;
 	}
+
+#ifdef DOPUS_AXRT
+	// A change notification for nothing the buffer holds: no reread
+	if ((handle->flags & GETDIRF_HOSTCHANGE) && lock && read_dir_unchanged(lister, side, lock, PATH_FULL_DEVICE))
+	{
+		UnLock(lock);
+		read_dir_no_refresh(handle);
+		return;
+	}
+#endif
 
 	// Store current list format
 	oldformat = function_read_buffer(lister, side)->buf_ListFormat;
@@ -279,8 +387,11 @@ void function_read_directory(FunctionHandle *handle, Lister *lister, ULONG side,
 		// Refresh path field
 		IPC_Command(lister->ipc, LISTER_REFRESH_PATH, side, 0, 0, 0);
 
-		// Display text
-		status_text(lister, GetString(&locale, MSG_READING_DIRECTORY));
+		// Display text (not for a change notification: the title stays)
+#ifdef DOPUS_AXRT
+		if (!(handle->flags & GETDIRF_HOSTCHANGE))
+#endif
+			status_text(lister, GetString(&locale, MSG_READING_DIRECTORY));
 
 		// Need to do reslection? Asked before the buffer is locked: the lister
 		// may have to finish a refresh that waits for the buffer before it gets
@@ -314,12 +425,19 @@ void function_read_directory(FunctionHandle *handle, Lister *lister, ULONG side,
 		buffer_unlock(buffer);
 
 		// Refresh window display
-		IPC_Command(lister->ipc,
-					LISTER_REFRESH_WINDOW,
-					REFRESHF_UPDATE_NAME | REFRESHF_STATUS | REFRESHF_SLIDERS | REFRESHF_CLEAR_ICONS,
-					(APTR)(IPTR)side,
-					0,
-					REPLY_NO_PORT);
+#ifdef DOPUS_AXRT
+		// A reread for a change notification leaves the old list on the
+		// screen until the new one is drawn: a list that empties and fills
+		// again for every change of a file looks like a refresh out of nowhere.
+		// A directory gone since the notification shows its empty list now
+		if (!(handle->flags & GETDIRF_HOSTCHANGE) || !lock || (lister->flags & LISTERF_VIEW_ICONS))
+#endif
+			IPC_Command(lister->ipc,
+						LISTER_REFRESH_WINDOW,
+						REFRESHF_UPDATE_NAME | REFRESHF_STATUS | REFRESHF_SLIDERS | REFRESHF_CLEAR_ICONS,
+						(APTR)(IPTR)side,
+						0,
+						REPLY_NO_PORT);
 
 		// Invalid directory?
 		if (!lock)
@@ -395,14 +513,22 @@ void function_read_directory(FunctionHandle *handle, Lister *lister, ULONG side,
 	if (lock)
 	{
 		short mode;
+		ULONG refresh = REFRESHF_UPDATE_NAME | REFRESHF_STATUS | REFRESHF_SLIDERS | REFRESHF_CD;
+
+#ifdef DOPUS_AXRT
+		// After a change notification the status (SRCE, DEST) is the same:
+		// drawing it again clears its gadgets for a moment. Only the counts
+		// of the selection info change
+		if (handle->flags & GETDIRF_HOSTCHANGE)
+			refresh &= ~REFRESHF_STATUS;
+#endif
 
 		// Refresh
-		IPC_Command(lister->ipc,
-					LISTER_REFRESH_WINDOW,
-					REFRESHF_UPDATE_NAME | REFRESHF_STATUS | REFRESHF_SLIDERS | REFRESHF_CD,
-					(APTR)(IPTR)side,
-					0,
-					0);
+		IPC_Command(lister->ipc, LISTER_REFRESH_WINDOW, refresh, (APTR)(IPTR)side, 0, 0);
+#ifdef DOPUS_AXRT
+		if (handle->flags & GETDIRF_HOSTCHANGE)
+			IPC_Command(lister->ipc, LISTER_SHOW_INFO, side, 0, 0, 0);
+#endif
 
 		// Check space gauge
 		IPC_Command(lister->ipc, LISTER_SET_GAUGE, side, 0, 0, 0);
@@ -422,6 +548,12 @@ void function_read_directory(FunctionHandle *handle, Lister *lister, ULONG side,
 				lister->other_dims = *((struct IBox *)&lister->window->LeftEdge);
 		}
 	}
+#ifdef DOPUS_AXRT
+	// Only after a read that drew the list: without the directory the
+	// lister keeps the refresh that ends the function
+	if ((handle->flags & GETDIRF_HOSTCHANGE) && lock)
+		read_dir_no_refresh(handle);
+#endif
 }
 
 // Read a directory into a buffer
@@ -442,6 +574,10 @@ int read_dir(DirBuffer *buffer,
 	NetworkInfo network, *network_ptr = 0;
 	short sniff = SNIFFF_NO_FILETYPES;
 	short item;
+#ifdef DOPUS_AXRT
+	DirSignature signature = {0, 0};
+	BOOL complete = FALSE, failed = FALSE;
+#endif
 
 	// Go through display items
 	for (item = 0; item < DISPLAY_LAST; item++)
@@ -513,6 +649,9 @@ int read_dir(DirBuffer *buffer,
 
 	// Initialise list
 	NewList((struct List *)&file_list);
+#ifdef DOPUS_AXRT
+	buffer->buf_HostSigned = FALSE;
+#endif
 
 	// Loop until directory is empty
 #ifdef USE_64BIT
@@ -547,6 +686,9 @@ int read_dir(DirBuffer *buffer,
 			// Directories are meant to have no size, apparently
 			if (fileinfo->fib_DirEntryType > 0)
 				SETFIBSIZE(fileinfo, 0);
+#ifdef DOPUS_AXRT
+			signature_add(&signature, lock, buffer->buf_Path, fileinfo);
+#endif
 
 			// Create entry
 			if ((entry = create_file_entry_fib(buffer, lock, fileinfo, 0, 0, 0, network_ptr)))
@@ -565,10 +707,18 @@ int read_dir(DirBuffer *buffer,
 			else
 			{
 				function_error_text(handle, -1);
+#ifdef DOPUS_AXRT
+				failed = TRUE;
+#endif
 				break;
 			}
 		}
 	}
+
+#ifdef DOPUS_AXRT
+	// The whole directory read: its signature (see read_dir_unchanged())
+	complete = !(buffer->flags & DWF_ABORTED) && !failed && IoErr() == ERROR_NO_MORE_ENTRIES;
+#endif
 
 	// Free device process
 	FreeDeviceProc(proc);
@@ -593,6 +743,16 @@ int read_dir(DirBuffer *buffer,
 	// Clear reading flag, set valid flag
 	buffer->flags &= ~DWF_READING;
 	buffer->flags |= DWF_VALID;
+#ifdef DOPUS_AXRT
+	if (complete)
+	{
+		buffer_lock(buffer, TRUE);
+		buffer->buf_HostSignature = signature.sum;
+		buffer->buf_HostEntries = signature.count;
+		buffer->buf_HostSigned = TRUE;
+		buffer_unlock(buffer);
+	}
+#endif
 
 	return 1;
 }

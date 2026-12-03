@@ -332,8 +332,9 @@ void lister_show_status(Lister *lister)
 		lister_clear_title_area(&lister->status_area);
 	}
 
-	// Get text for status.. busy?
-	if (lister->flags & LISTERF_BUSY)
+	// Get text for status.. busy? (not for a reread the lister started itself,
+	// which functions do not count either)
+	if (lister_busy_for_function(lister, LISTERF_BUSY))
 		stccpy(text, lister_get_string(MSG_LISTER_STATUS_BUSY), sizeof(text));
 
 	// Source
@@ -650,6 +651,9 @@ void select_show_info(Lister *lister, BOOL dodef)
 		buffer_unlock(buffer);
 
 		// Get amount of text that will fit
+#ifdef DOPUS_AXRT
+		lister_text_encoding(&lister->name_area.rast, title_buffer);
+#endif
 		title_len = TextFit(&lister->name_area.rast,
 							title_buffer,
 							strlen(title_buffer),
@@ -667,6 +671,9 @@ void select_show_info(Lister *lister, BOOL dodef)
 			 lister->name_area.box.Left + 2,
 			 lister->name_area.box.Top + lister->name_area.rast.Font->tf_Baseline);
 		Text(&lister->name_area.rast, title_buffer, title_len);
+#ifdef DOPUS_AXRT
+		lister->name_area.rast.Flags &= ~RPF_UTF8;
+#endif
 
 		// Clear beginning of box
 		SetAPen(&lister->name_area.rast, lister->name_area.rast.BgPen);
@@ -716,6 +723,19 @@ void lister_set_title(Lister *lister)
 		DOPUS_ATOMIC_OR(lister->flags, LISTERF_TITLE_DEFERRED);
 		return;
 	}
+
+#ifdef DOPUS_AXRT
+	// The same title again for the same window: no new title bar, whose
+	// gadgets would blink while a reread draws the list anew
+	if (lister->host_title_window == lister->window &&
+		!strcmp(lister->host_title_shown, (lister->title) ? lister->title : ""))
+	{
+		DOPUS_ATOMIC_AND(lister->flags, ~LISTERF_TITLE_DEFERRED);
+		return;
+	}
+	stccpy(lister->host_title_shown, (lister->title) ? lister->title : "", sizeof(lister->host_title_shown));
+	lister->host_title_window = lister->window;
+#endif
 
 	// Refresh title
 #ifdef __AROS__

@@ -185,8 +185,8 @@ int function_internal_command(CommandList *command, char *args, FunctionHandle *
 					 command->stuff.module_name,
 					 GUI->rexx_port_name,
 					 command->name,
-					 (source_n) ? source_n->lister : 0,
-					 (dest_n) ? dest_n->lister : 0,
+					 source_n ? (IPTR)source_n->lister : 0,
+					 dest_n ? (IPTR)dest_n->lister : 0,
 					 args);
 
 			// Run rexx thing

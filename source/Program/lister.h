@@ -24,6 +24,22 @@ For more information on Directory Opus for Windows please see:
 #ifndef _DOPUS_LISTER
 #define _DOPUS_LISTER
 
+#ifdef DOPUS_AXRT
+	#include <graphics/utf8text.h>
+
+static inline BOOL lister_utf8_string(const char *text)
+{
+	return text && UTF8Multibyte(text, strlen(text));
+}
+
+static inline void lister_text_encoding(struct RastPort *rp, const char *text)
+{
+	rp->Flags &= ~RPF_UTF8;
+	if (lister_utf8_string(text))
+		rp->Flags |= RPF_UTF8;
+}
+#endif
+
 #define SLIDER_VERT (1 << 0)
 #define SLIDER_HORZ (1 << 1)
 #define SLIDER_VERT_DISPLAY (1 << 2)
@@ -340,6 +356,8 @@ typedef struct ListerWindow
 	TimerHandle *busy_timer;	 // Timer request for busy
 
 #ifdef DOPUS_AXRT
+	TimerHandle *host_resize_timer;		// Batches size changes from the Linux window manager
+	ULONG host_resize_refresh;			// A layer refresh is waiting for the resize redraw
 	struct MsgPort *host_notify_port;	// File system notifications for the shown directory
 	struct NotifyRequest *host_notify;	// Watch on that directory
 	TimerHandle *host_notify_timer;		// Collects a burst of notifications into one reread
@@ -492,7 +510,7 @@ typedef struct ListerWindow
 
 	struct Gadget *gauge_gadget;  // Gauge
 	short old_border_left;
-	short pad;
+	UWORD row_height;  // Pixels per text row, including spacing
 
 	struct Region *refresh_extra;  // Refresh region
 
@@ -503,6 +521,14 @@ typedef struct ListerWindow
 	ColourRecord lst_Colours[ENVCOL_MAX];
 
 	struct RastPort render_rast;
+
+#ifdef DOPUS_AXRT
+	// After more_flags: the structure is packed, and a two-byte field
+	// before it would break the alignment its atomic access needs
+	BOOL host_notify_due;			   // A notified change of host_notify_path waits for its reread
+	char host_title_shown[300];		   // Title lister_set_title() gave host_title_window last
+	struct Window *host_title_window;  // NULL after the window closes
+#endif
 } Lister;
 
 #ifndef __amigaos3__
@@ -733,6 +759,7 @@ void lister_display_dir(Lister *);
 void display_entry(struct DirectoryEntry *, Lister *, int);
 void getdispcol(struct DirectoryEntry *, Lister *, long, short *, short *);
 void builddisplaystring(struct DirectoryEntry *, char *, size_t, Lister *, struct DirectoryBuffer *, short sub);
+void lister_size_string(struct DirectoryEntry *entry, char *buf, size_t size, char sep);
 #ifdef DOPUS_AXRT
 	// Most rows of one name in the text view of a lister
 	#define LISTER_NAME_ROWS_MAX 9
@@ -779,6 +806,7 @@ void lister_close(Lister *lister, BOOL);
 void lister_init_display(Lister *lister);
 void lister_refresh(Lister *lister, unsigned short mode);
 void lister_init_filelist(Lister *lister);
+short lister_text_row_height(const Lister *lister, short list_height);
 void lister_init_lister_area(Lister *lister);
 void lister_update_slider(Lister *lister, int which);
 BOOL lister_fix_horiz_len(Lister *lister);
@@ -913,6 +941,7 @@ void lister_zoom_window(Lister *);
 UWORD lister_listerpopup(Lister *, UWORD);
 
 void lister_edit_calc_position(Lister *lister, short type);
+short lister_edit_cursor_width(Lister *lister, struct RastPort *rp);
 
 void lister_title_highlight_sep(Lister *lister);
 

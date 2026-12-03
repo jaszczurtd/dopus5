@@ -1654,12 +1654,14 @@ int LIBFUNC L_Module_Entry(REG(a0, char *args),
 				// data.hook.dc_SendCommand(IPCDATA(ipc), buf, NULL, NULL);
 			}
 
+			PathNode *list_path = AllocVec(sizeof(*list_path), MEMF_CLEAR);
 
-			data.listp.lister = (APTR)data.listh;
-			*data.listp.buffer = data.listp.flags = 0;
-			data.listp.path = data.listp.buffer;
-			data.listw = (APTR)DC_CALL1(infoptr, dc_GetWindow, DC_REGA0, &data.listp);
-			// data.listw = data.hook.dc_GetWindow(&data.listp);
+			if (list_path)
+			{
+				list_path->lister = (APTR)data.listh;
+				data.listw = (APTR)DC_CALL1(infoptr, dc_GetWindow, DC_REGA0, list_path);
+				FreeVec(list_path);
+			}
 
 					BuildTree(&data);
 					ChangeDir(&data, &root);

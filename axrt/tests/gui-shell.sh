@@ -102,12 +102,7 @@ reader() { xd search --onlyvisible --name 'sh-out' 2>/dev/null | head -n 1; }
 no_reader() { [[ -z $(reader) ]]; }
 r=1; wait_until "$(scaled 15)" reader && r=0
 step "output to a file goes to the text viewer" $r
-# the viewer fills the screen: its close gadget in the top left corner
-if [[ $r == 0 ]]; then
-    eval "$(window_shell "$(reader)")"
-    xd mousemove $((X + 16)) $((Y + 16)) click 1
-fi
-r=1; wait_until "$(scaled 10)" no_reader && r=0
+r=1; close_reader 'sh-out' && r=0
 step "the text viewer closes" $r
 
 # the other tests need the screen as it was

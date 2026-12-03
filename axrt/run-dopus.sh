@@ -2,6 +2,65 @@
 # Run the matching runtime and application from a prepared directory.
 set -euo pipefail
 bundle=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
+
+# A system installation (axrt/make-deb.sh, marked by the file "installed") is
+# read-only, while DOpus and AxRT write into the directory they run from:
+# DOpus5: is PROGDIR:, the directory of the resolved DirectoryOpus, and the
+# runtime takes USERSYS from the current directory. So each user runs DOpus
+# from a directory of the same layout. Links there only lead to what the
+# runtime or Linux opens by path (AXRTSYS, lib, the scripts); everything
+# AmigaDOS reaches through PROGDIR: is a copy, since AxRT cannot load a
+# module through a link inside its path (NameFromFH() gives no name). The
+# program, libraries, modules and help are copied again for each new version
+# of the package; USERSYS and the settings once, and then they are the user's
+if [[ -f $bundle/installed ]]; then
+    data=${XDG_DATA_HOME:-}
+    [[ $data == /* ]] || data=${HOME:?HOME is required}/.local/share
+    instance=$data/dopus5
+    mkdir -m 700 -p -- "$instance"
+    exec 9> "$instance/.lock"
+    flock 9
+    # link <entry>: the entry of the user's directory leads to the installed one
+    link() {
+        local target=$bundle/$1 entry=${instance:?}/$1
+        [[ -L $entry && $(readlink -- "$entry") == "$target" ]] && return
+        rm -rf -- "$entry"
+        ln -s -- "$target" "$entry"
+    }
+    # copy <entry>: a copy of the installed entry, writable by the user
+    copy() {
+        rm -rf -- "${instance:?}/$1"
+        cp -R --preserve=mode,timestamps -- "$bundle/$1" "$instance/$1"
+        chmod -R u+w -- "$instance/$1"
+    }
+    # seed <entry>: a copy made once
+    seed() {
+        [[ -e $instance/$1 || -L $instance/$1 ]] || copy "$1"
+    }
+    # the program's files: copied again when the package changes ("installed"
+    # names its version)
+    program() {
+        if [[ $renew == 1 ]]; then copy "$1"; else seed "$1"; fi
+    }
+    renew=0
+    cmp -s -- "$bundle/installed" "$instance/.installed" || renew=1
+    mkdir -p -- "$instance/DOpus5"
+    for path in "$bundle"/* "$bundle"/DOpus5/*; do
+        name=${path#"$bundle"/}
+        case $name in
+            installed | sanitizer | DOpus5) ;;
+            AXRTSYS | lib | run-dopus | linuxfonts.py | session-client.py | window-icon.argb) link "$name" ;;
+            DOpus5/Libs | DOpus5/Modules | DOpus5/Help) program "$name" ;;
+            DOpus5/*) if [[ -f $path && -x $path ]]; then program "$name"; else seed "$name"; fi ;;
+            *) seed "$name" ;;
+        esac
+    done
+    rm -f -- "$instance/.installed"
+    cp -- "$bundle/installed" "$instance/.installed"
+    exec 9>&-
+    [[ ${DOPUS_INSTANCE_ONLY:-0} != 1 ]] || exit 0
+    bundle=$instance
+fi
 cd "$bundle"
 
 # Seed the shared Environment once, from the bundle the user launches first.
@@ -39,7 +98,7 @@ if [[ -f linuxfonts.py ]]; then
 fi
 # Linux programs started from DOpus get the session's values of the variables
 # changed here back (Program/linux_launch_host.c): "+value", or "-" if unset
-for name in LD_LIBRARY_PATH LC_ALL LD_PRELOAD TSAN_OPTIONS ASAN_OPTIONS; do
+for name in LD_LIBRARY_PATH LC_ALL LD_PRELOAD TSAN_OPTIONS ASAN_OPTIONS AXRT_WINDOW_ICON; do
     if [[ -v $name ]]; then
         export "DOPUS_HOST_$name=+${!name}"
     else
@@ -48,6 +107,7 @@ for name in LD_LIBRARY_PATH LC_ALL LD_PRELOAD TSAN_OPTIONS ASAN_OPTIONS; do
 done
 export LD_LIBRARY_PATH="$bundle/lib"
 export LC_ALL=C.UTF-8
+export AXRT_WINDOW_ICON="$bundle/window-icon.argb"
 if [[ -f sanitizer ]]; then
     # diagnostic build (prepare-run.sh with SANITIZE): kind and runtime
     { read -r _; read -r lib; } < sanitizer

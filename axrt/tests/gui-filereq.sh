@@ -60,7 +60,7 @@ if open_env_editor; then
     if focus_chooser; then
         cancel_chooser && r=0
     fi
-    env_click 427 305
+    env_click 427 "$ENV_BUTTONS_Y"
     wait_until "$(scaled 20)" no_env_editor
 fi
 step "the Environment background button opens the Linux chooser and Escape cancels it" $r
@@ -88,7 +88,13 @@ close_other_listers() {
 # No destination lister, so Copy asks the chooser for a folder. A relative
 # path in GTK's location entry resolves from the initial folder (HOME:).
 home=$(getent passwd "$(id -u)" | cut -d: -f6)
+# The drawer is in the real home directory: it goes when the test ends,
+# however it ends, and so do the ones of runs that were killed
+rm -rf "${home:?}"/dopus-filereq-*
 D=dopus-filereq-$$-$RANDOM
+trap 'rm -rf "${home:?}/$D"' EXIT
+trap 'exit 143' TERM
+trap 'exit 130' INT
 deep=$D
 while ((${#deep} < 700)); do
     deep+=/$(printf '%0120d' 0)

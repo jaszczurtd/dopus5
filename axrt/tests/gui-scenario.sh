@@ -31,26 +31,19 @@ r=1; wait_until "$(scaled 20)" copied && r=0
 pause 2.5                                  # listers reread before the next clicks
 step "copy file and drawer with date" $r
 
+# The requesters are dialogs of the desktop: Proceed (p) of the
+# confirmation, then Delete All of the non-empty drawer (e: d is Delete's)
 click_row "$ROW2" "$ROW4"
 click "$BUTTON_DELETE"
-wait_until "$(scaled 20)" requester_window; pause 1.2
-read -r first _ <<< "$(requester_window)" || true
-xd mousemove 350 414 click 1               # Delete in the requester
-other_requester() { local id; read -r id _ <<< "$(requester_window)" && [[ $id != "$first" ]]; }
-wait_until "$(scaled 20)" other_requester; pause 1.2
-xd mousemove 405 385 click 1               # Delete All for the non-empty drawer
 deleted() { [[ ! -e $M/src/zdel.txt && ! -e $M/src/zdeldir ]]; }
-r=1; wait_until "$(scaled 20)" deleted && r=0
+r=1; answer_dialog p && answer_dialog e && wait_until "$(scaled 20)" deleted && r=0
 pause 1.5
 step "delete with Delete All" $r
 
-wait_until "$(scaled 20)" no_requester
+wait_until "$(scaled 20)" no_dialog
 click "$BUTTON_MAKEDIR"
-wait_until "$(scaled 20)" requester_window; pause 1.2
-xd mousemove 430 364 click 1; pause 0.3
-if guard; then xd type --delay 40 "made"; xd mousemove 355 386 click 1; fi
 made() { [[ -d $M/src/made ]]; }
-r=1; wait_until "$(scaled 20)" made && r=0
+r=1; answer_dialog_text made && wait_until "$(scaled 20)" made && r=0
 pause 1.2
 step "makedir" $r
 
@@ -141,7 +134,7 @@ icon_positions() {
     open_env_editor || return 1
     env_page 8
     env_click 244 178; pause 0.5
-    env_click 239 305
+    env_click 239 "$ENV_BUTTONS_Y"
     wait_until "$(scaled 20)" no_env_editor
 }
 zip=archive_with_a_basename_longer_than_32.zip
@@ -232,21 +225,23 @@ fi
 step "XADExtract extracts the whole 7z archive" $r
 
 # XAD must report an unrecognised archive before it changes the source
-# lister. The error requester uses the screen passed to the module.
+# lister. The error shows as a dialog of the desktop; its button "_OK"
+# (AsyncRequest of the module) answers to o, the letter the label marks
 mkdir -p "$A/unreadable-archive"
 printf 'This file contains no archive data.\n' > "$A/unreadable-archive/broken.lha"
-archive_error() { named_window '^Error$'; }
+archive_error() { named_dialog '^Error$'; }
 archive_error_gone() { ! archive_error >/dev/null; }
 r=1
 if goto_dir left "$A/unreadable-archive"; then
     click_row "$ROW1"
     dopus_cmd "+XADOpenInLister"
     if wait_until "$(scaled 15)" archive_error; then
-        read -r error_window _ <<< "$(archive_error)"
-        xd windowfocus "$error_window" key Return
+        pause 1
+        xd windowfocus "$(archive_error)"; pause 0.5
+        xd key o
         wait_until "$(scaled 10)" archive_error_gone && showing left unreadable-archive && alive && r=0
     fi
 fi
-step "an unrecognised archive reports the error and leaves its source lister usable" $r
+step "an unrecognised archive reports the error in a dialog; o answers its _OK" $r
 
 finish gui-scenario

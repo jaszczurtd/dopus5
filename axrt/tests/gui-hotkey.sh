@@ -9,17 +9,6 @@
 # shellcheck source=lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
-# lister_ids: X windows of DOpus listers, sorted (see lister_window)
-lister_ids() {
-    # WINDOW comes from window_shell, SCREEN stays unused
-    # shellcheck disable=SC2034
-    local w X Y WIDTH HEIGHT SCREEN WINDOW
-    for w in $(xd search --onlyvisible --class '^AxRT_Window$' 2>/dev/null); do
-        [[ $(xd getwindowname "$w" 2>/dev/null) == "$REQUESTER_NAME" ]] && continue
-        eval "$(window_shell "$w")"
-        [[ ${WIDTH:-0} -ge 400 && ${WIDTH:-0} -le 500 && ${HEIGHT:-0} -gt 300 ]] && echo "$w"
-    done | sort
-}
 listers() { lister_ids | grep -c .; }
 
 xlogo -geometry 200x150+540+620 &
@@ -79,10 +68,7 @@ kill "$xevp" "$logo" 2>/dev/null
 wait "$xevp" "$logo" 2>/dev/null
 
 # close the new lister through its close gadget (top left corner)
-for nw in $(comm -13 <(echo "$before_ids") <(lister_ids)); do
-    eval "$(window_shell "$nw")"
-    xd mousemove $((X + 16)) $((Y + 16)) click 1; pause 1
-done
+close_new_listers "$before_ids"
 same() { [[ $(lister_ids) == "$before_ids" ]]; }
 r=1; wait_until "$(scaled 20)" same && r=0
 step "the lister opened by the hotkey closes" $r "($(listers) listers)"

@@ -76,6 +76,9 @@ void TextMultiLine(struct RastPort *rp,
 				   struct TextExtent *extent)
 {
 	short x, startx, y, first = 1;
+#ifdef DOPUS_AXRT
+	UWORD rast_flags = rp->Flags;
+#endif
 
 	// No text?
 	if (!text)
@@ -84,6 +87,10 @@ void TextMultiLine(struct RastPort *rp,
 	// Get length
 	if (text_len == -1)
 		text_len = strlen(text);
+#ifdef DOPUS_AXRT
+	if (text_len > 0 && UTF8Multibyte(text, text_len))
+		rp->Flags |= RPF_UTF8;
+#endif
 
 	// Get current position
 	x = rp->cp_x;
@@ -128,6 +135,9 @@ void TextMultiLine(struct RastPort *rp,
 			Text(rp, text, text_len);
 		}
 
+#ifdef DOPUS_AXRT
+		rp->Flags = rast_flags;
+#endif
 		return;
 	}
 
@@ -166,13 +176,17 @@ void TextMultiLine(struct RastPort *rp,
 		// Did it not all fit?
 		else if (fit < text_len)
 		{
-			short back_limit;
+			short back_limit, search_from = fit + 1;
 
 			// Calculate the amount we can go backwards
 			back_limit = (environment->env->desktop_flags & DESKTOPF_FORCE_SPLIT) ? (fit >> 1) : 0;
+#ifdef DOPUS_AXRT
+			if (rp->Flags & RPF_UTF8)
+				search_from = fit - (text[fit] != ' ');
+#endif
 
 			// Get a space?
-			if ((fit1 = TextBreakPoint(text, fit + 1, back_limit, &skip)) > 0)
+			if ((fit1 = TextBreakPoint(text, search_from, back_limit, &skip)) > 0)
 			{
 				// Break at this point
 				fit = fit1;
@@ -247,6 +261,9 @@ void TextMultiLine(struct RastPort *rp,
 		extent->te_Extent.MaxX = extent->te_Extent.MinX + extent->te_Width - 1;
 		extent->te_Extent.MaxY = extent->te_Extent.MinY + extent->te_Height - 1;
 	}
+#ifdef DOPUS_AXRT
+	rp->Flags = rast_flags;
+#endif
 }
 
 void TabbedTextOut(struct RastPort *rp, char *string, short len, short tabsize)

@@ -1,4 +1,5 @@
 #include "config_lib.h"
+#include <dopus/lister_spacing.h>
 #include "config_environment.h"
 #include <proto/module.h>
 
@@ -13,6 +14,7 @@ BOOL config_env_save(config_env_data *, short);
 char *strstri(char *string, char *substring);
 #ifdef DOPUS_AXRT
 static void _config_env_linux_fonts(config_env_data *data, BOOL on);
+BOOL config_env_native(config_env_data *data, unsigned long *result, IPCMessage **quit_msg);
 #endif
 
 unsigned long LIBFUNC L_Config_Environment(REG(a0, Cfg_Environment *env),
@@ -64,6 +66,20 @@ unsigned long LIBFUNC L_Config_Environment(REG(a0, Cfg_Environment *env),
 	// Copy configuration
 	CopyMem((char *)env->env, (char *)data->config, sizeof(CFG_ENVR));
 	data->env = env;
+
+	// Build the working path list shared by both environment editors.
+	if ((data->path_list = Att_NewList(0)))
+	{
+		struct MinNode *node;
+		for (node = env->path_list.mlh_Head; node->mln_Succ; node = node->mln_Succ)
+			Att_NewNode(data->path_list, (char *)(node + 1), 0, 0);
+	}
+
+#ifdef DOPUS_AXRT
+	env_init_sounds(data);
+	if (config_env_native(data, &success, &quit_msg))
+		goto apply;
+#endif
 
 	// Snapshot the dopus/DOSPatch ENVARC: var so the Lister Display
 	// checkbox reflects the current state.  The variable is read by
@@ -210,13 +226,6 @@ unsigned long LIBFUNC L_Config_Environment(REG(a0, Cfg_Environment *env),
 		}
 	}
 
-	// Build path list
-	if ((data->path_list = Att_NewList(0)))
-	{
-		struct MinNode *node;
-		for (node = env->path_list.mlh_Head; node->mln_Succ; node = node->mln_Succ)
-			Att_NewNode(data->path_list, (char *)(node + 1), 0, 0);
-	}
 #endif
 
 	// Build sub-option list, open display. The lists above must exist first:
@@ -230,7 +239,13 @@ unsigned long LIBFUNC L_Config_Environment(REG(a0, Cfg_Environment *env),
 
 #ifndef FUNKOFF
 	// Build sound list (needs the window for its pens)
+	#ifdef DOPUS_AXRT
+	for (Cfg_SoundEntry *sound = (Cfg_SoundEntry *)data->sound_list.mlh_Head; sound->dse_Node.ln_Succ;
+		 sound = (Cfg_SoundEntry *)sound->dse_Node.ln_Succ)
+		sound->dse_Node.lve_Pen = DRAWINFO(data->window)->dri_Pens[HIGHLIGHTTEXTPEN];
+	#else
 	env_init_sounds(data);
+	#endif
 
 	// Opened on the Sounds page (it can sort first too)? Show the list now
 	if (data->option == ENVIRONMENT_SOUNDLIST && data->option_list)
@@ -1266,6 +1281,9 @@ unsigned long LIBFUNC L_Config_Environment(REG(a0, Cfg_Environment *env),
 	if (data->option_list)
 		_config_env_store(data, data->option);
 
+	#ifdef DOPUS_AXRT
+apply:
+	#endif
 	// If not successful, restore palette
 	if (!success)
 	{
@@ -1319,6 +1337,14 @@ unsigned long LIBFUNC L_Config_Environment(REG(a0, Cfg_Environment *env),
 		// Has the number of user colours changed
 		if (data->config->palette_count != env->env->palette_count)
 			change_flags[0] |= CONFIG_CHANGE_PALETTE;
+	#ifdef DOPUS_AXRT
+		for (a = 0; a < 16; ++a)
+			if (memcmp(CFG_USER_PEN_RGB(data->config, a), CFG_USER_PEN_RGB(env->env, a), 3 * sizeof(ULONG)))
+			{
+				change_flags[0] |= CONFIG_CHANGE_PALETTE;
+				break;
+			}
+	#endif
 
 	#ifdef DOPUS_AXRT
 		// The fonts of the Linux desktop turned on or off: listers, icons and
@@ -1335,7 +1361,15 @@ unsigned long LIBFUNC L_Config_Environment(REG(a0, Cfg_Environment *env),
 		// lay out their names (Program/dirlist_scroll.c)
 		if (data->config->env_name_rows != env->env->env_name_rows)
 			change_flags[0] |= CONFIG_CHANGE_LIST_DISPLAY | CONFIG_CHANGE_LIST_FONT;
+
+		// Sizes in units or in bytes: the Size column is drawn again
+		if ((data->config->env_lister_flags ^ env->env->env_lister_flags) & ENVLF_SIZE_UNITS)
+			change_flags[0] |= CONFIG_CHANGE_LIST_DISPLAY;
 	#endif
+
+		if (lister_spacing_pixels(data->config->env_lister_spacing) !=
+			lister_spacing_pixels(env->env->env_lister_spacing))
+			change_flags[0] |= CONFIG_CHANGE_LIST_DISPLAY;
 
 		// Lister font changed?
 		if (stricmp(data->config->font_name[FONT_DIRS], env->env->font_name[FONT_DIRS]) != 0 ||
@@ -2015,6 +2049,9 @@ void _config_env_set(config_env_data *data, short option)
 		SetGadgetValue(
 			data->option_list, GAD_ENVIRONMENT_STRIPED_ROWS, data->config->env_flags & ENVF_STRIPED_ROWS);
 
+		SetGadgetValue(
+			data->option_list, GAD_ENVIRONMENT_LISTER_SPACING, lister_spacing_pixels(data->config->env_lister_spacing));
+
 #ifdef DOPUS_AXRT
 		// Most rows of a long name (0 in an older environment: 3)
 		SetGadgetValue(data->option_list,
@@ -2022,6 +2059,10 @@ void _config_env_set(config_env_data *data, short option)
 					   (data->config->env_name_rows >= 1 && data->config->env_name_rows <= 9)
 						   ? (ULONG)data->config->env_name_rows
 						   : 3);
+
+		// Sizes in KB, MB, GB... in the Size column
+		SetGadgetValue(
+			data->option_list, GAD_ENVIRONMENT_SIZE_UNITS, data->config->env_lister_flags & ENVLF_SIZE_UNITS);
 #endif
 
 		// Live folder updates / DOS patches (dopus/DOSPatch ENVARC: var)
@@ -2561,6 +2602,18 @@ void _config_env_store(config_env_data *data, short option)
 		else
 			data->config->env_flags &= ~ENVF_STRIPED_ROWS;
 
+		{
+			LONG spacing;
+
+			UpdateGadgetValue(data->option_list, NULL, GAD_ENVIRONMENT_LISTER_SPACING);
+			spacing = (LONG)GetGadgetValue(data->option_list, GAD_ENVIRONMENT_LISTER_SPACING);
+			if (spacing < 0)
+				spacing = 0;
+			if (spacing > LISTER_SPACING_MAX)
+				spacing = LISTER_SPACING_MAX;
+			data->config->env_lister_spacing = spacing + 1;
+		}
+
 #ifdef DOPUS_AXRT
 		// Most rows of a long name, 1-9
 		{
@@ -2575,6 +2628,12 @@ void _config_env_store(config_env_data *data, short option)
 				val = 9;
 			data->config->env_name_rows = (UBYTE)val;
 		}
+
+		// Sizes in KB, MB, GB... in the Size column
+		if (GetGadgetValue(data->option_list, GAD_ENVIRONMENT_SIZE_UNITS))
+			data->config->env_lister_flags |= ENVLF_SIZE_UNITS;
+		else
+			data->config->env_lister_flags &= ~ENVLF_SIZE_UNITS;
 #endif
 
 		// Live folder updates / DOS patches: track current state and only
@@ -3134,29 +3193,33 @@ void config_env_check_device(config_env_data *data)
 // Get popkey string
 BOOL config_env_popkey(config_env_data *data)
 {
+	return config_env_parse_popkey(data->config, (char *)GetGadgetValue(data->objlist, GAD_SETTINGS_POPKEY));
+}
+
+BOOL config_env_parse_popkey(CFG_ENVR *config, char *key)
+{
 	IX ix;
-	char *ptr;
 
 	// Get key, see if it's invalid
-	if ((ptr = (char *)GetGadgetValue(data->objlist, GAD_SETTINGS_POPKEY)) && *ptr)
+	if (key && *key)
 	{
 		// Try to parse
-		if (ParseIX(ptr, &ix))
+		if (ParseIX(key, &ix))
 			return 0;
 
 		// Get values
-		data->config->settings.pop_code = ix.ix_Code;
-		data->config->settings.pop_qual = QualValid(ix.ix_Qualifier);
-		data->config->settings.pop_qual_mask = ix.ix_QualMask;
-		data->config->settings.pop_qual_same = ix.ix_QualSame;
+		config->settings.pop_code = ix.ix_Code;
+		config->settings.pop_qual = QualValid(ix.ix_Qualifier);
+		config->settings.pop_qual_mask = ix.ix_QualMask;
+		config->settings.pop_qual_same = ix.ix_QualSame;
 
 		// Set 'ok' flag
-		data->config->settings.general_flags |= GENERALF_VALID_POPKEY;
+		config->settings.general_flags |= GENERALF_VALID_POPKEY;
 	}
 
 	// Set 'invalid' flag
 	else
-		data->config->settings.general_flags &= ~GENERALF_VALID_POPKEY;
+		config->settings.general_flags &= ~GENERALF_VALID_POPKEY;
 
 	return 1;
 }
@@ -3444,6 +3507,7 @@ BOOL config_env_save(config_env_data *data, short saveas)
 void env_init_sounds(config_env_data *data)
 {
 	Cfg_SoundEntry *sound;
+	UWORD highlight = data->window ? DRAWINFO(data->window)->dri_Pens[HIGHLIGHTTEXTPEN] : 0;
 	if (data->script_list)
 	{
 		Att_Node *node;
@@ -3457,7 +3521,7 @@ void env_init_sounds(config_env_data *data)
 			{
 				strcpy(copy->dse_Name, node->node.ln_Name);
 				copy->dse_Node.ln_Name = copy->dse_Name;
-				copy->dse_Node.lve_Pen = DRAWINFO(data->window)->dri_Pens[HIGHLIGHTTEXTPEN];
+				copy->dse_Node.lve_Pen = highlight;
 				AddSorted((struct List *)&data->sound_list, (struct Node *)copy);
 			}
 		}
@@ -3474,7 +3538,7 @@ void env_init_sounds(config_env_data *data)
 			{
 				strcpy(copy->dse_Name, sound->dse_Name);
 				copy->dse_Node.ln_Name = copy->dse_Name;
-				copy->dse_Node.lve_Pen = DRAWINFO(data->window)->dri_Pens[HIGHLIGHTTEXTPEN];
+				copy->dse_Node.lve_Pen = highlight;
 				AddSorted((struct List *)&data->sound_list, (struct Node *)copy);
 			}
 			strcpy(copy->dse_Sound, sound->dse_Sound);

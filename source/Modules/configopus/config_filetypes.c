@@ -1,5 +1,8 @@
 #include "config_lib.h"
 #include "config_filetypes.h"
+#ifdef DOPUS_AXRT
+BOOL config_filetypes_native(config_filetypes_data *data, short *result);
+#endif
 
 static BOOL filetypes_saved_size_matches_font(struct Screen *screen, short fontsize)
 {
@@ -48,6 +51,20 @@ short LIBFUNC L_Config_Filetypes(REG(a0, struct Screen *screen),
 	NewList(&data->list_list);
 	InitListLock(&data->proc_list, 0);
 
+#ifdef DOPUS_AXRT
+	if (!name)
+	{
+		filetype_read_list(data->memory, &data->list_list);
+		if (config_filetypes_native(data, &ret))
+		{
+			Att_RemList(data->filetype_list, REMLIST_FREEDATA);
+			FreeMemHandle(data->memory);
+			FreeVec(data);
+			return ret;
+		}
+	}
+#endif
+
 	// Fill in new window
 	data->newwin.parent = screen;
 	data->newwin.dims = &dims;
@@ -83,7 +100,8 @@ short LIBFUNC L_Config_Filetypes(REG(a0, struct Screen *screen),
 
 	// Read filetype list
 	SetWindowBusy(data->window);
-	filetype_read_list(data->memory, &data->list_list);
+	if (IsListEmpty(&data->list_list))
+		filetype_read_list(data->memory, &data->list_list);
 
 	// Build display list
 	filetype_build_list(data);
@@ -473,7 +491,8 @@ void filetype_build_list(config_filetypes_data *data)
 	Cfg_Filetype *type;
 
 	// Remove existing list
-	SetGadgetChoices(data->objlist, GAD_FILETYPES_LIST, (APTR)~0);
+	if (data->objlist)
+		SetGadgetChoices(data->objlist, GAD_FILETYPES_LIST, (APTR)~0);
 
 	// Free list
 	Att_RemList(data->filetype_list, REMLIST_FREEDATA);
@@ -485,6 +504,10 @@ void filetype_build_list(config_filetypes_data *data)
 		for (list = (Cfg_FiletypeList *)data->list_list.lh_Head; list->node.ln_Succ;
 			 list = (Cfg_FiletypeList *)list->node.ln_Succ)
 		{
+#ifdef DOPUS_AXRT
+			if (!data->objlist && (list->flags & FTLISTF_STORE))
+				continue;
+#endif
 			// Go through filetypes in this list
 			for (type = (Cfg_Filetype *)list->filetype_list.lh_Head; type->node.ln_Succ;
 				 type = (Cfg_Filetype *)type->node.ln_Succ)
@@ -495,15 +518,14 @@ void filetype_build_list(config_filetypes_data *data)
 		}
 	}
 
-	// Add list to gadget
-	SetGadgetChoices(data->objlist, GAD_FILETYPES_LIST, data->filetype_list);
-
-	// Clear current selection
-	SetGadgetValue(data->objlist, GAD_FILETYPES_LIST, (ULONG)-1);
+	// GTK uses the same list without an Intuition object list.
+	if (data->objlist)
+	{
+		SetGadgetChoices(data->objlist, GAD_FILETYPES_LIST, data->filetype_list);
+		SetGadgetValue(data->objlist, GAD_FILETYPES_LIST, (ULONG)-1);
+		filetype_able_buttons(data, TRUE);
+	}
 	data->sel_filetype = 0;
-
-	// Disable buttons
-	filetype_able_buttons(data, TRUE);
 }
 
 // Add an entry to the filetype list

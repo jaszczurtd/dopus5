@@ -214,6 +214,7 @@ extern const MenuData button_toolbar_menu[];
 
 void config_env_fix_picture_gads(config_env_data *);
 void config_env_picture_menu(config_env_data *, short);
+BOOL config_env_parse_popkey(CFG_ENVR *, char *);
 
 void _config_env_screenmode_show_depth(config_env_data *);
 

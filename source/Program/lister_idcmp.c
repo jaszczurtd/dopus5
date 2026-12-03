@@ -1017,6 +1017,12 @@ void lister_process_msg(Lister *lister, struct IntuiMessage *msg)
 		// End a direct edit
 		lister_end_edit(lister, EDITF_KEEP);
 
+		// The path field is a text field: it needs no repeat while held, and
+		// while a gadget is down the lister takes no commands (IPC_QUIT
+		// included), however long the field stays active
+		if (((struct Gadget *)msg->IAddress)->GadgetID == GAD_PATH)
+			break;
+
 		// Store gadget
 		if (lister->down_gadget != msg->IAddress)
 		{

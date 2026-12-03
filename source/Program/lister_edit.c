@@ -25,6 +25,53 @@ For more information on Directory Opus for Windows please see:
 #include <libraries/multiuser.h>
 #include <proto/multiuser.h>
 
+#ifdef DOPUS_AXRT
+// Names and comments of Linux files are UTF-8, and the lister draws them a
+// character at a time: while the edited text is valid UTF-8 the cursor moves
+// and the keys delete and insert whole characters (offsets stay in bytes)
+static BOOL lister_edit_utf8(Lister *lister)
+{
+	return lister->edit_ptr && UTF8Valid(lister->edit_ptr, lister->edit_length);
+}
+
+// Bytes of the character at the edit position (1 outside UTF-8)
+static short lister_edit_char_bytes(Lister *lister)
+{
+	ULONG n = lister_edit_utf8(lister)
+				  ? UTF8Sequence(lister->edit_ptr + lister->edit_pos, lister->edit_length - lister->edit_pos)
+				  : 1;
+	return n ? n : 1;
+}
+
+// Bytes of the character before the edit position (1 outside UTF-8)
+static short lister_edit_prev_bytes(Lister *lister)
+{
+	return lister_edit_utf8(lister) ? lister->edit_pos - UTF8Previous(lister->edit_ptr, lister->edit_pos) : 1;
+}
+#endif
+
+// Width of the character at the edit cursor (Called from the LISTER PROCESS)
+short lister_edit_cursor_width(Lister *lister, struct RastPort *rp)
+{
+	short width;
+#ifdef DOPUS_AXRT
+	UWORD flags = rp->Flags;
+	short bytes;
+#endif
+
+	if (!lister->edit_ptr || !lister->edit_ptr[lister->edit_pos])
+		return rp->TxWidth;
+#ifdef DOPUS_AXRT
+	bytes = lister_edit_char_bytes(lister);
+	lister_text_encoding(rp, lister->edit_ptr);
+	width = TextLength(rp, lister->edit_ptr + lister->edit_pos, bytes);
+	rp->Flags = flags;
+#else
+	width = TextLength(rp, lister->edit_ptr + lister->edit_pos, 1);
+#endif
+	return width;
+}
+
 #define UNDO (GUI->global_undo_buffer + 256)
 
 // End a direct edit
@@ -686,7 +733,7 @@ BOOL lister_start_edit(Lister *lister, short x, short y, short item)
 
 	// Get line clicked on
 	else
-		line = (y - lister->text_area.rect.MinY) / lister->text_area.font->tf_YSize;
+		line = (y - lister->text_area.rect.MinY) / lister->row_height;
 
 	// Different line?
 	if (line != lister->cursor_line)
@@ -1031,7 +1078,11 @@ BOOL lister_edit_key(Lister *lister, struct IntuiMessage *msg)
 
 			// Otherwise, one space left
 			else if (lister->edit_pos > 0)
+#ifdef DOPUS_AXRT
+				lister->edit_pos -= lister_edit_prev_bytes(lister);
+#else
 				--lister->edit_pos;
+#endif
 			break;
 
 		// Cursor right
@@ -1043,7 +1094,11 @@ BOOL lister_edit_key(Lister *lister, struct IntuiMessage *msg)
 
 			// Otherwise, one space right
 			else if (lister->edit_pos < lister->edit_length)
+#ifdef DOPUS_AXRT
+				lister->edit_pos += lister_edit_char_bytes(lister);
+#else
 				++lister->edit_pos;
+#endif
 			break;
 
 		// Cursor up
@@ -1777,8 +1832,8 @@ BOOL lister_edit_key_string(Lister *lister, unsigned char key, UWORD qual)
 		// Delete to beginning of string?
 		else if (qual & IEQUAL_ANYSHIFT)
 		{
-			// Copy string
-			strcpy(lister->edit_ptr, lister->edit_ptr + lister->edit_pos);
+			// Copy string (the two parts overlap)
+			memmove(lister->edit_ptr, lister->edit_ptr + lister->edit_pos, lister->edit_length - lister->edit_pos + 1);
 			lister->edit_length -= lister->edit_pos;
 			lister->edit_pos = 0;
 			return 0;
@@ -1787,12 +1842,20 @@ BOOL lister_edit_key_string(Lister *lister, unsigned char key, UWORD qual)
 		// Otherwise, delete backwards
 		else
 		{
-			// Copy string
-			strcpy(lister->edit_ptr + lister->edit_pos - 1, lister->edit_ptr + lister->edit_pos);
+#ifdef DOPUS_AXRT
+			short bytes = lister_edit_prev_bytes(lister);
+#else
+			short bytes = 1;
+#endif
+
+			// Copy string (the two parts overlap)
+			memmove(lister->edit_ptr + lister->edit_pos - bytes,
+					lister->edit_ptr + lister->edit_pos,
+					lister->edit_length - lister->edit_pos + 1);
 
 			// Decrease length and move cursor
-			--lister->edit_length;
-			--lister->edit_pos;
+			lister->edit_length -= bytes;
+			lister->edit_pos -= bytes;
 			return 0;
 		}
 	}
@@ -1817,11 +1880,19 @@ BOOL lister_edit_key_string(Lister *lister, unsigned char key, UWORD qual)
 		// Otherwise, delete forwards
 		else
 		{
-			// Copy string
-			strcpy(lister->edit_ptr + lister->edit_pos, lister->edit_ptr + lister->edit_pos + 1);
+#ifdef DOPUS_AXRT
+			short bytes = lister_edit_char_bytes(lister);
+#else
+			short bytes = 1;
+#endif
+
+			// Copy string (the two parts overlap)
+			memmove(lister->edit_ptr + lister->edit_pos,
+					lister->edit_ptr + lister->edit_pos + bytes,
+					lister->edit_length - lister->edit_pos - bytes + 1);
 
 			// Decrease length
-			--lister->edit_length;
+			lister->edit_length -= bytes;
 
 			// Set refresh flag
 			lister->edit_flags |= EDITF_REFRESH;
@@ -1903,9 +1974,10 @@ BOOL lister_edit_key_string(Lister *lister, unsigned char key, UWORD qual)
 			{
 				char *ptr;
 
-				// Check string for illegal characters
+				// Check string for illegal characters (bytes beyond ASCII are
+				// characters of the name)
 				for (ptr = GUI->global_undo_buffer + 512; *ptr; ptr++)
-					if (*ptr == '/' || *ptr == ':' || *ptr < 32)
+					if (*ptr == '/' || *ptr == ':' || (unsigned char)*ptr < 32)
 						break;
 
 				// String is ok?
@@ -1919,6 +1991,20 @@ BOOL lister_edit_key_string(Lister *lister, unsigned char key, UWORD qual)
 
 					// Fix length
 					lister->edit_length = strlen(lister->edit_ptr);
+#ifdef DOPUS_AXRT
+					// Cut to fit: whole UTF-8 characters only
+					if (lister->edit_length > 0 && lister->edit_length < (short)strlen(GUI->global_undo_buffer + 512) &&
+						UTF8Valid(GUI->global_undo_buffer + 512, strlen(GUI->global_undo_buffer + 512)))
+					{
+						ULONG last = UTF8Previous(lister->edit_ptr, lister->edit_length);
+
+						if (!UTF8Sequence(lister->edit_ptr + last, lister->edit_length - last))
+						{
+							lister->edit_length = last;
+							lister->edit_ptr[last] = 0;
+						}
+					}
+#endif
 					lister->edit_pos = lister->edit_length;
 
 					// Set refresh flag
@@ -1955,6 +2041,29 @@ BOOL lister_edit_key_string(Lister *lister, unsigned char key, UWORD qual)
 		DisplayBeep(lister->window->WScreen);
 		return 0;
 	}
+
+#ifdef DOPUS_AXRT
+	// A character beyond ASCII goes into UTF-8 text as UTF-8: the one the
+	// lister's font shows for the key
+	if (key >= 0x80 && lister_edit_utf8(lister))
+	{
+		char sequence[3];
+		short bytes = UTF8FromNative(lister->text_area.rast.Font, key, sequence);
+
+		if (!bytes || lister->edit_length + bytes > lister->edit_max_length)
+		{
+			DisplayBeep(lister->window->WScreen);
+			return 0;
+		}
+		memmove(lister->edit_ptr + lister->edit_pos + bytes,
+				lister->edit_ptr + lister->edit_pos,
+				lister->edit_length - lister->edit_pos + 1);
+		memcpy(lister->edit_ptr + lister->edit_pos, sequence, bytes);
+		lister->edit_pos += bytes;
+		lister->edit_length += bytes;
+		return 0;
+	}
+#endif
 
 	// Make space in buffer
 	strcpy(temp, lister->edit_ptr + lister->edit_pos);
@@ -2131,6 +2240,12 @@ void lister_edit_calc_position(Lister *lister, short type)
 			extent.te_Width = 0;
 		}
 		else
+		{
+#ifdef DOPUS_AXRT
+			UWORD flags = lister->window->RPort->Flags;
+
+			lister_text_encoding(lister->window->RPort, lister->edit_ptr);
+#endif
 			lister->edit_pos = TextFit(lister->window->RPort,
 									   lister->edit_ptr,
 									   strlen(lister->edit_ptr),
@@ -2139,6 +2254,10 @@ void lister_edit_calc_position(Lister *lister, short type)
 									   1,
 									   pos,
 									   lister->window->RPort->TxHeight);
+#ifdef DOPUS_AXRT
+			lister->window->RPort->Flags = flags;
+#endif
+		}
 
 		// Fix cursor position
 		lister->cursor_pos = lister->edit_field_pos + extent.te_Width;
@@ -2147,8 +2266,16 @@ void lister_edit_calc_position(Lister *lister, short type)
 	// Calculate cursor position
 	else
 	{
+#ifdef DOPUS_AXRT
+		UWORD flags = lister->window->RPort->Flags;
+
+		lister_text_encoding(lister->window->RPort, lister->edit_ptr);
+#endif
 		// Get cursor position within field
 		lister->cursor_pos = TextLength(lister->window->RPort, lister->edit_ptr, lister->edit_pos);
 		lister->cursor_pos += lister->edit_field_pos;
+#ifdef DOPUS_AXRT
+		lister->window->RPort->Flags = flags;
+#endif
 	}
 }

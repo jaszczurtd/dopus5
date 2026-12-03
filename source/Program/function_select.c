@@ -22,9 +22,12 @@ For more information on Directory Opus for Windows please see:
 */
 
 #include "dopus.h"
+#ifdef DOPUS_AXRT
+	#include "linux_form.h"
+#endif
 
 int function_select_simple(SelectData *, FunctionHandle *);
-int function_select_complex(IPCData *, SelectData *, struct Window *);
+int function_select_complex(FunctionHandle *, SelectData *, struct Window *);
 void function_select_disable(ObjectList *objlist, SelectData *data, short);
 
 // SELECT internal function
@@ -149,7 +152,7 @@ DOPUS_FUNC(function_select)
 
 				// Complex
 				else
-					ret = function_select_complex(handle->ipc, data, lister->window);
+					ret = function_select_complex(handle, data, lister->window);
 
 				// Ok/Cancel?
 				if (ret != 2)
@@ -215,9 +218,163 @@ int function_select_simple(SelectData *data, FunctionHandle *handle)
 	return ret;
 }
 
-// Complex select
-int function_select_complex(IPCData *ipc, SelectData *data, struct Window *parent)
+#ifdef DOPUS_AXRT
+static int select_native(FunctionHandle *handle, SelectData *data, struct Window *parent)
 {
+	const char *buttons[] = {GetString(&locale, MSG_OK_BUTTON),
+							 GetString(&locale, MSG_SELECT_SIMPLE),
+							 GetString(&locale, MSG_CANCEL_BUTTON)};
+	const char *match[] = {GetString(&locale, MSG_SELECT_IGNORE),
+						   GetString(&locale, MSG_SELECT_MATCH),
+						   GetString(&locale, MSG_SELECT_NOMATCH)};
+	const char *compare[] = {GetString(&locale, MSG_SELECT_NEWER),
+							 GetString(&locale, MSG_SELECT_OLDER),
+							 GetString(&locale, MSG_SELECT_DIFFERENT)};
+	const char *include[] = {GetString(&locale, MSG_SELECT_INCLUDE), GetString(&locale, MSG_SELECT_EXCLUDE)};
+	const char *type[] = {GetString(&locale, MSG_SELECT_ENTRY_BOTH),
+						  GetString(&locale, MSG_SELECT_ENTRY_FILES),
+						  GetString(&locale, MSG_SELECT_ENTRY_DIRS)};
+	const char *bit_choices[] = {GetString(&locale, MSG_SELECT_IGNORE),
+								 GetString(&locale, MSG_SET_PROTECT_SET),
+								 GetString(&locale, MSG_SET_PROTECT_CLEAR)};
+	const char *pattern_page = "Name and date", *protection_page = "Protection", *selection_page = "Selection";
+	enum {
+		NAME,
+		NAME_MATCH,
+		FROM,
+		TO,
+		DATE_MATCH,
+		BIT_MATCH,
+		COMPARE_BY,
+		COMPARE_MATCH,
+		INCLUDE,
+		TYPE,
+		FIRST_BIT,
+		FIELD_COUNT = FIRST_BIT + 8
+	};
+	struct DialogField fields[FIELD_COUNT] = {
+		[NAME] = {.page = pattern_page,
+				  .label = GetString(&locale, MSG_SELECT_NAME),
+				  .text = data->name,
+				  .kind = DIALOG_FIELD_TEXT,
+				  .maximum = sizeof(data->name) - 1},
+		[NAME_MATCH] = {.page = pattern_page,
+						.label = "Name match",
+						.kind = DIALOG_FIELD_COMBO,
+						.maximum = 2,
+						.number = data->name_match,
+						.choices = match},
+		[FROM] = {.page = pattern_page,
+				  .label = "From date",
+				  .kind = DIALOG_FIELD_TEXT,
+				  .maximum = sizeof(data->date_from) - 1,
+				  .text = data->date_from},
+		[TO] = {.page = pattern_page,
+				.label = "To date",
+				.kind = DIALOG_FIELD_TEXT,
+				.maximum = sizeof(data->date_to) - 1,
+				.text = data->date_to},
+		[DATE_MATCH] = {.page = pattern_page,
+						.label = "Date match",
+						.kind = DIALOG_FIELD_COMBO,
+						.maximum = 2,
+						.number = data->date_match,
+						.choices = match},
+		[BIT_MATCH] = {.page = selection_page,
+					   .label = "Protection match",
+					   .kind = DIALOG_FIELD_COMBO,
+					   .maximum = 2,
+					   .number = data->bits_match,
+					   .choices = match},
+		[COMPARE_BY] = {.page = selection_page,
+						.label = GetString(&locale, MSG_SELECT_COMPARE),
+						.kind = DIALOG_FIELD_COMBO,
+						.maximum = 2,
+						.number = data->compare,
+						.choices = compare},
+		[COMPARE_MATCH] = {.page = selection_page,
+						   .label = "Destination match",
+						   .kind = DIALOG_FIELD_COMBO,
+						   .maximum = 2,
+						   .number = data->compare_match,
+						   .choices = match},
+		[INCLUDE] = {.page = selection_page,
+					 .label = "Matching entries",
+					 .kind = DIALOG_FIELD_COMBO,
+					 .maximum = 1,
+					 .number = data->include,
+					 .choices = include},
+		[TYPE] = {.page = selection_page,
+				  .label = GetString(&locale, MSG_SELECT_ENTRY_TYPE),
+				  .kind = DIALOG_FIELD_COMBO,
+				  .maximum = 2,
+				  .number = data->entry_type,
+				  .choices = type},
+	};
+	for (int i = 0; i < 8; ++i)
+	{
+		unsigned int bit = 1U << (7 - i);
+		fields[FIRST_BIT + i] =
+			(struct DialogField){.page = protection_page,
+								 .label = linux_protection_names[i],
+								 .kind = DIALOG_FIELD_COMBO,
+								 .maximum = 2,
+								 .choices = bit_choices,
+								 .number = (data->bits & (bit << 8)) ? 1 : ((data->bits & bit) ? 2 : 0)};
+	}
+	SelectData pending = *data;
+	char state[FIELD_COUNT][2];
+	char *values[FIELD_COUNT];
+	size_t capacities[FIELD_COUNT];
+	for (int i = 0; i < FIELD_COUNT; ++i)
+	{
+		values[i] = state[i];
+		capacities[i] = sizeof(state[i]);
+	}
+	values[NAME] = pending.name;
+	capacities[NAME] = sizeof(pending.name);
+	values[FROM] = pending.date_from;
+	capacities[FROM] = sizeof(pending.date_from);
+	values[TO] = pending.date_to;
+	capacities[TO] = sizeof(pending.date_to);
+	struct DialogForm form = {.title = GetString(&locale, MSG_SELECT_TITLE),
+							  .buttons = buttons,
+							  .fields = fields,
+							  .parent = (IPTR)parent,
+							  .button_count = 3,
+							  .field_count = FIELD_COUNT,
+							  .default_button = 0,
+							  .cancel_button = 2,
+							  .modal = parent != NULL};
+	int response = function_linux_form(handle, &form, values, capacities);
+	if (response < 0 || response == 2)
+		return response < 0 ? -1 : 0;
+	pending.name_match = state[NAME_MATCH][0] - '0';
+	pending.date_match = state[DATE_MATCH][0] - '0';
+	pending.bits_match = state[BIT_MATCH][0] - '0';
+	pending.compare = state[COMPARE_BY][0] - '0';
+	pending.compare_match = state[COMPARE_MATCH][0] - '0';
+	pending.include = state[INCLUDE][0] - '0';
+	pending.entry_type = state[TYPE][0] - '0';
+	pending.bits = 0;
+	for (int i = 0; i < 8; ++i)
+	{
+		if (state[FIRST_BIT + i][0] == '1')
+			pending.bits |= 1U << (15 - i);
+		else if (state[FIRST_BIT + i][0] == '2')
+			pending.bits |= 1U << (7 - i);
+	}
+	if (response == 1)
+		pending.type = SELECT_SIMPLE;
+	*data = pending;
+	return response + 1;
+}
+#endif
+
+// Complex select
+int function_select_complex(FunctionHandle *handle, SelectData *data, struct Window *parent)
+{
+	IPCData *ipc = handle->ipc;
 	struct Window *window;
 	NewConfigWindow new_win;
 	ConfigWindow win_dims;
@@ -225,6 +382,12 @@ int function_select_complex(IPCData *ipc, SelectData *data, struct Window *paren
 	ObjectDef *prot_objects;
 	short a, b, c_x, f_x;
 	static char *prot_bits = "H\0S\0P\0A\0R\0W\0E\0D";
+
+#ifdef DOPUS_AXRT
+	int response = select_native(handle, data, parent);
+	if (response >= 0)
+		return response;
+#endif
 
 	// Fill out new window
 	new_win.parent = parent;

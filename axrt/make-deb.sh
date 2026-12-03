@@ -1,0 +1,299 @@
+#!/usr/bin/env bash
+# make-deb.sh [--work <dir>] [--out <dir>] [--clean-runtime]
+#             [--ports-sources <dir>] [--axrt-archive <file>]
+# The Debian package of Linux Opus (amd64), from this repository in one go:
+# the build dependencies (apt installs the missing ones, through sudo unless
+# root), AxRuntime with the patches of axrt/patches and DOpus5 (build-all.sh,
+# whose log goes to <work>/logs/build-all.log), the package, a check of it.
+# The last line is the status, "make-deb: PASS <package>" or
+# "make-deb: FAIL (<step>) ...", and the exit status 0 or 1.
+#
+#   --work           AxRuntime work directory (default $WORK or ~/axrt-work).
+#                    A runtime built there from the same sources and patches
+#                    is kept; DOpus5 is always built clean
+#   --out            directory of the package (default <work>/deb)
+#   --clean-runtime  build the runtime again also when it could be kept
+#   --ports-sources, --axrt-archive: as in build-all.sh
+#
+# The package installs the run directory of prepare-run.sh in
+# /usr/lib/linux-opus; the command linux-opus (run-dopus) runs it from a
+# directory of each user's own, since DOpus and the runtime write into the
+# directory they run from. Install it with apt, which brings the libraries:
+#   sudo apt install ./linux-opus_<version>_amd64.deb
+# VERSION sets the package version (default: the program's version and the
+# build time, so that each build replaces the one before), DEB_MAINTAINER the
+# maintainer as "Name <address>" (default: user.name and user.email of the
+# git configuration, else the user and host), SOURCE_DATE_EPOCH the build
+# time.
+set -euo pipefail
+export LC_ALL=C.UTF-8
+umask 022
+repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+work=${WORK:-$HOME/axrt-work}
+out=
+build_args=(--install-missing --reuse-runtime)
+while [[ $# -gt 0 ]]; do
+    case $1 in
+    --work) work=$2; shift 2 ;;
+    --out) out=$2; shift 2 ;;
+    --clean-runtime) build_args=(--install-missing); shift ;;
+    --ports-sources | --axrt-archive) build_args+=("$1" "$(realpath -e "$2")"); shift 2 ;;
+    *) echo "make-deb: unknown argument $1" >&2; exit 2 ;;
+    esac
+done
+work=$(realpath -m "$work")
+out=$(realpath -m "${out:-$work/deb}")
+name=linux-opus
+
+# The status line on every exit
+phase="start"
+stage=
+deb=
+finish() {
+    local status=$?
+    [[ -n $stage ]] && rm -rf -- "$stage"
+    if [[ $status == 0 ]]; then
+        echo "make-deb: PASS $deb"
+    else
+        echo "make-deb: FAIL ($phase)${log:+, log: $log}"
+    fi
+}
+trap finish EXIT
+log=
+
+phase="build"
+mkdir -p "$work/logs"
+log=$work/logs/build-all.log
+echo "make-deb: dependencies, AxRuntime and DOpus5 (build-all.sh, log $log)"
+WORK=$work "$repo/axrt/build-all.sh" "${build_args[@]}" > "$log" 2>&1 ||
+    { tail -n 20 "$log"; exit 1; }
+log=
+
+phase="package"
+for tool in dpkg-deb dpkg-shlibdeps python3 gzip; do
+    command -v "$tool" > /dev/null || { echo "make-deb.sh needs $tool" >&2; exit 1; }
+done
+epoch=${SOURCE_DATE_EPOCH:-$(date +%s)}
+header=$repo/source/Include/dopus/version.h
+prog_version=$(sed -n 's/^#define PROG_VERSION[[:space:]]*\([0-9]*\).*/\1/p' "$header")
+prog_revision=$(sed -n 's/^#define PROG_REVISION[[:space:]]*\([0-9]*\).*/\1/p' "$header")
+[[ -n $prog_version && -n $prog_revision ]] || { echo "no PROG_VERSION or PROG_REVISION in $header" >&2; exit 1; }
+version=${VERSION:-$prog_version.$prog_revision~$(date -u -d "@$epoch" +%Y%m%d%H%M)-1}
+[[ $version =~ ^[0-9][A-Za-z0-9.+~]*(-[A-Za-z0-9.+~]+)?$ ]] || { echo "not a Debian version: $version" >&2; exit 1; }
+maintainer=${DEB_MAINTAINER:-}
+if [[ -z $maintainer ]]; then
+    user=$(git -C "$repo" config user.name 2> /dev/null || true)
+    address=$(git -C "$repo" config user.email 2> /dev/null || true)
+    if [[ -n $user && -n $address ]]; then
+        maintainer="$user <$address>"
+    else
+        maintainer="$(id -un) <$(id -un)@$(hostname)>"
+    fi
+fi
+[[ $maintainer =~ ^[^\<\>]+\ \<[^\<\>@\ ]+@[^\<\>\ ]+\>$ ]] ||
+    { echo "set DEB_MAINTAINER to \"Name <address>\"" >&2; exit 1; }
+
+stage=$(mktemp -d)
+pkg=$stage/debian/$name
+lib=$pkg/usr/lib/$name
+doc=$pkg/usr/share/doc/$name
+mkdir -p "$pkg/usr/lib" "$pkg/usr/bin" "$pkg/usr/share/applications" "$pkg/usr/share/man/man1" \
+    "$doc/axruntime" "$pkg/DEBIAN"
+
+"$repo/axrt/prepare-run.sh" "$work" "$lib" > "$stage/prepare-run.log" 2>&1 ||
+    { tail -n 20 "$stage/prepare-run.log" >&2; echo "make-deb.sh: prepare-run.sh failed" >&2; exit 1; }
+# the autostart entry of a run directory names its absolute path
+rm -f -- "$lib/dopus5-axrt.desktop"
+# the version tells run-dopus when to copy the program again
+printf '%s %s\n' "$name" "$version" > "$lib/installed"
+ln -s "../lib/$name/run-dopus" "$pkg/usr/bin/$name"
+
+cat > "$pkg/usr/share/applications/$name.desktop" << EOF
+[Desktop Entry]
+Type=Application
+Name=Linux Opus
+GenericName=File Manager
+Comment=File manager with the look and feel of AmigaOS
+Exec=$name
+Icon=$name
+Terminal=false
+Categories=System;FileTools;FileManager;
+EOF
+
+# The window icon (CARDINALs of native byte order, prepare-run.sh) as a PNG,
+# in the icon theme when it is square
+size=$(python3 -I - "$lib/window-icon.argb" "$stage/$name.png" << 'PY'
+import struct
+import sys
+import zlib
+
+data = open(sys.argv[1], "rb").read()
+width, height = struct.unpack_from("<II", data)
+pixels = data[8:]
+if len(pixels) != width * height * 4:
+    raise SystemExit("window-icon.argb: wrong size")
+rows = b"".join(
+    b"\0" + b"".join(pixels[p + 2:p + 3] + pixels[p + 1:p + 2] + pixels[p:p + 1] + pixels[p + 3:p + 4]
+                     for p in range(y * width * 4, (y + 1) * width * 4, 4))
+    for y in range(height))
+
+def chunk(kind, body):
+    return struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body))
+
+png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0))
+png += chunk(b"IDAT", zlib.compress(rows, 9)) + chunk(b"IEND", b"")
+open(sys.argv[2], "wb").write(png)
+print(f"{width}x{height}")
+PY
+)
+case $size in
+    32x32 | 48x48 | 64x64 | 128x128 | 256x256) icons=$pkg/usr/share/icons/hicolor/$size/apps ;;
+    *) icons=$pkg/usr/share/pixmaps ;;
+esac
+mkdir -p "$icons"
+mv "$stage/$name.png" "$icons/"
+
+cat > "$stage/$name.1" << EOF
+.TH LINUX-OPUS 1 "$(date -u -d "@$epoch" +%Y-%m-%d)" "Linux Opus $version" "User Commands"
+.SH NAME
+linux-opus \- file manager with the look and feel of AmigaOS
+.SH SYNOPSIS
+.B linux-opus
+.RI [ arguments ]
+.SH DESCRIPTION
+Linux Opus is the Linux port of the dopus5 file manager. It runs the
+program through a build of AxRuntime installed with it, in an X11 session.
+The arguments go to the program, for example
+.BR ENVIRONMENT= name .
+.PP
+On the first start the command makes the user's own run directory: links
+to the installed program and runtime, and copies of the settings, which
+then belong to the user. A later version of the package replaces the
+program in that directory and leaves the settings alone.
+.SH ENVIRONMENT
+.TP
+.B XDG_DATA_HOME
+The run directory is \fI\$XDG_DATA_HOME/dopus5\fR (default
+\fI~/.local/share/dopus5\fR).
+.TP
+.B XDG_CONFIG_HOME
+The default environment is \fI\$XDG_CONFIG_HOME/dopus5/Environment/default\fR
+(default \fI~/.config/dopus5\fR), shared with run directories unpacked
+elsewhere.
+.SH FILES
+.TP
+.I /usr/lib/linux-opus
+The installed program, runtime and default settings.
+.SH SEE ALSO
+.BR xdg-open (1)
+EOF
+gzip -9n -c "$stage/$name.1" > "$pkg/usr/share/man/man1/$name.1.gz"
+
+# Licences: the program under the APL 1.1, the runtime (AROS) under the APL
+# with parts under the GPL and LGPL, and the notices of third-party parts
+cp "$repo/COPYING" "$repo/THIRD_PARTY_NOTICES.md" "$repo/README.md" "$doc/"
+for licence in "$work"/AROS/LICENSE*; do
+    [[ -f $licence ]] && cp "$licence" "$doc/axruntime/"
+done
+[[ -f $doc/axruntime/LICENSE ]] || { echo "no LICENSE in $work/AROS" >&2; exit 1; }
+{
+    cat << EOF
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: Linux Opus
+Source: https://github.com/jaszczurtd/dopus5
+
+Files: *
+Copyright: 1993-2012 GP Software
+           2012-2026 the contributors of dopus5 and Linux Opus
+License: APL-1.1
+Comment: Third-party parts and their notices are listed in
+ /usr/share/doc/$name/THIRD_PARTY_NOTICES.md.
+
+Files: usr/lib/$name/AXRTSYS/* usr/lib/$name/USERSYS/* usr/lib/$name/lib/*
+Copyright: 1995-2026 The AROS Development Team
+           2019-2026 Krzysztof Smiechowicz and the AxRuntime contributors
+License: APL-1.1
+Comment: AxRuntime is built from AROS. Some of its parts are under the GNU
+ GPL or LGPL; their texts are in /usr/share/doc/$name/axruntime/.
+
+License: APL-1.1
+EOF
+    sed -e 's/[[:space:]]*$//' -e 's/^$/./' -e 's/^/ /' "$repo/COPYING"
+} > "$doc/copyright"
+{
+    printf '%s (%s) unstable; urgency=medium\n\n' "$name" "$version"
+    printf '  * Build of the dopus5 tree with AxRuntime patches %s.\n\n' \
+        "$(sha256sum < "$work/logs/axrt-patch.sha256" | cut -c1-12)"
+    printf ' -- %s  %s\n' "$maintainer" "$(date -u -R -d "@$epoch")"
+} | gzip -9n > "$doc/changelog.Debian.gz"
+
+# Deliberate departures from Debian policy, for lintian
+mkdir -p "$pkg/usr/share/lintian/overrides"
+cat > "$pkg/usr/share/lintian/overrides/$name" << EOF
+# The binaries keep their symbols, so stack traces from tests stay readable
+$name: unstripped-binary-or-object [usr/lib/$name/*]
+# AxRuntime: AROS programs and libraries in ELF form (with debug copies,
+# .dbg), loaded by the runtime itself; its libraries carry their own zlib and
+# FreeType for the Amiga API
+$name: binary-with-bad-dynamic-table [usr/lib/$name/AXRTSYS/*]
+$name: embedded-library * [usr/lib/$name/AXRTSYS/*]
+EOF
+
+chmod -R u+rwX,go+rX,go-w "$pkg"
+
+# Shared libraries of the host that the ELF files need (the runtime's own
+# libaxrt is in the package)
+elves=()
+while IFS= read -r -d '' file; do
+    magic=$(head -c 4 -- "$file" | od -An -tx1 | tr -d ' \n')
+    [[ $magic == 7f454c46 ]] || continue
+    kind=$(od -An -tu2 -j 16 -N 2 -- "$file" | tr -d ' ')
+    [[ $kind == 2 || $kind == 3 ]] && elves+=(-e "$file")
+done < <(find "$pkg/usr" -type f -print0)
+((${#elves[@]})) || { echo "no ELF files in the package" >&2; exit 1; }
+printf 'Source: %s\n\nPackage: %s\nArchitecture: amd64\n' "$name" "$name" > "$stage/debian/control"
+(cd "$stage" && dpkg-shlibdeps -O --ignore-missing-info -l"$lib/lib" "${elves[@]}") \
+    > "$stage/shlibs" 2> "$stage/shlibs.log" ||
+    { cat "$stage/shlibs.log" >&2; echo "make-deb.sh: dpkg-shlibdeps failed" >&2; exit 1; }
+shlibs=$(sed -n 's/^shlibs:Depends=//p' "$stage/shlibs")
+[[ -n $shlibs ]] || { echo "make-deb.sh: no shared library dependencies found" >&2; exit 1; }
+
+cat > "$pkg/DEBIAN/control" << EOF
+Package: $name
+Version: $version
+Architecture: amd64
+Maintainer: $maintainer
+Installed-Size: $(du -sk "$pkg/usr" | cut -f1)
+Depends: $shlibs, python3
+Recommends: python3-gi, xdg-utils, libglib2.0-bin
+Section: utils
+Priority: optional
+Homepage: https://github.com/jaszczurtd/dopus5
+Description: file manager with the look and feel of AmigaOS
+ Linux Opus is a port of the dopus5 file manager for AmigaOS to Linux. It
+ runs through a build of AxRuntime installed with it and keeps the listers,
+ button banks, menus and filetypes of the Amiga program, while it opens
+ files with Linux programs and can draw the desktop of an X11 session.
+EOF
+(cd "$pkg" && find usr -type f -print0 | LC_ALL=C sort -z | xargs -0 md5sum) > "$pkg/DEBIAN/md5sums"
+chmod 644 "$pkg/DEBIAN/control" "$pkg/DEBIAN/md5sums"
+
+# the new package replaces those of earlier runs in the output directory
+mkdir -p "$out"
+rm -f -- "$out/${name}"_*_amd64.deb "$out/${name}"_*_amd64.deb.sha256
+package=$out/${name}_${version}_amd64.deb
+dpkg-deb --root-owner-group -Zxz --build "$pkg" "$package" > /dev/null
+(cd "$out" && sha256sum "${package##*/}" > "${package##*/}.sha256")
+
+phase="check"
+[[ $(dpkg-deb --field "$package" Package) == "$name" && $(dpkg-deb --field "$package" Version) == "$version" &&
+    -n $(dpkg-deb --field "$package" Depends) ]] || { echo "make-deb: wrong control fields" >&2; exit 1; }
+contents=$(dpkg-deb --contents "$package")
+for entry in "./usr/bin/$name -> ../lib/$name/run-dopus" "./usr/lib/$name/DOpus5/DirectoryOpus" \
+    "./usr/lib/$name/lib/libaxrt-4.0.so" "./usr/lib/$name/AXRTSYS/AROS.boot" "./usr/share/applications/$name.desktop"; do
+    grep -qF -- " $entry" <<< "$contents" || { echo "make-deb: no $entry in the package" >&2; exit 1; }
+done
+[[ $(dpkg-deb --fsys-tarfile "$package" | tar -xOf - "./usr/lib/$name/installed") == "$name $version" ]] ||
+    { echo "make-deb: wrong usr/lib/$name/installed" >&2; exit 1; }
+(cd "$out" && sha256sum -c --quiet "${package##*/}.sha256")
+deb=$package

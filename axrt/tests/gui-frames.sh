@@ -29,23 +29,25 @@ left_framed() { local w; w=$(left_lister); [[ -n $w ]] && framed "$w"; }
 left_plain() { local w; w=$(left_lister); [[ -n $w ]] && ! framed "$w"; }
 gone() { ! windows_now | grep -qx "$1"; }
 
-# A Delete asks first; the requester closed from the window manager cancels
+# A Delete asks first, in a dialog of the desktop; closed from the window
+# manager it cancels
 F=$TEST_WORK/frames; rm -rf "$F"; mkdir -p "$F"; echo a > "$F/keep.txt"
 r=1
 if goto_dir left "$F"; then
     click_row "$ROW1"
     click "$BUTTON_DELETE"
-    if wait_until "$(scaled 20)" requester_window; then
+    if wait_until "$(scaled 20)" new_dialog; then
         pause 1
-        read -r req _ <<< "$(requester_window)"
+        req=$(dialog_window)
+        ANSWERED_PID=$(dialog_pid "$req")
         wmctrl -i -c "$req"
-        wait_until "$(scaled 10)" no_requester && pause 2 && [[ -f $F/keep.txt ]] && alive && r=0
+        wait_until "$(scaled 10)" no_dialog && pause 2 && [[ -f $F/keep.txt ]] && alive && r=0
     fi
 fi
 step "a requester closed from the window manager is cancelled (the file stays)" $r
-if ! no_requester; then
-    xd key Escape
-    wait_until "$(scaled 5)" no_requester
+if ! no_dialog; then
+    xd windowfocus "$(dialog_window)"; xd key Escape
+    wait_until "$(scaled 5)" no_dialog
 fi
 
 # The option on: the editor in the frames of Intuition (its height for the
@@ -56,7 +58,7 @@ if open_env_editor; then
     plain_height=$HEIGHT
     env_page "$ENV_LISTER_PAGE"
     env_click "${ENV_LINUX_FRAMES[@]}"; pause 0.5
-    env_click 239 305
+    env_click 239 "$ENV_BUTTONS_Y"
     wait_until "$(scaled 20)" no_env_editor && wait_until "$(scaled 30)" left_framed &&
         wait_until "$(scaled 5)" var_is 1 && r=0
 fi
@@ -121,7 +123,7 @@ if open_env_editor; then
         wmctrl -i -c "$(palette_window)"
         wait_until "$(scaled 10)" no_palette_window
     fi
-    env_click 427 305
+    env_click 427 "$ENV_BUTTONS_Y"
     wait_until "$(scaled 20)" no_env_editor || r=1
 fi
 step "the Environment editor opens in the frame of the window manager and closes with Cancel" $r \
@@ -166,6 +168,62 @@ if [[ -n $lw ]]; then
 fi
 step "and back to its place and size" $r "($(geometry), was $lx $ly $lwidth $lheight)"
 
+# Drag the bottom-right corner of the frame that Marco draws.
+drag_frame_corner() (
+    local dx=$1 dy=$2 moves=$3 right bottom rx ry i target
+    eval "$(window_shell "$lw")"
+    read -r right bottom <<< "$(xprop -id "$lw" _NET_FRAME_EXTENTS | awk -F '[ ,]+' '{print $(NF-2), $NF}')"
+    ((right > 0 && bottom > 0)) || return 1
+    rx=$((X + WIDTH + right / 2))
+    ry=$((Y + HEIGHT + bottom / 2))
+    target="$X $Y $((WIDTH + dx)) $((HEIGHT + dy))"
+    xd mousemove "$rx" "$ry" mousedown 1
+    sleep 0.25
+    for ((i = 1; i <= moves; ++i)); do
+        xd mousemove $((rx + dx * i / moves)) $((ry + dy * i / moves))
+        sleep 0.008
+    done
+    xd mouseup 1
+    wait_until "$(scaled 10)" resize_geometry_is "$target" && pause 1
+)
+resize_geometry_is() { [[ $(geometry) == "$1" ]]; }
+
+capture_scrollbars() (
+    eval "$(window_shell "$lw")"
+    screen_part "$((X + WIDTH - 18))" "$Y" 18 "$HEIGHT" > "$TEST_WORK/$1-right.ppm" &&
+        screen_part "$X" "$((Y + HEIGHT - 18))" "$WIDTH" 18 > "$TEST_WORK/$1-bottom.ppm"
+)
+
+# Shrinking towards this size leaves the arrows in formerly valid pixels.
+# At the same size and scroll position, growing must produce the same bars.
+check_resize_scrollbars() {
+    local fixture=$TEST_WORK/resize i result=1
+    local -a files=()
+    mkdir -p "$fixture" || return 1
+    for i in $(seq -w 1 1000); do
+        files+=("$fixture/${i}_long_file_name_that_extends_well_beyond_the_width_of_the_lister.txt")
+    done
+    touch "${files[@]}" && goto_dir left "$fixture" || return 1
+    xd windowactivate --sync "$lw"
+    pause 1
+
+    if drag_frame_corner 180 145 100 && drag_frame_corner -220 -185 100 &&
+        capture_scrollbars smaller && drag_frame_corner -60 -60 40 &&
+        drag_frame_corner 60 60 40 && capture_scrollbars larger &&
+        cmp -s "$TEST_WORK/smaller-right.ppm" "$TEST_WORK/larger-right.ppm" &&
+        cmp -s "$TEST_WORK/smaller-bottom.ppm" "$TEST_WORK/larger-bottom.ppm"; then
+        result=0
+    fi
+
+    # Restore the geometry used by the rest of the tests.
+    eval "$(window_shell "$lw")"
+    drag_frame_corner "$((lwidth - WIDTH))" "$((lheight - HEIGHT))" 30 || result=1
+    return "$result"
+}
+r=1
+[[ -n $lw ]] && check_resize_scrollbars && r=0
+step "dragging the frame smaller redraws both scrollbars at their new positions" $r
+
 # A requester while the option is on: a dialog of the desktop (the GTK
 # helper of the library, Library/linux_dialog.c), transient for its lister;
 # closed from the window manager it cancels like the requester above
@@ -202,7 +260,7 @@ r=1
 if open_env_editor; then
     env_page "$ENV_LISTER_PAGE"
     env_click "${ENV_LINUX_FRAMES[@]}"; pause 0.5
-    env_click 239 305
+    env_click 239 "$ENV_BUTTONS_Y"
     wait_until "$(scaled 20)" no_env_editor && wait_until "$(scaled 30)" left_plain &&
         wait_until "$(scaled 5)" var_is 0 && r=0
 fi

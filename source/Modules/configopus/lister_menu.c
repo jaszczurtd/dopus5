@@ -1,20 +1,28 @@
 #include "config_lib.h"
 #include "lister_menu.h"
 #include "config_buttons.h"
+#ifdef DOPUS_AXRT
+	#include "config_native.h"
+#endif
 
 BOOL buttoned_function_empty(Cfg_ButtonFunction *);
 
-ULONG LIBFUNC L_Config_Menu(REG(a0, char *menu_name),
-							REG(a1, IPCData *ipc),
-							REG(a2, IPCData *owner_ipc),
-							REG(a3, struct Screen *screen),
-                            REG(d0, Cfg_ButtonBank *def_bank),
-                            REG(d1, char *title),
-                            REG(d2, IPTR command_list),
-                            REG(d3, char *default_name),
-                            REG(d4, short type),
-                            REG(d5, Att_List *script_list))
+IPTR LIBFUNC L_Config_Menu(REG(a0, char *menu_name),
+						   REG(a1, IPCData *ipc),
+						   REG(a2, IPCData *owner_ipc),
+						   REG(a3, struct Screen *screen),
+						   REG(d0, Cfg_ButtonBank *def_bank),
+						   REG(d1, char *title),
+						   REG(d2, IPTR command_list),
+						   REG(d3, char *default_name),
+						   REG(d4, short type),
+						   REG(d5, Att_List *script_list))
 {
+#ifdef DOPUS_AXRT
+	IPTR native_result;
+	if (type == TYPE_HOTKEYS && config_native_bank(ipc, def_bank, menu_name, title, TRUE, &native_result))
+		return native_result;
+#endif
 	lister_menu_data *data;
 	IPCMessage *quit_msg = 0;
 	short undo_flag = 0, pending_quit = 0;

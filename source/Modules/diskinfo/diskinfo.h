@@ -45,6 +45,10 @@ typedef struct
 	NewConfigWindow new_win;
 	struct Window *window;
 	ObjectList *objlist;
+#ifdef DOPUS_AXRT
+	char (*native_values)[128];
+	int native_used_percent;
+#endif
 
 	unsigned short pens[4];
 	short pen_alloc[4];
@@ -52,7 +56,7 @@ typedef struct
 	struct InfoData info;
 
 	char buffer[1024];
-	char path[256];
+	char path[DOPUS_PATH_SIZE];
 	char decimal_sep;
 	char pad;
 	char title[128];

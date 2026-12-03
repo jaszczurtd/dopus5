@@ -22,6 +22,9 @@ For more information on Directory Opus for Windows please see:
 */
 
 #include "dopus.h"
+#ifdef DOPUS_AXRT
+	#include "linux_form.h"
+#endif
 #include "function_change.h"
 
 static int function_change_get_comment(FunctionHandle *handle, char *file, char *buffer);
@@ -548,6 +551,63 @@ static int function_change_get_comment(FunctionHandle *handle, char *file, char 
 	return ret;
 }
 
+#ifdef DOPUS_AXRT
+static int change_protection_native(FunctionHandle *handle,
+									struct Window *parent,
+									const char *name,
+									ULONG old_prot,
+									unsigned char *masks)
+{
+	const char *buttons[] = {GetString(&locale, MSG_OK_BUTTON),
+							 GetString(&locale, MSG_ALL_BUTTON),
+							 GetString(&locale, MSG_SKIP_BUTTON),
+							 GetString(&locale, MSG_ABORT_BUTTON)};
+	const char *choices[] = {
+		"Keep", GetString(&locale, MSG_SET_PROTECT_SET), GetString(&locale, MSG_SET_PROTECT_CLEAR)};
+	struct DialogField fields[8];
+	char labels[8][64], states[8][2];
+	char *values[8];
+	size_t capacities[8];
+	for (int i = 0; i < 8; ++i)
+	{
+		unsigned int bit = 1U << (7 - i);
+		snprintf(labels[i], sizeof(labels[i]), "%s - %s", linux_protection_names[i], choices[(old_prot & bit) ? 1 : 2]);
+		fields[i] = (struct DialogField){.page = "",
+										 .label = labels[i],
+										 .kind = DIALOG_FIELD_COMBO,
+										 .maximum = 2,
+										 .choices = choices,
+										 .number = (masks[0] & bit) ? 1 : ((masks[1] & bit) ? 2 : 0)};
+		values[i] = states[i];
+		capacities[i] = sizeof(states[i]);
+	}
+	struct DialogForm form = {.title = GetString(&locale, MSG_SELECT_PROTECTION_BITS),
+							  .message = name,
+							  .buttons = buttons,
+							  .fields = fields,
+							  .parent = (IPTR)parent,
+							  .button_count = 4,
+							  .field_count = 8,
+							  .default_button = 0,
+							  .cancel_button = 3,
+							  .modal = parent != NULL};
+	int response = function_linux_form(handle, &form, values, capacities);
+	if (response < 0)
+		return -2;
+	if (response == 3)
+		return -1;
+	masks[0] = masks[1] = 0;
+	for (int i = 0; i < 8; ++i)
+	{
+		if (states[i][0] == '1')
+			masks[0] |= 1U << (7 - i);
+		else if (states[i][0] == '2')
+			masks[1] |= 1U << (7 - i);
+	}
+	return response == 2 ? 0 : response + 1;
+}
+#endif
+
 // Get protection
 static int function_change_get_protect(FunctionHandle *handle, char *file, ULONG old_prot, unsigned char *masks)
 {
@@ -563,13 +623,19 @@ static int function_change_get_protect(FunctionHandle *handle, char *file, ULONG
 
 	// Fix old protection bits
 	old_prot = (old_prot & 0xf0) | ((~old_prot) & 0xf);
+	lister = function_lister_current(&handle->source_paths);
+#ifdef DOPUS_AXRT
+	int response = change_protection_native(handle, lister ? lister->window : NULL, FilePart(file), old_prot, masks);
+	if (response >= -1)
+		return response;
+#endif
 
 	// Get pointer to set/clear mask
 	set_mask = masks;
 	clear_mask = masks + 1;
 
 	// Fill out new window
-	if ((lister = function_lister_current(&handle->source_paths)))
+	if (lister)
 	{
 		new_win.parent = lister->window;
 		new_win.flags = 0;

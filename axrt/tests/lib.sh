@@ -25,7 +25,8 @@ fails=0
 
 # Rows of the left lister's file list, buttons of the button bank
 LIST_X=240
-ROW1=149 ROW2=157 ROW3=165 ROW4=173
+ROW_STEP=10  # Topaz 8 plus the default two pixels of lister row spacing
+ROW1=149 ROW2=$((ROW1 + ROW_STEP)) ROW3=$((ROW1 + 2 * ROW_STEP)) ROW4=$((ROW1 + 3 * ROW_STEP))
 BUTTON_ALL="754 68"
 BUTTON_NONE="754 80"
 BUTTON_COPY="754 92"
@@ -138,45 +139,100 @@ screen_menu() {
 # then Use
 env_editor() { xd search --onlyvisible --name '^Environment$' 2>/dev/null | head -n 1; }
 no_env_editor() { [[ -z $(env_editor) ]]; }
+# axrt_window_named <name>: the window of DOpus (not of the GTK helper) with
+# that title
+axrt_window_named() {
+    local window
+    for window in $(xd search --onlyvisible --name "^$1$" 2>/dev/null); do
+        if xprop -id "$window" WM_CLASS | grep -q '"AxRT_Window"'; then
+            printf '%s\n' "$window"
+            return 0
+        fi
+    done
+    return 1
+}
+classic_env_editor() { axrt_window_named Environment; }
+select_classic_env_editor() {
+    local editor
+    editor=$(env_editor) || return 1
+    if xprop -id "$editor" WM_CLASS | grep -q '"dopus-dialog"'; then
+        xd windowfocus "$editor"
+        xd key alt+o
+        wait_until "$(scaled 20)" classic_env_editor || return 1
+        pause 1
+    fi
+}
 open_env_editor() {
     screen_menu 158 186 96
     wait_until "$(scaled 20)" env_editor || return 1
     pause 2
+    select_classic_env_editor || return 1
     eval "$(window_shell "$(env_editor)")"
 }
 env_click() { xd mousemove $((X + $1)) $((Y + $2 - ${ENV_DY:-0})) click 1; }
 env_page() {
     local n
-    for n in 1 2 3 4 5 6 7 8 9 10; do env_click 131 270; sleep 0.2; done
+    for n in 1 2 3 4 5 6 7 8 9 10; do env_click "${ENV_PAGES_UP[@]}"; sleep 0.2; done
     pause 1
     env_click 33 $((42 + 16 * $1)); pause 1.5
 }
 # The Lister Display page and its options of the Linux desktop
 ENV_LISTER_PAGE=11 ENV_LINUX_FONTS=(233 200) ENV_LINUX_FRAMES=(233 224)
+# The row of Save, Use and Cancel at the bottom, and the scroll-up arrow of
+# the list of pages (the editor is 15 rows of 16 pixels high)
+ENV_BUTTONS_Y=321 ENV_PAGES_UP=(131 286) ENV_PAGES_DOWN=(131 301)
+# The last row of the list of pages scrolled down (the Terminal page)
+ENV_LAST_PAGE=(33 298)
 # Name rows of the Lister Display page (an integer beside Striped Rows)
 ENV_NAME_ROWS=(361 272)
 env_option() {
     open_env_editor || return 1
     env_page "$1"
     env_click "$2" "$3"; pause 0.5
-    env_click 239 305
+    env_click 239 "$ENV_BUTTONS_Y"
     wait_until "$(scaled 20)" no_env_editor
 }
 
-# execute_command <button x> <text>: Opus/Execute Command with that text,
-# then a button of its requester (OK 558, Terminal 628, Cancel 720)
+gtk_window_named() {
+    local window
+    window=$(xd search --onlyvisible --name "^$1$" 2>/dev/null | head -n 1)
+    [[ -n $window ]] && printf '%s\n' "$window"
+}
+execute_window() { gtk_window_named 'Execute Command'; }
+no_execute_window() { [[ -z $(execute_window) ]]; }
+focus_gtk_window() {
+    local geometry
+    [[ -n $1 ]] || return 1
+    geometry=$(window_shell "$1")
+    [[ -n $geometry ]] || return 1
+    local WINDOW X Y WIDTH HEIGHT
+    eval "$geometry"
+    xd mousemove $((X + WIDTH / 2)) $((Y + HEIGHT / 2))
+    xd windowfocus "$1" 2>/dev/null && [[ $(xd getwindowfocus -f) == "$1" ]]
+}
+
+# execute_command <ok|terminal|cancel> <text>: enter a command in the GTK window
 execute_command() {
+    local window response
+    case $1 in
+        ok) response=Return ;;
+        terminal) response=alt+t ;;
+        cancel) response=Escape ;;
+        *) return 1 ;;
+    esac
     screen_menu 15 95 68
-    wait_until "$(scaled 20)" requester_window; pause 1
-    xd mousemove 639 421 click 1; pause 0.3
-    guard || return 1
-    xd key ctrl+x; [[ -n $2 ]] && xd type --delay 40 "$2"
-    xd mousemove "$1" 444 click 1
-    wait_until "$(scaled 20)" no_requester
+    wait_until "$(scaled 20)" execute_window >/dev/null || return 1
+    window=$(execute_window)
+    wait_until "$(scaled 5)" focus_gtk_window "$window" || return 1
+    xd click 1
+    xd key ctrl+a BackSpace
+    [[ -z $2 ]] || xd type --delay 40 "$2"
+    xd key "$response"
+    wait_until "$(scaled 20)" no_execute_window
 }
 
 # dopus_cmd <text>: run a DOpus command ("+...") through Execute Command
-dopus_cmd() { execute_command 558 "$1"; pause 2.5; }
+dopus_cmd() { execute_command ok "$1"; pause 2.5; }
 
 # Test banks: load_bank <bank file> <name> <button>... writes a bank of
 # tests/bank.py (one column at the top right, with the window flags of the
@@ -256,6 +312,41 @@ printed_path() {
 
 # printed_entry <x> <y>: the name of that file
 printed_entry() { printed_path "$1" "$2" | xargs -r -d '\n' basename; }
+
+# close_reader <name pattern>: closes the text viewer of DOpus (Read) whose
+# window title matches. It covers the screen, takes keys once clicked, and q
+# closes it. While it reads a file it shows its window more than once, under
+# new ids, with moments of none: it counts as closed after 3 seconds without
+# its window, each try looks it up again, and its close gadget is the last
+# try
+reader_gone() {
+    local n
+    for n in 1 2 3; do
+        [[ -z $(xd search --onlyvisible --name "$1" 2>/dev/null | head -n 1) ]] || return 1
+        sleep "$(scaled 1)"
+    done
+}
+window_closed() { ! windows_now | grep -qx "$1"; }
+close_reader() {
+    local f try X Y WIDTH HEIGHT SCREEN WINDOW
+    for try in 1 2 3 4 5; do
+        reader_gone "$1" && return 0
+        wait_screen "$(scaled 10)" 1
+        f=$(xd search --onlyvisible --name "$1" 2>/dev/null | head -n 1)
+        [[ -n $f ]] || continue
+        eval "$(window_shell "$f")"
+        xd mousemove $((X + WIDTH / 2)) $((Y + HEIGHT / 2)) click 1; pause 0.8
+        guard && xd key q
+        wait_until "$(scaled 5)" window_closed "$f"
+    done
+    f=$(xd search --onlyvisible --name "$1" 2>/dev/null | head -n 1)
+    if [[ -n $f ]]; then
+        eval "$(window_shell "$f")"
+        xd mousemove $((X + 16)) $((Y + 14)) click 1
+        wait_until "$(scaled 10)" reader_gone "$1"
+    fi
+    reader_gone "$1"
+}
 
 # running <pid>: the process exists and is not a zombie (DOpus is a child of
 # run-tests.sh, which reaps it only at the end)

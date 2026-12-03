@@ -350,6 +350,11 @@ static const char *file_type(const char *path)
 		base ? base + 1 : path, S_ISDIR(st.st_mode), (st.st_mode & 0111) != 0, (long)st.st_size, data, len);
 }
 
+int appshost_is_video(const char *path)
+{
+	return !strncmp(file_type(path), "video/", 6);
+}
+
 /* appshost_for_file(); with listed clear also the applications not shown in
    menus */
 static int apps_for_file(const char *path, LinuxApp *apps, int max, char *mime, int mimelen, int listed)

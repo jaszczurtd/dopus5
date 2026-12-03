@@ -268,6 +268,7 @@ enum {
 	MENU_ICON_EJECT,
 #ifdef DOPUS_AXRT
 	MENU_LISTER_LOCK_FORMAT,  // Linux: lock the format (the padlock of the title bar)
+	MENU_LISTER_COPY_PATH,
 #endif
 
 	MENU_OPEN_WITH_BASE = 7900,

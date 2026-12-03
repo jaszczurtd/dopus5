@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # gui-replace.sh: after gui-scenario.sh (two listers), copies a.txt, b.txt
 # and c.txt onto a drawer that already has a.txt and b.txt, and answers the
-# replace requester (Program/replace.c, an AsyncRequest) with its keys:
+# replace requester (Program/replace.c, an AsyncRequest), a dialog of the
+# desktop, with its keys:
 # Replace r, Replace All e, Skip s, Skip All k, Abort a (DoSimpleRequest
 # gives each button the first letter no button before it has). Each button
 # must do what it says: on 64-bit AROS the requester process once handed its
@@ -28,25 +29,14 @@ is() {
     *) [[ $(cat "$M/rep-dst/$1.txt" 2>/dev/null) == "$2 $1" ]] ;;
     esac
 }
-# answer <key>: waits for a replace requester other than the one answered
-# before (last_req), activates it and presses the key
-last_req=
-new_requester() { local id; read -r id _ <<< "$(requester_window)" && [[ $id != "$last_req" ]]; }
-answer() {
-    wait_until "$(scaled 20)" new_requester || return 1
-    pause 1.2
-    read -r last_req _ <<< "$(requester_window)" || return 1
-    xd windowfocus "$last_req"; pause 0.5
-    xd key "$1"
-}
 # copy_all: selects all files of the left lister (All) and copies them
 copy_all() {
     goto_dir left "$M/rep-src"
     click "$BUTTON_ALL"; pause 0.5
     click "$BUTTON_COPY"
 }
-# settled: no requester, and none for 3 s more
-settled() { no_requester && pause 3 && no_requester; }
+# settled: no dialog, and none for 3 s more
+settled() { no_dialog && pause 3 && no_dialog; }
 
 rm -rf "$M"
 reset
@@ -55,37 +45,37 @@ goto_dir right "$M/rep-dst"
 # Skip on a.txt, then the requester for b.txt: Replace
 copy_all
 r=1
-if answer s && answer r && wait_until "$(scaled 20)" settled; then
+if answer_dialog s && answer_dialog r && wait_until "$(scaled 20)" settled; then
     is a old && is b new && is c new && r=0
 fi
 alive || r=1
 step "replace requester: Skip leaves the file and asks for the next" $r
 
 # Replace All: one requester, both replaced
-reset; last_req=
+reset
 copy_all
 r=1
-if answer e && wait_until "$(scaled 20)" settled; then
+if answer_dialog e && wait_until "$(scaled 20)" settled; then
     is a new && is b new && is c new && r=0
 fi
 alive || r=1
 step "replace requester: Replace All replaces without asking again" $r
 
 # Skip All: one requester, both kept, c.txt copied
-reset; last_req=
+reset
 copy_all
 r=1
-if answer k && wait_until "$(scaled 20)" settled; then
+if answer_dialog k && wait_until "$(scaled 20)" settled; then
     is a old && is b old && is c new && r=0
 fi
 alive || r=1
 step "replace requester: Skip All keeps the existing files" $r
 
 # Abort: one requester, nothing copied after it
-reset; last_req=
+reset
 copy_all
 r=1
-if answer a && wait_until "$(scaled 20)" settled; then
+if answer_dialog a && wait_until "$(scaled 20)" settled; then
     is a old && is b old && is c none && r=0
 fi
 alive || r=1

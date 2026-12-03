@@ -273,6 +273,12 @@ typedef struct DirectoryBuffer
 	ULONG buf_CustomWidthFlags;
 
 	ULONG pad4[7];
+
+#ifdef DOPUS_AXRT
+	UQUAD buf_HostSignature;  // Entries as read_dir() last read them (function_readdir.c)
+	ULONG buf_HostEntries;	  // Their number
+	BOOL buf_HostSigned;	  // The two above are valid
+#endif
 } DirBuffer;
 
 #ifndef __amigaos3__

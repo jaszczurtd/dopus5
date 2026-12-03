@@ -3,8 +3,9 @@
 # session ($HOME/Desktop in the test environment; run-tests.sh creates it), as
 # the desktop of a Linux session does: a file copied there by another
 # program appears as an icon, and goes when the file is deleted. Compares the
-# strip of the screen above the listers, where new desktop icons go. GetSizes
-# on a drawer selected there runs without a source lister.
+# strip of the screen above the listers, where new desktop icons go. Delete
+# on a selected icon asks in a dialog of the desktop. GetSizes on a drawer
+# selected there runs without a source lister.
 # shellcheck source=lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 D=$HOME/Desktop
@@ -40,12 +41,27 @@ if [[ -n $ix ]]; then
     opened() { grep -qF "|$F" "$TEST_WORK/xdg-open.log" 2>/dev/null; }
     wait_until "$(scaled 15)" opened && r=0
 fi
-req=$(requester_window)
-step "a double-click on the desktop icon of a plain text file opens it with xdg-open" $r "(icon at ${ix:-?},${iy:-?}${req:+, requester open})"
+req=$(dialog_window)
+step "a double-click on the desktop icon of a plain text file opens it with xdg-open" $r "(icon at ${ix:-?},${iy:-?}${req:+, dialog open})"
 if [[ -n $req ]]; then
-    read -r _ rx ry rw rh <<< "$req"
-    xd mousemove $((rx + rw / 2)) $((ry + rh - 14)) click 1; pause 1
+    xd windowfocus "$req"; pause 0.5; xd key Escape; pause 1
 fi
+
+# Delete (button 5 of the Vertical bank) on the selected icon: no source
+# lister, so the requester has the screen as its parent and opens at the
+# pointer, as a dialog of the desktop (before, such requesters stayed
+# requesters of Intuition); Escape keeps the file
+r=1
+read -r -a g <<< "$(named_window '^Vertical$')"
+if [[ -n $ix && ${#g[@]} == 5 ]]; then
+    xd mousemove "$ix" "$iy" click 1; pause 1
+    xd mousemove $((g[1] + g[3] / 2)) $((g[2] + 13 + 12 * 5)) click 1
+    if wait_until "$(scaled 15)" new_dialog; then
+        answer_dialog Escape
+        wait_until "$(scaled 10)" no_dialog && [[ -f $F ]] && r=0
+    fi
+fi
+step "Delete on a desktop icon asks in a dialog of the desktop; Escape keeps the file" $r
 
 rm -f "$F"
 r=1; wait_until "$(scaled 30)" same && r=0

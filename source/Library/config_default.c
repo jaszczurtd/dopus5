@@ -369,6 +369,7 @@ void LIBFUNC L_DefaultEnvironment(REG(a0, CFG_ENVR *env))
 
 	// Mouse wheel scroll lines (matches the legacy startup default)
 	env->env_wheel_scroll_lines = 3;
+	env->env_lister_spacing = 0;
 
 #ifdef DOPUS_AXRT
 	// Most rows of a long name in a lister

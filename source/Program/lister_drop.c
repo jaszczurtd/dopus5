@@ -416,7 +416,7 @@ static DirEntry *lister_highlight_panel(Lister *lister, short x, short y, DragIn
 	if (x >= lister->text_area.rect.MinX && x <= lister->text_area.rect.MaxX)
 	{
 		// Scroll down?
-		if (y > lister->text_area.rect.MaxY && y < lister->text_area.rect.MaxY + lister->text_area.font->tf_YSize)
+		if (y > lister->text_area.rect.MaxY && y < lister->text_area.rect.MaxY + lister->row_height)
 		{
 			// Ok to scroll?
 			if (lister->cur_buffer->buf_VertOffset + lister->text_height < lister_total_lines(lister->cur_buffer))
@@ -427,7 +427,7 @@ static DirEntry *lister_highlight_panel(Lister *lister, short x, short y, DragIn
 		}
 
 		// Scroll up?
-		else if (y < lister->text_area.rect.MinY && y > lister->text_area.rect.MinY - lister->text_area.font->tf_YSize)
+		else if (y < lister->text_area.rect.MinY && y > lister->text_area.rect.MinY - lister->row_height)
 		{
 			// Ok to scroll?
 			if (lister->cur_buffer->buf_VertOffset > 0)
@@ -444,7 +444,7 @@ static DirEntry *lister_highlight_panel(Lister *lister, short x, short y, DragIn
 			short sub;
 
 			// Get line clicked on
-			line = (y - lister->text_area.rect.MinY) / lister->text_area.font->tf_YSize;
+			line = (y - lister->text_area.rect.MinY) / lister->row_height;
 			num = line + lister->cur_buffer->buf_VertOffset;
 
 			// Valid entry? (line becomes its first row)

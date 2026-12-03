@@ -383,41 +383,46 @@ struct Window *lister_open_window(Lister *lister, struct Screen *screen)
 		GetEditHookTags(0, OBJECTF_NO_SELECT_NEXT, GTCustom_History, (IPTR)lister->path_history, TAG_END);
 
 	// Create path field
-	if (!(lister->path_field = (struct Gadget *)NewObject(0,
-														  "dopusstrgclass",
-														  GA_ID,
-														  GAD_PATH,
-														  GA_Left,
-														  lister->window->BorderLeft,
-														  GA_RelBottom,
-														  -(lister->window->BorderBottom + FIELD_FONT->tf_YSize + 4),
-														  GA_RelWidth,
-														  -(lister->window->BorderLeft + lister->window->BorderRight),
-														  GA_Height,
-														  FIELD_FONT->tf_YSize + 4,
-														  GA_RelVerify,
-														  TRUE,
-														  GA_Immediate,
-														  TRUE,
-														  GTCustom_ThinBorders,
-														  TRUE,
-														  GTCustom_NoGhost,
-														  TRUE,
-														  STRINGA_TextVal,
-														  (IPTR)((lister->cur_buffer) ? lister->cur_buffer->buf_Path : ""),
-														  STRINGA_MaxChars,
-														  511,
-														  STRINGA_Buffer,
-														  (IPTR)lister->path_buffer,
-														  STRINGA_UndoBuffer,
-														  (IPTR)GUI->global_undo_buffer,
-														  STRINGA_WorkBuffer,
-														  (IPTR)(GUI->global_undo_buffer + 512),
-														  STRINGA_Font,
-														  (IPTR)FIELD_FONT,
-														  STRINGA_EditHook,
-														  (IPTR)lister->path_edit_hook,
-														  TAG_END)))
+	if (!(lister->path_field =
+			  (struct Gadget *)NewObject(0,
+										 "dopusstrgclass",
+										 GA_ID,
+										 GAD_PATH,
+										 GA_Left,
+										 lister->window->BorderLeft,
+										 GA_RelBottom,
+										 -(lister->window->BorderBottom + FIELD_FONT->tf_YSize + 4),
+										 GA_RelWidth,
+										 -(lister->window->BorderLeft + lister->window->BorderRight),
+										 GA_Height,
+										 FIELD_FONT->tf_YSize + 4,
+										 GA_RelVerify,
+										 TRUE,
+										 GA_Immediate,
+										 TRUE,
+										 GTCustom_ThinBorders,
+										 TRUE,
+										 GTCustom_NoGhost,
+										 TRUE,
+										 STRINGA_TextVal,
+										 (IPTR)((lister->cur_buffer) ? lister->cur_buffer->buf_Path : ""),
+										 STRINGA_MaxChars,
+										 511,
+										 STRINGA_Buffer,
+										 (IPTR)lister->path_buffer,
+										 STRINGA_UndoBuffer,
+										 (IPTR)GUI->global_undo_buffer,
+										 STRINGA_WorkBuffer,
+										 (IPTR)(GUI->global_undo_buffer + 512),
+										 STRINGA_Font,
+										 (IPTR)FIELD_FONT,
+#ifdef DOPUS_AXRT
+										 STRINGA_EditModes,
+										 SGM_UTF8,
+#endif
+										 STRINGA_EditHook,
+										 (IPTR)lister->path_edit_hook,
+										 TAG_END)))
 	{
 		lister_close(lister, 0);
 		return 0;
@@ -519,6 +524,11 @@ void lister_close_window(Lister *lister, BOOL run_script)
 {
 	short a;
 
+#ifdef DOPUS_AXRT
+	StopTimer(lister->host_resize_timer);
+	lister->host_resize_refresh = FALSE;
+#endif
+
 	// Close toolbar tooltip (if any)
 	lister_toolbar_tooltip_hide(lister);
 
@@ -617,6 +627,9 @@ void lister_close_window(Lister *lister, BOOL run_script)
 		// Close window
 		CloseWindow(lister->window);
 		lister->window = 0;
+#ifdef DOPUS_AXRT
+		lister->host_title_window = 0;
+#endif
 
 		// Free edit hook
 		FreeEditHook(lister->path_edit_hook);

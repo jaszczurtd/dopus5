@@ -42,13 +42,16 @@ void show_list_selector(Lister *lister, short line, BOOL erase)
 	DirEntry *entry;
 	long index;
 
+	if (line < 0 || line >= lister->text_height)
+		return;
+
 	// Get width and height
 	width = KEY_SEL_OFFSET;
 	height = lister->text_area.rast.TxHeight;
 
 	// Get position
 	left = lister->text_area.rect.MinX - KEY_SEL_OFFSET;
-	top = lister->text_area.rect.MinY + line * height;
+	top = lister->text_area.rect.MinY + line * lister->row_height;
 
 	// Small font?
 	if (height < BIG_ARROW_HEIGHT)

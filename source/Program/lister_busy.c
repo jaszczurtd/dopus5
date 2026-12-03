@@ -63,16 +63,24 @@ void lister_busy(Lister *lister, int lock_only)
 	// Or make window busy
 	else if (!(lister->flags & LISTERF_BUSY))
 	{
-		// If window is source or destination, store that status
-		if (lister->flags & LISTERF_SOURCE)
+		// If window is source or destination, store that status. On AxRT not
+		// for a reread the lister started itself: functions still take it
+		// (lister_busy_for_function()) and wait for the reread, and its
+		// status does not blink to OFF meanwhile
+#ifdef DOPUS_AXRT
+		if (!lister->host_notify_reading)
+#endif
 		{
-			DOPUS_ATOMIC_OR(lister->flags, LISTERF_STORED_SOURCE);
-			DOPUS_ATOMIC_AND(lister->flags, ~LISTERF_SOURCE);
-		}
-		if (lister->flags & LISTERF_DEST)
-		{
-			DOPUS_ATOMIC_OR(lister->flags, LISTERF_STORED_DEST);
-			DOPUS_ATOMIC_AND(lister->flags, ~LISTERF_DEST);
+			if (lister->flags & LISTERF_SOURCE)
+			{
+				DOPUS_ATOMIC_OR(lister->flags, LISTERF_STORED_SOURCE);
+				DOPUS_ATOMIC_AND(lister->flags, ~LISTERF_SOURCE);
+			}
+			if (lister->flags & LISTERF_DEST)
+			{
+				DOPUS_ATOMIC_OR(lister->flags, LISTERF_STORED_DEST);
+				DOPUS_ATOMIC_AND(lister->flags, ~LISTERF_DEST);
+			}
 		}
 
 		// Set busy flag
@@ -109,7 +117,12 @@ void lister_unbusy(Lister *lister, int lock_only)
 
 		// Clear flag
 		DOPUS_ATOMIC_AND(lister->flags, ~LISTERF_BUSY);
-		if (lister->window)
+		// (not after a reread the lister started itself: its status is the same)
+		if (lister->window
+#ifdef DOPUS_AXRT
+			&& !lister->host_notify_reading
+#endif
+		)
 			lister_show_status(lister);
 
 		// Clear locker pointer

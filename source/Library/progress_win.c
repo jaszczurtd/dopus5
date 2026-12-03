@@ -25,6 +25,10 @@ For more information on Directory Opus for Windows please see:
 #include "progress_win.h"
 #include <Program/pattern.h>
 #include <dopus/linux_frames.h>
+#ifdef DOPUS_AXRT
+	#include "linux_dialog.h"
+	#include "linux_dialog_host.h"
+#endif
 
 void SAVEDS progress_task(void);
 void progress_open(ProgressWindow *);
@@ -204,6 +208,99 @@ BOOL LIBFUNC L_CheckProgressAbort(REG(a0, ProgressWindow *prog))
 
 #define DOpusBase (prog->pw_Lib)
 
+static void progress_abort(ProgressWindow *prog)
+{
+	// The signalled task tests the flag as soon as it wakes.
+	DOPUS_ATOMIC_OR(prog->pw_Flags, PWF_ABORTED);
+	if (prog->pw_SigTask)
+		Signal(prog->pw_SigTask, 1UL << prog->pw_SigBit);
+}
+
+#ifdef DOPUS_AXRT
+static int progress_percent(long done, long total)
+{
+	if ((ULONG)done == (ULONG)-1)
+		return 100;
+	if (done <= 0 || total <= 0)
+		return 0;
+	return done >= total ? 100 : (int)(100.0 * done / total);
+}
+
+static BOOL progress_host_draw(ProgressWindow *prog)
+{
+	ULONG flags = DOPUS_ATOMIC_LOAD(prog->pw_Flags);
+	struct DialogProgress status = {
+		.title = prog->pw_Title,
+		.filename = flags & PWF_FILENAME ? prog->pw_FileName : NULL,
+		.info = flags & PWF_INFO ? prog->pw_Information : NULL,
+		.info2 = flags & PWF_INFO2 ? prog->pw_Information2 : NULL,
+		.info3 = flags & PWF_INFO3 ? prog->pw_Information3 : NULL,
+		.file_percent = flags & PWF_FILESIZE ? progress_percent(prog->pw_FileDone, prog->pw_FileSize) : -1,
+		.total_percent = flags & PWF_GRAPH ? progress_percent(prog->pw_FileNum, prog->pw_FileCount) : -1,
+	};
+	return dialoghost_progress_update(prog->pw_Host, &status) != 0;
+}
+
+static BOOL progress_host_open(ProgressWindow *prog)
+{
+	char program[512], fonts[4];
+	ULONG flags = DOPUS_ATOMIC_LOAD(prog->pw_Flags);
+	BOOL cancel = (prog->pw_SigTask || flags & PWF_ABORT) && !(flags & PWF_NOABORT);
+	BOOL latin2 = GetVar("dopus/LinuxFonts", fonts, sizeof(fonts), GVF_GLOBAL_ONLY) > 0 && fonts[0] == '1';
+
+	if (prog->pw_Host)
+	{
+		dialoghost_activate(prog->pw_Host);
+		return TRUE;
+	}
+	if (prog->pw_HostFailed || !linux_dialog_program(program, sizeof(program)))
+		return FALSE;
+	prog->pw_Host = dialoghost_progress(program, prog->pw_Title, (IPTR)prog->pw_OwnerWindow, cancel, latin2);
+	if (prog->pw_Host)
+		prog->pw_UpdateTimer = L_AllocTimer(UNIT_MICROHZ, NULL);
+	if (!prog->pw_UpdateTimer)
+	{
+		dialoghost_stop(prog->pw_Host);
+		prog->pw_Host = NULL;
+		return FALSE;
+	}
+	prog->pw_HostDirty = TRUE;
+	prog->pw_HostShown = FALSE;
+	prog->pw_HostTicks = 0;
+	L_StartTimer(prog->pw_UpdateTimer, 0, 40000);
+	return TRUE;
+}
+
+static ULONG progress_host_tick(ProgressWindow *prog)
+{
+	if (!prog->pw_UpdateTimer)
+		return 0;
+	if (L_CheckTimer(prog->pw_UpdateTimer))
+	{
+		int value;
+		int event = dialoghost_poll(prog->pw_Host, 0, &value);
+		if (event == DIALOGHOST_SHOWN)
+			prog->pw_HostShown = TRUE;
+		if (event == DIALOGHOST_BUTTON)
+			progress_abort(prog);
+		// A helper that does not show its window within 5 s (as the other
+		// dialogs allow, 125 updates of 40 ms) gives way to the window of
+		// DOpus, which shows the progress and takes the abort
+		if (event == DIALOGHOST_GONE || (!prog->pw_HostShown && ++prog->pw_HostTicks > 125) ||
+			(prog->pw_HostDirty && !progress_host_draw(prog)))
+		{
+			progress_close(prog);
+			prog->pw_HostFailed = TRUE;
+			progress_open(prog);
+			return 0;
+		}
+		prog->pw_HostDirty = FALSE;
+		L_StartTimer(prog->pw_UpdateTimer, 0, 40000);
+	}
+	return 1UL << prog->pw_UpdateTimer->port->mp_SigBit;
+}
+#endif
+
 // Progress window task
 void SAVEDS progress_task(void)
 {
@@ -256,12 +353,7 @@ void SAVEDS progress_task(void)
 				case IDCMP_CLOSEWINDOW:
 				case IDCMP_GADGETUP:
 
-					// Set flag first: the signalled task tests it as soon as it wakes
-					DOPUS_ATOMIC_OR(prog->pw_Flags, PWF_ABORTED);
-
-					// Task to signal?
-					if (prog->pw_SigTask)
-						Signal(prog->pw_SigTask, 1 << prog->pw_SigBit);
+					progress_abort(prog);
 					break;
 
 				// Refresh
@@ -320,7 +412,13 @@ void SAVEDS progress_task(void)
 			break;
 
 		// Wait for messages
-		Wait(1 << ipc->command_port->mp_SigBit | ((prog->pw_Window) ? 1 << prog->pw_Window->UserPort->mp_SigBit : 0));
+		ULONG signals = 1UL << ipc->command_port->mp_SigBit;
+#ifdef DOPUS_AXRT
+		signals |= progress_host_tick(prog);
+#endif
+		if (prog->pw_Window)
+			signals |= 1UL << prog->pw_Window->UserPort->mp_SigBit;
+		Wait(signals);
 	}
 
 	// Close window
@@ -353,6 +451,10 @@ void progress_open(ProgressWindow *prog)
 			MoveWindowInFrontOf(prog->pw_Window, prog->pw_OwnerWindow);
 		return;
 	}
+#ifdef DOPUS_AXRT
+	if (progress_host_open(prog))
+		return;
+#endif
 
 	// Get library data pointer
 	libdata = (struct LibData *)prog->pw_Lib->ml_UserData;
@@ -717,6 +819,15 @@ void progress_open(ProgressWindow *prog)
 // Close progress window
 void progress_close(ProgressWindow *prog)
 {
+#ifdef DOPUS_AXRT
+	if (prog->pw_Host)
+	{
+		L_FreeTimer(prog->pw_UpdateTimer);
+		prog->pw_UpdateTimer = NULL;
+		dialoghost_stop(prog->pw_Host);
+		prog->pw_Host = NULL;
+	}
+#endif
 	// Window open?
 	if (prog->pw_Window)
 	{
@@ -895,6 +1006,11 @@ void progress_set(ProgressWindow *prog, struct TagItem *tags)
 	struct TagItem *tag;
 	char *ptr;
 	UQUAD temp = 0LL;
+
+#ifdef DOPUS_AXRT
+	if (prog->pw_Host)
+		prog->pw_HostDirty = TRUE;
+#endif
 
 	// Title change?
 	if ((ptr = (char *)GetTagData(PW_Title, 0, tags)))

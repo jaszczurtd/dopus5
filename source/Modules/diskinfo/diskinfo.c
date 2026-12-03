@@ -26,6 +26,111 @@ For more information on Directory Opus for Windows please see:
 #ifdef DOPUS_AXRT
 	#include <string.h>
 	#include <dopus/linux_mounts.h>
+	#include "../../Library/linux_dialog.h"
+	#include "../../Library/linux_dialog_host.h"
+#endif
+
+#ifdef DOPUS_AXRT
+static BOOL diskinfo_native(diskinfo_data *data, IPCData *ipc, IPCData *main_ipc)
+{
+	char program[512];
+	if (!linux_dialog_program(program, sizeof(program)))
+		return FALSE;
+	data->native_values = AllocVec(GAD_GRAPH * sizeof(*data->native_values), MEMF_CLEAR);
+	if (!data->native_values)
+		return FALSE;
+	if (!diskinfo_info(data))
+	{
+		FreeVec(data->native_values);
+		data->native_values = NULL;
+		return FALSE;
+	}
+	const short rows[] = {GAD_NAME, GAD_TYPE, GAD_HANDLER, GAD_STATE, GAD_USED, GAD_FREE, GAD_CAPACITY, GAD_ERRORS};
+	const ULONG labels[] = {MSG_NAME, MSG_TYPE, MSG_HANDLER, MSG_STATE, MSG_USED, MSG_FREE, MSG_CAPACITY, 0};
+	struct DialogField fields[sizeof(rows) / sizeof(rows[0]) + 1];
+	int count = 0;
+	for (unsigned int i = 0; i < sizeof(rows) / sizeof(rows[0]); ++i)
+	{
+		int id = rows[i];
+		if (id == GAD_ERRORS && !data->native_values[id][0])
+			continue;
+		fields[count++] = (struct DialogField){
+			.page = "",
+			.label = labels[i] ? (const char *)GetString(locale, labels[i]) : "",
+			.text = data->native_values[id],
+			.kind = DIALOG_FIELD_TEXT,
+			.maximum = id == GAD_NAME ? (int)sizeof(data->volume) - 1 : (int)sizeof(data->native_values[id]) - 1,
+			.text_options =
+				id == GAD_NAME && data->info.id_DiskState != ID_WRITE_PROTECTED ? 0 : DIALOG_TEXT_READ_ONLY};
+	}
+	fields[count++] = (struct DialogField){.page = "",
+										   .label = GetString(locale, MSG_USED),
+										   .kind = DIALOG_FIELD_METER,
+										   .maximum = 100,
+										   .number = data->native_used_percent};
+	const char *buttons[] = {GetString(locale, MSG_OK), GetString(locale, MSG_CANCEL), "_Help"};
+	char fonts[4];
+	const struct DialogForm form = {
+		.title = data->title,
+		.buttons = buttons,
+		.fields = fields,
+		.button_count = main_ipc ? 3 : 2,
+		.field_count = count,
+		.default_button = 0,
+		.cancel_button = 1,
+		.changes_only = TRUE,
+		.latin2 = GetVar("dopus/LinuxFonts", fonts, sizeof(fonts), GVF_GLOBAL_ONLY) > 0 && fonts[0] == '1'};
+	BOOL handled = FALSE, reopen;
+	do
+	{
+		reopen = FALSE;
+		DialogHost *dialog = dialoghost_form(program, &form);
+		if (!dialog)
+			break;
+		char name[sizeof(data->volume)];
+		stccpy(name, data->volume, sizeof(name));
+		BOOL shown = FALSE, done = FALSE;
+		for (int idle = 0; shown || idle < 100;)
+		{
+			IPCMessage *message;
+			while ((message = (IPCMessage *)GetMsg(ipc->command_port)))
+			{
+				if (message->command == IPC_QUIT || message->command == IPC_HIDE || message->command == IPC_ABORT)
+					done = shown = TRUE;
+				else if (message->command == IPC_ACTIVATE)
+					dialoghost_activate(dialog);
+				IPC_Reply(message);
+			}
+			if (done)
+				break;
+			int value;
+			int event = dialoghost_read(dialog, 50, &value, data->buffer, sizeof(data->buffer));
+			if (event == DIALOGHOST_SHOWN)
+				shown = TRUE;
+			else if (event == DIALOGHOST_FIELD && value == 0)
+				stccpy(name, data->buffer, sizeof(name));
+			else if (event == DIALOGHOST_BUTTON)
+			{
+				reopen = value == 2 && main_ipc;
+				if (reopen)
+					IPC_Command(main_ipc, IPC_HELP, 1UL << 31, "DiskInfo", 0, REPLY_NO_PORT);
+				else if (value == 0 && data->info.id_DiskState != ID_WRITE_PROTECTED && strcmp(name, data->volume) &&
+						 !Relabel(data->path, name))
+					DisplayBeep(NULL);
+				break;
+			}
+			else if (event == DIALOGHOST_NONE)
+				++idle;
+			else
+				break;
+		}
+		dialoghost_stop(dialog);
+		handled |= shown;
+	} while (reopen);
+	FreeVec(data->native_values);
+	data->native_values = NULL;
+	return handled;
+}
 #endif
 
 // Show disk information
@@ -46,7 +151,7 @@ int LIBFUNC L_Module_Entry(REG(a0, struct List *files),
 	if (files && !(IsListEmpty(files)))
 	{
 		// Copy path
-		strcpy(data->path, files->lh_Head->ln_Name);
+		stccpy(data->path, files->lh_Head->ln_Name, sizeof(data->path));
 	}
 
 	// Otherwise
@@ -65,6 +170,14 @@ int LIBFUNC L_Module_Entry(REG(a0, struct List *files),
 
 	// Get decimal separator
 	data->decimal_sep = (locale->li_Locale) ? locale->li_Locale->loc_GroupSeparator[0] : ',';
+
+#ifdef DOPUS_AXRT
+	if (diskinfo_native(data, ipc, main_ipc))
+	{
+		FreeVec(data);
+		return 1;
+	}
+#endif
 
 	// Fill out new window
 	data->new_win.parent = screen;
@@ -258,6 +371,18 @@ int LIBFUNC L_Module_Entry(REG(a0, struct List *files),
 	return 1;
 }
 
+static void diskinfo_text(diskinfo_data *data, short id, const char *text)
+{
+#ifdef DOPUS_AXRT
+	if (data->native_values)
+	{
+		stccpy(data->native_values[id], text, sizeof(data->native_values[id]));
+		return;
+	}
+#endif
+	SetGadgetValue(data->objlist, id, (IPTR)text);
+}
+
 // Show disk information
 BOOL diskinfo_info(diskinfo_data *data)
 {
@@ -280,7 +405,11 @@ BOOL diskinfo_info(diskinfo_data *data)
 		return 0;
 
 	// Get disk info
-	Info(lock, &data->info);
+	if (!Info(lock, &data->info) || !data->info.id_VolumeNode)
+	{
+		UnLock(lock);
+		return FALSE;
+	}
 
 	// Get volume node pointer
 	doslist = (struct DosList *)BADDR(data->info.id_VolumeNode);
@@ -300,12 +429,16 @@ BOOL diskinfo_info(diskinfo_data *data)
 	device = DeviceFromLock(lock, data->path);
 
 	// Build title and set it
-	lsprintf(data->title, GetString(locale, MSG_DISKINFO_TITLE), (IPTR)doslist->dol_Name, (IPTR)data->path);
-	SetWindowTitles(data->window, data->title, (char *)-1);
+	char title_path[256];
+	stccpy(title_path, data->path, sizeof(title_path));
+	lsprintf(data->buffer, GetString(locale, MSG_DISKINFO_TITLE), (IPTR)doslist->dol_Name, (IPTR)title_path);
+	stccpy(data->title, data->buffer, sizeof(data->title));
+	if (data->window)
+		SetWindowTitles(data->window, data->title, (char *)-1);
 
 	// Fill out name field
-	lsprintf(data->volume, "%b", (IPTR)doslist->dol_Name);
-	SetGadgetValue(data->objlist, GAD_NAME, (IPTR)data->volume);
+	BtoCStr(doslist->dol_Name, data->volume, sizeof(data->volume));
+	diskinfo_text(data, GAD_NAME, data->volume);
 
 	// Display type
 	get_dostype_string(disktype, data->buffer);
@@ -321,7 +454,7 @@ BOOL diskinfo_info(diskinfo_data *data)
 			strcpy(data->buffer, linux_type);
 	}
 #endif
-	SetGadgetValue(data->objlist, GAD_TYPE, (IPTR)data->buffer);
+	diskinfo_text(data, GAD_TYPE, data->buffer);
 
 	// Clear buffer
 	*data->buffer = 0;
@@ -360,7 +493,7 @@ BOOL diskinfo_info(diskinfo_data *data)
 	}
 
 	// Display handler
-	SetGadgetValue(data->objlist, GAD_HANDLER, (IPTR)data->buffer);
+	diskinfo_text(data, GAD_HANDLER, data->buffer);
 
 	// Get state
 	switch (data->info.id_DiskState)
@@ -375,7 +508,8 @@ BOOL diskinfo_info(diskinfo_data *data)
 		id = MSG_READ_ONLY;
 
 		// Disable name field
-		DisableObject(data->objlist, GAD_NAME, TRUE);
+		if (data->objlist)
+			DisableObject(data->objlist, GAD_NAME, TRUE);
 		break;
 
 	// Read/write
@@ -385,7 +519,7 @@ BOOL diskinfo_info(diskinfo_data *data)
 	}
 
 	// Display state
-	SetGadgetValue(data->objlist, GAD_STATE, (IPTR)GetString(locale, id));
+	diskinfo_text(data, GAD_STATE, GetString(locale, id));
 
 	// Show used space
 #ifdef USE_64BIT
@@ -421,24 +555,23 @@ BOOL diskinfo_info(diskinfo_data *data)
 
 	// Show capacity
 	diskinfo_show_space(data, capacity, GAD_CAPACITY, GAD_CAPACITY_MB);
+#ifdef DOPUS_AXRT
+	data->native_used_percent = capacity ? (used >= capacity ? 100 : (int)(100.0 * used / capacity)) : 0;
+#endif
 
 	// Get graph rectangle
-	GetObjectRect(data->objlist, GAD_GRAPH, &rect);
-
-	// Allocate TmpRas buffer
-	size = RASSIZE((RECTWIDTH(&rect) + 16), (RECTHEIGHT(&rect) + 1));
-	if ((data->rasbuf = AllocVec(size, MEMF_CHIP)))
+	if (data->objlist)
 	{
-		// Initialise TmpRas
-		InitTmpRas(&data->tmpras, data->rasbuf, size);
-		data->window->RPort->TmpRas = &data->tmpras;
-
-		// Show graph
-		diskinfo_show_graph(data, &rect, used, capacity);
-
-		// Free TmpRas
-		data->window->RPort->TmpRas = 0;
-		FreeVec(data->rasbuf);
+		GetObjectRect(data->objlist, GAD_GRAPH, &rect);
+		size = RASSIZE((RECTWIDTH(&rect) + 16), (RECTHEIGHT(&rect) + 1));
+		if ((data->rasbuf = AllocVec(size, MEMF_CHIP)))
+		{
+			InitTmpRas(&data->tmpras, data->rasbuf, size);
+			data->window->RPort->TmpRas = &data->tmpras;
+			diskinfo_show_graph(data, &rect, used, capacity);
+			data->window->RPort->TmpRas = 0;
+			FreeVec(data->rasbuf);
+		}
 	}
 
 	// Any errors?
@@ -448,7 +581,7 @@ BOOL diskinfo_info(diskinfo_data *data)
 		lsprintf(data->buffer,
 				 GetString(locale, (data->info.id_NumSoftErrors > 1) ? MSG_ERRORS : MSG_ERROR),
 				 data->info.id_NumSoftErrors);
-		SetGadgetValue(data->objlist, GAD_ERRORS, (IPTR)data->buffer);
+		diskinfo_text(data, GAD_ERRORS, data->buffer);
 	}
 
 	// Release lock
@@ -507,7 +640,7 @@ void diskinfo_show_space(diskinfo_data *data, unsigned long bytes, short id_byte
 	ItoaU(bytes, data->buffer, data->decimal_sep);
 #endif
 	strcat(data->buffer, GetString(locale, MSG_BYTES));
-	SetGadgetValue(data->objlist, id_bytes, (IPTR)data->buffer);
+	diskinfo_text(data, id_bytes, data->buffer);
 
 	// More than a kilobyte?
 	if (bytes > 1023 || bytes == 0)
@@ -525,7 +658,7 @@ void diskinfo_show_space(diskinfo_data *data, unsigned long bytes, short id_byte
 	// Use default 1K string
 	else
 		strcpy(data->buffer, "1K");
-	SetGadgetValue(data->objlist, id_mb, (IPTR)data->buffer);
+	diskinfo_text(data, id_mb, data->buffer);
 }
 
 // Show graph

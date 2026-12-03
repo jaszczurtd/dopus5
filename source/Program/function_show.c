@@ -220,6 +220,16 @@ DOPUS_FUNC(function_show)
 		}
 
 #ifdef DOPUS_AXRT
+		// Play sends videos to the same desktop player as a double-click.
+		// Sounds still use the Play module and its playback controls.
+		if (funcid == FUNC_PLAY && (how = linux_open_video(handle->work_buffer)) != LINUX_OPEN_ELSEWHERE)
+		{
+			if (how == LINUX_OPEN_UNKNOWN)
+				file_open_with(show_window(handle), handle->work_buffer, 0);
+			function_end_entry(handle, entry, TRUE);
+			continue;
+		}
+
 		if (linux_open && (how = linux_open_file(handle->work_buffer)) != LINUX_OPEN_ELSEWHERE)
 		{
 			// No program for its type: asked once, for the first such file
@@ -264,7 +274,7 @@ DOPUS_FUNC(function_show)
 #ifdef DOPUS_AXRT
 	// Linux programs, Open With or the sniffer took all the files, or the
 	// user cancelled them?
-	if (linux_open && !count)
+	if ((linux_open || funcid == FUNC_PLAY) && !count)
 	{
 		Att_RemList(list, 0);
 		return sniffed ? ret : 1;

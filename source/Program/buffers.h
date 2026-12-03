@@ -31,6 +31,9 @@ For more information on Directory Opus for Windows please see:
 #define GETDIRF_DOCHECKBUFS (1 << 4)
 #define GETDIRF_GET_ICONS (1 << 5)
 #define GETDIRF_CUSTOM (1 << 6)
+#ifdef DOPUS_AXRT
+	#define GETDIRF_HOSTCHANGE (1 << 7)	 // For a change notification: nothing to do when the entries are as last read
+#endif
 
 #define BRLF_MUST_EXIST (1 << 0)
 #define BRLF_NO_LOCK (1 << 1)

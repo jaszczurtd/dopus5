@@ -28,12 +28,63 @@ For more information on Directory Opus for Windows please see:
 #include "scripts.h"
 #ifdef DOPUS_AXRT
 	#include "linux_launch.h"
+	#include "../Library/linux_dialog.h"
+	#include "../Library/linux_dialog_host.h"
 #endif
 
 #include <proto/configopus.h>
 #include <proto/module.h>
 
 #define HISTORY_MAX 20
+
+#ifdef DOPUS_AXRT
+static short execute_command_dialog(IPCData *ipc, char *command, size_t capacity, BOOL launch_file)
+{
+	const char *history[HISTORY_MAX];
+	int count = 0, selected = -1;
+	Att_List *commands = GUI->command_history;
+	if (commands)
+	{
+		for (Att_Node *node = (Att_Node *)commands->list.lh_Head; node->node.ln_Succ && count < HISTORY_MAX;
+			 node = (Att_Node *)node->node.ln_Succ)
+		{
+			if (node == commands->current)
+				selected = count;
+			history[count++] = node->node.ln_Name;
+		}
+	}
+	const char *buttons[] = {GetString(&locale, MSG_OKAY),
+							 launch_file ? (const char *)GetString(&locale, MSG_CANCEL) : "_Terminal",
+							 GetString(&locale, MSG_CANCEL)};
+	const struct DialogField field = {.page = "",
+									  .label = "_Command",
+									  .text = command,
+									  .kind = DIALOG_FIELD_TEXT,
+									  .maximum = capacity - 1,
+									  .number = selected,
+									  .choices = history,
+									  .choice_count = count,
+									  .text_options = DIALOG_TEXT_HISTORY};
+	struct DialogForm form = {.title = "Execute Command",
+							  .message = GetString(&locale, MSG_EXECUTE_ENTER_COMMAND),
+							  .buttons = buttons,
+							  .fields = &field,
+							  .field_count = 1,
+							  .button_count = launch_file ? 2 : 3,
+							  .default_button = 0,
+							  .cancel_button = launch_file ? 1 : 2};
+	char value[256];
+	char *const values[] = {value};
+	const size_t capacities[] = {sizeof(value)};
+	int result = linux_dialog_ipc_form(ipc, &form, values, capacities);
+	if (result == LINUX_DIALOG_INTERRUPTED || result == form.cancel_button)
+		return 0;
+	if (result < 0)
+		return -1;
+	strlcpy(command, value, capacity);
+	return result + 1;
+}
+#endif
 
 // Starts the miscellaneous process
 IPCData *misc_startup(char *name, ULONG command, struct Window *window, APTR data, BOOL exclusive)
@@ -114,29 +165,34 @@ IPC_EntryCode(misc_proc)
 			// Command supplied?
 			if (startup->data)
 			{
-				strcpy(buf, (char *)startup->data);
+				snprintf(buf, sizeof(buf), "%s", (char *)startup->data);
 				no_cli = 1;
 			}
 
 			// Get command
-			if (!(ret = super_request_args(startup->window->WScreen,
-										   GetString(&locale, MSG_EXECUTE_ENTER_COMMAND),
-										   SRF_SCREEN_PARENT | SRF_BUFFER | SRF_HISTORY | SRF_IPC,
-										   buf,
-										   256,
-										   GUI->command_history,
-										   ipc,
-										   GetString(&locale, MSG_OKAY),
 #ifdef DOPUS_AXRT
-										   // A command line of the Linux shell: OK runs it in
-										   // the background, Terminal in a terminal that shows
-										   // its output
-										   (no_cli) ? (char *)GetString(&locale, MSG_CANCEL) : "Terminal",
-#else
-										   GetString(&locale, (no_cli) ? MSG_CANCEL : MSG_CLI),
+			ret = execute_command_dialog(ipc, buf, sizeof(buf), no_cli);
+			if (ret < 0)
 #endif
-										   (no_cli) ? 0 : GetString(&locale, MSG_CANCEL),
-										   0)))
+				ret = super_request_args(startup->window->WScreen,
+										 GetString(&locale, MSG_EXECUTE_ENTER_COMMAND),
+										 SRF_SCREEN_PARENT | SRF_BUFFER | SRF_HISTORY | SRF_IPC,
+										 buf,
+										 256,
+										 GUI->command_history,
+										 ipc,
+										 GetString(&locale, MSG_OKAY),
+#ifdef DOPUS_AXRT
+										 // A command line of the Linux shell: OK runs it in
+										 // the background, Terminal in a terminal that shows
+										 // its output
+										 (no_cli) ? (char *)GetString(&locale, MSG_CANCEL) : "Terminal",
+#else
+									 GetString(&locale, (no_cli) ? MSG_CANCEL : MSG_CLI),
+#endif
+										 (no_cli) ? 0 : GetString(&locale, MSG_CANCEL),
+										 0);
+			if (!ret)
 				break;
 
 #ifndef DOPUS_AXRT

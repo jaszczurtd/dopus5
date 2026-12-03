@@ -26,6 +26,10 @@ For more information on Directory Opus for Windows please see:
 
 // Prototypes
 void date_build_string(struct DateStamp *, char *, int);
+#ifdef DOPUS_AXRT
+	#define LISTER_DATE_SIZE 128
+char *lister_display_date(DirEntry *entry, char buffer[LISTER_DATE_SIZE]);
+#endif
 void date_to_strings(struct DateStamp *, char *, char *, int);
 char *date_parse_string(char *, char *, char *, int *);
 BOOL date_from_strings(char *, char *, struct DateStamp *);

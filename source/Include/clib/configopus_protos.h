@@ -15,16 +15,16 @@ unsigned long Config_Environment(Cfg_Environment *,
 int Config_Buttons(ButtonsStartup *, IPCData *, IPCData *, struct Screen *, IPTR);
 short Config_Filetypes(struct Screen *, IPCData *, IPCData *, IPTR, char *);
 ULONG Config_ListerButtons(char *, IPCData *, IPCData *, struct Screen *, Cfg_ButtonBank *, IPTR, LONG);
-ULONG Config_Menu(char *,
-				  IPCData *,
-				  IPCData *,
-				  struct Screen *,
-				  Cfg_ButtonBank *,
-				  char *,
-				  IPTR,
-				  char *,
-				  short,
-				  Att_List *);
+IPTR Config_Menu(char *,
+				 IPCData *,
+				 IPCData *,
+				 struct Screen *,
+				 Cfg_ButtonBank *,
+				 char *,
+				 IPTR,
+				 char *,
+				 short,
+				 Att_List *);
 BOOL ConvertConfig(char *, struct Screen *, IPCData *);
 IPTR Config_Menus(IPCData *, IPCData *, struct Screen *, Cfg_ButtonBank *, IPTR, ULONG, char *);
 Cfg_Function *Config_EditFunction(IPCData *, IPCData *, struct Window *, Cfg_Function *, APTR, IPTR);

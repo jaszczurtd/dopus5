@@ -57,6 +57,24 @@ step "X title changes with the directory" $? "($(prop "$lw" _NET_WM_NAME))"
 prop "$lw" WM_CLASS | grep -q '= "DirectoryOpus", "AxRT_Window"'
 step "WM_CLASS names the program" $? "($(prop "$lw" WM_CLASS))"
 
+python3 - "$lw" "$RUN_DIR/window-icon.argb" <<'PY'
+import re
+import struct
+import subprocess
+import sys
+from pathlib import Path
+
+window, icon = sys.argv[1:]
+prop = subprocess.check_output(
+    ["xprop", "-id", window, "-f", "_NET_WM_ICON", "32c", " = $0+\n", "_NET_WM_ICON"],
+    text=True,
+)
+expected = list(word[0] for word in struct.iter_unpack("<I", Path(icon).read_bytes()))
+actual = [int(value) for value in re.findall(r"\d+", prop.partition("=")[2])]
+sys.exit(0 if actual == expected else 1)
+PY
+step "the lister publishes the Opus icon for the taskbar" $?
+
 # a Linux program away from the lister; it takes the focus when it maps
 xlogo -geometry 300x260+900+460 > /dev/null 2>&1 & xpid=$!
 xl=""

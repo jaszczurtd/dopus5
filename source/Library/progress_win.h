@@ -82,6 +82,12 @@ typedef struct _ProgressWindow
 
 	struct IBox pw_Coords[PROG_LAST + 1];  // Coordinates
 	BOOL pw_Scale;						   // Scale 64bit size?
+#ifdef DOPUS_AXRT
+	struct DialogHost *pw_Host;
+	TimerHandle *pw_UpdateTimer;
+	BOOL pw_HostDirty, pw_HostFailed, pw_HostShown;
+	UWORD pw_HostTicks;	 // Updates since the helper started, until it shows its window
+#endif
 } ProgressWindow;
 
 #ifndef __amigaos3__

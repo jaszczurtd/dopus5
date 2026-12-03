@@ -3959,6 +3959,16 @@ that have no free pen for it.
   Font:
     Sets the font used in listers.
 
+  Row spacing (px):
+    Adds 0 to 12 pixels of vertical space to each row in the text view,
+    including both sides of a dual lister. The default is 2 pixels on
+    Linux and 0 on the Amiga. Set it to 0 for a compact list.
+
+  Sizes in units (Linux):
+    Shows the Size column in B, KB, MB, GB and TB of 1024 bytes, with one
+    decimal place unless the size is a whole number (2.6MB, 1.5GB, 2TB),
+    instead of the size in bytes. Off by default.
+
   Status Text:
     Allows you to customise the look of the lister status bar. The gadget
     on the right brings up a list of character sequences which insert

@@ -25,6 +25,302 @@ For more information on Directory Opus for Windows please see:
 #define BOOPSI_LIBS
 #include "boopsi.h"
 
+#ifdef DOPUS_AXRT
+	#include <graphics/utf8text.h>
+	#include <intuition/sghooks.h>
+	#include "string_hook.h"
+
+static void string_selection_anchor(StringData *data, short anchor)
+{
+	__atomic_store_n(&data->selection_anchor, anchor, __ATOMIC_RELAXED);
+}
+
+static void string_selection_range(StringData *data, struct StringInfo *info, short *start, short *end)
+{
+	short anchor = DOPUS_ATOMIC_LOAD(data->selection_anchor);
+	short cursor = info->BufferPos;
+
+	if (anchor < 0 || anchor > info->NumChars)
+		anchor = cursor;
+	*start = anchor < cursor ? anchor : cursor;
+	*end = anchor > cursor ? anchor : cursor;
+}
+
+static void string_replace_selection(struct SGWork *work, short start, short end, const char *text, short size)
+{
+	short length = work->StringInfo->NumChars;
+
+	memmove(work->WorkBuffer, work->PrevBuffer, start);
+	memmove(work->WorkBuffer + start + size, work->PrevBuffer + end, length - end + 1);
+	if (size)
+		memcpy(work->WorkBuffer + start, text, size);
+	work->NumChars = length - (end - start) + size;
+	work->BufferPos = start + size;
+	work->Actions = SGA_USE | SGA_REDISPLAY;
+}
+
+static short string_paste_text(char *text, short capacity, ULONG flags, ULONG command)
+{
+	ClipData clip = {text, capacity, 0};
+	short size;
+
+	L_IPC_Command(launcher_ipc, command, 0, &clip, 0, REPLY_NO_PORT_IPC);
+	for (size = 0; size < clip.result; size++)
+	{
+		unsigned char ch = text[size];
+
+		if (ch < ' ' || ch == 127 || ((flags & OBJECTF_PATH_FILTER) && (ch == '/' || ch == ':')) ||
+			((flags & OBJECTF_INTEGER) && (ch < '0' || ch > '9') && ch != '-' && ch != '+'))
+			break;
+		if ((flags & OBJECTF_UPPERCASE) && ch >= 'a' && ch <= 'z')
+			text[size] = ch - 'a' + 'A';
+	}
+
+	// The clipboard cut a longer UTF-8 text to the field: keep whole characters
+	if (size > 0 && size == clip.result && clip.result >= capacity - 1 && UTF8Valid(text, UTF8Previous(text, size)))
+	{
+		ULONG last = UTF8Previous(text, size);
+
+		if (!UTF8Sequence(text + last, size - last))
+			size = last;
+	}
+	return size;
+}
+
+static void string_paste_selection(StringData *data, struct SGWork *work, short start, short end, ULONG command)
+{
+	HookData *original = (HookData *)data->original_hook;
+	ULONG flags = original ? original->flags : 0;
+	short capacity = work->StringInfo->MaxChars - work->StringInfo->NumChars + end - start;
+	char *text = (capacity > 1 && !(flags & OBJECTF_READ_ONLY)) ? AllocVec(capacity, 0) : NULL;
+
+	if (text)
+	{
+		short size = string_paste_text(text, capacity, flags, command);
+
+		if (size > 0)
+		{
+			string_replace_selection(work, start, end, text, size);
+			string_selection_anchor(data, -1);
+			if (original)
+				string_edit_notify(original, work);
+		}
+		FreeVec(text);
+	}
+}
+
+static IPTR string_selection_edit(struct Hook *hook, struct SGWork *work, ULONG *command)
+{
+	StringData *data = hook->h_Data;
+	struct StringInfo *info = work->StringInfo;
+	HookData *original = (HookData *)data->original_hook;
+	ULONG flags = original ? original->flags : 0;
+	UWORD qualifiers = work->IEvent->ie_Qualifier;
+	const UWORD amiga = IEQUALIFIER_LCOMMAND | IEQUALIFIER_RCOMMAND;
+	short start, end;
+
+	if (*command == SGH_CLICK)
+	{
+		IPTR result = original ? CallHookPkt(data->original_hook, work, command) : 1;
+
+		if (!data->extending_selection)
+			string_selection_anchor(data, work->BufferPos);
+		if (data->paste_mouse_selection)
+			string_paste_selection(data, work, work->BufferPos, work->BufferPos, CLIP_GETSELECTION);
+		return result;
+	}
+	// A modifier pressed before its shortcut must leave the selection in place.
+	if (*command != SGH_KEY || (work->IEvent->ie_Code >= 0x60 && work->IEvent->ie_Code <= 0x67))
+		return original ? CallHookPkt(data->original_hook, work, command) : 0;
+
+	string_selection_range(data, info, &start, &end);
+	if ((qualifiers & (IEQUALIFIER_CONTROL | IEQUALIFIER_LALT | IEQUALIFIER_RALT | amiga)) == IEQUALIFIER_CONTROL)
+	{
+		switch (work->Code)
+		{
+		case 1:	 // Ctrl+A
+		case 'a':
+		case 'A':
+			string_selection_anchor(data, 0);
+			strcpy(work->WorkBuffer, work->PrevBuffer);
+			work->BufferPos = work->NumChars = info->NumChars;
+			work->Actions = SGA_USE | SGA_REDISPLAY;
+			return 1;
+
+		case 3:	 // Ctrl+C
+		case 'c':
+		case 'C':
+			if (end > start)
+			{
+				ClipData clip = {work->PrevBuffer + start, end - start, 0};
+
+				L_IPC_Command(launcher_ipc, CLIP_PUTSTRING, 0, &clip, 0, REPLY_NO_PORT_IPC);
+			}
+			work->Actions = 0;
+			return 1;
+
+		case 22:  // Ctrl+V
+		case 'v':
+		case 'V':
+			work->Actions = 0;
+			string_paste_selection(data, work, start, end, CLIP_GETSTRING);
+			return 1;
+		}
+	}
+
+	string_selection_anchor(data, -1);
+	if (end > start)
+		work->Actions |= SGA_REDISPLAY;
+	if (end > start && !(flags & OBJECTF_READ_ONLY) && !(qualifiers & (IEQUALIFIER_CONTROL | amiga)) &&
+		(work->Code == 8 || work->Code == 127 || (work->Code >= 32 && work->Code <= 255)))
+	{
+		char ch = work->Code;
+		short size = (work->Code == 8 || work->Code == 127) ? 0 : 1;
+
+		if (size && (((flags & OBJECTF_PATH_FILTER) && (ch == '/' || ch == ':')) ||
+					 ((flags & OBJECTF_INTEGER) && (ch < '0' || ch > '9') && ch != '-' && ch != '+')))
+		{
+			work->Actions = SGA_REDISPLAY | SGA_BEEP;
+			return 1;
+		}
+		if ((flags & OBJECTF_UPPERCASE) && ch >= 'a' && ch <= 'z')
+			ch -= 'a' - 'A';
+		string_replace_selection(work, start, end, &ch, size);
+		if (original)
+			string_edit_notify(original, work);
+		return 1;
+	}
+	return original ? CallHookPkt(data->original_hook, work, command) : 0;
+}
+
+static void string_init_selection(StringData *data, struct Gadget *gadget)
+{
+	struct StringInfo *info = gadget->SpecialInfo;
+	struct Hook *hook = info->Extension->EditHook;
+
+	// Keep hotkey capture and masked fields under their existing edit hook.
+	if (hook && (hook->h_SubEntry != (HOOKFUNC)string_edit_hook ||
+				 ((HookData *)hook)->flags & (OBJECTF_HOTKEY | OBJECTF_SECURE)))
+		return;
+
+	data->original_hook = hook;
+	data->selection_hook.h_Entry = (HOOKFUNC)HookEntry;
+	data->selection_hook.h_SubEntry = (HOOKFUNC)string_selection_edit;
+	data->selection_hook.h_Data = data;
+	string_selection_anchor(data, -1);
+	info->Extension->EditHook = &data->selection_hook;
+}
+
+static IPTR string_selection_input(Class *cl, Object *obj, struct gpInput *input, StringData *data)
+{
+	struct InputEvent *event = input->gpi_IEvent;
+	struct Gadget *gadget = (struct Gadget *)obj;
+	BOOL drag, paste;
+
+	if (!data->selection_hook.h_Entry || !event || event->ie_Class != IECLASS_RAWMOUSE)
+		return DoSuperMethodA(cl, obj, (Msg)input);
+
+	if (event->ie_Code == SELECTDOWN)
+	{
+		IPTR result = DoSuperMethodA(cl, obj, (Msg)input);
+
+		data->dragging = result == GMR_MEACTIVE;
+		return result;
+	}
+
+	drag = data->dragging && (event->ie_Code == SELECTUP || event->ie_Code == IECODE_NOBUTTON);
+	paste = FALSE;
+	if (event->ie_Code == MIDDLEDOWN)
+	{
+		UWORD flags = DOPUS_ATOMIC_LOAD(gadget->Flags);
+		short width = gadget->Width + ((flags & GFLG_RELWIDTH) ? input->gpi_GInfo->gi_Domain.Width : 0);
+		short height = gadget->Height + ((flags & GFLG_RELHEIGHT) ? input->gpi_GInfo->gi_Domain.Height : 0);
+
+		paste = input->gpi_Mouse.X >= 0 && input->gpi_Mouse.X < width && input->gpi_Mouse.Y >= 0 &&
+				input->gpi_Mouse.Y < height;
+	}
+	if (drag || paste)
+	{
+		struct InputEvent move = *event;
+		struct gpInput click = *input;
+		IPTR result;
+
+		// Reuse Intuition's mapping from the current pointer to a text offset.
+		move.ie_Code = SELECTDOWN;
+		click.gpi_IEvent = &move;
+		click.gpi_Mouse.X = click.gpi_Mouse.Y = 0;
+		data->extending_selection = drag;
+		data->paste_mouse_selection = paste;
+		result = DoSuperMethodA(cl, obj, (Msg)&click);
+		data->extending_selection = FALSE;
+		data->paste_mouse_selection = FALSE;
+		if (event->ie_Code == SELECTUP)
+		{
+			struct StringInfo *info = gadget->SpecialInfo;
+			short start, end;
+
+			data->dragging = FALSE;
+			string_selection_range(data, info, &start, &end);
+			if (end > start)
+			{
+				ClipData clip = {info->Buffer + start, end - start, 0};
+
+				L_IPC_Command(launcher_ipc, CLIP_PUTSELECTION, 0, &clip, 0, REPLY_NO_PORT_IPC);
+			}
+		}
+		return result;
+	}
+
+	return DoSuperMethodA(cl, obj, (Msg)input);
+}
+
+static void string_draw_selection(StringData *data, struct Gadget *gadget, struct gpRender *render)
+{
+	struct StringInfo *info = gadget->SpecialInfo;
+	struct GadgetInfo *gi = render->gpr_GInfo;
+	struct RastPort *rp = render->gpr_RPort;
+	struct DrawInfo *draw = gi->gi_DrInfo;
+	UWORD flags = DOPUS_ATOMIC_LOAD(gadget->Flags);
+	UWORD rp_flags = rp->Flags;
+	const char *text = info->Buffer + info->DispPos;
+	short start, end, left, top, width, height;
+
+	if (!data->selection_hook.h_Entry || !(flags & GFLG_SELECTED) || (flags & GFLG_DISABLED))
+		return;
+
+	string_selection_range(data, info, &start, &end);
+	if (start < info->DispPos)
+		start = info->DispPos;
+	if (end > info->DispPos + info->DispCount)
+		end = info->DispPos + info->DispCount;
+	if (start >= end)
+		return;
+
+	left = gadget->LeftEdge + ((flags & GFLG_RELRIGHT) ? gi->gi_Domain.Width - 1 : 0);
+	top = gadget->TopEdge + ((flags & GFLG_RELBOTTOM) ? gi->gi_Domain.Height - 1 : 0);
+	width = gadget->Width + ((flags & GFLG_RELWIDTH) ? gi->gi_Domain.Width : 0);
+	height = gadget->Height + ((flags & GFLG_RELHEIGHT) ? gi->gi_Domain.Height : 0);
+	SetFont(rp, info->Extension->Font ? info->Extension->Font : draw->dri_Font);
+	if ((info->Extension->InitialModes & SGM_UTF8) && UTF8Multibyte(info->Buffer, info->NumChars))
+		rp->Flags |= RPF_UTF8;
+
+	if (gadget->Activation & (GACT_STRINGCENTER | GACT_STRINGRIGHT))
+	{
+		short text_width = TextLength(rp, text, info->NumChars - info->DispPos);
+
+		if (info->BufferPos == info->NumChars)
+			text_width += TextLength(rp, "_", 1);
+		left += (gadget->Activation & GACT_STRINGCENTER) ? (width - text_width) / 2 : width - 1 - text_width;
+	}
+	left += TextLength(rp, text, start - info->DispPos);
+	top += ((height - rp->TxHeight) >> 1) + rp->TxBaseline;
+	SetABPenDrMd(rp, draw->dri_Pens[FILLTEXTPEN], draw->dri_Pens[FILLPEN], JAM2);
+	Move(rp, left, top);
+	Text(rp, info->Buffer + start, end - start);
+	rp->Flags = rp_flags;
+}
+#endif
+
 static BOOL button_has_custom_backfill(struct gpRender *render)
 {
 	struct Window *window;
@@ -148,6 +444,9 @@ IPTR LIBFUNC button_dispatch(REG(a0, Class *cl), REG(a2, Object *obj), REG(a1, M
 			// Position cursor at end of string
 			((struct StringInfo *)gadget->SpecialInfo)->BufferPos =
 				strlen(((struct StringInfo *)gadget->SpecialInfo)->Buffer);
+#ifdef DOPUS_AXRT
+			string_init_selection((StringData *)data, gadget);
+#endif
 		}
 
 		// Check gadget?
@@ -326,6 +625,10 @@ IPTR LIBFUNC button_dispatch(REG(a0, Class *cl), REG(a2, Object *obj), REG(a1, M
 				(tag = FindTagItem(GTIN_Number, ((struct opSet *)msg)->ops_AttrList)) ||
 				(tag = FindTagItem(GTNM_Number, ((struct opSet *)msg)->ops_AttrList)))
 			{
+#ifdef DOPUS_AXRT
+				if (data->flags & BUTTONF_STRING)
+					string_selection_anchor((StringData *)data, -1);
+#endif
 				// Number?
 				if (tag->ti_Tag == GTIN_Number)
 				{
@@ -541,6 +844,9 @@ IPTR LIBFUNC button_dispatch(REG(a0, Class *cl), REG(a2, Object *obj), REG(a1, M
 
 			// Do gadget rendering
 			retval = DoSuperMethodA(cl, obj, msg);
+#ifdef DOPUS_AXRT
+			string_draw_selection((StringData *)data, gadget, (struct gpRender *)msg);
+#endif
 
 			// Put back only the bit cleared here; other flags may have changed
 			// meanwhile (the owner sets attributes from its own process)
@@ -576,7 +882,11 @@ IPTR LIBFUNC button_dispatch(REG(a0, Class *cl), REG(a2, Object *obj), REG(a1, M
 				break;
 			}
 #endif
+#ifdef DOPUS_AXRT
+			retval = string_selection_input(cl, obj, (struct gpInput *)msg, (StringData *)data);
+#else
 			retval = DoSuperMethodA(cl, obj, msg);
+#endif
 		}
 
 		// Button
@@ -680,6 +990,13 @@ IPTR LIBFUNC button_dispatch(REG(a0, Class *cl), REG(a2, Object *obj), REG(a1, M
 	// Go in-active
 	case GM_GOINACTIVE:
 
+#ifdef DOPUS_AXRT
+		if (data->flags & BUTTONF_STRING)
+		{
+			((StringData *)data)->dragging = FALSE;
+			string_selection_anchor((StringData *)data, -1);
+		}
+#endif
 		// Pass it to super class
 		retval = DoSuperMethodA(cl, obj, msg);
 

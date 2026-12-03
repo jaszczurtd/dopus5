@@ -4,7 +4,8 @@
 # commands: a command of its own and whether it stays open after a command,
 # which Execute Command's Terminal button then uses. Information on a file
 # opens the window of DOpus. A file type cancelled in its editor (Settings/
-# File Types) leaves DOpus running. Fonts of the Linux Desktop (Lister Display)
+# File Types, in GTK and, without the dialog helper, in the list of DOpus)
+# leaves DOpus running. Fonts of the Linux Desktop (Lister Display)
 # turned on and off change the font of the button bank at once and tell the
 # next start (dopus/LinuxFonts). An option of the look the AROS port applies,
 # turned off, stays off after LoadEnvironment (the look is applied once per
@@ -47,9 +48,9 @@ chmod +x "$TEST_WORK/../bin/dopus-test-term"
 # positions from the top left corner of the editor window
 r=1
 if open_env_editor; then
-    for _ in 1 2 3 4 5 6 7 8 9 10; do xd mousemove $((X + 131)) $((Y + 285)) click 1; sleep 0.2; done
+    for _ in 1 2 3 4 5 6 7 8 9 10; do env_click "${ENV_PAGES_DOWN[@]}"; sleep 0.2; done
     pause 1
-    xd mousemove $((X + 33)) $((Y + 282)) click 1; pause 1.5
+    env_click "${ENV_LAST_PAGE[@]}"; pause 1.5
     xd mousemove $((X + 332)) $((Y + 96)) click 1; pause 0.3
     guard && xd key ctrl+x && xd type --delay 40 "dopus-test-term -e" && xd key Return
     pause 0.5
@@ -57,18 +58,18 @@ if open_env_editor; then
     xd mousemove $((X + 227)) $((Y + 145)) click 1; pause 0.5
     # Icon Settings (page 8, the list back at its top): Real-time icon
     # scrolling off, an option of the look the AROS port applies
-    for _ in 1 2 3 4 5 6 7 8 9 10; do xd mousemove $((X + 131)) $((Y + 270)) click 1; sleep 0.2; done
+    for _ in 1 2 3 4 5 6 7 8 9 10; do env_click "${ENV_PAGES_UP[@]}"; sleep 0.2; done
     pause 1
     xd mousemove $((X + 33)) $((Y + 42 + 16 * 8)) click 1; pause 1.5
     xd mousemove $((X + 244)) $((Y + 210)) click 1; pause 0.5
     # Save
-    xd mousemove $((X + 49)) $((Y + 305)) click 1
+    env_click 49 "$ENV_BUTTONS_Y"
     wait_until "$(scaled 20)" no_env_editor && r=0
 fi
 step "the Terminal page of the Environment editor takes a terminal and keep open off" $r
 pause 2
 term_ran() { grep -qF "via-settings" "$TERM_OUT" 2>/dev/null; }
-execute_command 628 'echo via-settings'
+execute_command terminal 'echo via-settings'
 r=1; wait_until "$(scaled 10)" term_ran && ! grep -qF "Press Enter" "$TERM_OUT" && r=0
 step "Execute Command's Terminal button runs the terminal of the settings, which does not stay open" $r \
     "($(head -n 1 "$TERM_LOG" 2>/dev/null | cut -c1-60); $(tr '\n' ' ' < "$TERM_OUT" 2>/dev/null))"
@@ -97,38 +98,70 @@ if [[ $r == 0 ]]; then
     wait_until "$(scaled 10)" gone_info
 fi
 
-# Settings/File Types (Settings menu at x 158, File Types at y 146): a file
-# type opened in its editor and cancelled. The editor says goodbye with the
-# node of its file type (IPC_Goodbye); with the flags of that call 32 bits
-# wide the list wrote through a pointer cut to its low half and DOpus died.
-# The same file type opens again afterwards: the list cleared its editor
-ft_list() { xd search --onlyvisible --name '^File Types$' 2>/dev/null | head -n 1; }
-ft_editor() { xd search --onlyvisible --name '^All, Directories$' 2>/dev/null | head -n 1; }
+# Open and cancel a file type twice through the GTK editor.
+ft_list() { gtk_window_named 'File Types'; }
+ft_editor() { gtk_window_named 'Edit File Type'; }
 no_ft_list() { [[ -z $(ft_list) ]]; }
 no_ft_editor() { [[ -z $(ft_editor) ]]; }
-# edit_filetype: the second file type of the list (All, Directories) into
-# its editor, then the editor's Cancel; positions from the window corners
 edit_filetype() {
-    eval "$(window_shell "$(ft_list)")"
-    xd mousemove $((X + 46)) $((Y + 58)) click 1; pause 0.5
-    xd mousemove $((X + WIDTH - 40)) $((Y + 89)) click 1
-    wait_until "$(scaled 20)" ft_editor || return 1
-    pause 2
-    eval "$(window_shell "$(ft_editor)")"
-    xd mousemove $((X + WIDTH - 39)) $((Y + HEIGHT - 19)) click 1
-    wait_until "$(scaled 20)" no_ft_editor && pause 2 && alive && wait_until "$(scaled 10)" ft_list
+    local window
+    window=$(ft_list)
+    [[ -n $window ]] && wait_until "$(scaled 5)" focus_gtk_window "$window" && xd key alt+e || return 1
+    wait_until "$(scaled 20)" ft_editor >/dev/null || return 1
+    window=$(ft_editor)
+    [[ -n $window ]] && wait_until "$(scaled 5)" focus_gtk_window "$window" && xd key Escape || return 1
+    wait_until "$(scaled 20)" no_ft_editor && alive && wait_until "$(scaled 10)" ft_list >/dev/null
 }
 screen_menu 158 186 114
 r=1
-if wait_until "$(scaled 20)" ft_list; then
-    pause 2
+if wait_until "$(scaled 20)" ft_list >/dev/null; then
     edit_filetype && edit_filetype && r=0
 fi
-step "Settings/File Types: a file type cancelled in its editor, twice, and DOpus keeps running" $r
+step "Settings/File Types: a file type cancelled in its GTK editor twice leaves DOpus running" $r
 if [[ -n $(ft_list) ]]; then
-    eval "$(window_shell "$(ft_list)")"
-    xd mousemove $((X + WIDTH - 40)) $((Y + HEIGHT - 37)) click 1
+    wait_until "$(scaled 5)" focus_gtk_window "$(ft_list)"
+    xd key Escape
     wait_until "$(scaled 10)" no_ft_list
+fi
+
+# Without the dialog helper, Settings/File Types opens the list of DOpus: a
+# file type opened in its editor and cancelled, twice. The editor says
+# goodbye with the node of its file type (IPC_Goodbye); with the flags of that
+# call 32 bits wide the list wrote through a pointer cut to its low half and
+# DOpus died. The same file type opens again afterwards: the list cleared its
+# editor. Positions from the window corners
+# the directory resolved, not the helper: in the run directory of a system
+# installation (run-dopus) the helper is a link into the installation
+HELPER=$(realpath -m "$TEST_WORK/../run/DOpus5")/dopus-dialog
+classic_ft_list() { axrt_window_named 'File Types'; }
+classic_ft_editor() { axrt_window_named 'All, Directories'; }
+no_classic_ft_list() { [[ -z $(classic_ft_list) ]]; }
+no_classic_ft_editor() { [[ -z $(classic_ft_editor) ]]; }
+edit_classic_filetype() {
+    eval "$(window_shell "$(classic_ft_list)")"
+    xd mousemove $((X + 46)) $((Y + 58)) click 1; pause 0.5
+    xd mousemove $((X + WIDTH - 40)) $((Y + 89)) click 1
+    wait_until "$(scaled 20)" classic_ft_editor > /dev/null || return 1
+    pause 2
+    eval "$(window_shell "$(classic_ft_editor)")"
+    xd mousemove $((X + WIDTH - 39)) $((Y + HEIGHT - 19)) click 1
+    wait_until "$(scaled 20)" no_classic_ft_editor && pause 2 && alive &&
+        wait_until "$(scaled 10)" classic_ft_list > /dev/null
+}
+r=1
+if [[ -x $HELPER ]] && mv "$HELPER" "$HELPER.off"; then
+    screen_menu 158 186 114
+    if wait_until "$(scaled 20)" classic_ft_list > /dev/null; then
+        pause 2
+        edit_classic_filetype && edit_classic_filetype && r=0
+    fi
+    mv "$HELPER.off" "$HELPER"
+fi
+step "without the dialog helper, a file type cancelled twice in the list of DOpus leaves DOpus running" $r
+if [[ -n $(classic_ft_list) ]]; then
+    eval "$(window_shell "$(classic_ft_list)")"
+    xd mousemove $((X + WIDTH - 40)) $((Y + HEIGHT - 37)) click 1
+    wait_until "$(scaled 10)" no_classic_ft_list
 fi
 
 # Fonts of the Linux Desktop on the Lister Display page (page 11 of the list

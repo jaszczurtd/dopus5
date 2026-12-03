@@ -24,6 +24,8 @@ For more information on Directory Opus for Windows please see:
 #ifndef _DOPUS_FUNCTION_LAUNCH
 #define _DOPUS_FUNCTION_LAUNCH
 
+#include <dopus/path_node.h>
+
 #define COMMAND_LINE_LEN 512
 
 enum {
@@ -97,24 +99,6 @@ typedef struct _InstructionParsed
 #define FUNCENTF_LINK (1 << 11)	 // Link
 #define FUNCENTF_FAKE_ICON (1 << 12)
 #define FUNCENTF_NO_UNSELECT (1 << 13)
-
-#ifndef __amigaos3__
-	#pragma pack(2)
-#endif
-
-typedef struct _PathNode
-{
-	struct MinNode node;
-	char path_buf[DOPUS_PATH_BUFFER(512)];
-	char *path;
-	Lister *lister;
-	short dual_side;
-	ULONG flags;
-} PathNode;
-
-#ifndef __amigaos3__
-	#pragma pack()
-#endif
 
 #define LISTNF_INVALID (1 << 0)		  // List is invalid
 #define LISTNF_NO_TITLE (1 << 1)	  // Don't update title at finish

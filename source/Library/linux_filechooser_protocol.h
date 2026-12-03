@@ -4,7 +4,8 @@
 
 #include <string.h>
 
-#define CHOOSER_PATH_BYTES 4096
+/* Include room for ROOT: in place of the leading slash in a Linux path. */
+#define CHOOSER_PATH_BYTES 4100
 #define CHOOSER_PATH_HEX (2 * CHOOSER_PATH_BYTES + 1)
 #define CHOOSER_PATTERN_BYTES 257
 

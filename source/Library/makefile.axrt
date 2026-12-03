@@ -3,7 +3,7 @@ include makefile.objs
 
 # Dialogs of the Linux desktop for simple requesters (linux_dialog.c and its
 # helper below) and the environment of the Linux programs DOpus starts
-COMMON_OBJS   += linux_dialog.o linux_dialog_host.o linux_host_env.o linux_window_host.o
+COMMON_OBJS   += linux_dialog.o linux_dialog_host.o linux_dialog_program.o linux_host_env.o linux_window_host.o
 
 NAME          := dopus5.library
 AXRT_TOP      := ..

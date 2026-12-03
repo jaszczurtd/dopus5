@@ -91,7 +91,7 @@ short select_select_files(Lister *lister, UWORD qual, short mouse_x, short mouse
 	lister->selected_entry = 0;
 
 	// Get line clicked on
-	line = (mouse_y - lister->text_area.rect.MinY) / lister->text_area.font->tf_YSize;
+	line = (mouse_y - lister->text_area.rect.MinY) / lister->row_height;
 	old_line = line;
 	first_line = line;
 
@@ -320,7 +320,7 @@ short select_select_files(Lister *lister, UWORD qual, short mouse_x, short mouse
 						int line;
 
 						// Get line we're over
-						line = (mouse_y - lister->text_area.rect.MinY) / lister->text_area.font->tf_YSize;
+						line = (mouse_y - lister->text_area.rect.MinY) / lister->row_height;
 						if (line > lister->text_height - 1)
 							line = lister->text_height - 1;
 						if (line < 0)
@@ -654,8 +654,9 @@ short select_select_files(Lister *lister, UWORD qual, short mouse_x, short mouse
 						drag_offset_x -= lister->window->LeftEdge;
 
 						// Get y offset
-						drag_offset_y =
-							mouse_y - (lister->text_area.rect.MinY + line * lister->text_area.font->tf_YSize);
+						drag_offset_y = mouse_y - (lister->text_area.rect.MinY + line * lister->row_height);
+						if (drag_offset_y >= lister->text_area.rast.TxHeight)
+							drag_offset_y = lister->text_area.rast.TxHeight - 1;
 						if (multi_drag)
 						{
 							long index;
@@ -1238,7 +1239,7 @@ void select_rmb_scroll(Lister *lister, short x, short y)
 	if (environment->env->lister_options & LISTEROPTF_POPUP && !(lister->flags & LISTERF_BUSY))
 	{
 		// Get line clicked on
-		show_line = UDivMod32(y - lister->text_area.rect.MinY, lister->text_area.font->tf_YSize);
+		show_line = UDivMod32(y - lister->text_area.rect.MinY, lister->row_height);
 
 		// Not out of display?
 		if (show_line < 0 || show_line >= lister->text_height)
@@ -1366,7 +1367,7 @@ void select_rmb_scroll(Lister *lister, short x, short y)
 						{
 							// Build full filename
 							strcpy(lister->work_buffer, lister->cur_buffer->buf_Path);
-							AddPart(lister->work_buffer, entry->de_Node.dn_Name, 512);
+							AddPart(lister->work_buffer, entry->de_Node.dn_Name, sizeof(lister->work_buffer));
 						}
 					}
 
@@ -1584,7 +1585,7 @@ void select_rmb_scroll(Lister *lister, short x, short y)
 					lister_scroll(lister, 0, -1);
 
 					// Slow?
-					if (mouse_y > lister->scroll_border.MinY - (lister->text_area.font->tf_YSize * 4))
+					if (mouse_y > lister->scroll_border.MinY - (lister->row_height * 4))
 						delay = 20000;
 				}
 
@@ -1594,7 +1595,7 @@ void select_rmb_scroll(Lister *lister, short x, short y)
 					lister_scroll(lister, 0, 1);
 
 					// Slow?
-					if (mouse_y < lister->scroll_border.MaxY + (lister->text_area.font->tf_YSize * 4))
+					if (mouse_y < lister->scroll_border.MaxY + (lister->row_height * 4))
 						delay = 20000;
 				}
 			}

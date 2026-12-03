@@ -19,6 +19,29 @@ modify it under the terms of the AROS Public License version 1.1.
 	#define MSG_LINUX_DESKTOP_FONTS 9002  // Environment, Lister Display: the fonts of the desktop
 	#define MSG_LINUX_DESKTOP_FRAMES 9003  // Environment, Lister Display: the window frames of the desktop
 	#define MSG_LINUX_NAME_ROWS 9004	   // Environment, Lister Display: most rows of a long name
+	#define MSG_LINUX_SIZE_UNITS 9005	   // Environment, Lister Display: sizes in KB, MB, GB...
+	#define MSG_LINUX_LISTER_FONT_SIZE 29000
+	#define MSG_LINUX_OTHER_SETTINGS 29001
+	#define MSG_LINUX_MAIN_BUSY 29002
+	#define MSG_LINUX_LISTER_BUSY 29003
+	#define MSG_LINUX_DESKTOP_LAYOUT 29004
+	#define MSG_LINUX_DESKTOP_BORDER 29005
+	#define MSG_LINUX_DESKTOP_REMAP 29006
+	#define MSG_LINUX_LISTER_LAYOUT 29007
+	#define MSG_LINUX_LISTER_BORDER 29008
+	#define MSG_LINUX_LISTER_REMAP 29009
+	#define MSG_LINUX_REQUESTER_LAYOUT 29010
+	#define MSG_LINUX_REQUESTER_BORDER 29011
+	#define MSG_LINUX_REQUESTER_REMAP 29012
+	#define MSG_LINUX_USER_COLOUR 29013
+	#define MSG_LINUX_CUSTOM_COLOUR 29014
+	#define MSG_LINUX_COLOUR_PEN 29015
+	#define MSG_LINUX_ICON_DESKTOP 29016
+	#define MSG_LINUX_ICON_WINDOW 29017
+	#define MSG_LINUX_FONT_NAME 29018
+	#define MSG_LINUX_DRIVE_HIDE 29019
+	#define MSG_LINUX_DRIVE_HIDE_BAD 29020
+	#define MSG_LINUX_SOUND_VOLUME 29021
 #endif
 
 #endif

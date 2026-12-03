@@ -628,44 +628,46 @@ static BOOL lister_dual_ensure_pathfields(Lister *lister, ListerDualState *state
 
 	if (!state->path_field[LISTER_DUAL_RIGHT])
 	{
-		if (!(state->path_field[LISTER_DUAL_RIGHT] =
-				  (struct Gadget *)NewObject(0,
-											 "dopusstrgclass",
-											 GA_ID,
-											 GAD_PATH,
-											 GA_Left,
-											 state->path_border[LISTER_DUAL_RIGHT].MinX,
-											 GA_Top,
-											 state->path_border[LISTER_DUAL_RIGHT].MinY,
-											 GA_Width,
-											 lister_dual_rect_width(&state->path_border[LISTER_DUAL_RIGHT]),
-											 GA_Height,
-											 lister_dual_rect_height(&state->path_border[LISTER_DUAL_RIGHT]),
-											 GA_RelVerify,
-											 TRUE,
-											 GA_Immediate,
-											 TRUE,
-											 GTCustom_ThinBorders,
-											 TRUE,
-											 GTCustom_NoGhost,
-											 TRUE,
-											 STRINGA_TextVal,
-											 (IPTR)((state->buffer[LISTER_DUAL_RIGHT])
-														? state->buffer[LISTER_DUAL_RIGHT]->buf_ExpandedPath
-														: ""),
-											 STRINGA_MaxChars,
-											 511,
-											 STRINGA_Buffer,
-											 (IPTR)state->path_buffer[LISTER_DUAL_RIGHT],
-											 STRINGA_UndoBuffer,
-											 (IPTR)GUI->global_undo_buffer,
-											 STRINGA_WorkBuffer,
-											 (IPTR)(GUI->global_undo_buffer + 512),
-											 STRINGA_Font,
-											 (IPTR)FIELD_FONT,
-											 STRINGA_EditHook,
-											 (IPTR)lister->path_edit_hook,
-											 TAG_END)))
+		if (!(state->path_field[LISTER_DUAL_RIGHT] = (struct Gadget *)NewObject(
+				  0,
+				  "dopusstrgclass",
+				  GA_ID,
+				  GAD_PATH,
+				  GA_Left,
+				  state->path_border[LISTER_DUAL_RIGHT].MinX,
+				  GA_Top,
+				  state->path_border[LISTER_DUAL_RIGHT].MinY,
+				  GA_Width,
+				  lister_dual_rect_width(&state->path_border[LISTER_DUAL_RIGHT]),
+				  GA_Height,
+				  lister_dual_rect_height(&state->path_border[LISTER_DUAL_RIGHT]),
+				  GA_RelVerify,
+				  TRUE,
+				  GA_Immediate,
+				  TRUE,
+				  GTCustom_ThinBorders,
+				  TRUE,
+				  GTCustom_NoGhost,
+				  TRUE,
+				  STRINGA_TextVal,
+				  (IPTR)((state->buffer[LISTER_DUAL_RIGHT]) ? state->buffer[LISTER_DUAL_RIGHT]->buf_ExpandedPath : ""),
+				  STRINGA_MaxChars,
+				  511,
+				  STRINGA_Buffer,
+				  (IPTR)state->path_buffer[LISTER_DUAL_RIGHT],
+				  STRINGA_UndoBuffer,
+				  (IPTR)GUI->global_undo_buffer,
+				  STRINGA_WorkBuffer,
+				  (IPTR)(GUI->global_undo_buffer + 512),
+				  STRINGA_Font,
+				  (IPTR)FIELD_FONT,
+#ifdef DOPUS_AXRT
+				  STRINGA_EditModes,
+				  SGM_UTF8,
+#endif
+				  STRINGA_EditHook,
+				  (IPTR)lister->path_edit_hook,
+				  TAG_END)))
 		{
 			lister_dual_restore_pathfield(lister, state);
 			return FALSE;
@@ -1352,10 +1354,13 @@ static void lister_dual_layout(Lister *lister, ListerDualState *state)
 		state->text_width[panel] = (lister->more_flags & LISTERF_PROP_FONT)
 									   ? width
 									   : ((width / lister->window->RPort->TxWidth) * lister->window->RPort->TxWidth);
-		state->text_height[panel] = (state->list_area[panel].box.Height - 2) / lister->window->RPort->TxHeight;
+		// Both panels have the same list height and font.
+		if (panel == LISTER_DUAL_LEFT)
+			lister->row_height = lister_text_row_height(lister, state->list_area[panel].box.Height);
+		state->text_height[panel] = (state->list_area[panel].box.Height - 2) / lister->row_height;
 
 		state->text_area[panel].box.Width = state->text_width[panel];
-		state->text_area[panel].box.Height = state->text_height[panel] * lister->window->RPort->TxHeight;
+		state->text_area[panel].box.Height = state->text_height[panel] * lister->row_height;
 		state->text_area[panel].box.Left = state->list_area[panel].box.Left + 1;
 		if (lister->flags & LISTERF_KEY_SELECTION)
 			state->text_area[panel].box.Left += KEY_SEL_OFFSET;
@@ -1371,9 +1376,9 @@ static void lister_dual_layout(Lister *lister, ListerDualState *state)
 		state->scroll_border[panel].MinX = state->text_area[panel].rect.MinX + a;
 		state->scroll_border[panel].MaxX = state->text_area[panel].rect.MaxX - a;
 		state->scroll_border[panel].MinY =
-			state->text_area[panel].rect.MinY + ((state->text_height[panel] / 3) * lister->window->RPort->TxHeight);
+			state->text_area[panel].rect.MinY + ((state->text_height[panel] / 3) * lister->row_height);
 		state->scroll_border[panel].MaxY =
-			state->text_area[panel].rect.MaxY - ((state->text_height[panel] / 3) * lister->window->RPort->TxHeight);
+			state->text_area[panel].rect.MaxY - ((state->text_height[panel] / 3) * lister->row_height);
 	}
 
 	lister->path_border.MinX = lister->window->BorderLeft;

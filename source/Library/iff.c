@@ -68,7 +68,7 @@ static BOOL iff_BackUp(IFFHandle *handle)
 		handle->iff_BackupName = AllocVec(capacity, MEMF_ANY);
 		if (handle->iff_BackupName && NameFromLock(parent, handle->iff_BackupName, capacity - sizeof(temporary)) &&
 			AddPart(handle->iff_BackupName, "x", capacity))
-			part = FilePart(handle->iff_BackupName);
+			part = (char *)FilePart(handle->iff_BackupName);
 	}
 
 	key = (ULONG)((IPTR)FindTask(NULL) + (IPTR)parent);

@@ -26,19 +26,19 @@ read -r -a g <<< "$(lister_window left)"
 xd mousemove $((g[1] + 200)) $((g[2] + 10)) click 1; pause 1
 
 made() { [[ -s $E/pwd.txt ]]; }
-execute_command 558 'touch made-by-execute; pwd > pwd.txt'; pause 1
+execute_command ok 'touch made-by-execute; pwd > pwd.txt'; pause 1
 r=1; wait_until "$(scaled 10)" made && [[ -e $E/made-by-execute && $(cat "$E/pwd.txt") == "$E" && ! -e $TERM_LOG ]] && r=0
 step "OK runs a command line of the Linux shell in the directory of the source lister, without a terminal" $r "($(cat "$E/pwd.txt" 2>/dev/null))"
 
 shown() { grep -qF "$1" "$TERM_OUT" 2>/dev/null; }
-execute_command 628 'echo terminal-$((40 + 2))'; pause 1
+execute_command terminal 'echo terminal-$((40 + 2))'; pause 1
 r=1; wait_until "$(scaled 10)" shown "terminal-42" && grep -q "^$E|-e " "$TERM_LOG" && r=0
 step "Terminal runs it in the terminal of the desktop, in that directory" $r "($(head -n 1 "$TERM_LOG" 2>/dev/null))"
 
 # the end of the terminal (exit status, Enter) runs also after a syntax
 # error in the command line
 : > "$TERM_OUT"
-execute_command 628 "echo 'unbalanced"; pause 1
+execute_command terminal "echo 'unbalanced"; pause 1
 r=1; wait_until "$(scaled 10)" shown "Press Enter to close" && r=0
 step "the terminal shows the end also after a syntax error" $r "($(tr '\n' ' ' < "$TERM_OUT" 2>/dev/null))"
 
@@ -66,14 +66,8 @@ click "$BUTTON_ALL"; pause 1
 screen_menu 224 234 207
 A="$S/Bob's pack.tar.gz"
 r=1
-if wait_until "$(scaled 20)" requester_window; then
-    pause 1
-    # the text field of the requester, 42 pixels above its bottom edge (the
-    # buttons are below it): the requester opens without it active, and
-    # letters typed then are the keys of the buttons (c is Cancel)
-    read -r _ rx ry rw rh <<< "$(requester_window)"
-    xd mousemove $((rx + rw / 2)) $((ry + rh - 42)) click 1; pause 0.3
-    guard && xd type --delay 40 "Bob's pack" && xd key Return
+# the name in the text field of the requester (a dialog of the desktop)
+if answer_dialog_text "Bob's pack"; then
     packed() { tar -tzf "$A" > /dev/null 2>&1; }
     wait_until "$(scaled 20)" packed && pause 1
     want=$(printf '%s\n' '$(touch pwned).txt' './-dash.txt' 'a b.txt' 'args.txt' "q'uote.txt" | sort)

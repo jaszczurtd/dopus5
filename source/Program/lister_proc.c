@@ -82,6 +82,8 @@ IPC_StartupCode(lister_init, Lister *, lister, static)
 	StartTimer(lister->foo_timer, 5, 0);
 
 #ifdef DOPUS_AXRT
+	lister->host_resize_timer = AllocTimer(UNIT_MICROHZ, lister->timer_port);
+
 	// Watch on the shown directory (optional, see lister_host_notify_update)
 	lister->host_notify_port = CreateMsgPort();
 	lister->host_notify_timer = AllocTimer(UNIT_VBLANK, lister->timer_port);
@@ -175,13 +177,22 @@ static void lister_host_notify_update(Lister *lister)
 	if (!strcmp(path, lister->host_notify_path))
 		return;
 
-	// Stop the old watch
+	// Stop the old watch. What it noticed belonged to the old directory: the
+	// new one has just been read (or shown from its buffer), so no reread for
+	// it, now or once the lister is free
 	if (lister->host_notify)
 	{
+		struct Message *msg;
+
 		EndNotify(lister->host_notify);
 		FreeVec(lister->host_notify);
 		lister->host_notify = 0;
+		while ((msg = GetMsg(lister->host_notify_port)))
+			ReplyMsg(msg);
 	}
+	if (lister->host_notify_timer)
+		StopTimer(lister->host_notify_timer);
+	lister->host_notify_due = FALSE;
 	strcpy(lister->host_notify_path, path);
 
 	// Watch the new directory
@@ -248,6 +259,51 @@ static void lister_existing_dir(char *path)
 	proc->pr_WindowPtr = window;
 }
 
+// A notified change waits for its reread (lister_host_notify_check()): now,
+// unless the lister is busy or a reread it started has not run yet; then once
+// it is free again (LISTER_BUSY). Only for the directory the watch was for:
+// a lister that went elsewhere meanwhile has read that one anyway
+static void lister_host_notify_reread(Lister *lister)
+{
+	char path[sizeof(lister->host_notify_path)];
+
+	if (!lister->host_notify_due || !lister->host_notify)
+		return;
+	if (stricmp(lister->cur_buffer->buf_Path, lister->host_notify_path))
+	{
+		lister->host_notify_due = FALSE;
+		return;
+	}
+	if ((lister->flags & LISTERF_LOCK) || lister->host_notify_reading || lister_host_busy_waiting(lister, FALSE))
+		return;
+	lister->host_notify_due = FALSE;
+
+	// A directory that is gone shows the nearest one above it, as in a Linux
+	// file manager; reading it again would leave its files on the screen,
+	// and functions would find none of them
+	stccpy(path, lister->cur_buffer->buf_Path, sizeof(path));
+	lister_existing_dir(path);
+	lister->host_notify_reading = 1;
+
+	// The same directory: read only if its entries changed (a new access
+	// time, or the same mode set again, leaves the buffer and the display
+	// alone)
+	if (!strcmp(path, lister->cur_buffer->buf_Path))
+		read_directory(lister, path, GETDIRF_RESELECT | GETDIRF_HOSTCHANGE);
+	else
+	{
+		BPTR lock;
+
+		// The current directory of this process is the one that is gone, and
+		// a new process (the function that reads) gets a copy of it: the
+		// runtime cannot copy a lock on a deleted directory, so the function
+		// would not start
+		if ((lock = Lock(path, ACCESS_READ)))
+			UnLock(CurrentDir(lock));
+		read_directory(lister, path, GETDIRF_CANCHECKBUFS | GETDIRF_CANMOVEEMPTY);
+	}
+}
+
 // Notification arrived: reply at once and reread a moment later, so that a
 // burst of changes costs one reread
 static void lister_host_notify_check(Lister *lister)
@@ -270,44 +326,66 @@ static void lister_host_notify_check(Lister *lister)
 	if (lister->host_notify_timer && CheckTimer(lister->host_notify_timer) && lister->host_notify)
 	{
 		// A reread started here makes the lister busy only once its function
-		// runs; until it has been busy and idle again, queue the next one.
+		// runs; until it has been busy and idle again, the next one waits.
 		// Give up waiting for that after about three seconds.
 		if (lister->host_notify_reading && !(lister->flags & LISTERF_LOCK) && ++lister->host_notify_reading > 10)
 			lister->host_notify_reading = 0;
-
-		// Reread now, or after the lister is no longer busy (and after a
-		// function that waits for it)
-		if (!(lister->flags & LISTERF_LOCK) && !lister->host_notify_reading && !lister_host_busy_waiting(lister, FALSE))
-		{
-			char path[sizeof(lister->host_notify_path)];
-
-			// A directory that is gone shows the nearest one above it, as in
-			// a Linux file manager; reading it again would leave its files
-			// on the screen, and functions would find none of them
-			stccpy(path, lister->cur_buffer->buf_Path, sizeof(path));
-			lister_existing_dir(path);
-			lister->host_notify_reading = 1;
-			if (!strcmp(path, lister->cur_buffer->buf_Path))
-				read_directory(lister, path, GETDIRF_RESELECT);
-			else
-			{
-				BPTR lock;
-
-				// The current directory of this process is the one that is
-				// gone, and a new process (the function that reads) gets a copy
-				// of it: the runtime cannot copy a lock on a deleted directory,
-				// so the function would not start
-				if ((lock = Lock(path, ACCESS_READ)))
-					UnLock(CurrentDir(lock));
-				read_directory(lister, path, GETDIRF_CANCHECKBUFS | GETDIRF_CANMOVEEMPTY);
-			}
-		}
-		else
-		{
-			DOPUS_ATOMIC_OR(lister->flags, LISTERF_RESCAN);
-			lister_dual_queue_rescan(lister);
-		}
+		lister->host_notify_due = TRUE;
 	}
+	lister_host_notify_reread(lister);
+}
+#endif
+
+#ifdef DOPUS_AXRT
+static BOOL lister_queue_host_resize(Lister *lister, ULONG type)
+{
+	if (type == IDCMP_REFRESHWINDOW && TimerActive(lister->host_resize_timer))
+	{
+		lister->host_resize_refresh = TRUE;
+		return TRUE;
+	}
+
+	if (type != IDCMP_NEWSIZE || !lister->host_resize_timer || !lister_host_frame(lister) ||
+		(lister->flags & LISTERF_VIEW_ICONS) || (lister->more_flags & (LISTERF_TITLEBARRED | LISTERF_MODE_CHANGED)))
+		return FALSE;
+
+	// Keep the deadline of the first event so continuous dragging still updates the display.
+	if (!TimerActive(lister->host_resize_timer))
+		StartTimer(lister->host_resize_timer, 0, 40000);
+	return TRUE;
+}
+
+static void lister_redraw_host_resize(Lister *lister)
+{
+	struct Window *window = lister->window;
+	BOOL refresh = lister->host_resize_refresh;
+
+	lister->host_resize_refresh = FALSE;
+	if (!window)
+		return;
+
+	// The view may have changed since the resize was queued.
+	if ((lister->flags & LISTERF_VIEW_ICONS) || (lister->more_flags & (LISTERF_TITLEBARRED | LISTERF_MODE_CHANGED)))
+	{
+		lister_refresh_callback(IDCMP_NEWSIZE, 0, lister);
+		if (refresh)
+			lister_refresh_callback(IDCMP_REFRESHWINDOW, 0, lister);
+		return;
+	}
+
+	if (refresh)
+	{
+		BeginRefresh(window);
+		EndRefresh(window, TRUE);
+	}
+
+	StoreWindowDims(window, &lister->dimensions);
+	lister_init_display(lister);
+	lister_refresh(lister, LREFRESH_FULL | LREFRESH_SIMPLEREFRESH);
+
+	// A shrink can move border gadgets over previously valid pixels. Paint the
+	// entire frame, including the relative scrollbars and arrows, outside the damage clip.
+	RefreshWindowFrame(window);
 }
 #endif
 
@@ -376,8 +454,14 @@ IPC_EntryCode(lister_code)
 			}
 		}
 
-		// Busy request returned?
+		// Busy request returned? (On AxRT not for a reread the lister started
+		// itself, however long it takes: its status keeps the colours of SRCE
+		// or DEST, also when it changes meanwhile, and lister_unbusy() leaves
+		// it as it is)
 		if ((lister->flags & LISTERF_BUSY) && !(lister->flags & LISTERF_BUSY_VISUAL) &&
+#ifdef DOPUS_AXRT
+			!lister->host_notify_reading &&
+#endif
 			(CheckTimer(lister->busy_timer)))
 		{
 			// We've been busy for long enough; update status bar
@@ -532,8 +616,12 @@ IPC_EntryCode(lister_code)
 				if (msg_copy.Class == IDCMP_REFRESHWINDOW || msg_copy.Class == IDCMP_CHANGEWINDOW ||
 					msg_copy.Class == IDCMP_NEWSIZE)
 				{
-					// Pass to callback refresh function
-					lister_refresh_callback(msg_copy.Class, 0, lister);
+#ifdef DOPUS_AXRT
+					if (!lister_queue_host_resize(lister, msg_copy.Class))
+#endif
+					{
+						lister_refresh_callback(msg_copy.Class, 0, lister);
+					}
 				}
 
 				// If in icon view, see if backdrop is interested in message, otherwise handle it ourselves
@@ -580,6 +668,9 @@ IPC_EntryCode(lister_code)
 		}
 
 #ifdef DOPUS_AXRT
+		if (CheckTimer(lister->host_resize_timer))
+			lister_redraw_host_resize(lister);
+
 		// Changes from outside DOpus
 		lister_host_notify_check(lister);
 		lister_host_notify_update(lister);
@@ -1116,7 +1207,16 @@ IPC_EntryCode(lister_code)
 #endif
 								if (!lister_dual_do_rescans(lister))
 									read_directory(lister, lister->cur_buffer->buf_Path, GETDIRF_RESELECT);
+#ifdef DOPUS_AXRT
+								// That reread covers a notified change too
+								lister->host_notify_due = FALSE;
+#endif
 							}
+#ifdef DOPUS_AXRT
+							// A change notified while the lister was busy
+							else
+								lister_host_notify_reread(lister);
+#endif
 						}
 
 						// Anyone waiting to find out about this?
@@ -2160,6 +2260,7 @@ void lister_cleanup(Lister *lister, BOOL bye)
 	{
 		// Close timers
 #ifdef DOPUS_AXRT
+		FreeTimer(lister->host_resize_timer);
 		FreeTimer(lister->host_notify_timer);
 #endif
 		FreeTimer(lister->foo_timer);

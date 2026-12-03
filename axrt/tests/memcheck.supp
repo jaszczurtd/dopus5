@@ -174,3 +174,35 @@
    fun:IFFParse_6_OpenIFF
    obj:*/C/ClipSync
 }
+
+# graphics.library links pangocairo since AxRT 087 (UTF-8 text), and with it
+# cairo and pixman, which libaxrt loads with dlopen(). The constructor of
+# pixman keeps its table of implementations in a static pointer; when the
+# runtime unloads the libraries at exit that pointer goes with them, and so
+# does the object name of the frames (memcheck prints them as ???). The rule
+# takes an allocation made by the ELF constructor of a library libaxrt
+# loads; one block of the same size on every run, whatever DOpus did. DOpus
+# code runs in no such constructor.
+{
+   axrt-host-library-constructor-at-exit
+   Memcheck:Leak
+   match-leak-kinds: definite
+   fun:calloc
+   ...
+   fun:_dl_init
+   ...
+   obj:*/libaxrt-4.0.so*
+}
+
+# glibc keeps the old scope array of a library list that a dlopen() makes
+# longer in a free list it empties only at a later dlopen() or dlclose() of
+# the same thread; the X11 driver loads its libraries that way at the start.
+# A few blocks of the same sizes on every run.
+{
+   glibc-dlopen-resize-scopes
+   Memcheck:Leak
+   match-leak-kinds: definite
+   fun:malloc
+   fun:malloc
+   fun:resize_scopes
+}

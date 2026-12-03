@@ -52,9 +52,25 @@ static void lister_draw_entry(Lister *lister,
 							  short sub,
 							  long index);
 static void setdispcol(DirEntry *entry, Lister *lister, long index);
-static void builddisplayrow(DirEntry *, char *, size_t, Lister *, DirBuffer *, short, BOOL, short *);
+static void builddisplayrow(DirEntry *, char *, size_t, Lister *, DirBuffer *, short, BOOL, short *, char *);
 static struct RastPort *lister_row_bitmap(Lister *, short, short);
-static BOOL builddisplaystring_prop(DirEntry *, Lister *, short, short, BOOL, short);
+static BOOL builddisplaystring_prop(DirEntry *, Lister *, short, short, BOOL, short, char *);
+
+#ifdef DOPUS_AXRT
+static BOOL lister_entry_uses_utf8(DirEntry *entry)
+{
+	NetworkInfo *network = NULL;
+
+	if (lister_utf8_string(entry->de_Node.dn_Name) ||
+		lister_utf8_string((char *)GetTagData(DE_DisplayString, 0, entry->de_Tags)) ||
+		lister_utf8_string((char *)GetTagData(DE_Comment, 0, entry->de_Tags)) ||
+		lister_utf8_string((char *)GetTagData(DE_Filetype, 0, entry->de_Tags)))
+		return TRUE;
+	if (entry->de_Flags & ENTF_NETWORK)
+		network = (NetworkInfo *)GetTagData(DE_NetworkInfo, 0, entry->de_Tags);
+	return network && (lister_utf8_string(network->owner) || lister_utf8_string(network->group));
+}
+#endif
 
 void lister_display_dir(Lister *lister)
 {
@@ -191,7 +207,7 @@ void lister_display_dir(Lister *lister)
 	}
 
 	// Get amount to scroll vertically
-	scroll_y_amount = delta * lister->text_area.font->tf_YSize;
+	scroll_y_amount = delta * lister->row_height;
 
 	// Any scrolling to do?
 	if (scroll_x_amount || scroll_y_amount)
@@ -284,7 +300,7 @@ void lister_display_dir(Lister *lister)
 			lister_next_line(&entry, &sub, &index);
 
 		// Start printing at the bottom
-		y_pos = lister->text_area.box.Height - (lister->text_area.font->tf_YSize * delta);
+		y_pos = lister->text_area.box.Height - (lister->row_height * delta);
 	}
 
 	// Add window top offset on
@@ -306,7 +322,7 @@ void lister_display_dir(Lister *lister)
 		lister_next_line(&entry, &sub, &index);
 
 		// Increment y position
-		y_pos += lister->text_area.font->tf_YSize;
+		y_pos += lister->row_height;
 
 		// Update keyboard selector
 		if (lister->flags & LISTERF_KEY_SELECTION && lister->selector_pos == line)
@@ -360,16 +376,16 @@ void display_entry(DirEntry *entry, Lister *lister, int position)
 			continue;
 
 		// Display entry
-		lister_draw_entry(lister,
-						  entry,
-						  lister->text_area.rect.MinX,
-						  lister->text_area.rect.MinY + lister->text_area.font->tf_Baseline +
-							  (lister->text_area.font->tf_YSize * row),
-						  offset,
-						  width,
-						  row,
-						  sub,
-						  index);
+		lister_draw_entry(
+			lister,
+			entry,
+			lister->text_area.rect.MinX,
+			lister->text_area.rect.MinY + lister->text_area.font->tf_Baseline + (lister->row_height * row),
+			offset,
+			width,
+			row,
+			sub,
+			index);
 
 		// Update keyboard selector
 		if (lister->flags & LISTERF_KEY_SELECTION && lister->selector_pos == row)
@@ -389,8 +405,15 @@ static void lister_draw_entry(Lister *lister,
 							  long index)
 {
 	struct RastPort *rp = &lister->text_area.rast;
+	short row_top = y - rp->TxBaseline;
+	short row_bottom = row_top + lister->row_height - 1;
 	short shift = 0, margin = 0;
 	BOOL attributes = sub == 0;
+	BOOL prop = (lister->more_flags & LISTERF_PROP_FONT) != 0;
+	char *display_date = entry->de_Node.dn_Succ ? entry->de_DateBuf : NULL;
+#ifdef DOPUS_AXRT
+	char date[LISTER_DATE_SIZE];
+#endif
 
 	// Set pen colours
 	setdispcol(entry, lister, index);
@@ -400,27 +423,36 @@ static void lister_draw_entry(Lister *lister,
 	{
 		// The centre of the entry can fall between rows. Draw that text
 		// in both rows and blit only the part visible in each.
-		shift = (lister_entry_lines(entry) - 1) * rp->TxHeight / 2 - sub * rp->TxHeight;
-		attributes = shift > -rp->TxHeight && shift < rp->TxHeight;
+		shift = (lister_entry_lines(entry) - 1) * lister->row_height / 2 - sub * lister->row_height;
+		attributes = shift > -rp->TxHeight && shift < lister->row_height;
 		if (attributes)
 			margin = ABS(shift);
 	}
+	if (display_date && attributes && !(line == lister->cursor_line && lister->edit_type == DISPLAY_DATE))
+		display_date = lister_display_date(entry, date);
 #endif
 
-	// Proportional font?
-	if (lister->more_flags & LISTERF_PROP_FONT)
+	// Draw UTF-8 a column at a time so byte offsets cannot split a glyph.
+	if (prop
+#ifdef DOPUS_AXRT
+		|| (entry->de_Node.dn_Succ && (lister_entry_uses_utf8(entry) || lister_utf8_string(display_date)))
+#endif
+	)
 	{
+		short pixel_offset = prop ? lister->cur_buffer->buf_HorizOffset + offset : offset * rp->TxWidth;
+		short pixel_width = prop ? width : width * rp->TxWidth;
+
 		// Build string to display
-		if (builddisplaystring_prop(entry, lister, line, sub, attributes, shift))
+		if (builddisplaystring_prop(entry, lister, line, sub, attributes, shift, display_date))
 		{
 			ClipBlit(&lister->render_rast,
-					 lister->cur_buffer->buf_HorizOffset + offset + PEXTRA,
+					 pixel_offset + PEXTRA,
 					 margin,
 					 &lister->text_area.rast,
 					 x,
-					 y - lister->text_area.rast.TxBaseline,
-					 width,
-					 lister->text_area.rast.TxHeight,
+					 row_top,
+					 pixel_width,
+					 lister->row_height,
 					 0xc0);
 		}
 	}
@@ -438,7 +470,8 @@ static void lister_draw_entry(Lister *lister,
 						lister->cur_buffer,
 						sub,
 						attributes && (row || shift >= 0),
-						row ? span : 0);
+						row ? span : 0,
+						display_date);
 		if (row)
 		{
 			short start = offset;
@@ -459,29 +492,28 @@ static void lister_draw_entry(Lister *lister,
 					start = stop;
 				}
 			}
-			ClipBlit(row, PEXTRA, margin, rp, x, y - rp->TxBaseline, width * rp->TxWidth, rp->TxHeight, 0xc0);
+			ClipBlit(row, PEXTRA, margin, rp, x, row_top, width * rp->TxWidth, lister->row_height, 0xc0);
 		}
 		else
 		{
 			Move(rp, x, y);
 			Text(rp, lister->display_buf + offset, width);
+			if (lister->row_height > rp->TxHeight && width > 0)
+			{
+				SetAPen(rp, rp->BgPen);
+				RectFill(rp, x, row_top + rp->TxHeight, x + width * rp->TxWidth - 1, row_bottom);
+			}
 		}
 	}
 
 	// Erase edges of lister
 	SetAPen(&lister->text_area.rast, lister->text_area.rast.BgPen);
 	if (lister->text_area.rect.MinX > lister->list_area.rect.MinX)
-		RectFill(&lister->text_area.rast,
-				 lister->list_area.rect.MinX,
-				 y - lister->text_area.rast.TxBaseline,
-				 lister->text_area.rect.MinX - 1,
-				 y + lister->text_area.rast.TxHeight - lister->text_area.rast.TxBaseline - 1);
+		RectFill(
+			&lister->text_area.rast, lister->list_area.rect.MinX, row_top, lister->text_area.rect.MinX - 1, row_bottom);
 	if (lister->text_area.rect.MaxX < lister->list_area.rect.MaxX)
-		RectFill(&lister->text_area.rast,
-				 lister->text_area.rect.MaxX + 1,
-				 y - lister->text_area.rast.TxBaseline,
-				 lister->list_area.rect.MaxX,
-				 y + lister->text_area.rast.TxHeight - lister->text_area.rast.TxBaseline - 1);
+		RectFill(
+			&lister->text_area.rast, lister->text_area.rect.MaxX + 1, row_top, lister->list_area.rect.MaxX, row_bottom);
 
 	// Valid entry?
 	if (entry->de_Node.dn_Succ)
@@ -498,10 +530,7 @@ static void lister_draw_entry(Lister *lister,
 			// Get position of cursor
 			x = lister->text_area.rect.MinX + lister->cursor_pos - lister->cur_buffer->buf_HorizOffset;
 			y -= lister->text_area.font->tf_Baseline;
-			if (lister->edit_ptr && *(lister->edit_ptr + lister->edit_pos))
-				w = TextLength(&lister->text_area.rast, lister->edit_ptr + lister->edit_pos, 1);
-			else
-				w = lister->text_area.rast.TxWidth;
+			w = lister_edit_cursor_width(lister, &lister->text_area.rast);
 
 			// Within display?
 			if (x + lister->text_area.rast.TxWidth - 1 <= lister->text_area.rect.MaxX)
@@ -682,9 +711,16 @@ short lister_name_rows(struct RastPort *rp,
 					   BOOL *dots)
 {
 	short pos = 0, rows = 0, total, room, dots_room, chars;
+	struct RastPort measure = *rp;
 
 	*dots = FALSE;
 	total = (name) ? strlen(name) : 0;
+	if (UTF8Multibyte(name, total))
+	{
+		measure.Flags |= RPF_UTF8;
+		rp = &measure;
+		prop = TRUE;
+	}
 	room = width - rp->TxWidth;
 	chars = (rp->TxWidth > 0) ? room / rp->TxWidth : 0;
 	dots_room = (prop) ? TextLength(rp, "...", 3) : 3 * rp->TxWidth;
@@ -718,7 +754,7 @@ short lister_name_rows(struct RastPort *rp,
 		else
 			fit = (left < chars) ? left : chars;
 		if (fit < 1)
-			fit = 1;
+			fit = (rp->Flags & RPF_UTF8) ? UTF8Sequence(name + pos, left) : 1;
 
 		// The rest fits
 		if (fit >= left)
@@ -760,6 +796,72 @@ short lister_name_rows(struct RastPort *rp,
 }
 #endif
 
+#ifdef DOPUS_AXRT
+// A size in the largest unit of 1024 bytes that keeps it, rounded to tenths,
+// below 1024 of that unit, with one decimal place unless it is a whole
+// number ("512B", "2.6MB", "2TB")
+static void lister_size_units(UQUAD bytes, char *buf, size_t size)
+{
+	static const char units[][3] = {"B", "KB", "MB", "GB", "TB", "PB", "EB"};
+	short unit = 1, len;
+
+	if (bytes < 1024)
+	{
+		ItoaU64(&bytes, buf, size, 0);
+		unit = 0;
+	}
+	else
+	{
+		UQUAD num;
+		short pre;
+
+		while (unit < 6)
+		{
+			short shift = 10 * unit;
+			UQUAD tenths = (bytes >> shift) * 10 +
+						   (((bytes & (((UQUAD)1 << shift) - 1)) * 10 + ((UQUAD)1 << (shift - 1))) >> shift);
+
+			if (tenths < 10240)
+				break;
+			++unit;
+		}
+
+		// DivideToString64() takes a 32-bit divisor
+		pre = (10 * unit > 30) ? 10 * unit - 30 : 0;
+		num = bytes >> pre;
+		DivideToString64(buf, size, &num, (ULONG)1 << (10 * unit - pre), 1, 0);
+	}
+	len = strlen(buf);
+	if ((size_t)len < size)
+		stccpy(buf + len, units[unit], size - len);
+}
+#endif
+
+// The text of a known size in the Size column: string_empty for no bytes,
+// else the bytes (sep: thousands separator, 0 for none) or, with sizes in
+// units in the Environment (Linux port), the size in KB, MB, GB...
+void lister_size_string(DirEntry *entry, char *buf, size_t size, char sep)
+{
+	if (entry->de_Size == 0)
+	{
+		stccpy(buf, string_empty, size);
+		return;
+	}
+#ifdef DOPUS_AXRT
+	if (environment->env->env_lister_flags & ENVLF_SIZE_UNITS)
+	{
+		lister_size_units(entry->de_Size, buf, size);
+		return;
+	}
+#endif
+#ifdef USE_64BIT
+	ItoaU64(&entry->de_Size, buf, size, sep);
+#else
+	(void)size;
+	ItoaU(entry->de_Size, buf, sep);
+#endif
+}
+
 // Build the string to display an entry of a buffer; sub: the row of the
 // entry in the text view (-1: a listing, the name in one row)
 // Called from the LISTER process
@@ -780,7 +882,7 @@ void builddisplaystring(DirEntry *entry,
 						DirBuffer *buffer,
 						short sub)
 {
-	builddisplayrow(entry, display_buf, capacity, lister, buffer, sub, sub <= 0, 0);
+	builddisplayrow(entry, display_buf, capacity, lister, buffer, sub, sub <= 0, 0, entry->de_DateBuf);
 }
 
 static void builddisplayrow(DirEntry *entry,
@@ -790,7 +892,8 @@ static void builddisplayrow(DirEntry *entry,
 							DirBuffer *buffer,
 							short sub,
 							BOOL attributes,
-							short *name_span)
+							short *name_span,
+							char *display_date)
 {
 	NetworkInfo *network = 0;
 	char size_buf[27];
@@ -861,30 +964,12 @@ static void builddisplayrow(DirEntry *entry,
 
 	// If entry has a known size
 	if (entry->de_Node.dn_Type <= ENTRY_FILE || (entry->de_Node.dn_Type >= ENTRY_DIRECTORY && entry->de_Size > 0))
-	{
-		// Zero-byte file?
-		if (entry->de_Size == 0)
-			strcpy(size_buf, string_empty);
-
-		// Build size string
-		else
-		{
-#ifdef USE_64BIT
-			ItoaU64(&entry->de_Size,
-					size_buf,
-					sizeof(size_buf),
-					(environment->env->settings.date_flags & DATE_1000SEP)
-						? ((entry->de_Flags & ENTF_FAKE) ? ',' : GUI->decimal_sep)
-						: 0);
-#else
-			ItoaU(entry->de_Size,
-				  size_buf,
-				  (environment->env->settings.date_flags & DATE_1000SEP)
-					  ? ((entry->de_Flags & ENTF_FAKE) ? ',' : GUI->decimal_sep)
-					  : 0);
-#endif
-		}
-	}
+		lister_size_string(entry,
+						   size_buf,
+						   sizeof(size_buf),
+						   (environment->env->settings.date_flags & DATE_1000SEP)
+							   ? ((entry->de_Flags & ENTF_FAKE) ? ',' : GUI->decimal_sep)
+							   : 0);
 
 	// Otherwise, clear size string
 	else
@@ -1015,7 +1100,7 @@ static void builddisplayrow(DirEntry *entry,
 
 			// Get length and pointer to date buffer
 			len = buffer->buf_FieldWidth[DISPLAY_DATE] / lister->text_area.rast.TxWidth;
-			src_ptr = entry->de_DateBuf;
+			src_ptr = display_date;
 
 			// Copy date into buffer
 			while (*src_ptr && len-- > 1)
@@ -1216,7 +1301,7 @@ void entry_highlight(Lister *lister, short y)
 	x = lister->text_area.rect.MinX;
 	y -= lister->text_area.font->tf_Baseline;
 	x1 = lister->text_area.rect.MaxX;
-	y1 = y + lister->text_area.font->tf_YSize - 1;
+	y1 = y + lister->row_height - 1;
 
 	// Do sides?
 	if (lister->cur_buffer->buf_HorizOffset == 0)
@@ -1332,7 +1417,12 @@ void lister_refresh_display(Lister *lister, ULONG flags)
 
 	// Colours changed; get the custom pens again
 	if (flags & REFRESHF_COLOUR && lister->window)
+	{
 		lister_init_display_colours(lister);
+		if (!(lister->flags & LISTERF_VIEW_ICONS) &&
+			lister->row_height != lister_text_row_height(lister, lister->list_area.box.Height))
+			flags |= REFRESHF_FULL | REFRESHF_SLIDERS;
+	}
 
 	if (lister_dual_one_window(lister))
 	{
@@ -1392,7 +1482,8 @@ void lister_refresh_display(Lister *lister, ULONG flags)
 	if (lister->flags & LISTERF_KEY_SELECTION && !(flags & REFRESHF_REFRESH))
 	{
 		// Is selector past the bottom of the list?
-		if (buffer->buf_VertOffset + lister->selector_pos >= lister_total_lines(buffer))
+		if (lister->selector_pos >= lister->text_height ||
+			buffer->buf_VertOffset + lister->selector_pos >= lister_total_lines(buffer))
 		{
 			// Set the new selector position
 			set_list_selector(lister, 0xffff);
@@ -1504,7 +1595,7 @@ void lister_refresh_name(Lister *lister)
 static struct RastPort *lister_row_bitmap(Lister *lister, short width, short margin)
 {
 	struct RastPort *rp = &lister->render_rast;
-	short height = lister->text_area.rast.TxHeight + 2 * margin + 2;
+	short height = lister->row_height + 2 * margin + 2;
 
 	if (!lister->render_bitmap || lister->render_bitmap_width < width ||
 		GetBitMapAttr(lister->render_bitmap, BMA_HEIGHT) < height)
@@ -1528,7 +1619,7 @@ static struct RastPort *lister_row_bitmap(Lister *lister, short width, short mar
 #endif
 
 	SetAPen(rp, lister->text_area.rast.BgPen);
-	RectFill(rp, PEXTRA, margin, PEXTRA + width - 1, margin + rp->TxHeight - 1);
+	RectFill(rp, PEXTRA, margin, PEXTRA + width - 1, margin + lister->row_height - 1);
 
 	if (((struct Library *)GfxBase)->lib_Version >= 39)
 		SetABPenDrMd(rp, lister->text_area.rast.FgPen, lister->text_area.rast.BgPen, JAM2);
@@ -1547,7 +1638,8 @@ static BOOL builddisplaystring_prop(DirEntry *entry,
 									short line,
 									short sub,
 									BOOL attributes,
-									short shift)
+									short shift,
+									char *display_date)
 {
 	NetworkInfo *network = 0;
 	VersionInfo *info;
@@ -1573,7 +1665,13 @@ static BOOL builddisplaystring_prop(DirEntry *entry,
 			return TRUE;
 		// Draw display string
 		Move(rp, PEXTRA, margin + rp->TxBaseline);
+#ifdef DOPUS_AXRT
+		lister_text_encoding(rp, src_ptr);
+#endif
 		TabbedTextOut(rp, src_ptr, strlen(src_ptr), LISTER_TABSIZE);
+#ifdef DOPUS_AXRT
+		rp->Flags &= ~RPF_UTF8;
+#endif
 		return TRUE;
 	}
 
@@ -1583,26 +1681,10 @@ static BOOL builddisplaystring_prop(DirEntry *entry,
 
 	// If entry has a known size
 	if (entry->de_Node.dn_Type <= ENTRY_FILE || (entry->de_Node.dn_Type >= ENTRY_DIRECTORY && entry->de_Size > 0))
-	{
-		// Zero-byte file?
-		if (entry->de_Size == 0)
-			strcpy(size_buf, string_empty);
-
-		// Build size string
-		else
-		{
-#ifdef USE_64BIT
-			ItoaU64(&entry->de_Size,
-					size_buf,
-					sizeof(size_buf),
-					(environment->env->settings.date_flags & DATE_1000SEP) ? GUI->decimal_sep : 0);
-#else
-			ItoaU(entry->de_Size,
-				  size_buf,
-				  (environment->env->settings.date_flags & DATE_1000SEP) ? GUI->decimal_sep : 0);
-#endif
-		}
-	}
+		lister_size_string(entry,
+						   size_buf,
+						   sizeof(size_buf),
+						   (environment->env->settings.date_flags & DATE_1000SEP) ? GUI->decimal_sep : 0);
 
 	// Otherwise, clear size string
 	else
@@ -1646,8 +1728,8 @@ static BOOL builddisplaystring_prop(DirEntry *entry,
 
 		// Date
 		case DISPLAY_DATE:
-			src_ptr = entry->de_DateBuf;
-			split = 1;
+			src_ptr = display_date;
+			split = (display_date == entry->de_DateBuf);
 			break;
 
 		// Comment
@@ -1697,6 +1779,9 @@ static BOOL builddisplaystring_prop(DirEntry *entry,
 		{
 			short tlen, used = 0;
 			struct TextExtent ex;
+#ifdef DOPUS_AXRT
+			lister_text_encoding(rp, src_ptr);
+#endif
 
 			// Editing line?
 			if (line == lister->cursor_line)
@@ -1804,6 +1889,9 @@ static BOOL builddisplaystring_prop(DirEntry *entry,
 				// Draw text
 				Text(rp, src_ptr, tlen);
 			}
+#ifdef DOPUS_AXRT
+			rp->Flags &= ~RPF_UTF8;
+#endif
 		}
 
 		// Increment position

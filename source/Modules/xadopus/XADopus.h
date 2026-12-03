@@ -20,6 +20,7 @@
 #define XADopus_NUMBERS
 #include "XADopus.strings"
 #include "module_deps.h"
+#include <dopus/path_node.h>
 
 #define DOpusGetString GetString
 
@@ -41,16 +42,6 @@ struct function_entry
 	short type;	  // Type of file
 	short flags;  // File flags
 };
-
-struct path_node
-{
-	struct MinNode node;
-	char buffer[512];  // Contains path string
-	char *path;		   // Points to path string
-	APTR lister;	   // Lister pointer
-	ULONG flags;	   // Flags
-};
-//----
 
 struct Tree
 {
@@ -84,11 +75,10 @@ struct xoData
 	struct DosLibrary *DOSBase;
 	struct UtilityBase *UtilityBase;*/
 	ULONG pad1[3];
-	struct path_node *listp2, *destp;
+	PathNode *listp2, *destp;
 	APTR ptr;
 	DOpusCallbackInfo hook;
 	struct MinList Temp;
-	struct path_node listp;
 	BOOL All;
 	char password[512];
 	BOOL same_lister;
