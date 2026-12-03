@@ -2,6 +2,14 @@
 # Run the matching runtime and application from a prepared directory.
 set -euo pipefail
 bundle=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
+# The desktop entry that start at login copies into the user's autostart
+# directory (Environment, Startup page; Library/linux_autostart_host.c): the
+# menu entry of a system installation, else that of the run directory
+if [[ -f $bundle/installed ]]; then
+    autostart_entry=${bundle%/*/*}/share/applications/${bundle##*/}.desktop
+else
+    autostart_entry=$bundle/dopus5-axrt.desktop
+fi
 
 # A system installation (axrt/make-deb.sh, marked by the file "installed") is
 # read-only, while DOpus and AxRT write into the directory they run from:
@@ -95,6 +103,11 @@ fi
 # fails, the fonts of AxRT stay
 if [[ -f linuxfonts.py ]]; then
     python3 linuxfonts.py "$bundle" "$env_file" || echo "run-dopus: linuxfonts.py failed, the fonts of AxRT stay" >&2
+fi
+if [[ -f $autostart_entry ]]; then
+    export DOPUS_AUTOSTART_ENTRY=$autostart_entry
+else
+    unset DOPUS_AUTOSTART_ENTRY
 fi
 # Linux programs started from DOpus get the session's values of the variables
 # changed here back (Program/linux_launch_host.c): "+value", or "-" if unset

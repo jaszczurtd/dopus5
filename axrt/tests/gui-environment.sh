@@ -5,7 +5,12 @@
 # which Execute Command's Terminal button then uses. Information on a file
 # opens the window of DOpus. A file type cancelled in its editor (Settings/
 # File Types, in GTK and, without the dialog helper, in the list of DOpus)
-# leaves DOpus running. Fonts of the Linux Desktop (Lister Display)
+# leaves DOpus running. Start at login on the Startup page of the
+# Environment editor in GTK: on and Save puts a copy of the launcher's entry
+# (DOPUS_AUTOSTART_ENTRY) into the user's autostart directory, the editor
+# opened again shows it on (off and Use then removes the copy, since no
+# system directory starts the entry), and on and Cancel writes nothing.
+# Fonts of the Linux Desktop (Lister Display)
 # turned on and off change the font of the button bank at once and tell the
 # next start (dopus/LinuxFonts). An option of the look the AROS port applies,
 # turned off, stays off after LoadEnvironment (the look is applied once per
@@ -73,6 +78,41 @@ execute_command terminal 'echo via-settings'
 r=1; wait_until "$(scaled 10)" term_ran && ! grep -qF "Press Enter" "$TERM_OUT" && r=0
 step "Execute Command's Terminal button runs the terminal of the settings, which does not stay open" $r \
     "($(head -n 1 "$TERM_LOG" 2>/dev/null | cut -c1-60); $(tr '\n' ' ' < "$TERM_OUT" 2>/dev/null))"
+
+# Start at login (Library/linux_autostart_host.c). startup_page <key>:
+# Settings/Environment... in GTK, the Startup page (the last one: a click on
+# the first page of the list, then End), Alt+L (Start at login), then the
+# key that closes the editor
+AUTOSTART=$XDG_CONFIG_HOME/autostart/${DOPUS_AUTOSTART_ENTRY##*/}
+gtk_env_editor() {
+    local window
+    window=$(env_editor) && xprop -id "$window" WM_CLASS | grep -q '"dopus-dialog"' && printf '%s\n' "$window"
+}
+startup_page() {
+    local editor
+    screen_menu 158 186 96
+    wait_until "$(scaled 20)" gtk_env_editor > /dev/null || return 1
+    pause 2
+    editor=$(gtk_env_editor)
+    wait_until "$(scaled 5)" focus_gtk_window "$editor" || return 1
+    eval "$(window_shell "$editor")"
+    xd mousemove $((X + 50)) $((Y + 24)) click 1; pause 0.5
+    xd key End; pause 1
+    xd key alt+l; pause 0.5
+    xd key "$1"
+    wait_until "$(scaled 20)" no_env_editor
+}
+rm -f "$AUTOSTART"
+r=1
+startup_page alt+s && cmp -s "$DOPUS_AUTOSTART_ENTRY" "$AUTOSTART" && r=0
+step "Start at login on and Save: the launcher's entry in the user's autostart directory" $r
+r=1
+startup_page alt+u && [[ ! -e $AUTOSTART ]] && r=0
+step "the editor shows start at login on; off and Use remove the user's copy" $r
+r=1
+startup_page Escape && [[ ! -e $AUTOSTART ]] && r=0
+alive || r=1
+step "Start at login on and Cancel write nothing" $r
 
 # Information on a file (popup menu of the lister, third item): the
 # information window of DOpus (on Linux the Workbench information of the

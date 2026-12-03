@@ -182,9 +182,23 @@ belong to the user and stay. The default Environment stays in
 start again from the default settings, quit Linux Opus and remove
 `~/.local/share/dopus5`.
 
-To start Linux Opus after logging in, copy
-`/usr/share/applications/linux-opus.desktop` to `~/.config/autostart/`.
-`sudo apt remove linux-opus` leaves the user directories in place.
+The installation asks whether Linux Opus starts when a user logs in (no
+by default, and without a question in a non-interactive installation). Yes
+puts the menu entry into `/etc/xdg/autostart`, which starts it in the
+session of every user; `sudo dpkg-reconfigure linux-opus` asks again. A
+user decides for themselves with **Start at login** on the Startup page of
+the Environment editor in GTK. The option writes the user's entry,
+`~/.config/autostart/linux-opus.desktop`, which wins over that of the
+system: a copy of the menu entry when it is on, a copy with `Hidden=true`
+when it is off and the system starts Linux Opus, and no entry when neither
+starts it. A user who never changes the option follows the system. The
+startup programs of the desktop (Startup Applications of MATE) work with
+the same entries: turned off there, the option shows it off too.
+
+`sudo apt remove linux-opus` takes the system autostart entry away and
+leaves the user directories in place; the menu entry has
+`TryExec=linux-opus`, so a user's autostart entry left behind starts
+nothing. `sudo apt purge linux-opus` also forgets the answer.
 
 ## Run in an X11 session
 
@@ -224,15 +238,13 @@ the file name to the destination. The chooser checks the receiving field's
 capacity before closing. ASL handles font and screen mode selection,
 AmigaDOS-only locations and file requests that need ASL event hooks.
 
-To start DOpus after logging in:
-
-```sh
-mkdir -p "$HOME/.config/autostart"
-cp "$HOME/dopus-axrt/dopus5-axrt.desktop" "$HOME/.config/autostart/"
-```
-
-Regenerate the desktop file if you move the directory. Remove the copied
-file to disable autostart.
+To start DOpus after logging in, turn on **Start at login** on the Startup
+page of the Environment editor in GTK. It copies `dopus5-axrt.desktop` of
+the run directory into `~/.config/autostart/`; turned off, the copy goes.
+The entry names the run directory by its absolute path, so regenerate the
+desktop file if you move the directory. The option needs `run-dopus`,
+which tells DOpus the entry: DOpus started some other way leaves the
+Startup page out.
 
 DOpus writes with the fonts of the Linux desktop. Before the runtime
 starts, `run-dopus` runs `linuxfonts.py`: it reads the interface font and
@@ -474,6 +486,11 @@ pager, while an Intuition menu stays a dock.
   localised names), all the applications that open files, and the desktop
   directory of
   `Program/linux_places_host.c`.
+- `tests/autostart-host.c`: a host program that checks start at login,
+  `Library/linux_autostart_host.c`, in a fixture of XDG directories: which
+  autostart entry counts (the user's, then the first system directory),
+  the switches that turn an entry off, the copies on and off write, and
+  failures that leave no file behind.
 - GUI tests (`tests/gui-*.sh`) on a fresh run directory: copy with dates,
   Delete All, makedir, `+XADExtract` on a tar and an LHA archive (written
   by `tests/lha.py`), the type-ahead field of a lister
@@ -604,11 +621,14 @@ read-only installation; to remove the work directory by hand, make it
 writable first (`chmod -R u+w`).
 `tests/deb-chroot.sh <package> <new work directory>` installs a package on
 a clean Ubuntu 24.04 without root: an ubuntu-base chroot in a user
-namespace, where apt brings the dependencies. Linux Opus then starts twice on
-Xvfb and quits on `SIGTERM` with status 0, `dpkg --verify` finds the
-installed files unchanged, a simulated new version copies the program again
-and keeps a setting of the user, lintian reports no errors and removal takes
-the files away (`results` in the work directory, logs in `logs`).
+namespace, where apt brings the dependencies, with yes to start at login
+given ahead. Linux Opus then starts twice on Xvfb and quits on `SIGTERM`
+with status 0, `dpkg --verify` finds the installed files unchanged, a
+simulated new version copies the program again and keeps a setting of the
+user, and lintian reports no errors. The script checks the system autostart
+entry after each answer (given ahead, `dpkg-reconfigure`, typed at the
+question of a new installation after a purge), and that removal takes the
+files and the entry away (`results` in the work directory, logs in `logs`).
 
 The GUI tests click at fixed positions of the default environment on a
 1280x800 screen, so they run with the fonts of AxRT: the script turns Fonts

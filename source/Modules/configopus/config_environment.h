@@ -119,6 +119,16 @@ typedef struct
 	BOOL dos_patch_initial;
 	BOOL dos_patch_state;
 	BOOL dos_patch_modified;
+
+#ifdef DOPUS_AXRT
+	// Start at login (Library/linux_autostart_host.c): the state when the
+	// editor opened (-1 when DOpus did not start through run-dopus) and the
+	// one the editor leaves. The success block at the bottom of
+	// L_Config_Environment makes a changed state the user's choice, like
+	// dopus/DOSPatch: after Save or Use, not after Cancel.
+	int autostart_initial;
+	int autostart_state;
+#endif
 } config_env_data;
 #ifndef __amigaos3__
 	#pragma pack()

@@ -13,6 +13,8 @@ void config_env_load(config_env_data *, UWORD);
 BOOL config_env_save(config_env_data *, short);
 char *strstri(char *string, char *substring);
 #ifdef DOPUS_AXRT
+	#include "config_linux.h"
+	#include "../../Library/linux_autostart_host.h"
 static void _config_env_linux_fonts(config_env_data *data, BOOL on);
 BOOL config_env_native(config_env_data *data, unsigned long *result, IPCMessage **quit_msg);
 #endif
@@ -77,6 +79,7 @@ unsigned long LIBFUNC L_Config_Environment(REG(a0, Cfg_Environment *env),
 
 #ifdef DOPUS_AXRT
 	env_init_sounds(data);
+	data->autostart_initial = data->autostart_state = autostarthost_state();
 	if (config_env_native(data, &success, &quit_msg))
 		goto apply;
 #endif
@@ -1701,6 +1704,21 @@ apply:
 			else
 				DeleteVar("dopus/DOSPatch", GVF_GLOBAL_ONLY | GVF_SAVE_VAR);
 		}
+	#ifdef DOPUS_AXRT
+		// Start at login: the entry in the user's autostart directory, only
+		// when the editor changed it (the system default stays in force
+		// for a user who never chose)
+		if (data->autostart_initial >= 0 && data->autostart_state != data->autostart_initial)
+		{
+			char error[1024];
+			if (!autostarthost_set(data->autostart_state, error, sizeof(error)))
+				SimpleRequestTags(data->window,
+								  GetString(locale, MSG_ENVIRONMENT_TITLE),
+								  GetString(locale, MSG_OKAY),
+								  GetString(locale, MSG_LINUX_AUTOSTART_FAILED),
+								  error);
+		}
+	#endif
 	}
 #endif
 

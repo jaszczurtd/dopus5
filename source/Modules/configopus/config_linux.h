@@ -42,6 +42,10 @@ modify it under the terms of the AROS Public License version 1.1.
 	#define MSG_LINUX_DRIVE_HIDE 29019
 	#define MSG_LINUX_DRIVE_HIDE_BAD 29020
 	#define MSG_LINUX_SOUND_VOLUME 29021
+	// Environment, the Startup page: start at login, and the failure to change it
+	#define MSG_LINUX_STARTUP 29022
+	#define MSG_LINUX_AUTOSTART 29023
+	#define MSG_LINUX_AUTOSTART_FAILED 29024
 #endif
 
 #endif

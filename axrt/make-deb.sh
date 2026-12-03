@@ -138,6 +138,7 @@ Name=Linux Opus
 GenericName=File Manager
 Comment=File manager with the look and feel of AmigaOS
 Exec=$name
+TryExec=$name
 Icon=$name
 Terminal=false
 Categories=System;FileTools;FileManager;
@@ -207,6 +208,15 @@ elsewhere.
 .TP
 .I /usr/lib/linux-opus
 The installed program, runtime and default settings.
+.TP
+.I /etc/xdg/autostart/linux-opus.desktop
+Present when Linux Opus starts at login for every user, the answer given at
+installation (change it with
+.BR "dpkg-reconfigure linux-opus" ).
+.TP
+.I ~/.config/autostart/linux-opus.desktop
+The user's own choice, from "Start at login" on the Startup page of the
+Environment editor; it overrides the default of the system.
 .SH SEE ALSO
 .BR xdg-open (1)
 EOF
@@ -287,7 +297,7 @@ Version: $version
 Architecture: amd64
 Maintainer: $maintainer
 Installed-Size: $(du -sk "$pkg/usr" | cut -f1)
-Depends: $shlibs, python3
+Depends: $shlibs, python3, debconf (>= 0.5) | debconf-2.0
 Recommends: python3-gi, xdg-utils, libglib2.0-bin
 Section: utils
 Priority: optional
@@ -298,8 +308,72 @@ Description: file manager with the look and feel of AmigaOS
  button banks, menus and filetypes of the Amiga program, while it opens
  files with Linux programs and can draw the desktop of an X11 session.
 EOF
+# Start at login: the installation asks (debconf) whether every user's
+# session starts Linux Opus, and puts the menu entry into the system
+# autostart directory for yes. A user's own choice (Environment, Startup
+# page: Library/linux_autostart_host.c) is a copy in ~/.config/autostart,
+# which overrides it.
+cat > "$pkg/DEBIAN/templates" << 'EOF'
+Template: linux-opus/autostart
+Type: boolean
+Default: false
+Description: Start Linux Opus when a user logs in?
+ Linux Opus can start with the X11 session of every user of this system.
+ .
+ Each user can still choose otherwise with "Start at login" on the Startup
+ page of the Environment editor (Settings menu). To change this default
+ later, run "dpkg-reconfigure linux-opus".
+Description-pl.UTF-8: Uruchamiać Linux Opus po zalogowaniu użytkownika?
+ Linux Opus może startować razem z sesją X11 każdego użytkownika tego
+ systemu.
+ .
+ Każdy użytkownik może to u siebie zmienić opcją "Start at login" na stronie
+ Startup edytora Environment (menu Settings). To ustawienie domyślne zmienia
+ później "dpkg-reconfigure linux-opus".
+EOF
+cat > "$pkg/DEBIAN/config" << 'EOF'
+#!/bin/sh
+set -e
+. /usr/share/debconf/confmodule
+db_input high linux-opus/autostart || true
+db_go || true
+EOF
+cat > "$pkg/DEBIAN/postinst" << 'EOF'
+#!/bin/sh
+# The answer to linux-opus/autostart: the menu entry in the system autostart
+# directory, or none
+set -e
+. /usr/share/debconf/confmodule
+entry=/etc/xdg/autostart/linux-opus.desktop
+if [ "$1" = configure ] || [ "$1" = reconfigure ]; then
+	db_get linux-opus/autostart
+	if [ "$RET" = true ]; then
+		mkdir -p /etc/xdg/autostart
+		cp /usr/share/applications/linux-opus.desktop "$entry.dpkg-new"
+		chmod 644 "$entry.dpkg-new"
+		mv -f "$entry.dpkg-new" "$entry"
+	else
+		rm -f "$entry"
+	fi
+fi
+db_stop
+EOF
+cat > "$pkg/DEBIAN/postrm" << 'EOF'
+#!/bin/sh
+# The autostart entry of the system goes with the package (a reinstallation
+# makes it again from the stored answer), the answer with a purge
+set -e
+if [ "$1" = remove ] || [ "$1" = purge ]; then
+	rm -f /etc/xdg/autostart/linux-opus.desktop
+fi
+if [ "$1" = purge ] && [ -e /usr/share/debconf/confmodule ]; then
+	. /usr/share/debconf/confmodule
+	db_purge
+fi
+EOF
 (cd "$pkg" && find usr -type f -print0 | LC_ALL=C sort -z | xargs -0 md5sum) > "$pkg/DEBIAN/md5sums"
-chmod 644 "$pkg/DEBIAN/control" "$pkg/DEBIAN/md5sums"
+chmod 644 "$pkg/DEBIAN/control" "$pkg/DEBIAN/md5sums" "$pkg/DEBIAN/templates"
+chmod 755 "$pkg/DEBIAN/config" "$pkg/DEBIAN/postinst" "$pkg/DEBIAN/postrm"
 
 # the new package replaces those of earlier runs in the output directory
 mkdir -p "$out"
@@ -318,5 +392,12 @@ for entry in "./usr/bin/$name -> ../lib/$name/run-dopus" "./usr/lib/$name/DOpus5
 done
 [[ $(dpkg-deb --fsys-tarfile "$package" | tar -xOf - "./usr/lib/$name/installed") == "$name $version" ]] ||
     { echo "make-deb: wrong usr/lib/$name/installed" >&2; exit 1; }
+for control in config postinst postrm; do
+    listing=$(dpkg-deb --ctrl-tarfile "$package" | tar -tvf - "./$control" 2> /dev/null || true)
+    [[ $listing == -rwxr-xr-x* ]] || { echo "make-deb: no executable $control in the package" >&2; exit 1; }
+done
+templates=$(dpkg-deb --info "$package" templates 2> /dev/null || true)
+[[ $templates == "Template: $name/autostart"$'\n'* ]] ||
+    { echo "make-deb: no question $name/autostart in the package" >&2; exit 1; }
 (cd "$out" && sha256sum -c --quiet "${package##*/}.sha256")
 deb=$package

@@ -196,6 +196,15 @@ export DOPUS_PORTABLE=1
 unset DOPUS_ENVIRONMENT_DIR
 export XDG_DATA_HOME=$work/home/.local/share XDG_DATA_DIRS=$work/xdg
 export TEST_WORK=$work/files
+# start at login (Environment, Startup page; gui-environment.sh): the entry
+# run-dopus names, for DOpus started without it; the user's autostart
+# directory is in the run's HOME
+if [[ -n $deb ]]; then
+    autostart_entry=$work/root/usr/share/applications/linux-opus.desktop
+else
+    autostart_entry=$run/dopus5-axrt.desktop
+fi
+export DOPUS_AUTOSTART_ENTRY=$autostart_entry
 # a failing GUI step leaves a screenshot here (lib.sh)
 export SHOT_DIR=$logs/shots
 # RAM: of the AxRT programs of the tests (probes, DOpus), apart from the one
@@ -896,6 +905,19 @@ if want probes; then
     fi
     record "probe apps-host" $status
     echo "$([[ $status == 0 ]] && echo PASS || echo FAIL) probe apps-host"
+
+    # start at login (XDG autostart), host code
+    if gcc -O2 -g -Wall -I"$repo/source/Library" "$tests/autostart-host.c" "$repo/source/Library/linux_autostart_host.c" \
+        -o "$work/probes/autostart-host" > "$logs/probe-autostart-host-build.log" 2>&1; then
+        "$work/probes/autostart-host" "$work" > "$logs/probe-autostart-host.log" 2>&1 < /dev/null
+        grep -q "^result: PASS" "$logs/probe-autostart-host.log"
+        status=$?
+        grep '^FAIL' "$logs/probe-autostart-host.log"
+    else
+        status=1
+    fi
+    record "probe autostart-host" $status
+    echo "$([[ $status == 0 ]] && echo PASS || echo FAIL) probe autostart-host"
 fi
 
 # the Linux side of drag and drop (gui-drag.sh), a host program
@@ -1121,7 +1143,13 @@ EOF
             python3 -B "$tests/envflags.py" "$env_file" +LINUX_FONTS_SET -LINUX_FONTS
         fi
         log=$logs/dopus-fonts-$mode.log
-        if start_dopus "$log" env PATH="$stubs:$PATH" ./run-dopus; then
+        # run-dopus replaces a DOPUS_AUTOSTART_ENTRY of its caller
+        if start_dopus "$log" env PATH="$stubs:$PATH" DOPUS_AUTOSTART_ENTRY=/none.desktop ./run-dopus; then
+            if [[ $mode == linux ]]; then
+                named=$(tr '\0' '\n' < "/proc/$dopus_pid/environ" 2>/dev/null | sed -n 's/^DOPUS_AUTOSTART_ENTRY=//p')
+                status=1; [[ $named == "$autostart_entry" ]] && status=0
+                record "fonts ($mode): run-dopus names the entry for start at login ($named)" $status
+            fi
             want_var=$([[ $mode == linux ]] && echo 1 || echo 0)
             var=$(cat "$switch" 2>/dev/null)
             status=1; [[ $var == "$want_var" ]] && status=0

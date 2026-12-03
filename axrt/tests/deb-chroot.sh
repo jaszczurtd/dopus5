@@ -2,11 +2,16 @@
 # deb-chroot.sh <package> <new work directory> [<ubuntu-base tarball>]
 # The package of make-deb.sh on a clean Ubuntu 24.04 (the base of Linux Mint
 # 22), without root: an ubuntu-base chroot in a user namespace (unshare -r),
-# where apt installs the package with its dependencies. Then Linux Opus
-# starts on Xvfb as that system's root, twice (with a new and with an
-# existing run directory of the user), and quits on SIGTERM with status 0;
-# dpkg --verify finds the installed files unchanged; lintian reports no
-# errors; removal takes the files away. Without a tarball the script
+# where apt installs the package with its dependencies, with the answer
+# yes to start at login given ahead: the menu entry goes into the system
+# autostart directory. Then Linux Opus starts on Xvfb as that system's root,
+# twice (with a new and with an existing run directory of the user), with
+# the menu entry named for start at login (DOPUS_AUTOSTART_ENTRY), and quits
+# on SIGTERM with status 0; dpkg --verify finds the installed files
+# unchanged; lintian reports no errors. dpkg-reconfigure with the answer no
+# takes the autostart entry away, a purge the package and its answer; a new
+# installation asks the question on the terminal, and yes makes the entry
+# again; removal takes the files and the entry away. Without a tarball the script
 # downloads the newest ubuntu-base 24.04 and checks it against SHA256SUMS.
 # Results: <work>/results (PASS/FAIL lines), logs in <work>/logs.
 set -euo pipefail
@@ -110,12 +115,18 @@ step() { # step <status> <name> [<detail>]
     printf '%s %s%s\n' "$([[ $1 == 0 ]] && echo PASS || echo FAIL)" "$2" "${3:+ $3}" >> "$results"
 }
 apt-get update > "$logs/apt-update.log" 2>&1
+# start at login for every user, answered ahead
+echo "linux-opus linux-opus/autostart boolean true" | debconf-set-selections
 apt-get install -y "$package" > "$logs/apt-install.log" 2>&1
 r=$?
 installed=$(dpkg-query -W -f '${Status}' linux-opus 2> /dev/null)
 [[ $installed == "install ok installed" ]] || r=1
 step $r "apt installs the package with its dependencies" \
     "($(grep -c '^Setting up' "$logs/apt-install.log") packages set up)"
+menu=/usr/share/applications/linux-opus.desktop
+autostart=/etc/xdg/autostart/linux-opus.desktop
+r=1; [[ -s $menu ]] && cmp -s "$menu" "$autostart" && r=0
+step $r "the answer yes (given ahead): the menu entry in the system autostart directory"
 apt-get install -y xvfb xdotool lintian > "$logs/apt-tools.log" 2>&1 || step 1 "test tools installed"
 # the chown shim only for the package tools: Linux Opus runs without it
 mv /etc/ld.so.preload /etc/ld.so.preload.off
@@ -145,12 +156,15 @@ for round in first second; do
     r=1
     if start "$logs/dopus-$round.log"; then
         sleep 3
+        named=$(tr '\0' '\n' < "/proc/$pid/environ" | sed -n 's/^DOPUS_AUTOSTART_ENTRY=//p')
         stop && r=0
     else
         kill -KILL "$pid" 2> /dev/null
     fi
     step $r "Linux Opus starts ($round run) and quits on SIGTERM with status 0"
 done
+r=1; [[ ${named:-} == "$menu" ]] && r=0
+step $r "run-dopus names the menu entry for start at login" "(DOPUS_AUTOSTART_ENTRY=${named:-})"
 r=1
 [[ -f $instance/DOpus5/DirectoryOpus && ! -L $instance/DOpus5/DirectoryOpus &&
     -L $instance/AXRTSYS && -d $instance/USERSYS && ! -L $instance/USERSYS &&
@@ -184,9 +198,22 @@ r=1; [[ $errors == 0 ]] && r=0
 step $r "lintian: no errors" "($errors errors, $warnings warnings, $overridden overridden by the package)"
 
 mv /etc/ld.so.preload.off /etc/ld.so.preload
+echo "linux-opus linux-opus/autostart boolean false" | debconf-set-selections
+dpkg-reconfigure -fnoninteractive linux-opus > "$logs/reconfigure.log" 2>&1
+r=$?; [[ -e $autostart ]] && r=1
+step $r "dpkg-reconfigure with the answer no takes the system autostart entry away"
+dpkg --purge linux-opus > "$logs/purge.log" 2>&1
+r=$?; [[ -e /usr/lib/linux-opus || -n $(debconf-show linux-opus 2> /dev/null) ]] && r=1
+step $r "purge takes the package and its answer away"
+# a new installation asks (priority high, what debconf shows by default),
+# here on the terminal
+printf 'yes\n' | DEBIAN_FRONTEND=readline dpkg -i "$package" > "$logs/dpkg-asked.log" 2>&1
+r=$?
+grep -qF "Start Linux Opus when a user logs in?" "$logs/dpkg-asked.log" && cmp -s "$menu" "$autostart" || r=1
+step $r "a new installation asks about start at login; yes puts the entry into the system autostart directory"
 apt-get remove -y linux-opus > "$logs/apt-remove.log" 2>&1
-r=1; [[ ! -e /usr/lib/linux-opus && ! -e /usr/bin/linux-opus ]] && r=0
-step $r "removal takes the installed files away"
+r=1; [[ ! -e /usr/lib/linux-opus && ! -e /usr/bin/linux-opus && ! -e $autostart ]] && r=0
+step $r "removal takes the installed files and the system autostart entry away"
 EOF
 chmod +x "$root/tmp/inside.sh"
 
