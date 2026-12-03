@@ -1,0 +1,6 @@
+# The version of the Linux Opus packages (major.revision) and the date of
+# its release (dd.mm.yyyy). The release tag is linux-opus-v<version>, e.g.
+# linux-opus-v0.1; make-deb.sh refuses a tag that does not match.
+# axrt/make_release.sh changes both lines in the commit it tags.
+LINUX_OPUS_VERSION=0.0
+LINUX_OPUS_DATE=03.12.2026

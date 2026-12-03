@@ -1,0 +1,112 @@
+# Builds the Debian package of Linux Opus, the Linux port (x86_64-axrt), with
+# axrt/make-deb.sh: AxRuntime from the submodule third_party/AxRuntime, the
+# xadmaster library and the file manager, then the package and its check.
+# Every run keeps the package as an artifact; a tag linux-opus-v* (made by
+# axrt/make_release.sh) also publishes it as a GitHub release. The tag
+# pattern keeps the Amiga workflow (makefile.yml, tags v* and <n>.<n>*) out
+# of it.
+#
+# The submodule lives in the private repository <owner>/AxRuntime, which the
+# token of the workflow may not read: the secret AXRUNTIME_DEPLOY_KEY holds
+# the private half of a read-only deploy key of that repository, or the
+# secret AXRUNTIME_TOKEN a token that may read it (a fine-grained personal
+# access token with read access to its contents). The AxRuntime build is
+# cached until the submodule commit or
+# build-all.sh changes; a manual run on the default branch fills the cache
+# that the runs of later tags can restore.
+name: linux-opus-deb
+
+on:
+  push:
+    tags: ['linux-opus-v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  deb-amd64:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    env:
+      WORK: ${{ github.workspace }}/build-ci/axrt-work
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0 # tags, for the package version
+
+      - name: Find the AxRuntime submodule commit
+        env:
+          ACCESS: ${{ secrets.AXRUNTIME_DEPLOY_KEY }}${{ secrets.AXRUNTIME_TOKEN }}
+        run: |
+          [ -n "$ACCESS" ] ||
+            echo "::warning::No secret AXRUNTIME_DEPLOY_KEY or AXRUNTIME_TOKEN: the submodule can be fetched only while ${{ github.repository_owner }}/AxRuntime is public"
+          commit=$(git rev-parse HEAD:third_party/AxRuntime)
+          echo "AXRT_COMMIT=$commit" >> "$GITHUB_ENV"
+          echo "AXRT_KEY=axrt-ubuntu-24.04-$commit-${{ hashFiles('axrt/build-all.sh') }}" >> "$GITHUB_ENV"
+
+      - name: Fetch the AxRuntime submodule
+        uses: actions/checkout@v6
+        with:
+          repository: ${{ github.repository_owner }}/AxRuntime
+          ref: ${{ env.AXRT_COMMIT }}
+          ssh-key: ${{ secrets.AXRUNTIME_DEPLOY_KEY }}
+          token: ${{ secrets.AXRUNTIME_TOKEN || github.token }}
+          path: third_party/AxRuntime
+          fetch-depth: 1
+
+      - name: Restore the AxRuntime build
+        id: axrt
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            build-ci/axrt-work/alt-runtimelinux-x86_64-d
+            build-ci/axrt-work/portssources
+            build-ci/axrt-work/logs/versions.txt
+          key: ${{ env.AXRT_KEY }}
+
+      - name: Build the package
+        run: axrt/make-deb.sh --work "$WORK" --out build-ci/out
+
+      - name: Save the AxRuntime build
+        if: steps.axrt.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            build-ci/axrt-work/alt-runtimelinux-x86_64-d
+            build-ci/axrt-work/portssources
+            build-ci/axrt-work/logs/versions.txt
+          key: ${{ env.AXRT_KEY }}
+
+      - name: Keep the logs of a failed build
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: linux-opus-deb-logs
+          path: build-ci/axrt-work/logs/
+          if-no-files-found: ignore
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: linux-opus-deb
+          path: build-ci/out/*
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/linux-opus-v')
+    needs: [deb-amd64]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: linux-opus-deb
+          path: out
+
+      - name: Version of the release
+        run: echo "VERSION=${GITHUB_REF_NAME#linux-opus-v}" >> "$GITHUB_ENV"
+
+      - name: Publish the release
+        uses: softprops/action-gh-release@v2
+        with:
+          name: Linux Opus ${{ env.VERSION }}
+          files: out/*

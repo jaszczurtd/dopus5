@@ -1,0 +1,5 @@
+[submodule "third_party/AxRuntime"]
+	path = third_party/AxRuntime
+	url = ../AxRuntime.git
+	branch = alt-runtime
+	shallow = true

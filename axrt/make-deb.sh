@@ -1,30 +1,35 @@
 #!/usr/bin/env bash
 # make-deb.sh [--work <dir>] [--out <dir>] [--clean-runtime]
-#             [--ports-sources <dir>] [--axrt-archive <file>]
+#             [--ports-sources <dir>]
 # The Debian package of Linux Opus (amd64), from this repository in one go:
 # the build dependencies (apt installs the missing ones, through sudo unless
-# root), AxRuntime with the patches of axrt/patches and DOpus5 (build-all.sh,
-# whose log goes to <work>/logs/build-all.log), the package, a check of it.
-# The last line is the status, "make-deb: PASS <package>" or
+# root), AxRuntime from the submodule third_party/AxRuntime and DOpus5
+# (build-all.sh, whose log goes to <work>/logs/build-all.log), the package,
+# a check of it. The last line is the status, "make-deb: PASS <package>" or
 # "make-deb: FAIL (<step>) ...", and the exit status 0 or 1.
 #
 #   --work           AxRuntime work directory (default $WORK or ~/axrt-work).
-#                    A runtime built there from the same sources and patches
-#                    is kept; DOpus5 is always built clean
+#                    A runtime built there from the same submodule files is
+#                    kept; DOpus5 is always built clean
 #   --out            directory of the package (default <work>/deb)
 #   --clean-runtime  build the runtime again also when it could be kept
-#   --ports-sources, --axrt-archive: as in build-all.sh
+#   --ports-sources  as in build-all.sh
 #
 # The package installs the run directory of prepare-run.sh in
 # /usr/lib/linux-opus; the command linux-opus (run-dopus) runs it from a
 # directory of each user's own, since DOpus and the runtime write into the
 # directory they run from. Install it with apt, which brings the libraries:
 #   sudo apt install ./linux-opus_<version>_amd64.deb
-# VERSION sets the package version (default: the program's version and the
-# build time, so that each build replaces the one before), DEB_MAINTAINER the
-# maintainer as "Name <address>" (default: user.name and user.email of the
-# git configuration, else the user and host), SOURCE_DATE_EPOCH the build
-# time.
+# The package version comes from axrt/version (LINUX_OPUS_VERSION) and the
+# release tags linux-opus-v*: 0.1-1 on the commit tagged linux-opus-v0.1,
+# 0.1+3.g1234abc-1 three commits later, 0.0+git.1234abc-1 before the first
+# tag, with .dirty when the tree differs from its commit, and
+# <version>+local.<build time>-1 outside a git checkout; each sorts after the
+# one before. A commit tagged linux-opus-v* must carry that version in
+# axrt/version, else the script stops. VERSION sets the whole Debian version
+# instead, DEB_MAINTAINER the maintainer as "Name <address>" (default:
+# user.name and user.email of the git configuration, else the user and
+# host), SOURCE_DATE_EPOCH the build time.
 set -euo pipefail
 export LC_ALL=C.UTF-8
 umask 022
@@ -37,7 +42,7 @@ while [[ $# -gt 0 ]]; do
     --work) work=$2; shift 2 ;;
     --out) out=$2; shift 2 ;;
     --clean-runtime) build_args=(--install-missing); shift ;;
-    --ports-sources | --axrt-archive) build_args+=("$1" "$(realpath -e "$2")"); shift 2 ;;
+    --ports-sources) build_args+=("$1" "$(realpath -e "$2")"); shift 2 ;;
     *) echo "make-deb: unknown argument $1" >&2; exit 2 ;;
     esac
 done
@@ -74,11 +79,29 @@ for tool in dpkg-deb dpkg-shlibdeps python3 gzip; do
     command -v "$tool" > /dev/null || { echo "make-deb.sh needs $tool" >&2; exit 1; }
 done
 epoch=${SOURCE_DATE_EPOCH:-$(date +%s)}
-header=$repo/source/Include/dopus/version.h
-prog_version=$(sed -n 's/^#define PROG_VERSION[[:space:]]*\([0-9]*\).*/\1/p' "$header")
-prog_revision=$(sed -n 's/^#define PROG_REVISION[[:space:]]*\([0-9]*\).*/\1/p' "$header")
-[[ -n $prog_version && -n $prog_revision ]] || { echo "no PROG_VERSION or PROG_REVISION in $header" >&2; exit 1; }
-version=${VERSION:-$prog_version.$prog_revision~$(date -u -d "@$epoch" +%Y%m%d%H%M)-1}
+release=$(sed -n 's/^LINUX_OPUS_VERSION=\([0-9][0-9.]*\)$/\1/p' "$repo/axrt/version")
+[[ $release =~ ^[0-9]+\.[0-9]+$ ]] || { echo "make-deb: no LINUX_OPUS_VERSION in axrt/version" >&2; exit 1; }
+if git -C "$repo" rev-parse --git-dir > /dev/null 2>&1; then
+    # A release tag has to name the version in axrt/version
+    tag=$(git -C "$repo" describe --tags --exact-match --match 'linux-opus-v[0-9]*' 2> /dev/null || true)
+    if [[ -n $tag && ${tag#linux-opus-v} != "$release" ]]; then
+        echo "make-deb: the commit is tagged $tag, but axrt/version says $release" >&2
+        exit 1
+    fi
+    described=$(git -C "$repo" describe --tags --match 'linux-opus-v[0-9]*' 2> /dev/null || true)
+    if [[ -n $tag ]]; then
+        upstream=$release
+    elif [[ $described =~ ^linux-opus-v([0-9.]+)-([0-9]+)-g([0-9a-f]+)$ ]]; then
+        upstream=${BASH_REMATCH[1]}+${BASH_REMATCH[2]}.g${BASH_REMATCH[3]}
+    else
+        upstream=$release+git.$(git -C "$repo" rev-parse --short HEAD)
+    fi
+    # local changes, also in the submodule, make another package
+    git -C "$repo" diff --quiet HEAD -- || upstream=$upstream.dirty
+else
+    upstream=$release+local.$(date -u -d "@$epoch" +%Y%m%d%H%M)
+fi
+version=${VERSION:-$upstream-1}
 [[ $version =~ ^[0-9][A-Za-z0-9.+~]*(-[A-Za-z0-9.+~]+)?$ ]] || { echo "not a Debian version: $version" >&2; exit 1; }
 maintainer=${DEB_MAINTAINER:-}
 if [[ -z $maintainer ]]; then
@@ -222,8 +245,8 @@ EOF
 } > "$doc/copyright"
 {
     printf '%s (%s) unstable; urgency=medium\n\n' "$name" "$version"
-    printf '  * Build of the dopus5 tree with AxRuntime patches %s.\n\n' \
-        "$(sha256sum < "$work/logs/axrt-patch.sha256" | cut -c1-12)"
+    printf '  * Build of the dopus5 tree with AxRuntime %s.\n\n' \
+        "$(sed -n 's/^AXRT_COMMIT=//p' "$work/logs/versions.txt")"
     printf ' -- %s  %s\n' "$maintainer" "$(date -u -R -d "@$epoch")"
 } | gzip -9n > "$doc/changelog.Debian.gz"
 

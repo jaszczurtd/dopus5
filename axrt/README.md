@@ -16,12 +16,13 @@ Requirements: an x86_64 Linux system with the AxRT build dependencies (the
 package list is in `build-all.sh`; reference system Ubuntu 24.04 / Linux
 Mint 22).
 
-`build-all.sh` performs a clean build from pinned sources:
+`build-all.sh` performs a clean build:
 
-1. AxRuntime from `deadwood2/AROS`, branch `alt-runtime`, commit
-   `02753ed87d22c5431a4c4e3bd12a9c7e62195449`, with the patches bundled
-   in `axrt/patches`. The build uses the debug variant
-   (`--target=runtimelinux-x86_64 --enable-debug`).
+1. AxRuntime from the submodule `third_party/AxRuntime`, the fork of
+   `deadwood2/AROS` (branch `alt-runtime`) that holds the changes of the
+   port. The script copies its files to `$WORK/AROS` and builds the debug
+   variant there (`--target=runtimelinux-x86_64 --enable-debug`); the
+   submodule itself stays untouched.
 2. xadmaster.library and its headers built from
    `aros-development-team/contrib` (`workbench/libs/xad`, commit
    `a164e1ce270da2e4fda9480d61f7e73f7a11efb6`, `make xadmaster-library`).
@@ -30,21 +31,21 @@ Mint 22).
    libraries it loads provide.
 
 ```sh
+git submodule update --init --depth 1 third_party/AxRuntime  # once, after a clone
 axrt/build-all.sh --install-deps     # apt packages, then the build
 WORK=/path/to/work axrt/build-all.sh  # default work directory: ~/axrt-work
 ```
 
-The branch is rebased from time to time; when the pinned commit is gone from
-GitHub, pass an archive of it made by `git archive <commit>` in any clone
-that still has it: `--axrt-archive <file>`. The script checks the commit id
-stored in the archive.
+In a git checkout without the submodule, `build-all.sh` runs that
+`git submodule update` itself. Besides the build logs, `$WORK/logs`
+receives `portssources.sha256` (sources fetched by the AxRT build) and
+`versions.txt`: the commit of the submodule (with "with local changes" when
+its files differ from it), a checksum of its files, the AROS-Contrib commit,
+the compiler and the system. `--reuse-runtime` keeps the runtime that
+`$WORK` holds when it comes from the same files; `--install-missing`
+installs only the packages that are missing.
 
-Besides the build logs, `$WORK/logs` receives `portssources.sha256` (sources
-fetched by the AxRT build) and `versions.txt` (pinned commits, compiler,
-system). The script copies the runtime patches to `logs/` and records their
-SHA-256 checksums in `logs/axrt-patch.sha256`.
-
-The bundled patch adds `Procure()` and `Vacate()` to exec.library so DOpus
+The fork adds `Procure()` and `Vacate()` to exec.library so DOpus
 can run one environment load at a time. It also fixes requester activation
 (`DoActivateGadget` must pass its
 requester to `GetGadgetLeft/Top`), the USERSYS helper fixes (quoted paths,
@@ -97,23 +98,19 @@ one hour early). The features and fixes of the port that need the runtime:
   switches registered with Valgrind, and fixes for the uninitialised reads
   and leaks memcheck found in exec, oop, icon, gfx and dos.
 
-To test a modified runtime, export its changes against the pinned base.
-A temporary index takes new files into
-the diff without touching the checkout's own index, and the checkout's Git
-hook (`.githooks`) stays out of it:
+To test a modified runtime, change the files in `third_party/AxRuntime`
+and run `build-all.sh`: it builds the submodule as it is, local changes
+included. To keep a change, commit it in the fork (branch `alt-runtime`),
+push it, and commit the new submodule commit in this repository:
 
 ```sh
-cd /path/to/AxRuntime
-cp .git/index /tmp/axrt-index
-GIT_INDEX_FILE=/tmp/axrt-index git add -A -- . ':!.githooks'
-GIT_INDEX_FILE=/tmp/axrt-index git diff --cached --binary 02753ed87d22c5431a4c4e3bd12a9c7e62195449 > /tmp/axrt.patch
-rm /tmp/axrt-index
-axrt/build-all.sh --axrt-patch /tmp/axrt.patch
+git -C third_party/AxRuntime commit -a -m "fix(...): ..."
+git -C third_party/AxRuntime push origin HEAD:alt-runtime
+git add third_party/AxRuntime
 ```
 
-The override replaces the bundled base patch. Include its fixes in the
-override so the chooser patch can apply. You can combine the override with
-`--axrt-archive`. The script stops if a required patch fails to apply.
+To take a commit pushed to the fork from another clone:
+`git submodule update --remote third_party/AxRuntime`.
 
 An existing AxRT build can be reused directly:
 
@@ -138,14 +135,33 @@ linux-opus
 ```
 
 The script runs `build-all.sh`: apt installs the build packages that are
-missing (through `sudo`), the pinned AxRuntime gets built with the patches
-of `axrt/patches` (a runtime that `--work` already holds from the same
-sources and patches stays, unless `--clean-runtime`), and DOpus5 is built
-clean. Then it packages the run directory of `prepare-run.sh` and checks the
-package. `--out` chooses the output directory (default `<work>/deb`); a new
-package replaces the old ones there. The version is that of the program with
-the build time, so each build upgrades the one before; `VERSION` sets
-another, `DEB_MAINTAINER` ("Name <address>") the maintainer.
+missing (through `sudo`), AxRuntime gets built from the submodule (a
+runtime that `--work` already holds from the same files stays, unless
+`--clean-runtime`), and DOpus5 is built clean. Then it packages the run
+directory of `prepare-run.sh` and checks the package. `--out` chooses the
+output directory (default `<work>/deb`); a new package replaces the old ones
+there. `DEB_MAINTAINER` ("Name <address>") sets the maintainer.
+
+The version comes from `axrt/version` and the release tags
+`linux-opus-v<version>`: `0.1-1` on the commit tagged `linux-opus-v0.1`,
+`0.1+3.g1234abc-1` three commits later, `0.0+git.1234abc-1` before the
+first release, with `.dirty` for uncommitted changes, so each build
+upgrades the one before. A tag that does not match `axrt/version` stops the
+script.
+
+A release takes one command, `axrt/make_release.sh` (or
+`axrt/make_release.sh 1.0` for a version of your choice): with a clean
+tree it raises the revision in `axrt/version`, commits it, tags the commit
+`linux-opus-v<version>` and pushes the branch and the tag to origin. The tag
+starts the GitHub workflow `linux-opus-deb` (`.github/workflows`), which
+runs `make-deb.sh` on Ubuntu 24.04 and publishes the package as a release;
+the workflow also runs by hand (Actions, "Run workflow") and then keeps the
+package as an artifact. While the fork is private, the workflow fetches the
+submodule with a read-only deploy key of the fork (its private half in the
+repository secret `AXRUNTIME_DEPLOY_KEY`) or with a token that may read the
+fork (secret `AXRUNTIME_TOKEN`), so `make_release.sh` first checks that
+the fork's origin has the submodule commit. It caches the AxRuntime build
+until the submodule commit or `build-all.sh` changes.
 
 The package installs the program, the runtime and the default settings in
 `/usr/lib/linux-opus`, the command `linux-opus`, a menu entry, an icon and a
@@ -583,7 +599,9 @@ fails the run.
 `--deb <package>` runs the tests on a package of `make-deb.sh` instead of
 the current build: the package unpacked and made read-only, and DOpus run
 from the directory that `linux-opus` makes for the user. The tests reach
-that directory as `run` in the work directory.
+that directory as `run` in the work directory. The next run removes the
+read-only installation; to remove the work directory by hand, make it
+writable first (`chmod -R u+w`).
 `tests/deb-chroot.sh <package> <new work directory>` installs a package on
 a clean Ubuntu 24.04 without root: an ubuntu-base chroot in a user
 namespace, where apt brings the dependencies. Linux Opus then starts twice on

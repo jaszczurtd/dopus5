@@ -57,11 +57,11 @@ The port has three layers:
   in parallel, X11 window handling, global hotkeys and drag and drop, host
   files with comments and protection bits, a RAM Disk and clipboard shared
   with other programs, and many fixes. They are kept in a fork of AxRuntime
-  (`deadwood2/AROS`, branch `alt-runtime`) and applied as a patch when the
-  runtime is built.
+  (`deadwood2/AROS`, branch `alt-runtime`), the submodule
+  `third_party/AxRuntime`.
 
-`axrt/build-all.sh` builds the pinned AxRuntime with that patch, the
-xadmaster library and the file manager. `axrt/prepare-run.sh` makes a run
+`axrt/build-all.sh` builds the AxRuntime of the submodule, the xadmaster
+library and the file manager. `axrt/prepare-run.sh` makes a run
 directory with the runtime, the program and its default settings.
 `axrt/run-tests.sh` runs probes of the runtime, GUI tests that drive the
 program with xdotool under Xvfb, and a memcheck run.
@@ -138,17 +138,21 @@ Mint 22 with MATE and Ubuntu 24.04.
 
 You need an x86_64 Linux system with the build dependencies of AxRuntime;
 `build-all.sh` installs them with `--install-deps` on Ubuntu 24.04 and Linux
-Mint 22. The program does not build against the unpatched runtime, so the
-build needs the patch of the AxRuntime fork:
+Mint 22. The program needs the runtime of the AxRuntime fork, the submodule
+`third_party/AxRuntime`:
 
 ```sh
-axrt/build-all.sh --install-deps --axrt-patch /path/to/axrt.patch
+git submodule update --init --depth 1 third_party/AxRuntime
+axrt/build-all.sh --install-deps
 axrt/prepare-run.sh "$HOME/axrt-work" "$HOME/dopus-axrt"
 "$HOME/dopus-axrt/run-dopus"
 ```
 
-The first command builds into `~/axrt-work`, the second makes the run
-directory `~/dopus-axrt`, and the third starts the program there. Starting
+The first command fetches the runtime sources, the second builds into
+`~/axrt-work`, the third makes the run directory `~/dopus-axrt`, and the
+fourth starts the program there. `axrt/make-deb.sh` makes a Debian package
+instead, and the tags `linux-opus-v*` of `axrt/make_release.sh` make GitHub
+build and publish it. Starting
 it after login, letting it draw the MATE desktop and running the tests are
 described in [`axrt/README.md`](axrt/README.md).
 

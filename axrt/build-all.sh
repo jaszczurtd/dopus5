@@ -1,29 +1,30 @@
 #!/usr/bin/env bash
-# Clean build of AxRuntime and DOpus5 (x86_64-axrt) from pinned sources.
+# Clean build of AxRuntime and DOpus5 (x86_64-axrt).
 #
 #   build-all.sh [--install-deps | --install-missing] [--reuse-runtime]
-#                [--axrt-archive <file>] [--axrt-patch <file>]
 #                [--ports-sources <dir>] [--test]
 #
-# Steps: build dependencies (optional apt install), AxRuntime at AXRT_SHA,
-# xadmaster library from AROS-Contrib at CONTRIB_SHA, DOpus5 from the
-# repository that contains this script, report of unresolved symbols; with
-# --test also the tests of run-tests.sh (in Xvfb), whose packages then join
-# the dependencies.
+# Steps: build dependencies (optional apt install), AxRuntime from the
+# submodule third_party/AxRuntime, xadmaster library from AROS-Contrib at
+# CONTRIB_SHA, DOpus5 from the repository that contains this script, report
+# of unresolved symbols; with --test also the tests of run-tests.sh (in
+# Xvfb), whose packages then join the dependencies.
+#
+# The submodule is the fork of AxRuntime (deadwood2/AROS, branch alt-runtime)
+# with the changes of the port. A git checkout without it gets it first
+# (git submodule update --init). The build copies its files, without .git,
+# to WORK/AROS, so local changes in the submodule build too and the build
+# leaves the submodule as it is.
 #
 # --install-deps installs all dependencies with apt, --install-missing only
 # those not installed (no apt call when none is missing). --reuse-runtime
-# keeps the AxRuntime build in WORK when it comes from AXRT_SHA, CONTRIB_SHA
-# and the same patches (its logs record them); DOpus5 is built clean anyway.
+# keeps the AxRuntime build in WORK when it comes from the same submodule
+# files and CONTRIB_SHA (its logs record them); DOpus5 is built clean anyway.
 #
 # Environment:
 #   WORK      work directory for AxRT sources and build (default ~/axrt-work);
 #             the AxRT build tree in it is deleted and rebuilt
 #   JOBS      parallel make jobs (default: nproc)
-#
-# The alt-runtime branch of deadwood2/AROS is rebased from time to time, so
-# AXRT_SHA can disappear from GitHub. --axrt-archive takes a tar(.gz) made by
-# `git archive AXRT_SHA` instead; the commit id stored in it must match.
 #
 # The %fetch rules of the AxRT build download the sources of its ports into
 # $WORK/portssources once. Seed zlib from the AROS source cache so the AROS
@@ -34,8 +35,6 @@
 set -euo pipefail
 export LC_ALL=C.UTF-8
 
-AXRT_REPO=https://github.com/deadwood2/AROS.git
-AXRT_SHA=02753ed87d22c5431a4c4e3bd12a9c7e62195449
 CONTRIB_REPO=https://github.com/aros-development-team/contrib.git
 CONTRIB_SHA=a164e1ce270da2e4fda9480d61f7e73f7a11efb6
 ZLIB_CACHE=https://raw.githubusercontent.com/aros-development-team/external-sources/d4b2569b8374ce07aec4498dcf279b79e395225c/zlib.tar.gz
@@ -56,14 +55,12 @@ DEPS=(git gcc g++ make gawk bison flex bzip2 netpbm autoconf automake
 TEST_DEPS=(xvfb xdotool x11-apps x11-utils procps shared-mime-info librsvg2-common)
 
 DOPUS_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+AXRT_DIR=$DOPUS_DIR/third_party/AxRuntime
 WORK=${WORK:-$HOME/axrt-work}
 JOBS=${JOBS:-$(nproc)}
 install_deps=no
 install_missing=no
 reuse_runtime=no
-axrt_archive=
-axrt_patch=$DOPUS_DIR/axrt/patches/axruntime.diff
-chooser_patch=$DOPUS_DIR/axrt/patches/file-chooser.diff
 ports_sources=
 run_tests=no
 
@@ -72,8 +69,6 @@ while [[ $# -gt 0 ]]; do
     --install-deps) install_deps=yes; shift ;;
     --install-missing) install_missing=yes; shift ;;
     --reuse-runtime) reuse_runtime=yes; shift ;;
-    --axrt-archive) axrt_archive=$(realpath "$2"); shift 2 ;;
-    --axrt-patch) axrt_patch=$(realpath "$2"); shift 2 ;;
     --ports-sources) ports_sources=$(realpath "$2"); shift 2 ;;
     --test) run_tests=yes; shift ;;
     *) echo "build-all: unknown argument $1" >&2; exit 2 ;;
@@ -134,18 +129,42 @@ if [[ ${#missing[@]} -gt 0 ]]; then
     exit 1
 fi
 
+step "AxRuntime sources (third_party/AxRuntime)"
+if [[ ! -f $AXRT_DIR/configure ]]; then
+    if git -C "$DOPUS_DIR" rev-parse --git-dir > /dev/null 2>&1; then
+        git -C "$DOPUS_DIR" submodule update --init --depth 1 third_party/AxRuntime
+    fi
+    [[ -f $AXRT_DIR/configure ]] || { echo "build-all: no AxRuntime sources in $AXRT_DIR" >&2; exit 1; }
+fi
+# The files of the submodule (names, executable bits, links and contents)
+# name the runtime they build; a commit, where git knows it, goes into the
+# logs too
+axrt_source=$(cd "$AXRT_DIR" && {
+    find . -path ./.git -prune -o -type f -perm -u+x -printf 'x %p\n' -o -type l -printf 'l %p %l\n' | LC_ALL=C sort
+    find . -path ./.git -prune -o -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum
+} | sha256sum | cut -d' ' -f1)
+axrt_commit=unknown
+if [[ -e $AXRT_DIR/.git ]]; then
+    axrt_commit=$(git -C "$AXRT_DIR" rev-parse HEAD)
+    [[ -z $(git -C "$AXRT_DIR" status --porcelain) ]] || axrt_commit="$axrt_commit with local changes"
+fi
+echo "AxRuntime $axrt_commit, files $axrt_source"
+
 mkdir -p "$WORK" "$LOGS"
 cd "$WORK"
 
-# runtime_kept: the AxRuntime build in WORK comes from the pinned sources and
-# the current patches
-recorded() { awk -v name="$1" '$2 == name { print $1 }' "$LOGS/axrt-patch.sha256" 2>/dev/null; }
+# copy_sources: the files of the submodule in WORK/AROS, where the build adds
+# AROS-Contrib and resets the time stamps
+copy_sources() {
+    rsync -a --delete --exclude .git "$AXRT_DIR/" AROS/
+}
+
+# runtime_kept: the AxRuntime build in WORK comes from the same submodule
+# files and AROS-Contrib commit
 runtime_kept() {
     [[ $reuse_runtime == yes && -f $LOGS/versions.txt ]] &&
-        grep -qx "AXRT_SHA=$AXRT_SHA" "$LOGS/versions.txt" &&
-        grep -qx "CONTRIB_SHA=$CONTRIB_SHA" "$LOGS/versions.txt" &&
-        [[ $(sha256sum < "$axrt_patch" | cut -d' ' -f1) == "$(recorded axrt.patch)" ]] &&
-        [[ $(sha256sum < "$chooser_patch" | cut -d' ' -f1) == "$(recorded file-chooser.patch)" ]] || return 1
+        grep -qx "AXRT_SOURCE=$axrt_source" "$LOGS/versions.txt" &&
+        grep -qx "CONTRIB_SHA=$CONTRIB_SHA" "$LOGS/versions.txt" || return 1
     for f in lib/libaxrt-4.0.so lib/axrt.specs lib/axrt.ld include/proto/xadmaster.h; do
         [[ -f $SDK/$f ]] || return 1
     done
@@ -153,30 +172,8 @@ runtime_kept() {
 }
 
 build_runtime() {
-    step "AxRuntime sources $AXRT_SHA"
-    if [[ -n $axrt_archive ]]; then
-        id=$( (gzip -dc "$axrt_archive" 2>/dev/null || cat "$axrt_archive") | git get-tar-commit-id || true)
-        if [[ $id != "$AXRT_SHA" ]]; then
-            echo "build-all: $axrt_archive holds commit '${id:-none}', expected $AXRT_SHA" >&2
-            exit 1
-        fi
-        rm -rf AROS
-        mkdir AROS
-        tar -xf "$axrt_archive" -C AROS
-    else
-        fetch_commit AROS "$AXRT_REPO" "$AXRT_SHA"
-    fi
-
-    step "apply AxRuntime changes"
-    git -C AROS apply --check "$axrt_patch"
-    git -C AROS apply "$axrt_patch"
-    if ! git -C AROS apply --reverse --check "$chooser_patch" 2>/dev/null; then
-        git -C AROS apply --check "$chooser_patch"
-        git -C AROS apply "$chooser_patch"
-    fi
-    cp "$axrt_patch" "$LOGS/axrt.patch"
-    cp "$chooser_patch" "$LOGS/file-chooser.patch"
-    (cd "$LOGS" && sha256sum axrt.patch file-chooser.patch > axrt-patch.sha256)
+    step "copy of the AxRuntime sources ($WORK/AROS)"
+    copy_sources
 
     step "AROS-Contrib xad sources $CONTRIB_SHA"
     fetch_commit AROS/contrib "$CONTRIB_REPO" "$CONTRIB_SHA" workbench/libs/xad
@@ -231,9 +228,9 @@ build_runtime() {
     (cd "$WORK/portssources" && find . -type f ! -name '.*' -exec sha256sum {} + | sort -k2) \
         > "$LOGS/portssources.sha256"
     {
-        echo "AXRT_SHA=$AXRT_SHA"
+        echo "AXRT_SOURCE=$axrt_source"
+        echo "AXRT_COMMIT=$axrt_commit"
         echo "CONTRIB_SHA=$CONTRIB_SHA"
-        echo "axrt sources: ${axrt_archive:-$AXRT_REPO}"
         gcc --version | head -n 1
         ld --version | head -n 1
         grep -E '^(PRETTY_NAME)=' /etc/os-release
@@ -241,7 +238,10 @@ build_runtime() {
 }
 
 if runtime_kept; then
-    step "AxRuntime: the build in $WORK comes from the pinned sources and these patches, kept"
+    step "AxRuntime: the build in $WORK comes from these sources, kept"
+    # prepare-run.sh and make-deb.sh read files of the sources (a restored
+    # build, e.g. from a CI cache, may come without them)
+    [[ -f AROS/arch/all-runtimelinux/boot/deb/libaxrt/buildusersys.sh ]] || copy_sources
 else
     build_runtime
 fi
