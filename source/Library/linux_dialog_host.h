@@ -33,6 +33,8 @@ typedef struct DialogHost DialogHost;
 #define DIALOGHOST_FIELD 8	 /* one form field: *value is its index */
 #define DIALOGHOST_ITEMS 9	 /* one list field and the number of its items */
 #define DIALOGHOST_ITEM 10	 /* one item of a list field */
+#define DIALOGHOST_LOOKUP 11 /* a key description for Key Finder */
+#define DIALOGHOST_RAWKEY 12 /* captured raw code (high word) and qualifiers (low word) */
 #define DIALOGHOST_GONE 4	 /* the helper ended without an answer */
 
 /* Is program (a host path) a file DOpus may run? */
@@ -129,6 +131,8 @@ enum DialogTextOption {
 	DIALOG_TEXT_RIGHT = 8,
 	DIALOG_TEXT_READ_ONLY = 16,
 	DIALOG_TEXT_HISTORY = 32,
+	DIALOG_TEXT_SAVE_FILE = 64,			 /* Browse for an output path in a file field */
+	DIALOG_TEXT_CONFIRM_IN_CALLER = 128, /* Confirm the final path when the form is accepted. */
 };
 
 struct DialogForm
@@ -140,11 +144,28 @@ struct DialogForm
 	int button_count, field_count, default_button, cancel_button;
 	int modal, latin2, changes_only;
 	int focus_field;
+	int action_choice, inactive_value; /* 1-based combo field controlling inactive_buttons */
+	unsigned int inactive_buttons;	   /* button indices as a bit mask */
 	const struct DialogPen *pens;
 	int pen_count;
+	/* Optional page names in tab order, terminated by NULL. The first
+	   page also names their shared entry in the sidebar. */
+	const char *const *tabs;
+	int preferences_window; /* Start larger and show scrollbars wherever settings overflow. */
 };
 
 DialogHost *dialoghost_form(const char *program, const struct DialogForm *form);
+int dialoghost_list_append(DialogHost *dialog, const char *row, int first);
+int dialoghost_form_accept(DialogHost *dialog);
+
+/* A Key Finder stays open across searches. SHOWN carries its X window ID. */
+DialogHost *dialoghost_keyfinder(const char *program,
+								 const char *title,
+								 const char *key,
+								 const char *found,
+								 int latin2);
+enum KeyFinderText { KEYFINDER_KEY, KEYFINDER_FOUND, KEYFINDER_LINE };
+int dialoghost_keyfinder_text(DialogHost *dialog, enum KeyFinderText part, const char *text);
 
 struct DialogProgress
 {

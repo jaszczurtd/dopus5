@@ -76,13 +76,14 @@ int linux_dialog_form_loop(struct DialogForm *form,
 		int event = dialoghost_read(dialog,
 									50,
 									&value,
-									next < form->field_count ? values[next] : NULL,
-									next < form->field_count ? capacities[next] : 0);
+									values && next < form->field_count ? values[next] : NULL,
+									values && next < form->field_count ? capacities[next] : 0);
 		if (event == DIALOGHOST_SHOWN)
 			shown = TRUE;
 		else if (event == DIALOGHOST_FIELD && next < form->field_count && value == next)
 			++next;
-		else if (event == DIALOGHOST_BUTTON && value >= 0 && value < form->button_count && next == form->field_count)
+		else if (event == DIALOGHOST_BUTTON && value >= 0 && value < form->button_count &&
+				 (!values || next == form->field_count))
 		{
 			result = value;
 			break;

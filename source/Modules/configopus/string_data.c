@@ -66,7 +66,7 @@ static const struct
 	{MSG_ENVIRONMENT_OPTIONS_ICONPOS, "Store icon positions in .info files"},
 	{MSG_ENVIRONMENT_OPTIONS_REMOVE_OPUS, "Remove DOpus positions from .info files"},
 	{MSG_SETTINGS_TRAP_MORE, "Open files of the More tool in DOpus"},
-	{MSG_ENVIRONMENT_HIDDEN_DRIVES, "Hidden disks and media..."},
+	{MSG_ENVIRONMENT_HIDDEN_DRIVES, "Hidden disks and media"},
 };
 	#define LINUX_TEXTS (sizeof(linux_texts) / sizeof(linux_texts[0]))
 

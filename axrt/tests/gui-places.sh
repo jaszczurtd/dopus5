@@ -101,10 +101,11 @@ while pos + 8 <= len(d):
 }
 saved() { [[ $(stat -c %Y "$ENV_FILE" 2>/dev/null) != "$before" ]]; }
 strip() { screen_part 0 0 205 75 | md5sum; }
+is() { [[ $(strip) == "$1" ]]; }
 isnt() { [[ $(strip) != "$1" ]]; }
 
 # places_page: Settings/Environment... in GTK, the Device List page (the
-# fifth from the end of the page list); then the keys of the page
+# fourth from the end of the page list); its first tab edits the places
 gtk_env_editor() {
     local window
     window=$(env_editor) && xprop -id "$window" WM_CLASS | grep -q '"dopus-dialog"' && printf '%s\n' "$window"
@@ -119,7 +120,7 @@ places_page() {
     eval "$(window_shell "$editor")"
     xd mousemove $((X + 50)) $((Y + 24)) click 1; pause 0.5
     xd key End; pause 0.5
-    for _ in 1 2 3 4; do xd key Up; pause 0.3; done
+    for _ in 1 2 3; do xd key Up; pause 0.3; done
     pause 1
 }
 # place_row <Home|End>: the first or the last row of the place list (the
@@ -130,6 +131,13 @@ close_editor() {
     xd key "$1"
     wait_until "$(scaled 20)" no_env_editor || return 1
     pause 3
+}
+# DOpusTestPlace: is the first checkbox on the Hidden disks and media tab.
+toggle_desktop_medium() {
+    places_page || return 1
+    xd mousemove $((X + 300)) $((Y + 22)) click 1; pause 0.5
+    xd mousemove $((X + 240)) $((Y + 71)) click 1; pause 0.5
+    close_editor "$1"
 }
 add_place() { # <name> <directory>, over what the entries hold
     xd key alt+n; pause 0.3; xd key ctrl+a; xd type --delay 40 "$1"
@@ -235,6 +243,14 @@ if python3 "$MOUNTNS" "$DOPUS_PID" mount /mnt "$MEDIUM" /mnt/c 2>/dev/null; then
     n=$(devlist_count)
     [[ $n == $((c + 1)) ]] || r=1
     step "Show mounted media on shows it again" $r "($n rows)"
+    r=1
+    toggle_desktop_medium alt+s && wait_until "$(scaled 15)" is "$empty" && r=0
+    n=$(devlist_count)
+    [[ $n == $((c + 1)) ]] || r=1
+    step "Save on the Hidden disks and media tab hides the desktop icon and keeps the device list entry" $r
+    r=1
+    toggle_desktop_medium alt+u && wait_until "$(scaled 15)" isnt "$empty" && r=0
+    step "clearing the saved checkbox on the second tab restores the desktop icon" $r
     # the lister leaves the medium, which then unmounts
     goto_dir left "$P"
     for _ in 1 2 3; do

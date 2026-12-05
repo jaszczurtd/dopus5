@@ -989,13 +989,16 @@ if want gui; then
         gui_test "$log" gui-gone.sh
         gui_test "$log" gui-execute.sh
         gui_test "$log" gui-menus.sh
+        gui_test "$log" gui-resize.sh
         gui_test "$log" gui-wrap.sh
         gui_test "$log" gui-info.sh
         gui_test "$log" gui-longnames.sh
         gui_test "$log" gui-shell.sh
+        gui_test "$log" gui-shell-batches.sh
         gui_test "$log" gui-filereq.sh
         gui_test "$log" gui-drag.sh
         gui_test "$log" gui-hotkey.sh
+        gui_test "$log" gui-dialog-input.sh "$run/DOpus5/dopus-dialog"
         # windows next to a Linux program: needs the window manager
         [[ -n $wm ]] && gui_test "$log" gui-windows.sh
         # the window frames of the Linux desktop: needs the window manager
@@ -1005,6 +1008,7 @@ if want gui; then
         # saves the environment
         gui_test "$log" gui-environment.sh
         gui_test "$log" gui-banks.sh
+        gui_test "$log" gui-scripts.sh
         # closes the listers of the other tests: last
         gui_test "$log" gui-dual.sh
         stop_dopus gui 120

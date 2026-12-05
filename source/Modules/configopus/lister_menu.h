@@ -84,6 +84,9 @@ Att_Node *lister_menu_add_item(lister_menu_data *data, Att_Node *insert);
 void lister_menu_build_buttons(lister_menu_data *data);
 Att_Node *lister_menu_new_item(lister_menu_data *, Cfg_ButtonFunction *, Cfg_Button *);
 void lister_menu_set_name(lister_menu_data *data, char *name);
+#ifdef DOPUS_AXRT
+BOOL config_native_scripts(lister_menu_data *, Cfg_ButtonBank **, IPCMessage **);
+#endif
 void scripts_check_bank(lister_menu_data *data);
 void lister_menu_fix_functionlist(lister_menu_data *data);
 void lister_menu_del_item(lister_menu_data *data, Att_Node *item);

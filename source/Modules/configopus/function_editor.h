@@ -47,6 +47,11 @@ typedef struct
 	ULONG a4;
 
 	ULONG pad;
+#ifdef DOPUS_AXRT
+	BOOL native_list;
+	short native_close; /* 1 accepts edits on IPC_QUIT, -1 discards them. */
+	IPCMessage **native_quit_reply;
+#endif
 } FunctionStartup;
 
 #define FUNCEDF_NO_KEY (1 << 0)
@@ -109,11 +114,16 @@ extern ObjectDef _function_editor_label_objects[], _function_editor_image_object
 #ifndef __amigaos3__
 	#pragma pack(2)
 #endif
+#ifdef DOPUS_AXRT
+	#define FUNCED_INSTRUCTION_SIZE 1024
+#else
+	#define FUNCED_INSTRUCTION_SIZE 256
+#endif
 typedef struct _FunctionEntry
 {
 	Att_Node *node;	   // Points back to node
 	int type;		   // Entry type
-	char buffer[256];  // Entry buffer
+	char buffer[FUNCED_INSTRUCTION_SIZE];
 } FunctionEntry;
 #ifndef __amigaos3__
 	#pragma pack()
@@ -187,6 +197,8 @@ void funced_check_flag(ULONG *, ULONG);
 void funced_edit_insertstring(ObjectList *, ULONG, char *, struct Library *, struct Library *);
 void funced_store_edits(FuncEdData *);
 void funced_init_gads(FuncEdData *);
+short funced_command_type(IPTR, const char *);
+Att_List *funced_command_list(FunctionStartup *, short, short, const char *, BOOL *);
 BOOL funced_command_req(FuncEdData *, char *, short);
 void funced_appmsg(FuncEdData *, struct AppMessage *);
 short funced_appmsg_arg(struct WBArg *, char *, struct Library *);

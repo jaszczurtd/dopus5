@@ -1034,7 +1034,7 @@ void buttoned_end_drag(ButtonEdData *data, BOOL ok)
 				{
 					// Copy function data
 					entry->type = ins->type;
-					strcpy(entry->buffer, ins->string);
+					stccpy(entry->buffer, ins->string, sizeof(entry->buffer));
 
 					// First?
 					if (!first)

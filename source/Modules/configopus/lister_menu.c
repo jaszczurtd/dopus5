@@ -20,7 +20,7 @@ IPTR LIBFUNC L_Config_Menu(REG(a0, char *menu_name),
 {
 #ifdef DOPUS_AXRT
 	IPTR native_result;
-	if (type == TYPE_HOTKEYS && config_native_bank(ipc, def_bank, menu_name, title, TRUE, &native_result))
+	if (type == TYPE_HOTKEYS && config_native_bank(ipc, def_bank, menu_name, title, TRUE, command_list, &native_result))
 		return native_result;
 #endif
 	lister_menu_data *data;
@@ -60,6 +60,23 @@ IPTR LIBFUNC L_Config_Menu(REG(a0, char *menu_name),
 		lister_menu_close(data, 1);
 		return 0;
 	}
+
+#ifdef DOPUS_AXRT
+	if (type == TYPE_SCRIPTS)
+	{
+		if (config_native_scripts(data, &ret_code, &quit_msg))
+		{
+			if (ret_code)
+				strlcpy(menu_name, data->menu_name, sizeof(data->menu_name));
+			data->old_pos = data->window_pos;
+			lister_menu_close(data, !ret_code);
+			IPC_Reply(quit_msg);
+			return (IPTR)ret_code;
+		}
+		CloseButtonBank(data->restore_bank);
+		data->restore_bank = NULL;
+	}
+#endif
 
 	// Open window
 	if (!(lister_menu_open(data, screen)))
@@ -868,9 +885,10 @@ Cfg_ButtonBank *lister_menu_load_menu(lister_menu_data *data, Cfg_ButtonBank *ba
 	if (bank)
 		data->bank = CopyButtonBank(bank);
 
-	// Get path
-	if (!path)
-		path = data->menu_name;
+	// Preserve the input path while replacing the bank and its stored name.
+	char requested[sizeof(data->menu_name)];
+	stccpy(requested, path ? path : data->menu_name, sizeof(requested));
+	path = requested;
 
 	// No valid bank
 	if (!data->bank)
@@ -1620,7 +1638,7 @@ void lister_menu_build_buttons(lister_menu_data *data)
 
 	// Go through entries
 	for (node = (Att_Node *)data->menu_list->list.lh_Head, data->bank->window.rows = 0; node->node.ln_Succ;
-		 node = (Att_Node *)node->node.ln_Succ, ++data->bank->window.rows)
+		 node = (Att_Node *)node->node.ln_Succ)
 	{
 		Cfg_Button *button = (Cfg_Button *)node->data;
 		Cfg_ButtonFunction *func;
@@ -1648,6 +1666,7 @@ void lister_menu_build_buttons(lister_menu_data *data)
 			continue;
 
 		// Add this button to the button list
+		++data->bank->window.rows;
 		AddTail(&data->bank->buttons, (struct Node *)button);
 
 		// For hotkeys, we have to take tabs out of names
@@ -1758,7 +1777,6 @@ void lister_menu_set_name(lister_menu_data *data, char *name)
 void scripts_check_bank(lister_menu_data *data)
 {
 	Att_Node *node;
-	short a;
 	struct DOpusLocale english;
 
 	// Copy locale and clear catalog pointer
@@ -1781,8 +1799,8 @@ void scripts_check_bank(lister_menu_data *data)
 	}
 
 	// Add script entries
-	for (a = MSG_SCRIPTS_STARTUP, node = (Att_Node *)data->script_list->list.lh_Head; node->node.ln_Succ;
-		 node = (Att_Node *)node->node.ln_Succ, a++)
+	for (node = data->script_list ? (Att_Node *)data->script_list->list.lh_Head : NULL; node && node->node.ln_Succ;
+		 node = (Att_Node *)node->node.ln_Succ)
 	{
 		BOOL ok = 1;
 		Cfg_ButtonFunction *func = 0;
@@ -1790,13 +1808,17 @@ void scripts_check_bank(lister_menu_data *data)
 		Cfg_Button *button;
 
 		// Get name (in English)
-		english_name = (a < MSG_SCRIPTS_LAST) ? (char *)GetString(&english, a) : node->node.ln_Name;
+		english_name = node->node.ln_Name;
 
 		// Different locale?
-		if (locale->li_Catalog && a < MSG_SCRIPTS_LAST)
-			locale_name = GetString(locale, a);
-		else
-			locale_name = english_name;
+		locale_name = english_name;
+		if (locale->li_Catalog)
+			for (int id = MSG_SCRIPTS_STARTUP; id < MSG_SCRIPTS_LAST; ++id)
+				if (!stricmp(english_name, (const char *)GetString(&english, id)))
+				{
+					locale_name = GetString(locale, id);
+					break;
+				}
 
 		// See if button already exists
 		for (button = (Cfg_Button *)data->bank->buttons.lh_Head; button->node.ln_Succ;
@@ -1845,8 +1867,9 @@ void scripts_check_bank(lister_menu_data *data)
 		}
 	}
 
-	// Default name
-	strcpy(data->menu_name, "DOpus5:Buttons/Scripts");
+	// Default name for a new bank
+	if (!data->menu_name[0])
+		strcpy(data->menu_name, "DOpus5:Buttons/Scripts");
 }
 
 // Fix colours in function list

@@ -49,10 +49,10 @@ int main(int argc, char **argv)
 	if (argc < 2)
 		return (RETURN_ERROR);
 
-	if (argc < 3)
-		sprintf(buffer, "\"%s\"", argv[1]);
-	else
-		sprintf(buffer, "\"%s\" \"%s\"", argv[1], argv[2]);
+	int length = argc < 3 ? snprintf(buffer, sizeof(buffer), "\"%s\"", argv[1])
+						  : snprintf(buffer, sizeof(buffer), "\"%s\" \"%s\"", argv[1], argv[2]);
+	if (length < 0 || (size_t)length >= sizeof(buffer))
+		return RETURN_ERROR;
 
 	// Open dopus library
 	if (!(DOpusBase = OpenLibrary("DOpus5:Libs/dopus5.library", LIB_VERSION)))

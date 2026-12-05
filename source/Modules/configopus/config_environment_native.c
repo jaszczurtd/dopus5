@@ -962,6 +962,8 @@ static DialogHost *open_form(const char *program,
 	for (unsigned int i = 0; i < extra_count; ++i)
 		add_extra_field(form_data, EXTRA_FIELDS_START + i, &edits[i]);
 	env_pens(form_data, config, screen, pen_table);
+	const char *tabs[] = {
+		GetString(locale, MSG_LINUX_DEVICE_LIST), GetString(locale, MSG_ENVIRONMENT_HIDDEN_DRIVES), NULL};
 	const struct DialogForm form = {
 		.title = GetString(locale, MSG_ENVIRONMENT_TITLE),
 		.buttons = buttons,
@@ -974,6 +976,8 @@ static DialogHost *open_form(const char *program,
 		.changes_only = TRUE,
 		.pens = form_data->pens,
 		.pen_count = LAST_PEN + 1,
+		.tabs = tabs,
+		.preferences_window = TRUE,
 	};
 	DialogHost *dialog = dialoghost_form(program, &form);
 	FreeVec(paths);

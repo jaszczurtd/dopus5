@@ -25,6 +25,23 @@ echo x > "$D/target.txt"; ln -s "$D/target.txt" "$S/zlink"
 nothing_ran() { [[ -z $(find "$W" -name 'pwned*') ]]; }
 LONG=$(printf 'x%.0s' $(seq 1 560))
 
+# A doubled opening brace encodes one literal byte. The editor can save
+# longer source instructions when the expanded command fits the configured limit.
+literal=$(printf '%0360d' 0)
+literal=${literal//0/\{}
+encoded=${literal//\{/\{\{}
+shell_template="printf '%s' '' > size1023.txt"
+long_digits=$((1023 - ${#shell_template}))
+long_value=$(printf "%0${long_digits}d" 0)
+var_value=$(printf '%0700d' 0)
+var_file=$RUN_DIR/USERSYS/Prefs/Env-Archive/DOpusShellLimitTest
+printf '%s' "$var_value" > "$var_file"
+line_at_limit() {
+    local prefix="printf complete > $2" pad
+    printf -v pad '%*s' "$(($1 - ${#prefix}))" ''
+    printf '%s%s' "$prefix" "$pad"
+}
+
 # a destination lister on the right, the source on the left
 lister_window right > /dev/null || { xd mousemove 1100 600 click --repeat 2 --delay 200 1; pause 2; }
 goto_dir right "$D"
@@ -42,7 +59,13 @@ load_bank "$BANK" "Shell test" \
     "long|0|1|printf '<%s>' {f} > long.txt # $LONG" \
     "term|65537|1|echo terminal-\$((40 + 2))" \
     "dest|64|1|pwd > pwd.txt" \
-    "file|2|1|echo output-to-file" && r=0
+    "file|2|1|echo output-to-file" \
+    "encoded|32|1|printf '%s' '$encoded' > complete.txt" \
+    "511|32|1|$(line_at_limit 511 size511.txt)" \
+    "512|32|1|$(line_at_limit 512 size512.txt){vDOpusShellUnsetTest}" \
+    "513|32|1|$(line_at_limit 513 size513.txt)" \
+    "1023|32|1|printf '%s' '$long_value' > size1023.txt" \
+    "var|32|1|printf '%s' '{vDOpusShellLimitTest}' > variable.txt" && r=0
 step "the test bank opens" $r
 eval "$(test_bank_window "Shell test")"
 bx=$((X + WIDTH / 2)) by=$((Y + 13))
@@ -104,6 +127,70 @@ r=1; wait_until "$(scaled 15)" reader && r=0
 step "output to a file goes to the text viewer" $r
 r=1; close_reader 'sh-out' && r=0
 step "the text viewer closes" $r
+
+press 10
+r=1; wait_until "$(scaled 10)" got "$S/complete.txt" && [[ $(cat "$S/complete.txt") == "$literal" ]] && r=0
+step "a source instruction longer than 512 bytes expands and executes in full" $r
+
+for n in 511 512; do
+    press "$((n - 500))"
+    r=1; wait_until "$(scaled 10)" got "$S/size$n.txt" && [[ $(cat "$S/size$n.txt") == complete ]] && r=0
+    step "a $n-byte command fits the configured 512-byte limit" $r
+done
+press 13
+pause 2
+r=1; [[ ! -e $S/size513.txt ]] && r=0
+step "an over-limit literal command is refused as a whole" $r
+press 15
+pause 2
+r=1; [[ ! -e $S/variable.txt ]] && r=0
+step "a variable that expands beyond the limit is refused as a whole" $r
+
+# GTK Environment, Terminal page, Max. line length. Use applies the value
+# only to this session. Restore the original limit before the next test.
+set_line_limit() {
+    local editor
+    screen_menu 158 186 96
+    wait_until "$(scaled 20)" env_editor >/dev/null || { echo "Environment did not open"; return 1; }
+    editor=$(env_editor)
+    wait_until "$(scaled 5)" focus_gtk_window "$editor" || { echo "Environment did not gain focus"; return 1; }
+    xd mousemove --window "$editor" 46 25 click 1 key Home
+    xd key --repeat 11 --delay 100 Down
+    pause 0.6
+    xd key alt+l ctrl+a ctrl+c
+    pause 0.3
+    local current
+    current=$(timeout 3 "$CLIPBOARD_PEER" read)
+    if [[ $current != "$2" ]]; then
+        echo "Expected Max. line length $2, read '$current'"
+        xd key Escape
+        return 1
+    fi
+    xd key ctrl+a BackSpace
+    xd type --clearmodifiers --delay 60 "$1"
+    xd key ctrl+a ctrl+c; pause 0.3
+    current=$(timeout 3 "$CLIPBOARD_PEER" read)
+    if [[ $current != "$1" ]]; then
+        echo "Expected the edited limit $1, read '$current'"
+        xd key Escape
+        return 1
+    fi
+    xd key Tab
+    pause 0.3; xd key alt+u
+    wait_until "$(scaled 12)" no_env_editor
+}
+r=1; var_result=1
+if set_line_limit 1024 512; then
+    press 14
+    wait_until "$(scaled 10)" got "$S/size1023.txt" && [[ $(cat "$S/size1023.txt") == "$long_value" ]] && r=0
+    press 15
+    wait_until "$(scaled 10)" got "$S/variable.txt" && [[ $(cat "$S/variable.txt") == "$var_value" ]] && var_result=0
+fi
+step "raising Max. line length executes the entire 1023-byte instruction" $r
+step "a 700-byte variable expands in full at the higher limit" $var_result
+rm -f -- "$var_file"
+r=1; set_line_limit 512 1024 && r=0
+step "the default command line limit is restored" $r
 
 # the other tests need the screen as it was
 r=1; close_bank "$BANK" "Shell test" && r=0

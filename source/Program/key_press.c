@@ -24,6 +24,11 @@ For more information on Directory Opus for Windows please see:
 #include "dopus.h"
 #include "key_finder.h"
 #include <proto/configopus.h>
+#ifdef DOPUS_AXRT
+	#include "../Library/linux_dialog.h"
+	#include "../Library/linux_dialog_host.h"
+	#include "../Library/linux_window_host.h"
+#endif
 
 // Match a key press against a function
 // Really should have some locking in here!
@@ -243,6 +248,162 @@ Cfg_Function *match_function_key_list(UWORD code, UWORD qual, Cfg_ButtonBank *ba
 	return 0;
 }
 
+// Read the same function description for the Intuition and GTK finders.
+static ULONG keyfinder_lookup(IX *ix, Att_List *lines)
+{
+	ULONG match = KEYMATCH_INVALID;
+	Att_RemList(lines, REMLIST_SAVELIST);
+	if (!ix)
+		return match;
+	Cfg_Function *function = match_function_key(ix->ix_Code, ix->ix_Qualifier, NULL, NULL, WINDOW_UNKNOWN, &match);
+	if (!function)
+		return match;
+#ifndef __amigaos3__
+	struct Library *ConfigOpusBase;
+	#ifdef __amigaos4__
+	struct ConfigOpusIFace *IConfigOpus;
+	#endif
+#endif
+	// Get config library
+	if ((ConfigOpusBase = OpenModule(config_name))
+#ifdef __amigaos4__
+		&& (IConfigOpus = (struct ConfigOpusIFace *)GetInterface(ConfigOpusBase, "main", 1, NULL))
+#endif
+	)
+	{
+		// Export function as ASCII to temporary file
+		if (FunctionExportASCII("t:keyfinder.tmp", 0, function, 0))
+		{
+			APTR in;
+
+			// Open exported file
+			if ((in = OpenBuf("t:keyfinder.tmp", MODE_OLDFILE, 2048)))
+			{
+				char line[512];
+
+				// Read lines from file
+				while (ReadBufLine(in, line, 512) >= 0)
+				{
+					// Add node to function list
+					Att_NewNode(lines, line, 0, 0);
+				}
+
+				// Close file
+				CloseBuf(in);
+			}
+
+			// Delete temporary file
+			DeleteFile("t:keyfinder.tmp");
+		}
+
+// Close library
+#ifdef __amigaos4__
+		DropInterface((struct Interface *)IConfigOpus);
+#endif
+		CloseLibrary(ConfigOpusBase);
+	}
+	else
+		CloseLibrary(ConfigOpusBase);  // In case module opens & interface doesn't
+	return match;
+}
+
+#ifdef DOPUS_AXRT
+static uint32_t finder_xid;
+
+BOOL keyfinder_native_focused(void)
+{
+	uint32_t xid = DOPUS_ATOMIC_LOAD(finder_xid);
+	return xid && linux_window_has_focus(xid);
+}
+
+static BOOL keyfinder_result(DialogHost *dialog, IX *ix, Att_List *lines)
+{
+	ULONG match = keyfinder_lookup(ix, lines);
+	if (!dialoghost_keyfinder_text(dialog, KEYFINDER_FOUND, GetString(&locale, MSG_KEYFINDER_TYPE_INVALID + match)))
+		return FALSE;
+	for (Att_Node *node = (Att_Node *)lines->list.lh_Head; node->node.ln_Succ; node = (Att_Node *)node->node.ln_Succ)
+		if (!dialoghost_keyfinder_text(dialog, KEYFINDER_LINE, node->node.ln_Name))
+			return FALSE;
+	return TRUE;
+}
+
+static BOOL keyfinder_native(IPCData *ipc, Att_List *lines)
+{
+	IX ix;
+	char program[512], fonts[4], key[321];
+	if (!linux_dialog_program(program, sizeof(program)))
+		return FALSE;
+	BOOL latin2 = GetVar("dopus/LinuxFonts", fonts, sizeof(fonts), GVF_GLOBAL_ONLY) > 0 && fonts[0] == '1';
+	DialogHost *dialog = dialoghost_keyfinder(program,
+											  GetString(&locale, MSG_KEYFINDER_TITLE),
+											  GetString(&locale, MSG_KEYFINDER_KEY),
+											  GetString(&locale, MSG_KEYFINDER_FOUND),
+											  latin2);
+	if (!dialog)
+		return FALSE;
+	BOOL shown = FALSE, quit = FALSE;
+	int idle = 0;
+	while (!quit && (shown || idle < 100))
+	{
+		IPCMessage *msg;
+		while ((msg = (IPCMessage *)GetMsg(ipc->command_port)))
+		{
+			switch (msg->command)
+			{
+			case IPC_ABORT:
+			case IPC_QUIT:
+			case IPC_HIDE:
+				quit = TRUE;
+				break;
+			case IPC_SHOW:
+			case IPC_ACTIVATE:
+				dialoghost_activate(dialog);
+				break;
+			case KFIPC_KEYCODE:
+				BuildKeyString(msg->flags >> 16, msg->flags, ((IPTR)msg->data) >> 16, (IPTR)msg->data, key);
+				ix.ix_Code = msg->flags >> 16;
+				ix.ix_Qualifier = msg->flags;
+				if (!dialoghost_keyfinder_text(dialog, KEYFINDER_KEY, key) || !keyfinder_result(dialog, &ix, lines))
+					quit = TRUE;
+				break;
+			}
+			IPC_Reply(msg);
+		}
+		if (quit)
+			break;
+		int value;
+		int event = dialoghost_read(dialog, 50, &value, key, sizeof(key));
+		if (event == DIALOGHOST_SHOWN)
+		{
+			DOPUS_ATOMIC_STORE(finder_xid, (uint32_t)value);
+			DOPUS_ATOMIC_OR(GUI->flags2, GUIF2_KEY_FINDER);
+			shown = TRUE;
+		}
+		else if (event == DIALOGHOST_LOOKUP)
+		{
+			if (!keyfinder_result(dialog, *key && !ParseIX(key, &ix) ? &ix : NULL, lines))
+				break;
+		}
+		else if (event == DIALOGHOST_RAWKEY)
+		{
+			ix.ix_Code = value >> 16;
+			ix.ix_Qualifier = value;
+			BuildKeyString(ix.ix_Code, ix.ix_Qualifier, 0xffff, 0, key);
+			if (!dialoghost_keyfinder_text(dialog, KEYFINDER_KEY, key) || !keyfinder_result(dialog, &ix, lines))
+				break;
+		}
+		else if (event == DIALOGHOST_NONE)
+			++idle;
+		else
+			break;
+	}
+	DOPUS_ATOMIC_STORE(finder_xid, 0);
+	DOPUS_ATOMIC_AND(GUI->flags2, ~GUIF2_KEY_FINDER);
+	dialoghost_stop(dialog);
+	return shown || quit;
+}
+#endif
+
 // Key Finder
 void key_finder(IPCData *ipc)
 {
@@ -264,6 +425,14 @@ void key_finder(IPCData *ipc)
 	// Allocate function list
 	if (!(func_list = Att_NewList(LISTF_POOL)))
 		return;
+
+#ifdef DOPUS_AXRT
+	if (keyfinder_native(ipc, func_list))
+	{
+		Att_RemList(func_list, 0);
+		return;
+	}
+#endif
 
 	// Show window
 	if (!(window = OpenConfigWindow(&newwin)) || !(objlist = AddObjectList(window, keyfinder_objects)))
@@ -361,87 +530,14 @@ void key_finder(IPCData *ipc)
 		// Process event
 		if (process)
 		{
-			IX ix;
-			char *ptr;
-			Cfg_Function *function = 0;
-			ULONG match_type = KEYMATCH_INVALID;
-
-			// Make window busy
 			SetWindowBusy(window);
-
-			// Get key, see if it's invalid, parse it
-			if (!(ptr = (char *)GetGadgetValue(objlist, GAD_KEYFINDER_KEY)) || !*ptr || ParseIX(ptr, &ix))
-			{
-				// Error
-				DisplayBeep(window->WScreen);
-			}
-
-			// Success, find function
-			else
-				function = match_function_key(ix.ix_Code, ix.ix_Qualifier, 0, 0, WINDOW_UNKNOWN, &match_type);
-
-			// Get type string
-			ptr = GetString(&locale, MSG_KEYFINDER_TYPE_INVALID + match_type);
-
-			// Set type string
-			SetGadgetValue(objlist, GAD_KEYFINDER_FOUND, (IPTR)ptr);
-
-			// Remove function list
 			SetGadgetChoices(objlist, GAD_KEYFINDER_FUNCTION, (APTR)-1);
-
-			// Clear function list
-			Att_RemList(func_list, REMLIST_SAVELIST);
-
-			// Got a function?
-			if (function)
-			{
-#ifndef __amigaos3__
-				struct Library *ConfigOpusBase;
-	#ifdef __amigaos4__
-				struct ConfigOpusIFace *IConfigOpus;
-	#endif
-#endif
-				// Get config library
-				if ((ConfigOpusBase = OpenModule(config_name))
-#ifdef __amigaos4__
-					&& (IConfigOpus = (struct ConfigOpusIFace *)GetInterface(ConfigOpusBase, "main", 1, NULL))
-#endif
-				)
-				{
-					// Export function as ASCII to temporary file
-					if (FunctionExportASCII("t:keyfinder.tmp", 0, function, 0))
-					{
-						APTR in;
-
-						// Open exported file
-						if ((in = OpenBuf("t:keyfinder.tmp", MODE_OLDFILE, 2048)))
-						{
-							char line[512];
-
-							// Read lines from file
-							while (ReadBufLine(in, line, 512) >= 0)
-							{
-								// Add node to function list
-								Att_NewNode(func_list, line, 0, 0);
-							}
-
-							// Close file
-							CloseBuf(in);
-						}
-
-						// Delete temporary file
-						DeleteFile("t:keyfinder.tmp");
-					}
-
-// Close library
-#ifdef __amigaos4__
-					DropInterface((struct Interface *)IConfigOpus);
-#endif
-					CloseLibrary(ConfigOpusBase);
-				}
-				else
-					CloseLibrary(ConfigOpusBase);  // In case module opens & interface doesn't
-			}
+			char *key = (char *)GetGadgetValue(objlist, GAD_KEYFINDER_KEY);
+			IX ix;
+			ULONG match = keyfinder_lookup(key && *key && !ParseIX(key, &ix) ? &ix : NULL, func_list);
+			if (match == KEYMATCH_INVALID)
+				DisplayBeep(window->WScreen);
+			SetGadgetValue(objlist, GAD_KEYFINDER_FOUND, (IPTR)GetString(&locale, MSG_KEYFINDER_TYPE_INVALID + match));
 
 			// Add function list to gadget
 			SetGadgetChoices(objlist, GAD_KEYFINDER_FUNCTION, func_list);

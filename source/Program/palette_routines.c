@@ -297,7 +297,8 @@ void free_colour_table()
 // Workbench screen keeps the MagicWB colours in pens 4-7, as Workbench draws them there
 BOOL remap_icon_images(void)
 {
-	return (BOOL)(!(environment->env->desktop_flags & DESKTOPF_NO_REMAP) && !(GUI->flags2 & GUIF2_MAGICWB_PENS));
+	return (BOOL)(!(environment->env->desktop_flags & DESKTOPF_NO_REMAP) &&
+				  !(DOPUS_ATOMIC_LOAD(GUI->flags2) & GUIF2_MAGICWB_PENS));
 }
 
 // Retrieve custom pen; returns -1 if no exclusive pen is available

@@ -497,6 +497,19 @@ int iconhost_info(const char *path, char separator, int budget_ms, struct IconHo
 	return 1;
 }
 
+int iconhost_disk_space(const char *path, char separator, struct IconHostSpace *space)
+{
+	struct statvfs fs;
+	if (statvfs(path, &fs))
+		return 0;
+	unsigned long long unit = fs.f_frsize;
+	size_text(space->capacity, sizeof(space->capacity), fs.f_blocks * unit, separator);
+	size_text(space->used, sizeof(space->used), (fs.f_blocks - fs.f_bfree) * unit, separator);
+	size_text(space->available, sizeof(space->available), fs.f_bavail * unit, separator);
+	space->read_only = (fs.f_flag & ST_RDONLY) != 0;
+	return 1;
+}
+
 int iconhost_set_mode(const char *path, unsigned int mode, char *error, int len)
 {
 	char buf[256];

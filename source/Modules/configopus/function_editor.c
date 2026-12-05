@@ -1,6 +1,9 @@
 #include "config_lib.h"
 #include <Program/function_data.h>
 #include "config_buttons.h"
+#ifdef DOPUS_AXRT
+	#include "config_native.h"
+#endif
 
 #define FUNCF_PRIVATE (1 << 26)	 // Function is private
 
@@ -65,6 +68,16 @@ void FunctionEditor(void)
 
 	// Get data pointer
 	data = startup->data;
+
+#ifdef DOPUS_AXRT
+	BOOL changed;
+	int native = config_native_function(ipc, startup, data->function, NULL, &changed);
+	if (native != -1)
+	{
+		success = native == 1 || (native == LINUX_DIALOG_INTERRUPTED && startup->native_close == 1);
+		goto return_edits;
+	}
+#endif
 
 	// Lock RAM: and CD to it
 	if ((lock = Lock("ram:", ACCESS_READ)))
@@ -212,7 +225,7 @@ void FunctionEditor(void)
 						// Fill out dummy entry
 						dummy.type = ins->type;
 						if (ins->string)
-							strcpy(dummy.buffer, ins->string);
+							stccpy(dummy.buffer, ins->string, sizeof(dummy.buffer));
 						else
 							dummy.buffer[0] = 0;
 
@@ -816,13 +829,15 @@ void FunctionEditor(void)
 	if (lock)
 		UnLock(CurrentDir(lock));
 
+	if (success)
+		funced_store_edits(data);
+#ifdef DOPUS_AXRT
+return_edits:
+#endif
 	// Edit successful?
 	if (success)
 	{
 		FunctionReturn ret;
-
-		// Store changes in function
-		funced_store_edits(data);
 
 		// Fill out return data
 		ret.object = startup->object;
@@ -946,7 +961,7 @@ void funced_decompile(FuncEdData *data)
 			// Store function data
 			entry->type = ins->type;
 			if (ins->string)
-				strcpy(entry->buffer, ins->string);
+				stccpy(entry->buffer, ins->string, sizeof(entry->buffer));
 
 			// Add entry to list
 			if (!(entry->node = Att_NewNode(data->function_list, 0, (IPTR)entry, 0)))
@@ -1093,47 +1108,14 @@ BOOL funced_end_edit(FuncEdData *data, Att_Node *node, int endflag, UWORD qual)
 		else
 		{
 			// Copy string
-			strcpy(entry->buffer, (char *)GetGadgetValue(data->objlist, GAD_FUNCED_EDIT));
+			stccpy(entry->buffer, (char *)GetGadgetValue(data->objlist, GAD_FUNCED_EDIT), sizeof(entry->buffer));
 
 			// Is type set to command?
-			if (entry->type == INST_COMMAND && data->startup->func_list &&
-				!(qual & (IEQUALIFIER_LSHIFT | IEQUALIFIER_RSHIFT)))
+			if (entry->type == INST_COMMAND && !(qual & (IEQUALIFIER_LSHIFT | IEQUALIFIER_RSHIFT)) &&
+				funced_command_type(data->startup->func_list, entry->buffer) == INST_AMIGADOS)
 			{
-				char *ptr;
-				struct MinList *list;
-				CommandList *command;
-				BOOL ok = 0;
-
-				// Skip any leading spaces
-				ptr = entry->buffer;
-				while (*ptr && *ptr == ' ')
-					++ptr;
-
-				// Go through list of commands
-				list = (struct MinList *)data->startup->func_list;
-				for (command = (CommandList *)list->mlh_Head; command->node.mln_Succ;
-					 command = (CommandList *)command->node.mln_Succ)
-				{
-					short len;
-
-					// Check command length
-					len = strlen(command->name);
-
-					// Try and match command
-					if ((ptr[len] == ' ' || !ptr[len]) && strnicmp(ptr, command->name, len) == 0)
-					{
-						// It's valid
-						ok = 1;
-						break;
-					}
-				}
-
-				// If it's not a valid command, change type to AmigaDOS
-				if (!ok)
-				{
-					entry->type = INST_AMIGADOS;
-					SetGadgetValue(data->objlist, GAD_FUNCED_FUNCTION_TYPE, INST_AMIGADOS);
-				}
+				entry->type = INST_AMIGADOS;
+				SetGadgetValue(data->objlist, GAD_FUNCED_FUNCTION_TYPE, entry->type);
 			}
 
 			// New function?
@@ -1151,7 +1133,7 @@ BOOL funced_end_edit(FuncEdData *data, Att_Node *node, int endflag, UWORD qual)
 					if (funced_rexx_args(entry->buffer, buf))
 					{
 						// Add to buffer
-						strcat(entry->buffer, buf);
+						StrConcat(entry->buffer, buf, sizeof(entry->buffer));
 					}
 				}
 			}
@@ -1424,7 +1406,118 @@ void funced_show_key(FuncEdData *data)
 	}
 }
 
+static CommandList *funced_find_command(IPTR command_list, const char *text)
+{
+	struct MinList *list = (struct MinList *)command_list;
+	while (*text == ' ')
+		++text;
+	for (CommandList *cmd = (CommandList *)list->mlh_Head; cmd->node.mln_Succ; cmd = (CommandList *)cmd->node.mln_Succ)
+	{
+		size_t length = strlen(cmd->name);
+		if (!strnicmp(text, cmd->name, length) && (text[length] == ' ' || !text[length]))
+			return cmd;
+	}
+	return NULL;
+}
+
+short funced_command_type(IPTR command_list, const char *text)
+{
+	return command_list && !funced_find_command(command_list, text) ? INST_AMIGADOS : INST_COMMAND;
+}
+
 // List of commands
+Att_List *funced_command_list(FunctionStartup *startup, short type, short entry_type, const char *text, BOOL *cmdarg)
+{
+	struct MinList *list;
+	Att_List *command_list;
+	CommandList *command;
+	*cmdarg = FALSE;
+
+	// Create a new list
+	if (!(command_list = Att_NewList(0)))
+		return NULL;
+
+	// Internal commands?
+	if (type == INST_COMMAND)
+	{
+		// Got list?
+		if (startup->func_list)
+		{
+			// Go through list of commands
+			list = (struct MinList *)startup->func_list;
+			for (command = (CommandList *)list->mlh_Head; command->node.mln_Succ;
+				 command = (CommandList *)command->node.mln_Succ)
+			{
+				// Not private?
+				if (!(command->flags & FUNCF_PRIVATE))
+				{
+					// Build entry string
+					char buf[256];
+					snprintf(buf, sizeof(buf), "%s\t%s", command->name, command->desc ? (char *)command->desc : "");
+
+					// Add to requester list (sorted)
+					Att_NewNode(command_list, buf, (IPTR)command, ADDNODE_SORT);
+				}
+			}
+		}
+	}
+
+	// Command arguments?
+	else if (entry_type == INST_COMMAND && startup->func_list)
+	{
+		command = funced_find_command(startup->func_list, text);
+		if (command && command->template && *command->template)
+		{
+			char *ptr, buf[80];
+			short len = 0;
+
+			// Go through template string
+			for (ptr = command->template;; ptr++)
+			{
+				// End of string or keyword?
+				if (*ptr == ',' || !*ptr)
+				{
+					// Terminate buffer
+					buf[len] = 0;
+
+					// Add to requester list
+					Att_NewNode(command_list, buf, 0, 0);
+
+					// Clear buffer
+					len = 0;
+
+					// End of string?
+					if (!*ptr)
+						break;
+				}
+
+				// Store in buffer
+				else if (len < 79)
+					buf[len++] = *ptr;
+			}
+
+			// Set flag
+			*cmdarg = TRUE;
+		}
+	}
+
+	// Arguments
+	else
+	{
+		short num;
+		char *str;
+
+		// Go through strings
+		for (num = MSG_FUNCED_ARGUMENT_1; *(str = GetString(startup->locale, num)) != '-'; num++)
+		{
+			// Add to requester list
+			Att_NewNode(command_list, str, 0, 0);
+		}
+	}
+
+	return command_list;
+}
+
 BOOL funced_command_req(FuncEdData *data, char *buffer, short type)
 {
 	BOOL ret = 0;
@@ -1435,119 +1528,13 @@ BOOL funced_command_req(FuncEdData *data, char *buffer, short type)
 	// Internal command?
 	while (type == INST_COMMAND || type < 0)
 	{
-		struct MinList *list;
-		Att_List *command_list;
-		CommandList *command;
 		short selection;
-		BOOL cmdarg = 0;
-
-		// Create a new list
-		if (!(command_list = Att_NewList(0)))
+		BOOL cmdarg;
+		const char *text = (char *)GetGadgetValue(data->objlist, GAD_FUNCED_EDIT);
+		Att_List *command_list =
+			funced_command_list(data->startup, type, ((FunctionEntry *)data->edit_node->data)->type, text, &cmdarg);
+		if (!command_list)
 			break;
-
-		// Internal commands?
-		if (type == INST_COMMAND)
-		{
-			// Got list?
-			if (data->startup->func_list)
-			{
-				// Go through list of commands
-				list = (struct MinList *)data->startup->func_list;
-				for (command = (CommandList *)list->mlh_Head; command->node.mln_Succ;
-					 command = (CommandList *)command->node.mln_Succ)
-				{
-					char buf[80];
-
-					// Not private?
-					if (!(command->flags & FUNCF_PRIVATE))
-					{
-						// Build entry string
-						lsprintf(buf, "%s\t%s", command->name, command->desc);
-
-						// Add to requester list (sorted)
-						Att_NewNode(command_list, buf, (IPTR)command, ADDNODE_SORT);
-					}
-				}
-			}
-		}
-
-		// Command arguments?
-		else if (((FunctionEntry *)data->edit_node->data)->type == INST_COMMAND)
-		{
-			char *cmd;
-
-			// Get command pointer
-			cmd = (char *)GetGadgetValue(data->objlist, GAD_FUNCED_EDIT);
-			while (*cmd == ' ')
-				++cmd;
-
-			// Go through list of commands
-			list = (struct MinList *)data->startup->func_list;
-			for (command = (CommandList *)list->mlh_Head; command->node.mln_Succ;
-				 command = (CommandList *)command->node.mln_Succ)
-			{
-				short len;
-
-				// Get command length
-				len = strlen(command->name);
-
-				// Match command
-				if (strnicmp(cmd, command->name, len) == 0 && (cmd[len] == ' ' || !cmd[len]))
-				{
-					// Matched!
-					break;
-				}
-			}
-
-			// Got one, with a template?
-			if (command->node.mln_Succ && command->template && *command->template)
-			{
-				char *ptr, buf[80];
-				short len = 0;
-
-				// Go through template string
-				for (ptr = command->template;; ptr++)
-				{
-					// End of string or keyword?
-					if (*ptr == ',' || !*ptr)
-					{
-						// Terminate buffer
-						buf[len] = 0;
-
-						// Add to requester list
-						Att_NewNode(command_list, buf, 0, 0);
-
-						// Clear buffer
-						len = 0;
-
-						// End of string?
-						if (!*ptr)
-							break;
-					}
-
-					// Store in buffer
-					else if (len < 79)
-						buf[len++] = *ptr;
-				}
-
-				// Set flag
-				cmdarg = 1;
-			}
-		}
-
-		// Arguments
-		else
-		{
-			short num;
-			char *str;
-
-			// Go through strings
-			for (num = MSG_FUNCED_ARGUMENT_1; *(str = GetString(data->locale, num)) != '-'; num++)
-			{
-				// Add to requester list
-				Att_NewNode(command_list, str, 0, 0);
-			}
-		}
 
 		// Empty list?
 		if (IsListEmpty((struct List *)command_list))
@@ -1751,7 +1738,7 @@ void funced_appmsg(FuncEdData *data, struct AppMessage *msg)
 				entry->node = Att_NewNode(data->function_list, 0, (IPTR)entry, 0);
 
 				// Fill out entry
-				strcpy(entry->buffer, ins->string);
+				stccpy(entry->buffer, ins->string, sizeof(entry->buffer));
 				entry->type = ins->type;
 
 				// Create display node
@@ -2107,48 +2094,31 @@ void funced_edit_insertstring(ObjectList *list,
 							  struct Library *DOpusBase,
 							  struct Library *IntuitionBase)
 {
-	char buffer[256], tempbuf[256];
-	struct Gadget *gadget;
-	short len, addlen = 0;
-
-	// Get gadget
-	gadget = GADGET(GetObject(list, id));
-
-	// Get current string
-	strcpy(buffer, ((struct StringInfo *)gadget->SpecialInfo)->Buffer);
-
-	// Copy from current position into second buffer
-	strcpy(tempbuf, buffer + ((struct StringInfo *)gadget->SpecialInfo)->BufferPos);
-	buffer[(len = ((struct StringInfo *)gadget->SpecialInfo)->BufferPos)] = 0;
-
-	// Do we need to add a space?
-	if (len > 0 && buffer[len - 1] != ' ' && buffer[len - 1] != '}')
+	struct Gadget *gadget = GADGET(GetObject(list, id));
+	struct StringInfo *info = (struct StringInfo *)gadget->SpecialInfo;
+	const char *old = info->Buffer;
+	size_t length = strlen(old), add = strlen(string);
+	size_t pos = info->BufferPos >= 0 && (size_t)info->BufferPos <= length ? (size_t)info->BufferPos : length;
+	BOOL lead = pos && old[pos - 1] != ' ' && old[pos - 1] != '}';
+	BOOL trail = old[pos] && old[pos] != ' ' && old[pos] != '{';
+	char buffer[FUNCED_INSTRUCTION_SIZE];
+	size_t total = length + lead + add + trail;
+	if (total >= sizeof(buffer) || info->MaxChars <= 0 || total >= (size_t)info->MaxChars)
 	{
-		buffer[len++] = ' ';
-		buffer[len] = 0;
-		++addlen;
+		DisplayBeep(list->window->WScreen);
+		return;
 	}
-
-	// Tack on new string
-	StrConcat(buffer, string, 255);
-	len += strlen(string);
-
-	// Do we need to add a space?
-	if (tempbuf[0] && tempbuf[0] != ' ' && tempbuf[0] != '{')
-	{
-		buffer[len++] = ' ';
-		buffer[len] = 0;
-		++addlen;
-	}
-
-	// Add previous suffix
-	StrConcat(buffer, tempbuf, 255);
-
-	// Set new string in gadget
+	memcpy(buffer, old, pos);
+	size_t cursor = pos;
+	if (lead)
+		buffer[cursor++] = ' ';
+	memcpy(buffer + cursor, string, add);
+	cursor += add;
+	if (trail)
+		buffer[cursor++] = ' ';
+	memcpy(buffer + cursor, old + pos, length - pos + 1);
 	SetGadgetValue(list, id, (IPTR)buffer);
-
-	// Bump buffer position
-	((struct StringInfo *)gadget->SpecialInfo)->BufferPos += addlen + strlen(string);
+	info->BufferPos = cursor;
 
 	// Activate gadget
 	ActivateGadget(gadget, list->window, 0);

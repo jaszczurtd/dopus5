@@ -66,6 +66,42 @@ r=1; hidden_row && wait_until "$(scaled 20)" is "$shown" && r=0
 step "taken off the hidden list in the editor, it comes back" $r
 pause 1
 
+# Information on a Linux mount must use the mount, even though its assign
+# resolves to a directory of ROOT: in AxRT.
+r=1; volume_icon=1
+medium_root="/proc/$DOPUS_PID/root$MEDIUM"
+if [[ -n $mx ]]; then
+    mkdir -p "$medium_root/Disk" && printf 'keep\n' > "$medium_root/Disk/keep"
+    xd mousemove "$mx" "$my" click 1; pause 1
+    screen_menu_on_selection 118 140 84
+    medium_info() { named_dialog "^Information: ${MEDIUM##*/}:?$"; }
+    if wait_until "$(scaled 10)" medium_info && focus_gtk_window "$(medium_info)"; then
+        fields=()
+        for _ in {1..5}; do
+            xd key ctrl+a ctrl+c; pause 0.3
+            fields+=("$(timeout 3 "$CLIPBOARD_PEER" read)")
+            xd key Tab; pause 0.3
+        done
+        [[ " ${fields[*]} " == *" $MEDIUM "* && " ${fields[*]} " == *" tmpfs "* ]] && r=0
+        xd key alt+e
+        disk_editor() { named_window "DOpusTestMedia: [(]Volume[)]"; }
+        if wait_until "$(scaled 12)" disk_editor; then
+            read -r -a editor <<< "$(disk_editor)"
+            xd mousemove --window "${editor[0]}" 40 "$((editor[4] - 12))" click 1
+            if wait_until "$(scaled 8)" test -s "$medium_root/Disk.info" &&
+                [[ $(cat "$medium_root/Disk/keep") == keep ]]; then
+                volume_icon=0
+            fi
+            if disk_editor > /dev/null; then
+                xd mousemove --window "${editor[0]}" 16 16 click 1
+            fi
+        fi
+        pause 1
+    fi
+fi
+step "Icons/Information shows the selected medium's Linux path and file system" $r
+step "Edit icon saves the volume to Disk.info alongside a drawer named Disk" $volume_icon
+
 # Icons/Eject on its selected icon: the desktop's eject, gio mount -e on its
 # directory (Program/linux_launch.c; the gio of run-tests.sh only records)
 : > "$TEST_WORK/gio.log"
@@ -73,11 +109,7 @@ ejected() { grep -qF "|mount -e $MEDIUM" "$TEST_WORK/gio.log" 2>/dev/null; }
 r=1
 if [[ -n $mx ]]; then
     xd mousemove "$mx" "$my" click 1; pause 1
-    # the menu of the screen without the click of screen_menu, which would
-    # take the selection off the icon
-    xd mousemove 150 700; sleep 0.3; xd mousedown 3; sleep 0.3
-    xd mousemove 15 15; sleep 0.3; xd mousemove 118 16; sleep 0.3
-    xd mousemove 140 360; sleep 0.3; xd mouseup 3   # the last item of Icons
+    screen_menu_on_selection 118 140 360
     wait_until "$(scaled 10)" ejected && r=0
 fi
 step "Eject on the selected icon of the medium hands it to gio mount -e" $r "($(tail -n 1 "$TEST_WORK/gio.log" 2>/dev/null))"

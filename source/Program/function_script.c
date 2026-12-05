@@ -175,11 +175,15 @@ static int function_open_shell(FunctionHandle *handle)
 #endif
 
 static char const *const script_type_intro[] = {
-	0,					   // INST_COMMAND
-	0,					   // INST_AMIGADOS
+	0,	// INST_COMMAND
+	0,	// INST_AMIGADOS
+#ifdef DOPUS_AXRT
+	"DOpus5:DOpusRT5 ",	 // INST_WORKBENCH, installed beside DirectoryOpus
+#else
 	"DOpus5:C/dopusrt5 ",  // INST_WORKBENCH
-	"execute ",			   // INST_SCRIPT
-	"rx ",				   // INST_AREXX
+#endif
+	"execute ",	 // INST_SCRIPT
+	"rx ",		 // INST_AREXX
 };
 
 // Write a line to the script file

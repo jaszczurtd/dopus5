@@ -103,6 +103,65 @@ setpath() {
 # drawer once the lister has read it ("ROOT:..open")
 lister_title() { xd getwindowname "$(lister_window "$1" | cut -d' ' -f1)" 2>/dev/null; }
 
+# Drag the frame corner or the Intuition size gadget. Enlarge and shrink
+# before mouse-up, then check that the normal title returns.
+resize_title_is() { [[ $(xd getwindowname "$1") == "$2" ]]; }
+resize_title_repainted() { [[ $(screen_part "$1" "$2" 160 21 | md5sum) != "$3" ]]; }
+check_resize_title() (
+    local w=$1 corner=$2 rx ry right bottom old expected delta title_pixels result=0
+    [[ -n $w ]] || return 1
+    xd windowfocus "$w"; pause 0.3
+    eval "$(window_shell "$w")"
+    old=$(xd getwindowname "$w")
+    if [[ $corner == frame ]]; then
+        read -r right bottom <<< "$(xprop -id "$w" _NET_FRAME_EXTENTS | awk -F '[ ,]+' '{print $(NF-2), $NF}')"
+        ((right > 0 && bottom > 0)) || return 1
+        rx=$((X + WIDTH + right / 2)); ry=$((Y + HEIGHT + bottom / 2))
+    else
+        rx=$((X + WIDTH - 5)); ry=$((Y + HEIGHT - 5))
+        title_pixels=$(screen_part $((X + 35)) $((Y + 3)) 160 21 | md5sum)
+    fi
+    xd mousemove "$rx" "$ry"; pause 0.3
+    xd mousedown 1; pause 0.3
+    for delta in 25 50 -25; do
+        xd mousemove $((rx + delta)) $((ry + delta))
+        expected="($((WIDTH + delta)) x $((HEIGHT + delta)))"
+        wait_until "$(scaled 4)" resize_title_is "$w" "$expected" || {
+            echo "expected $expected while dragging, got $(xd getwindowname "$w")"; result=1; break
+        }
+        if [[ $corner == gadget && $delta == 25 ]] &&
+           ! wait_until "$(scaled 3)" resize_title_repainted $((X + 35)) $((Y + 3)) "$title_pixels"; then
+            echo "the Intuition title bar still displays the original text"; result=1; break
+        fi
+    done
+    xd mouseup 1
+    wait_until "$(scaled 4)" resize_title_is "$w" "$old" || {
+        echo "expected $old after release, got $(xd getwindowname "$w")"; result=1
+    }
+    if [[ $corner == gadget && -z $old ]] && resize_title_repainted $((X + 35)) $((Y + 3)) "$title_pixels"; then
+        echo "the Intuition title bar still displays the size on a pathless lister"; result=1
+    fi
+    xd windowsize "$w" "$WIDTH" "$HEIGHT"; pause 0.5
+    return "$result"
+)
+
+# Hold the primary button in another lister while resizing the first through
+# X11. A ConfigureNotify/NEWSIZE still arrives, but there is no resize drag.
+unrelated_resize() (
+    local target=$1 other=$2 old sample width height
+    eval "$(window_shell "$target")"
+    width=$WIDTH; height=$HEIGHT
+    old=$(xd getwindowname "$target")
+    eval "$(window_shell "$other")"
+    xd mousemove $((X + WIDTH / 2)) $((Y + HEIGHT / 2)) mousedown 1
+    trap 'xd mouseup 1; xd windowsize "$target" "$width" "$height"' EXIT
+    xd windowsize --sync "$target" $((width + 12)) $((height + 12)) || return 1
+    for sample in {1..10}; do
+        pause .08
+        resize_title_is "$target" "$old" || return 1
+    done
+)
+
 # showing <left|right> <end of the title>: the lister has read that drawer
 showing() { [[ $(lister_title "$1") == *"$2" ]]; }
 
@@ -125,6 +184,11 @@ goto_dir() {
 # an item, that item is chosen, otherwise the button stays down
 screen_menu() {
     xd mousemove 150 700 click 1; pause 0.4
+    screen_menu_on_selection "$@"
+}
+# The same menu with the current desktop icons still selected.
+screen_menu_on_selection() {
+    xd mousemove 150 700
     xd mousedown 3; sleep 0.3; xd mousemove 15 15; sleep 0.3; xd mousemove "$1" 16; sleep 0.3
     [[ -n ${2:-} ]] || return 0
     xd mousemove "$2" "$3"; sleep 0.3; xd mouseup 3
@@ -137,7 +201,7 @@ screen_menu() {
 # whose top border is that much thinner. env_page <n>: page n of the list
 # (scrolled to its top). env_option <page> <x> <y>: a click on that page,
 # then Use
-env_editor() { xd search --onlyvisible --name '^Environment$' 2>/dev/null | head -n 1; }
+env_editor() { gtk_window_named Environment; }
 no_env_editor() { [[ -z $(env_editor) ]]; }
 # axrt_window_named <name>: the window of DOpus (not of the GTK helper) with
 # that title

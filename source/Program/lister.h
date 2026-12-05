@@ -528,6 +528,8 @@ typedef struct ListerWindow
 	BOOL host_notify_due;			   // A notified change of host_notify_path waits for its reread
 	char host_title_shown[300];		   // Title lister_set_title() gave host_title_window last
 	struct Window *host_title_window;  // NULL after the window closes
+	struct xcb_connection_t *resize_pointer;  // Non-NULL during an interactive resize
+	BOOL host_resize_pending;				  // The resize timer has a batched redraw to run
 #endif
 } Lister;
 

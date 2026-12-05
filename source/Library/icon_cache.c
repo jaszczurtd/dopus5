@@ -107,7 +107,7 @@ struct DiskObject *LIBFUNC L_GetCachedDefDiskObject(REG(d0, long type), REG(a6, 
 		}
 
 #ifdef __AROS__
-		if (icon->do_Type != type)
+		if (icon && icon->do_Type != type)
 			icon->do_Type = type;
 #endif
 

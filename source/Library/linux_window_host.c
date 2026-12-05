@@ -5,11 +5,29 @@
 #include <xcb/xcb.h>
 #include "linux_window_host.h"
 
+static xcb_atom_t window_address_atom(xcb_connection_t *connection)
+{
+	static const char name[] = "_AXRT_WINDOW";
+	xcb_intern_atom_reply_t *atom =
+		xcb_intern_atom_reply(connection, xcb_intern_atom(connection, 1, sizeof(name) - 1, name), NULL);
+	xcb_atom_t result = atom ? atom->atom : XCB_ATOM_NONE;
+	free(atom);
+	return result;
+}
+
 struct WindowHint
 {
 	uint32_t address[3];
 	xcb_window_t xid;
 };
+
+static int hints_found(const struct WindowHint *hints, unsigned int hint_count)
+{
+	for (unsigned int i = 0; i < hint_count; i++)
+		if (!hints[i].xid)
+			return 0;
+	return 1;
+}
 
 /* AxRT identifies its windows by PID and the Intuition window address.
    Look below the root as the window manager may have reparented the windows. */
@@ -17,6 +35,7 @@ static void find_windows(xcb_connection_t *connection,
 						 xcb_window_t window,
 						 xcb_atom_t atom,
 						 struct WindowHint *hints,
+						 unsigned int hint_count,
 						 unsigned int depth)
 {
 	xcb_get_property_reply_t *property;
@@ -31,14 +50,14 @@ static void find_windows(xcb_connection_t *connection,
 	{
 		const uint32_t *value = xcb_get_property_value(property);
 
-		for (int i = 0; i < 2; i++)
+		for (unsigned int i = 0; i < hint_count; i++)
 		{
 			if (value[0] == hints[i].address[0] && value[1] == hints[i].address[1] && value[2] == hints[i].address[2])
 				hints[i].xid = window;
 		}
 	}
 	free(property);
-	if ((hints[0].xid && hints[1].xid) || depth == 4)
+	if (hints_found(hints, hint_count) || depth == 4)
 		return;
 
 	tree = xcb_query_tree_reply(connection, xcb_query_tree(connection, window), NULL);
@@ -46,14 +65,13 @@ static void find_windows(xcb_connection_t *connection,
 		return;
 	children = xcb_query_tree_children(tree);
 	count = xcb_query_tree_children_length(tree);
-	for (int i = count - 1; i >= 0 && !(hints[0].xid && hints[1].xid); i--)
-		find_windows(connection, children[i], atom, hints, depth + 1);
+	for (int i = count - 1; i >= 0 && !hints_found(hints, hint_count); i--)
+		find_windows(connection, children[i], atom, hints, hint_count, depth + 1);
 	free(tree);
 }
 
 void linux_window_set_transient(uintptr_t window, uintptr_t parent)
 {
-	static const char property_name[] = "_AXRT_WINDOW";
 	const uint32_t pid = (uint32_t)getpid();
 	struct WindowHint hints[] = {
 		{{pid, (uint32_t)window, (uint32_t)((uint64_t)window >> 32)}, XCB_WINDOW_NONE},
@@ -64,15 +82,14 @@ void linux_window_set_transient(uintptr_t window, uintptr_t parent)
 
 	if (!xcb_connection_has_error(connection))
 	{
-		xcb_intern_atom_reply_t *property = xcb_intern_atom_reply(
-			connection, xcb_intern_atom(connection, 1, sizeof(property_name) - 1, property_name), NULL);
+		xcb_atom_t atom = window_address_atom(connection);
 		xcb_screen_iterator_t screen = xcb_setup_roots_iterator(xcb_get_setup(connection));
 
 		for (int i = 0; i < screen_number && screen.rem; i++)
 			xcb_screen_next(&screen);
-		if (property && property->atom != XCB_ATOM_NONE && screen.rem)
+		if (atom && screen.rem)
 		{
-			find_windows(connection, screen.data->root, property->atom, hints, 0);
+			find_windows(connection, screen.data->root, atom, hints, 2, 0);
 			if (hints[0].xid && hints[1].xid)
 			{
 				xcb_void_cookie_t change = xcb_change_property_checked(connection,
@@ -87,7 +104,106 @@ void linux_window_set_transient(uintptr_t window, uintptr_t parent)
 				free(xcb_request_check(connection, change));
 			}
 		}
-		free(property);
 	}
 	xcb_disconnect(connection);
+}
+
+/* The window with keyboard focus can be a child of the GTK toplevel. */
+int linux_window_has_focus(uint32_t xid)
+{
+	xcb_connection_t *connection = xcb_connect(NULL, NULL);
+	xcb_get_input_focus_reply_t *focus = xcb_get_input_focus_reply(connection, xcb_get_input_focus(connection), NULL);
+	xcb_window_t window = focus ? focus->focus : XCB_WINDOW_NONE;
+	free(focus);
+	while (window > XCB_INPUT_FOCUS_POINTER_ROOT && window != xid)
+	{
+		xcb_query_tree_reply_t *tree = xcb_query_tree_reply(connection, xcb_query_tree(connection, window), NULL);
+		window = tree ? tree->parent : XCB_WINDOW_NONE;
+		free(tree);
+	}
+	xcb_disconnect(connection);
+	return window == xid;
+}
+
+/* A native frame receives the press itself. Match the top-level under the
+   pointer to this client and distinguish its resize borders from its title bar. */
+static int on_window_resize_border(xcb_connection_t *connection,
+								   uintptr_t window,
+								   const xcb_query_pointer_reply_t *pointer)
+{
+	if (!pointer->child)
+		return 0;
+	xcb_atom_t atom = window_address_atom(connection);
+	struct WindowHint hint = {{(uint32_t)getpid(), (uint32_t)window, (uint32_t)((uint64_t)window >> 32)},
+							  XCB_WINDOW_NONE};
+	if (!atom)
+		return 0;
+	find_windows(connection, pointer->child, atom, &hint, 1, 0);
+	xcb_window_t client = hint.xid;
+	if (!client || client == pointer->child)
+		return 0;
+
+	xcb_translate_coordinates_cookie_t position_cookie =
+		xcb_translate_coordinates(connection, pointer->root, client, pointer->root_x, pointer->root_y);
+	xcb_get_geometry_cookie_t geometry_cookie = xcb_get_geometry(connection, client);
+	xcb_get_geometry_cookie_t frame_cookie = xcb_get_geometry(connection, pointer->child);
+	xcb_translate_coordinates_reply_t *position = xcb_translate_coordinates_reply(connection, position_cookie, NULL);
+	xcb_get_geometry_reply_t *geometry = xcb_get_geometry_reply(connection, geometry_cookie, NULL);
+	xcb_get_geometry_reply_t *frame = xcb_get_geometry_reply(connection, frame_cookie, NULL);
+	int border = 0;
+	if (position && geometry && frame)
+	{
+		int client_left = pointer->root_x - position->dst_x - frame->x;
+		int client_top = pointer->root_y - position->dst_y - frame->y;
+		/* The top extent includes the title. Use the frame's other resize
+		   borders to identify the narrow strip above that title. */
+		int top_border = frame->width - client_left - geometry->width;
+		int bottom_border = frame->height - client_top - geometry->height;
+		if (client_left > top_border)
+			top_border = client_left;
+		if (bottom_border > top_border)
+			top_border = bottom_border;
+		border = position->dst_x < 0 || position->dst_x >= geometry->width || position->dst_y >= geometry->height ||
+				 (position->dst_y < 0 && pointer->root_y - frame->y < top_border);
+	}
+	free(position);
+	free(geometry);
+	free(frame);
+	return border;
+}
+
+/* Once a size gadget or the client's own frame has started the drag, watch
+   the primary button until the WM releases it. */
+struct xcb_connection_t *linux_window_resize_pointer(struct xcb_connection_t *connection,
+													 uintptr_t window,
+													 int size_gadget_active,
+													 int host_frame)
+{
+	int tracking = connection != NULL;
+	if (!tracking && !size_gadget_active && !host_frame)
+		return NULL;
+	if (!connection)
+		connection = xcb_connect(NULL, NULL);
+	if (!xcb_connection_has_error(connection))
+	{
+		for (xcb_screen_iterator_t screen = xcb_setup_roots_iterator(xcb_get_setup(connection)); screen.rem;
+			 xcb_screen_next(&screen))
+		{
+			xcb_query_pointer_reply_t *pointer =
+				xcb_query_pointer_reply(connection, xcb_query_pointer(connection, screen.data->root), NULL);
+			int dragging = pointer && pointer->same_screen && (pointer->mask & XCB_BUTTON_MASK_1) &&
+						   (tracking || size_gadget_active || on_window_resize_border(connection, window, pointer));
+			free(pointer);
+			if (dragging)
+				return connection;
+		}
+	}
+	xcb_disconnect(connection);
+	return NULL;
+}
+
+void linux_window_end_resize(struct xcb_connection_t *connection)
+{
+	if (connection)
+		xcb_disconnect(connection);
 }

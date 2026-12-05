@@ -46,6 +46,14 @@ struct IconHostInfo
    examined (errno tells why). */
 int iconhost_info(const char *path, char separator, int budget_ms, struct IconHostInfo *info);
 
+struct IconHostSpace
+{
+	char capacity[96], used[96], available[96];
+	int read_only;
+};
+
+int iconhost_disk_space(const char *path, char separator, struct IconHostSpace *space);
+
 /* Sets the permission bits (07777) of path; 1 on success, otherwise 0 and
    the reason in error (len bytes, cut to fit) */
 int iconhost_set_mode(const char *path, unsigned int mode, char *error, int len);

@@ -1,34 +1,46 @@
 #include "config_lib.h"
 
-void write_str(APTR file, char *str, ...);
-
 extern long _funced_flaglist[];
+
+struct TextExport
+{
+	APTR file;
+	BOOL ok;
+};
+
+static void export_write(struct TextExport *out, const char *text, long length)
+{
+	if (length < 0)
+		length = strlen(text);
+	if (out->ok && WriteBuf(out->file, text, length) != length)
+		out->ok = FALSE;
+}
+
+static void export_pair(struct TextExport *out, const char *label, const char *value)
+{
+	export_write(out, label, -1);
+	export_write(out, value, -1);
+	export_write(out, "\n", 1);
+}
 
 BOOL LIBFUNC L_FunctionExportASCII(REG(a0, char *filename),
 								   REG(a1, Cfg_Button *button),
 								   REG(a2, Cfg_Function *function),
 								   REG(d0, ULONG a4))
 {
-	APTR file;
+	return function_export_text(filename, button, function, !a4, FALSE);
+}
+
+BOOL function_export_text(char *filename, Cfg_Button *button, Cfg_Function *function, BOOL concise, BOOL replace)
+{
+	struct TextExport out = {OpenBuf(filename, replace ? MODE_NEWFILE : MODE_READWRITE, 2048), TRUE};
 	char *func_ptr;
 	short func_len, type_len = 0, a;
-	BOOL ret = 1;
-	short export_type = 0;
 
-	// A4 supplied?
-	if (a4)
-	{
-	}
-	// Export for Key Finder
-	else
-		export_type = 1;
-
-	// Open file
-	if (!(file = OpenBuf(filename, MODE_READWRITE, 2048)))
-		return 0;
-
-	// Seek to end (necessary for buffered io I think)
-	SeekBuf(file, 0, OFFSET_END);
+	if (!out.file)
+		return FALSE;
+	if (!replace && SeekBuf(out.file, 0, OFFSET_END) < 0)
+		out.ok = FALSE;
 
 	// If we've been given a button, get first function
 	if (button)
@@ -49,7 +61,7 @@ BOOL LIBFUNC L_FunctionExportASCII(REG(a0, char *filename),
 
 	// Cache pointer to Function label
 	func_ptr = GetString(locale, MSG_FUNCTION_ASCII_FUNCTION);
-	func_len = (export_type == 1) ? 0 : strlen(func_ptr);
+	func_len = concise ? 0 : strlen(func_ptr);
 
 	// Loop while we have a valid function
 	while (function && (!button || function->node.ln_Succ))
@@ -65,12 +77,12 @@ BOOL LIBFUNC L_FunctionExportASCII(REG(a0, char *filename),
 			ptr = GetString(locale, MSG_FUNCTION_ASCII_NAME);
 
 			// Skip spaces for type 1
-			if (export_type == 1)
+			if (concise)
 				while (*ptr == ' ')
 					++ptr;
 
 			// Write string
-			write_str(file, ptr, function->node.ln_Name, 0);
+			export_pair(&out, ptr, function->node.ln_Name);
 		}
 
 		// If we had a button, that means we have a label
@@ -83,15 +95,15 @@ BOOL LIBFUNC L_FunctionExportASCII(REG(a0, char *filename),
 				locale, (button->button.flags & BUTNF_GRAPHIC) ? MSG_FUNCTION_ASCII_IMAGE : MSG_FUNCTION_ASCII_LABEL);
 
 			// Skip spaces for type 1
-			if (export_type == 1)
+			if (concise)
 				while (*ptr == ' ')
 					++ptr;
 
-			write_str(file, ptr, ((Cfg_ButtonFunction *)function)->label, 0);
+			export_pair(&out, ptr, ((Cfg_ButtonFunction *)function)->label);
 		}
 
 		// Any key?
-		if (function->function.code != 0xffff && export_type != 1)
+		if (function->function.code != 0xffff && !concise)
 		{
 			char buf[80];
 
@@ -103,13 +115,13 @@ BOOL LIBFUNC L_FunctionExportASCII(REG(a0, char *filename),
 						   buf);
 
 			// Output key
-			write_str(file, GetString(locale, MSG_FUNCTION_ASCII_KEY), buf, 0);
+			export_pair(&out, GetString(locale, MSG_FUNCTION_ASCII_KEY), buf);
 		}
 
 		// Function label
-		if (export_type != 1)
-			WriteBuf(file, "\n", 1);
-		WriteBuf(file, (export_type == 1) ? "---\n" : func_ptr, -1);
+		if (!concise)
+			export_write(&out, "\n", 1);
+		export_write(&out, concise ? "---\n" : func_ptr, -1);
 
 		// Go through instructions
 		for (ins = (Cfg_Instruction *)function->instructions.mlh_Head, a = 0; ins->node.mln_Succ;
@@ -126,7 +138,7 @@ BOOL LIBFUNC L_FunctionExportASCII(REG(a0, char *filename),
 			if (a++ > 0)
 			{
 				for (len = 0; len < func_len; len++)
-					WriteBuf(file, " ", 1);
+					export_write(&out, " ", 1);
 			}
 
 			// Get pointer to type string
@@ -134,31 +146,31 @@ BOOL LIBFUNC L_FunctionExportASCII(REG(a0, char *filename),
 			len = strlen(str);
 
 			// Write type string
-			WriteBuf(file, str, len--);
+			export_write(&out, str, len--);
 
 			// Pad with spaces
 			while (len++ <= type_len)
-				WriteBuf(file, " ", 1);
+				export_write(&out, " ", 1);
 
 			// Write instruction string
 			if (ins->string)
-				WriteBuf(file, ins->string, -1);
+				export_write(&out, ins->string, -1);
 
 			// CR
-			WriteBuf(file, "\n", 1);
+			export_write(&out, "\n", 1);
 		}
 
 		// End of the function definition
-		WriteBuf(file, "\n", 1);
+		export_write(&out, "\n", 1);
 
 		// Any flags?
-		if (function->function.flags && export_type != 1)
+		if (function->function.flags && !concise)
 		{
 			long flag;
 			BOOL first = 1;
 
 			// Write flags label
-			WriteBuf(file, GetString(locale, MSG_FUNCTION_ASCII_FLAGS), -1);
+			export_write(&out, GetString(locale, MSG_FUNCTION_ASCII_FLAGS), -1);
 
 			// Go through flags
 			for (flag = 0; _funced_flaglist[flag]; flag += 2)
@@ -172,19 +184,19 @@ BOOL LIBFUNC L_FunctionExportASCII(REG(a0, char *filename),
 						short a;
 
 						for (a = 0; a < func_len; a++)
-							WriteBuf(file, " ", 1);
+							export_write(&out, " ", 1);
 					}
 					else
 						first = 0;
 
 					// Write flag string
-					WriteBuf(file, GetString(locale, _funced_flaglist[flag + 1]), -1);
-					WriteBuf(file, "\n", 1);
+					export_write(&out, GetString(locale, _funced_flaglist[flag + 1]), -1);
+					export_write(&out, "\n", 1);
 				}
 			}
 
 			// End of the flags
-			WriteBuf(file, "\n", 1);
+			export_write(&out, "\n", 1);
 		}
 
 		// If not a button, break out
@@ -196,60 +208,32 @@ BOOL LIBFUNC L_FunctionExportASCII(REG(a0, char *filename),
 	}
 
 	// Close file
-	CloseBuf(file);
-	return ret;
+	return CloseBuf(out.file) >= 0 && out.ok;
 }
 
-// Write strings to a file
-void write_str(APTR file, char *str, ...)
-{
-	//	char **ptr;
-	char *string = NULL;
-	va_list va;
-
-	// Write first string
-	if (str)
-		WriteBuf(file, str, -1);
-
-	va_start(va, str);
-
-	// While string is valid
-	while ((string = va_arg(va, STRPTR)))
-	{
-		WriteBuf(file, string, -1);
-	}
-	/*
-		// Get first string
-		ptr=&str;
-
-		// While string is valid
-		while (*ptr)
-		{
-			WriteBuf(file,*ptr,-1);
-			ptr++;
-		}
-	*/
-	// CR
-	WriteBuf(file, "\n", 1);
-}
-
-void function_export_cmd(char *filename, Cfg_Button *button, Cfg_Function *function)
+BOOL function_export_cmd(char *filename, Cfg_Button *button, Cfg_Function *function)
 {
 	APTR iff;
+	BOOL ok = TRUE;
 
 	// If we've been given a button, get first function
 	if (button)
 		function = (Cfg_Function *)button->function_list.mlh_Head;
 
 	// Open IFF file
-	if (!(iff = IFFOpen(filename, IFF_WRITE, ID_OPUS)))
-		return;
+	if (!(iff = IFFOpen(filename, IFF_WRITE | IFF_SAFE, ID_OPUS)))
+		return FALSE;
 
 	// Loop while we have a valid function
 	while (function && (!button || function->node.ln_Succ))
 	{
 		// Save the function
-		SaveFunction(iff, function);
+		if (!SaveFunction(iff, function))
+		{
+			IFFFailure(iff);
+			ok = FALSE;
+			break;
+		}
 
 		// No more functions?
 		if (!button)
@@ -261,4 +245,5 @@ void function_export_cmd(char *filename, Cfg_Button *button, Cfg_Function *funct
 
 	// Close file
 	IFFClose(iff);
+	return ok;
 }

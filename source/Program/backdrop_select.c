@@ -72,7 +72,7 @@ void backdrop_select_area(BackdropInfo *info, short state)
 	BackdropObject *object;
 
 	// Dragging?
-	if (GUI->flags2 & GUIF2_ICONPOS && info->flags & BDIF_MAIN_DESKTOP)
+	if (DOPUS_ATOMIC_LOAD(GUI->flags2) & GUIF2_ICONPOS && info->flags & BDIF_MAIN_DESKTOP)
 		return;
 
 	// Lock backdrop list

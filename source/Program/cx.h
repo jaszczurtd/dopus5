@@ -57,7 +57,7 @@ enum {
 
 void cx_install(CxData *);
 void cx_remove(CxData *);
-void cx_hotkey(long);
+void cx_hotkey(long id, BOOL repeat);
 void cx_install_popup(CxData *);
 
 BOOL cx_mouse_outside(struct Window *window, short, short);

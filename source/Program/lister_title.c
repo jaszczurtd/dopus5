@@ -724,16 +724,25 @@ void lister_set_title(Lister *lister)
 		return;
 	}
 
+#ifdef __AROS__
+	const char *title = lister->title ? lister->title : "";
+#endif
 #ifdef DOPUS_AXRT
+	char size[24];
+	if (lister->resize_pointer)
+	{
+		lsprintf(size, "(%ld x %ld)", (long)lister->window->Width, (long)lister->window->Height);
+		title = size;
+	}
 	// The same title again for the same window: no new title bar, whose
 	// gadgets would blink while a reread draws the list anew
-	if (lister->host_title_window == lister->window &&
-		!strcmp(lister->host_title_shown, (lister->title) ? lister->title : ""))
+	if (lister->host_title_window == lister->window && !strcmp(lister->host_title_shown, title))
 	{
 		DOPUS_ATOMIC_AND(lister->flags, ~LISTERF_TITLE_DEFERRED);
 		return;
 	}
-	stccpy(lister->host_title_shown, (lister->title) ? lister->title : "", sizeof(lister->host_title_shown));
+	stccpy(lister->host_title_shown, title, sizeof(lister->host_title_shown));
+	title = lister->host_title_shown;  // Intuition retains this pointer.
 	lister->host_title_window = lister->window;
 #endif
 
@@ -744,7 +753,7 @@ void lister_set_title(Lister *lister)
 
 		if (lister->window->WScreen && lister->window->WScreen->Title)
 			screen_title = lister->window->WScreen->Title;
-		SetWindowTitles(lister->window, (lister->title) ? lister->title : "", screen_title);
+		SetWindowTitles(lister->window, (STRPTR)title, screen_title);
 	}
 #else
 	SetWindowTitles(lister->window, lister->title, (char *)-1);

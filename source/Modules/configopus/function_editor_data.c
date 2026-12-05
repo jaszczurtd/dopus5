@@ -36,7 +36,7 @@ struct TagItem
 										{DLV_Flags, PLACETEXT_LEFT},
 										{TAG_MORE, (IPTR)_function_edit_layout}},
 
-	_function_edit_taglist[] = {{GTST_MaxChars, 255},
+	_function_edit_taglist[] = {{GTST_MaxChars, FUNCED_INSTRUCTION_SIZE - 1},
 								{GTCustom_NoSelectNext, TRUE},
 								{TAG_MORE, (IPTR)_function_edit_layout}},
 

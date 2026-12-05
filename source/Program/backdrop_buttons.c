@@ -69,7 +69,7 @@ BOOL backdrop_handle_button(BackdropInfo *info, struct IntuiMessage *msg, unsign
 		DOPUS_ATOMIC_OR(info->window->Flags, WFLG_RMBTRAP);
 
 		// If the icon positioning flag is set, we don't look for an icon
-		if (!(GUI->flags2 & GUIF2_ICONPOS) || !(info->flags & BDIF_MAIN_DESKTOP))
+		if (!(DOPUS_ATOMIC_LOAD(GUI->flags2) & GUIF2_ICONPOS) || !(info->flags & BDIF_MAIN_DESKTOP))
 		{
 			// Lock backdrop list
 			lock_listlock(&info->objects, 1);
@@ -325,7 +325,8 @@ BOOL backdrop_handle_button(BackdropInfo *info, struct IntuiMessage *msg, unsign
 		}
 
 		// Unlock backdrop list (unless dragging)
-		if (!(info->flags & BDIF_DRAGGING) && (!(GUI->flags2 & GUIF2_ICONPOS) || !(info->flags & BDIF_MAIN_DESKTOP)))
+		if (!(info->flags & BDIF_DRAGGING) &&
+			(!(DOPUS_ATOMIC_LOAD(GUI->flags2) & GUIF2_ICONPOS) || !(info->flags & BDIF_MAIN_DESKTOP)))
 			unlock_listlock(&info->objects);
 
 		// Fix selection count
@@ -343,7 +344,7 @@ BOOL backdrop_handle_button(BackdropInfo *info, struct IntuiMessage *msg, unsign
 			backdrop_stop_drag(info);
 
 			// Icon positioning?
-			if (GUI->flags2 & GUIF2_ICONPOS && info->flags & BDIF_MAIN_DESKTOP)
+			if (DOPUS_ATOMIC_LOAD(GUI->flags2) & GUIF2_ICONPOS && info->flags & BDIF_MAIN_DESKTOP)
 			{
 				// Add new area?
 				if (msg->Code == SELECTUP)

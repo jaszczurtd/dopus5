@@ -255,7 +255,8 @@ void event_loop()
 					// A global hotkey?
 					else if (id >= CXCODE_HOTKEY_BASE)
 					{
-						cx_hotkey(id - CXCODE_HOTKEY_BASE);
+						struct InputEvent *event = CxMsgData(cxmsg);
+						cx_hotkey(id - CXCODE_HOTKEY_BASE, event && (event->ie_Qualifier & IEQUALIFIER_REPEAT));
 					}
 
 					break;
@@ -430,7 +431,7 @@ void event_loop()
 					InstallLayerHook(GUI->window->WLayer, (ipc_msg->flags) ? &GUI->main_pattern.hook : LAYERS_BACKFILL);
 
 					// Refresh window, unless display_open already painted it with this picture
-					if (!(ipc_msg->flags && GUI->flags2 & GUIF2_PATTERN_SHOWN))
+					if (!(ipc_msg->flags && DOPUS_ATOMIC_LOAD(GUI->flags2) & GUIF2_PATTERN_SHOWN))
 						backdrop_show_objects(GUI->backdrop, BDSF_CLEAR);
 				}
 				DOPUS_ATOMIC_AND(GUI->flags2, ~GUIF2_PATTERN_SHOWN);
@@ -865,7 +866,7 @@ void event_loop()
 			break;
 
 		// Check for IntuiMessages from icon positioning windows
-		if (GUI->iconpos_port && (GUI->flags2 & GUIF2_ICONPOS))
+		if (GUI->iconpos_port && (DOPUS_ATOMIC_LOAD(GUI->flags2) & GUIF2_ICONPOS))
 		{
 			while ((int_msg = (struct IntuiMessage *)GetMsg(GUI->iconpos_port)))
 			{

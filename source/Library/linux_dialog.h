@@ -29,7 +29,8 @@ struct DialogForm;
 #define LINUX_DIALOG_CONTINUE (-1000)
 
 // A native form (a message dialog without fields): a button index, -1 when
-// it cannot start, or what poll returned to end it early
+// it cannot start, or what poll returned to end it early. Pass NULL for
+// values and capacities when only the button matters.
 struct DialogHost;
 int linux_dialog_form_loop(struct DialogForm *form,
 						   char *const values[],

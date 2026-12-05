@@ -15,7 +15,8 @@ IPTR LIBFUNC L_Config_Menus(REG(a0, IPCData *ipc),
 {
 #ifdef DOPUS_AXRT
 	IPTR native_result;
-	if (type == MENUTYPE_USER && config_native_bank(ipc, def_bank, menu_path, "User Menus", FALSE, &native_result))
+	if (type == MENUTYPE_USER &&
+		config_native_bank(ipc, def_bank, menu_path, "User Menus", FALSE, command_list, &native_result))
 		return native_result;
 #endif
 	config_menus_data *data;

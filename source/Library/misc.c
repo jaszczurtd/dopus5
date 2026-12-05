@@ -57,6 +57,20 @@ static struct qual_name qualifiers[] = {{IEQUALIFIER_LSHIFT, IXSYM_SHIFT | IXSYM
 										{0x4e, 0, "right"},
 										{0x4f, 0, "left"},
 										{0x5f, 0, "help"},
+#ifdef DOPUS_AXRT
+										/* Extended raw keys recognised by AxRT commodities.library. */
+										{0x47, 0, "insert"},
+										{0x48, 0, "page_up"},
+										{0x49, 0, "page_down"},
+										{0x4b, 0, "f11"},
+										{0x6b, 0, "scrlock"},
+										{0x6c, 0, "prtscr"},
+										{0x6d, 0, "numlock"},
+										{0x6e, 0, "pause"},
+										{0x6f, 0, "f12"},
+										{0x70, 0, "home"},
+										{0x71, 0, "end"},
+#endif
 										{0xff, 0, 0}};
 
 extern long GetCPUUsage(void);

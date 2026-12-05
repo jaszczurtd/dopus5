@@ -2,14 +2,15 @@
 #include "config_lib.h"
 #include "config_native.h"
 
-int config_native_list(IPCData *ipc,
-					   const char *title,
-					   const char *const entries[],
-					   int count,
-					   int *selected,
-					   const char *const buttons[],
-					   int button_count,
-					   int edit)
+int config_native_list_form(IPCData *ipc,
+							const char *title,
+							const char *const entries[],
+							int count,
+							int *selected,
+							const char *const buttons[],
+							int button_count,
+							int edit,
+							FunctionStartup *editor)
 {
 	const char *const empty[] = {"(Empty)"};
 	const struct DialogField field = {.page = "",
@@ -29,13 +30,27 @@ int config_native_list(IPCData *ipc,
 	char selection[32];
 	char *const values[] = {selection};
 	const size_t capacities[] = {sizeof(selection)};
-	int result = linux_dialog_ipc_form(ipc, &form, values, capacities);
+	int result = config_function_form(ipc, editor, &form, values, capacities);
 	if (result > 0)
 	{
 		int row = atoi(selection);
+		if (editor && editor->native_list)
+			count = Att_NodeCount((Att_List *)&editor->function->instructions);
 		*selected = row >= 0 && row < count ? row : -1;
 	}
 	return result;
+}
+
+int config_native_list(IPCData *ipc,
+					   const char *title,
+					   const char *const entries[],
+					   int count,
+					   int *selected,
+					   const char *const buttons[],
+					   int button_count,
+					   int edit)
+{
+	return config_native_list_form(ipc, title, entries, count, selected, buttons, button_count, edit, NULL);
 }
 
 static int native_message(IPCData *ipc, const char *title, const char *text)
@@ -223,7 +238,7 @@ static int bank_entry_form(IPCData *ipc,
 	return result;
 }
 
-static int edit_function_flags(IPCData *ipc, Cfg_Function *function)
+static int edit_function_flags(IPCData *ipc, FunctionStartup *editor, Cfg_Function *function)
 {
 	const char *const buttons[] = {"_Cancel", "_Apply"};
 	struct DialogField fields[16];
@@ -233,10 +248,12 @@ static int edit_function_flags(IPCData *ipc, Cfg_Function *function)
 	int count = 0;
 	for (const long *flag = _funced_flaglist; *flag && count < 16; flag += 2, ++count)
 	{
-		fields[count] = (struct DialogField){.page = "",
-											 .label = GetString(locale, flag[1]),
-											 .kind = DIALOG_FIELD_CHECK,
-											 .number = (function->function.flags & *flag) != 0};
+		fields[count] =
+			(struct DialogField){.page = "",
+								 .label = *flag == FUNCF_WORKBENCH_OUTPUT ? "Window on Workbench (AxRT commands)"
+																		  : (const char *)GetString(locale, flag[1]),
+								 .kind = DIALOG_FIELD_CHECK,
+								 .number = (function->function.flags & *flag) != 0};
 		values[count] = answers[count];
 		capacities[count] = sizeof(answers[count]);
 	}
@@ -247,7 +264,7 @@ static int edit_function_flags(IPCData *ipc, Cfg_Function *function)
 							  .button_count = 2,
 							  .default_button = 1,
 							  .cancel_button = 0};
-	int answer = linux_dialog_ipc_form(ipc, &form, values, capacities);
+	int answer = config_function_edit_form(ipc, editor, &form, values, capacities);
 	if (answer == 1)
 	{
 		const ULONG before = function->function.flags;
@@ -267,38 +284,109 @@ static int edit_function_flags(IPCData *ipc, Cfg_Function *function)
 	return answer;
 }
 
-BOOL config_native_instructions(IPCData *ipc, Cfg_Function *function, APTR memory, BOOL *interrupted)
+static const char *const instruction_types[] = {"DOpus command",
+												"Linux shell command",
+												"Workbench program (AxRT)",
+												"AmigaDOS script (AxRT)",
+												"ARexx script (requires RX)",
+												"Label"};
+
+char *config_function_row(Cfg_Instruction *instruction)
+{
+	const char *kind = instruction->type >= INST_COMMAND && instruction->type <= INST_LABEL
+						   ? instruction_types[instruction->type]
+						   : "AxRT";
+	const char *text = instruction->string ? instruction->string : "";
+	size_t size = strlen(kind) + strlen(text) + 4;
+	char *row = malloc(size);
+	if (row)
+		snprintf(row, size, "%s   %s", kind, text);
+	return row;
+}
+
+static int edit_instructions(IPCData *ipc,
+							 FunctionStartup *editor,
+							 Cfg_Function *function,
+							 APTR memory,
+							 IPTR command_list,
+							 BOOL *changed)
 {
 	const char *const buttons[] = {"_Done", "_Edit", "_Add", "_Remove", "Move _up", "Move do_wn", "_Options..."};
-	const char *const kind_names[] = {"DOpus command", "Shell command", "Run program", "Script", "ARexx", "Label"};
+	const char *const editor_buttons[] = {"_Cancel",
+										  "_Edit",
+										  "_Add",
+										  "_Remove",
+										  "Move u_p",
+										  "Move do_wn",
+										  "_Options...",
+										  editor && (editor->flags & FUNCEDF_SAVE) ? "_Save" : "_Use",
+										  "Propert_ies...",
+										  "Cop_y",
+										  "Cu_t",
+										  "Paste",
+										  "Export te_xt...",
+										  "Export co_mmand..."};
+	BOOL shown = FALSE;
 	int selected = 0;
-	BOOL changed = FALSE;
+	*changed = FALSE;
 	for (;;)
 	{
-		int count = 0, index = 0;
-		for (struct MinNode *node = function->instructions.mlh_Head; node->mln_Succ; node = node->mln_Succ)
-			++count;
-		const char **names = calloc(count ? count : 1, sizeof(*names));
+		int count = Att_NodeCount((Att_List *)&function->instructions), index = 0;
+		char **names = calloc(count ? count : 1, sizeof(*names));
 		if (!names)
-			break;
-		for (struct MinNode *node = function->instructions.mlh_Head; node->mln_Succ; node = node->mln_Succ)
-			names[index++] = ((Cfg_Instruction *)node)->string;
+			return shown ? 0 : -1;
+		for (Cfg_Instruction *ins = (Cfg_Instruction *)function->instructions.mlh_Head; ins->node.mln_Succ;
+			 ins = (Cfg_Instruction *)ins->node.mln_Succ)
+		{
+			if (!(names[index] = config_function_row(ins)))
+				break;
+			++index;
+		}
 		if (selected >= count)
 			selected = count - 1;
-		int action = config_native_list(
-			ipc, "Instructions", names, count, &selected, buttons, sizeof(buttons) / sizeof(*buttons), count ? 1 : 2);
+		if (editor)
+			editor->native_list = TRUE;
+		int action =
+			index == count
+				? config_native_list_form(
+					  ipc,
+					  editor ? (editor->title[0] ? editor->title : (const char *)GetString(locale, MSG_FUNCED_TITLE))
+							 : "Instructions",
+					  (const char *const *)names,
+					  count,
+					  &selected,
+					  editor ? editor_buttons : buttons,
+					  editor ? sizeof(editor_buttons) / sizeof(*editor_buttons) : sizeof(buttons) / sizeof(*buttons),
+					  1,
+					  editor)
+				: -1;
+		if (editor)
+			editor->native_list = FALSE;
+		for (int i = 0; i < index; ++i)
+			free(names[i]);
 		free(names);
-		if (action == LINUX_DIALOG_INTERRUPTED)
-			*interrupted = TRUE;
 		if (action <= 0)
-			break;
+			return action == -1 && shown ? 0 : action;
+		count = Att_NodeCount((Att_List *)&function->instructions);
+		if (!count && action == 1)
+			action = 2;
+		shown = TRUE;
+		if (action == FUNCTION_ACCEPT)
+			return 1;
+		if (action >= FUNCTION_PROPERTIES)
+		{
+			int result = config_function_action(ipc, editor, action, function);
+			if (result == LINUX_DIALOG_INTERRUPTED)
+				return result;
+			*changed |= result > 0;
+			continue;
+		}
 		if (action == 6)
 		{
-			int options = edit_function_flags(ipc, function);
-			*interrupted = options == LINUX_DIALOG_INTERRUPTED;
-			changed |= options == 1;
-			if (*interrupted)
-				break;
+			int options = edit_function_flags(ipc, editor, function);
+			*changed |= options == 1;
+			if (options == LINUX_DIALOG_INTERRUPTED)
+				return options;
 			continue;
 		}
 
@@ -308,7 +396,7 @@ BOOL config_native_instructions(IPCData *ipc, Cfg_Function *function, APTR memor
 		Cfg_Instruction *instruction = selected >= 0 ? (Cfg_Instruction *)node : NULL;
 		if (action == 2 || (action == 1 && instruction))
 		{
-			const char *const apply[] = {"_Cancel", "_Apply"};
+			const char *const apply[] = {"_Cancel", "_Apply", "C_hoose command...", "Ar_gument..."};
 			int old_kind = instruction && action == 1 ? instruction->type : INST_COMMAND;
 			BOOL known = old_kind >= INST_COMMAND && old_kind <= INST_LABEL;
 			BOOL adding = action == 2;
@@ -316,40 +404,70 @@ BOOL config_native_instructions(IPCData *ipc, Cfg_Function *function, APTR memor
 				{.page = "",
 				 .label = "_Instruction",
 				 .kind = DIALOG_FIELD_TEXT,
-				 .maximum = 1023,
+				 .maximum = FUNCED_INSTRUCTION_SIZE - 1,
 				 .text = adding ? "" : instruction->string},
 				{.page = "",
 				 .label = "_Type",
 				 .kind = DIALOG_FIELD_COMBO,
-				 .maximum = INST_LABEL,
+				 .maximum =
+					 !editor || (editor->flags & FUNCEDF_LABEL) || old_kind == INST_LABEL ? INST_LABEL : INST_AREXX,
 				 .number = known ? old_kind : 0,
-				 .choices = kind_names},
+				 .choices = instruction_types},
 			};
-			char command[1024], kind[32];
+			char command[FUNCED_INSTRUCTION_SIZE], kind[32];
 			char *const values[] = {command, kind};
 			const size_t capacities[] = {sizeof(command), sizeof(kind)};
 			struct DialogForm form = {.title = "Instruction",
 									  .buttons = apply,
 									  .fields = fields,
-									  .button_count = 2,
+									  .button_count = editor && known ? 4 : 2,
+									  .action_choice = 2,
+									  .inactive_value = INST_LABEL,
+									  .inactive_buttons = editor && known ? (1u << 2) | (1u << 3) : 0,
 									  .field_count = known ? 2 : 1,
 									  .default_button = 1,
 									  .cancel_button = 0};
-			int outcome = linux_dialog_ipc_form(ipc, &form, values, capacities);
-			if (outcome == LINUX_DIALOG_INTERRUPTED)
+			int outcome;
+			for (;;)
 			{
-				*interrupted = TRUE;
-				break;
+				outcome = config_function_edit_form(ipc, editor, &form, values, capacities);
+				if (outcome != 2 && outcome != 3)
+					break;
+				fields[1].number = atoi(kind);
+				fields[0].text = command;
+				if (config_function_choose(ipc, editor, fields[1].number, outcome == 3, command, sizeof(command)) ==
+					LINUX_DIALOG_INTERRUPTED)
+				{
+					if (editor->native_close != 1)
+						return LINUX_DIALOG_INTERRUPTED;
+					outcome = 1;
+					break;
+				}
 			}
+			if (outcome == LINUX_DIALOG_INTERRUPTED)
+				return outcome;
 			if (outcome != 1)
 				continue;
-			Cfg_Instruction *replacement = NewInstruction(memory, known ? atoi(kind) : old_kind, command);
+			if (!command[strspn(command, " \t")])
+			{
+				if (!adding)
+				{
+					Remove((struct Node *)instruction);
+					FreeInstruction(instruction);
+					*changed = TRUE;
+				}
+				continue;
+			}
+			int type = known ? atoi(kind) : old_kind;
+			if (type == INST_COMMAND)
+				type = funced_command_type(command_list, command);
+			Cfg_Instruction *replacement = NewInstruction(memory, type, command);
 			if (!replacement)
 				continue;
 			if (adding)
 			{
 				AddTail((struct List *)&function->instructions, (struct Node *)replacement);
-				selected = count;
+				selected = Att_NodeCount((Att_List *)&function->instructions) - 1;
 			}
 			else
 			{
@@ -381,8 +499,42 @@ BOOL config_native_instructions(IPCData *ipc, Cfg_Function *function, APTR memor
 		}
 		else
 			continue;
-		changed = TRUE;
+		*changed = TRUE;
 	}
+}
+
+int config_native_function(IPCData *ipc, FunctionStartup *editor, Cfg_Function *function, APTR memory, BOOL *changed)
+{
+	int result = edit_instructions(ipc, editor, function, memory, editor ? editor->func_list : 0, changed);
+	if (!editor || (result != 1 && !(result == LINUX_DIALOG_INTERRUPTED && editor->native_close == 1)))
+		return result;
+
+	ULONG before = function->function.flags2;
+	if (editor->flags & FUNCEDF_LABEL)
+		function->function.flags2 |= FUNCF2_LABEL_FUNC;
+	else
+	{
+		function->function.flags2 &= ~FUNCF2_LABEL_FUNC;
+		for (Cfg_Instruction *ins = (Cfg_Instruction *)function->instructions.mlh_Head, *next; ins->node.mln_Succ;
+			 ins = next)
+		{
+			next = (Cfg_Instruction *)ins->node.mln_Succ;
+			if (ins->type == INST_LABEL)
+			{
+				Remove((struct Node *)ins);
+				FreeInstruction(ins);
+				*changed = TRUE;
+			}
+		}
+	}
+	*changed |= before != function->function.flags2;
+	return result;
+}
+
+BOOL config_native_instructions(IPCData *ipc, Cfg_Function *function, APTR memory, IPTR command_list, BOOL *interrupted)
+{
+	BOOL changed;
+	*interrupted = edit_instructions(ipc, NULL, function, memory, command_list, &changed) == LINUX_DIALOG_INTERRUPTED;
 	return changed;
 }
 
@@ -391,6 +543,7 @@ static BOOL set_bank_entry(IPCData *ipc,
 						   struct BankRow row,
 						   BOOL hotkeys,
 						   BOOL adding,
+						   IPTR command_list,
 						   BOOL *interrupted)
 {
 	char name[128], key[128], global[32];
@@ -478,7 +631,7 @@ static BOOL set_bank_entry(IPCData *ipc,
 		function->function.qual_mask = shortcut.ix_QualMask;
 		function->function.qual_same = shortcut.ix_QualSame;
 		function->function.flags2 |= FUNCF2_VALID_IX;
-		config_native_instructions(ipc, (Cfg_Function *)function, bank->memory, interrupted);
+		config_native_instructions(ipc, (Cfg_Function *)function, bank->memory, command_list, interrupted);
 	}
 	return TRUE;
 }
@@ -606,11 +759,21 @@ static BOOL change_bank_row(Cfg_ButtonBank *bank, struct BankRow row, int action
 	return TRUE;
 }
 
-static int choose_bank_path(IPCData *ipc, const char *title, const char *initial, char *path, size_t capacity)
+int config_native_file(IPCData *ipc,
+					   FunctionStartup *editor,
+					   const char *title,
+					   const char *initial,
+					   char *path,
+					   size_t capacity,
+					   unsigned int text_options)
 {
 	const char *const buttons[] = {"_Cancel", "C_ontinue"};
-	struct DialogField field = {
-		.page = "", .label = "_File", .kind = DIALOG_FIELD_FILE, .maximum = capacity - 1, .text = initial};
+	struct DialogField field = {.page = "",
+								.label = "_File",
+								.kind = DIALOG_FIELD_FILE,
+								.maximum = capacity - 1,
+								.text = initial,
+								.text_options = text_options};
 	struct DialogForm form = {.title = title,
 							  .buttons = buttons,
 							  .fields = &field,
@@ -620,7 +783,7 @@ static int choose_bank_path(IPCData *ipc, const char *title, const char *initial
 							  .cancel_button = 0};
 	char *const values[] = {path};
 	const size_t capacities[] = {capacity};
-	return linux_dialog_ipc_form(ipc, &form, values, capacities);
+	return config_function_form(ipc, editor, &form, values, capacities);
 }
 
 BOOL config_native_bank(IPCData *ipc,
@@ -628,6 +791,7 @@ BOOL config_native_bank(IPCData *ipc,
 						char *path,
 						const char *title,
 						BOOL hotkeys,
+						IPTR command_list,
 						IPTR *result)
 {
 	Cfg_ButtonBank *bank = original ? CopyButtonBank(original) : (path && path[0] ? OpenButtonBank(path) : NULL);
@@ -672,7 +836,7 @@ BOOL config_native_bank(IPCData *ipc,
 			else if (action == BANK_OPEN)
 			{
 				char filename[256];
-				int open = choose_bank_path(ipc, "Open Bank", bank->path, filename, sizeof(filename));
+				int open = config_native_file(ipc, NULL, "Open Bank", bank->path, filename, sizeof(filename), 0);
 				interrupted = open == LINUX_DIALOG_INTERRUPTED;
 				if (open == 1)
 				{
@@ -697,7 +861,8 @@ BOOL config_native_bank(IPCData *ipc,
 			strlcpy(destination, bank->path, sizeof(destination));
 			if (action == BANK_SAVE_AS || (action == BANK_SAVE && !destination[0]))
 			{
-				int save = choose_bank_path(ipc, "Save Bank As", bank->path, destination, sizeof(destination));
+				int save =
+					config_native_file(ipc, NULL, "Save Bank As", bank->path, destination, sizeof(destination), 0);
 				interrupted = save == LINUX_DIALOG_INTERRUPTED;
 				if (save != 1)
 					continue;
@@ -717,7 +882,7 @@ BOOL config_native_bank(IPCData *ipc,
 			return TRUE;
 		}
 		if (action == BANK_ADD || (action == BANK_EDIT && row.button))
-			changed |= set_bank_entry(ipc, bank, row, hotkeys, action == BANK_ADD, &interrupted);
+			changed |= set_bank_entry(ipc, bank, row, hotkeys, action == BANK_ADD, command_list, &interrupted);
 		else if (row.button)
 			changed |= change_bank_row(bank, row, action, hotkeys);
 	}

@@ -31,3 +31,7 @@ enum {
 };
 
 #define KFIPC_KEYCODE 100
+
+#ifdef DOPUS_AXRT
+BOOL keyfinder_native_focused(void);
+#endif

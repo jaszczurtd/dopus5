@@ -517,7 +517,13 @@ int openwindow(icon_data *data, int next)
 		*(ptr + 1) = 0;
 	}
 
-	// Get file information
+#ifdef DOPUS_AXRT
+	// Mounted media can be directories below an AxRT volume root.
+	else if (data->icon_type == WBDISK && !stricmp((ptr = FilePart(data->prog_name)), "Disk"))
+		*ptr = 0;
+#endif
+
+		// Get file information
 #ifdef DOPUS_AXRT
 	data->linux_fstype[0] = 0;
 	data->linux_created[0] = 0;
@@ -2062,15 +2068,13 @@ static const char *const native_access[] = {"No access",
 											"Read and write",
 											"Read, write and execute"};
 
-// The icon information stays for a volume (its disk icon: Disk Info tells
-// of the file system) and for an object with an Amiga icon of its own (name
-// is an icon file, or name.info exists): that window edits the icon
+// Files with Amiga icons open in the icon editor.
 static BOOL native_keeps_icon(const char *name, char *buf, short len)
 {
 	size_t n = strlen(name);
 	BPTR lock;
 
-	if (!n || name[n - 1] == ':' || !stricmp(name, "disk") || (n >= 5 && !stricmp(name + n - 5, ".info")))
+	if (!n || !stricmp(name, "disk") || (n >= 5 && !stricmp(name + n - 5, ".info")))
 		return TRUE;
 	if (n + 6 > (size_t)len)
 		return FALSE;
@@ -2092,10 +2096,10 @@ static void native_text(struct DialogField *field, const char *label, const char
 								  .text_options = DIALOG_TEXT_READ_ONLY};
 }
 
-// Messages to the process of the window (the IPC of the module): FALSE when
-// the window has to go (DOpus quits, hides or aborts)
-static BOOL native_ipc(icon_data *data, DialogHost *dialog)
+// Close the native window when DOpus quits, hides or aborts.
+static int native_ipc(DialogHost *dialog, void *context)
 {
+	icon_data *data = context;
 	IPCMessage *message;
 	BOOL stay = TRUE;
 
@@ -2107,7 +2111,70 @@ static BOOL native_ipc(icon_data *data, DialogHost *dialog)
 			dialoghost_activate(dialog);
 		IPC_Reply(message);
 	}
-	return stay;
+	return stay ? LINUX_DIALOG_CONTINUE : LINUX_DIALOG_INTERRUPTED;
+}
+
+static short icon_volume_native(icon_data *data, const char *name, struct Node *next)
+{
+	struct VolumeInfo
+	{
+		char dos_path[ICONHOST_PATH], host_path[ICONHOST_PATH], device[ICONHOST_PATH], mount[ICONHOST_PATH];
+		char type[64], created[64], title[ICONHOST_PATH + 16];
+		struct IconHostSpace space;
+	} *v = AllocVec(sizeof(*v), MEMF_CLEAR);
+	short result = -1;
+	// Desktop icons pass ":" with the selected disk as the current directory.
+	// For Linux mounts that directory can lie below the root of an AxRT volume.
+	const BOOL current = !strcmp(name, ":");
+	if (v &&
+		linux_mount_object_path(current ? "" : name,
+								v->dos_path,
+								sizeof(v->dos_path),
+								v->host_path,
+								sizeof(v->host_path),
+								linux_mount_to_host) &&
+		iconhost_disk_space(v->host_path, data->decimal_sep, &v->space))
+	{
+		const char *display = current ? v->dos_path : name;
+		if (current && *FilePart(v->dos_path))
+			display = FilePart(v->dos_path);
+		snprintf(v->title, sizeof(v->title), "Information: %s", display);
+		struct DialogField fields[9];
+		int count = 0;
+		native_text(&fields[count++], "Volume", display);
+		native_text(&fields[count++], "Location", v->host_path);
+		if (linux_mount_of(
+				v->host_path, v->device, sizeof(v->device), v->type, sizeof(v->type), v->mount, sizeof(v->mount)))
+		{
+			native_text(&fields[count++], "Device", v->device);
+			native_text(&fields[count++], "File system", v->type);
+			icon_linux_disk_date(v->mount, v->device, v->type, v->created, sizeof(v->created));
+			if (v->created[0])
+				native_text(&fields[count++], GetString(locale, MSG_CREATED), v->created);
+		}
+		native_text(&fields[count++], "Capacity", v->space.capacity);
+		native_text(&fields[count++], "Used", v->space.used);
+		native_text(&fields[count++], "Available", v->space.available);
+		native_text(
+			&fields[count++], "Access", GetString(locale, v->space.read_only ? MSG_WRITE_PROTECTED : MSG_READ_WRITE));
+
+		const char *buttons[] = {next ? (const char *)GetString(locale, MSG_ICON_NEXT) : "_OK",
+								 "_Edit icon...",
+								 GetString(locale, MSG_ICON_CANCEL)};
+		struct DialogForm form = {.title = v->title,
+								  .buttons = buttons,
+								  .fields = fields,
+								  .field_count = count,
+								  .button_count = next ? 3 : 2,
+								  .default_button = 0,
+								  .cancel_button = next ? 2 : 0,
+								  .changes_only = TRUE};
+		int button = linux_dialog_form_loop(&form, NULL, NULL, native_ipc, data);
+		if (button != -1 && button != 1)
+			result = button == 0 ? 1 : 0;
+	}
+	FreeVec(v);
+	return result;
 }
 
 // A message of the Linux desktop with an OK button; returns when answered
@@ -2123,7 +2190,8 @@ static BOOL native_message(icon_data *data, const char *program, const char *tit
 		return TRUE;
 	do
 		event = dialoghost_read(dialog, 100, &value, NULL, 0);
-	while ((event == DIALOGHOST_NONE || event == DIALOGHOST_SHOWN) && (stay = native_ipc(data, dialog)));
+	while ((event == DIALOGHOST_NONE || event == DIALOGHOST_SHOWN) &&
+		   (stay = native_ipc(dialog, data) == LINUX_DIALOG_CONTINUE));
 	dialoghost_stop(dialog);
 	return stay;
 }
@@ -2131,7 +2199,7 @@ static BOOL native_message(icon_data *data, const char *program, const char *tit
 // The Information window of the Linux desktop (dopus-dialog) for an object
 // of the Linux file system: what Linux tells of it, and the access of its
 // owner, group and others, which OK sets. -1 when the icon information
-// shows instead (a volume, an icon of its own, no helper, no host path, the
+// shows instead (an icon of its own, no helper, no host path, the
 // helper shows nothing); otherwise as icon_info(): 0 to stop, 1 for the
 // next file, 2 when the permissions changed (the lister reads the entry
 // again)
@@ -2218,7 +2286,7 @@ static short icon_info_native(icon_data *data, char *name, struct Node *next)
 	{
 		int value, event;
 
-		if (!native_ipc(data, dialog))
+		if (native_ipc(dialog, data) != LINUX_DIALOG_CONTINUE)
 		{
 			shown = TRUE;
 			ret = 0;
@@ -2279,17 +2347,11 @@ static short icon_info_native(icon_data *data, char *name, struct Node *next)
 }
 #endif
 
-short icon_info(icon_data *data, char *name, struct Node *next)
+// Resolve an ordinary object, including its Workbench information preference.
+static void icon_load_object(icon_data *data, char *name)
 {
-	short a, ret = 1;
+	short a;
 	BPTR lock;
-
-#ifdef DOPUS_AXRT
-	// A file or drawer of Linux: the Information window of the Linux desktop
-	if ((ret = icon_info_native(data, name, next)) >= 0)
-		return ret;
-	ret = 1;
-#endif
 
 	// Copy name
 	strcpy(data->name, name);
@@ -2325,7 +2387,7 @@ short icon_info(icon_data *data, char *name, struct Node *next)
 
 			// Unlock dirs
 			UnLock(parent);
-			return 1;
+			return;
 		}
 
 		// Examine file
@@ -2400,6 +2462,56 @@ short icon_info(icon_data *data, char *name, struct Node *next)
 #endif
 		// Get icon from Opus
 		data->icon = icon_get_from_opus(data, data->name);
+}
+
+#ifdef DOPUS_AXRT
+// A volume has two separate names: its root for information and Disk.info
+// for icon I/O. A file or drawer named Disk must never supply a default icon.
+static void icon_load_volume(icon_data *data, const char *name)
+{
+	BPTR root = Lock(!strcmp(name, ":") ? "" : name, ACCESS_READ);
+	if (!root)
+		return;
+	BOOL resolved = NameFromLock(root, data->path, sizeof(data->path)) &&
+					DevNameFromLockDopus(root, data->name, sizeof(data->name)) &&
+					AddPart(data->name, "Disk", sizeof(data->name));
+	UnLock(root);
+	if (!resolved)
+		return;
+	data->icon = GetCachedDiskObject(data->name, GCDOF_NOCACHE);
+	if (!data->icon && !stricmp(data->name, "RAM Disk:Disk"))
+		data->icon = GetCachedDiskObject("envarc:sys/def_ram", GCDOF_NOCACHE);
+	if (!data->icon)
+		data->icon = GetCachedDefDiskObject(WBDISK | GCDOF_NOCACHE);
+	if (data->icon)
+		data->icon->do_Type = WBDISK;
+}
+#endif
+
+short icon_info(icon_data *data, char *name, struct Node *next)
+{
+	short ret = 1;
+
+#ifdef DOPUS_AXRT
+	size_t len = strlen(name);
+	if (len && name[len - 1] == ':')
+	{
+		ret = icon_volume_native(data, name, next);
+		if (ret >= 0)
+			return ret;
+		icon_load_volume(data, name);
+	}
+	else
+	{
+		ret = icon_info_native(data, name, next);
+		if (ret >= 0)
+			return ret;
+		icon_load_object(data, name);
+	}
+	ret = 1;
+#else
+	icon_load_object(data, name);
+#endif
 
 	// Store icon name
 	strcpy(data->icon_name, data->name);

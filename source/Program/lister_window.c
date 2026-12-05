@@ -28,6 +28,10 @@ For more information on Directory Opus for Windows please see:
 #include "dopus.h"
 #ifdef DOPUS_AXRT
 	#include <intuition/extensions.h>
+	#include "../Library/linux_window_host.h"
+	#ifndef WA_ShowResizeSize
+		#define WA_ShowResizeSize (TAG_USER + 0x41585201)
+	#endif
 	// A runtime without the frame of the window manager ignores the tag
 	#ifndef WA_HostDecoration
 		#define WA_HostDecoration (WA_Dummy + 170)
@@ -250,6 +254,8 @@ struct Window *lister_open_window(Lister *lister, struct Screen *screen)
 							 WA_BackFill,
 							 (IPTR)&lister->pattern,
 #ifdef DOPUS_AXRT
+							 WA_ShowResizeSize,
+							 TRUE,
 							 WA_HostDecoration,
 							 lister_host_frame(lister) ? TRUE : FALSE,
 #endif
@@ -527,6 +533,9 @@ void lister_close_window(Lister *lister, BOOL run_script)
 #ifdef DOPUS_AXRT
 	StopTimer(lister->host_resize_timer);
 	lister->host_resize_refresh = FALSE;
+	lister->host_resize_pending = FALSE;
+	linux_window_end_resize(lister->resize_pointer);
+	lister->resize_pointer = NULL;
 #endif
 
 	// Close toolbar tooltip (if any)

@@ -131,7 +131,7 @@ void cx_remove(CxData *cx)
 }
 
 // Execute a hotkey
-void cx_hotkey(long id)
+void cx_hotkey(long id, BOOL repeat)
 {
 	Cfg_Button *button;
 	Cfg_ButtonFunction *function;
@@ -164,16 +164,20 @@ void cx_hotkey(long id)
 						BOOL ok = 1;
 
 						// Is Key Finder in the system?
-						if (GUI->flags2 & GUIF2_KEY_FINDER)
+						if (DOPUS_ATOMIC_LOAD(GUI->flags2) & GUIF2_KEY_FINDER)
 						{
 							ULONG lock;
-							struct Window *window;
-
+							BOOL finder;
+#ifdef DOPUS_AXRT
+							finder = keyfinder_native_focused();
+#else
+							finder = FALSE;
+#endif
 							// Lock Intuition
 							lock = LockIBase(0);
 
 							// Check active window for Key Finder
-							if (GetWindowID((window = IntuitionBase->ActiveWindow)) == WINDOW_KEYFINDER)
+							if (finder || GetWindowID(IntuitionBase->ActiveWindow) == WINDOW_KEYFINDER)
 							{
 								IPCData *ipc;
 
@@ -181,7 +185,7 @@ void cx_hotkey(long id)
 								lock_listlock(&GUI->process_list, FALSE);
 
 								// Find KeyFinder process
-								if ((ipc = IPC_FindProc(&GUI->process_list, "dopus_keyfinder", TRUE, 0)))
+								if (!repeat && (ipc = IPC_FindProc(&GUI->process_list, "dopus_keyfinder", TRUE, 0)))
 								{
 									// Send key message to KeyFinder
 									IPC_Command(

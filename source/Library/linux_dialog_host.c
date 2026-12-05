@@ -263,6 +263,31 @@ static void text_path(Text *req, const char *key, const char *path)
 	free(hex);
 }
 
+DialogHost *dialoghost_keyfinder(const char *program, const char *title, const char *key, const char *found, int latin2)
+{
+	Text req = {0};
+	DialogHost *d;
+	if (!dialoghost_usable(program))
+		return NULL;
+	common_request(&req, title, 0, 0, latin2);
+	text_item(&req, "keyfinder", key);
+	text_item(&req, "text", found);
+	text_add(&req, "show\n", 5);
+	d = start(program, &req);
+	free(req.data);
+	return d;
+}
+
+int dialoghost_keyfinder_text(DialogHost *dialog, enum KeyFinderText part, const char *text)
+{
+	static const char *const names[] = {"key", "found", "instruction"};
+	Text request = {0};
+	text_path(&request, names[part], text);
+	int sent = !request.failed && send_all(dialog->fd, request.data, request.len);
+	free(request.data);
+	return sent;
+}
+
 DialogHost *dialoghost_choose(const char *program, const struct DialogChooser *choice)
 {
 	Text req = {0};
@@ -306,8 +331,24 @@ DialogHost *dialoghost_form(const char *program, const struct DialogForm *form)
 		text_number(&req, "okay", form->default_button, 0);
 	if (form->changes_only)
 		text_number(&req, "changes-only", 1, 0);
+	if (form->preferences_window)
+		text_number(&req, "preferences-window", 1, 0);
 	if (form->focus_field > 0)
 		text_number(&req, "focus-field", form->focus_field, 0);
+	if (form->inactive_buttons)
+	{
+		char condition[64];
+		snprintf(condition,
+				 sizeof(condition),
+				 "%d %d %u",
+				 form->action_choice,
+				 form->inactive_value,
+				 form->inactive_buttons);
+		text_item(&req, "inactive-actions", condition);
+	}
+	if (form->tabs)
+		for (const char *const *tab = form->tabs; *tab; ++tab)
+			text_item(&req, "tab", *tab);
 	for (int i = 0; i < form->button_count; ++i)
 		text_item(&req, "button", form->buttons[i]);
 	for (int i = 0; i < form->pen_count; ++i)
@@ -387,6 +428,20 @@ DialogHost *dialoghost_progress(const char *program, const char *title, unsigned
 	return d;
 }
 
+int dialoghost_list_append(DialogHost *dialog, const char *row, int first)
+{
+	Text request = {0};
+	text_item(&request, first ? "list-first" : "list-append", row);
+	int sent = !request.failed && send_all(dialog->fd, request.data, request.len);
+	free(request.data);
+	return sent;
+}
+
+int dialoghost_form_accept(DialogHost *dialog)
+{
+	return send_all(dialog->fd, "accept-form\n", sizeof("accept-form\n") - 1);
+}
+
 DialogHost *dialoghost_about(const char *program, const struct DialogAbout *about)
 {
 	static const char digits[] = "0123456789abcdef";
@@ -456,8 +511,18 @@ static int take_line(DialogHost *d, int *value, char *path, unsigned long capaci
 		return DIALOGHOST_NONE;
 	*end = 0;
 	len = end - d->buf + 1;
-	if (!strcmp(d->buf, "shown"))
+	if (!strcmp(d->buf, "shown") || !strncmp(d->buf, "shown ", 6))
+	{
+		*value = d->buf[5] ? (int)strtoul(d->buf + 6, NULL, 10) : 0;
 		event = DIALOGHOST_SHOWN;
+	}
+	else if (!strncmp(d->buf, "rawkey ", 7))
+	{
+		*value = atoi(d->buf + 7);
+		event = DIALOGHOST_RAWKEY;
+	}
+	else if (path && !strncmp(d->buf, "lookup ", 7))
+		event = chooser_decode(path, d->buf + 7, capacity) ? DIALOGHOST_LOOKUP : DIALOGHOST_GONE;
 	else if (!strncmp(d->buf, "button ", 7))
 	{
 		*value = atoi(d->buf + 7);

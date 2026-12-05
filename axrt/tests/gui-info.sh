@@ -33,19 +33,22 @@ big_bytes=$(find "$I/a2-big" -type f -printf "%s\n" | awk '{ s += $1 } END { pri
 goto_dir left "$I"
 wait_screen "$(scaled 20)" 1
 popup_shown_after() { [[ -n $(new_windows "$1") ]]; }
-# popup_item <row y> <offset>: hold the right button on a row of the left
-# lister, release it on the item <offset> pixels under the row. A lister
+# popup_item <row y> <item y>: hold the right button on a row of the left
+# lister, release it on the item in the mapped pop-up window. A lister
 # that reads its drawer again (after a change on the disk) opens no menu:
 # then once the screen is still, up to two more tries
 popup_item() {
-    local before try
+    local before try menu
     for try in 1 2 3; do
         before=$(windows_now)
         xd mousemove "$LIST_X" "$1"; pause 0.3; xd mousedown 3
         if wait_until "$(scaled 5)" popup_shown_after "$before"; then
-            pause 1
-            xd mousemove 280 $(($1 + $2)); pause 0.6; xd mouseup 3
-            return 0
+            menu=$(new_windows "$before" | head -n 1)
+            if [[ -n $menu ]] && wait_stable "$(scaled 5)" 1 xwd_sum -id "$menu" &&
+                xd mousemove --window "$menu" 48 "$2"; then
+                pause 0.6; xd mouseup 3
+                return 0
+            fi
         fi
         xd mouseup 3
         echo "no pop-up menu on row $1 (try $try)"
@@ -53,8 +56,8 @@ popup_item() {
     done
     return 1
 }
-# Items of the pop-up menu of a drawer, pixels under the row
-ITEM_INFO=38 ITEM_GETSIZES=168
+# Item centres from the top of a drawer's pop-up menu.
+ITEM_INFO=42 ITEM_GETSIZES=172
 # listing: the entries of the left lister as PrintDir prints them
 listing() {
     : > "$TEST_WORK/lp.out"
@@ -183,6 +186,24 @@ fi
 names=$(for w in $(new_windows "$before"); do xd getwindowname "$w" 2>/dev/null; done | paste -sd ,)
 step "Information on a drawer with an icon of its own: the icon information, which closes" $r \
     "(menu: $menu; icon window: ${g[*]:-none}; Linux dialog: ${shown:-none}; new windows: ${names:-none})"
+
+# Icons / Information on the selected ROOT disk, through the screen menu.
+xd mousemove 97 31 click 1; pause 0.5
+screen_menu_on_selection 111 156 84
+r=1; fields=()
+volume_dialog() { named_dialog '^Information: ROOT:$'; }
+if wait_until "$(scaled 10)" volume_dialog && focus_gtk_window "$(volume_dialog)"; then
+    fields=("$(field)")
+    for _ in {1..9}; do
+        xd key Tab; pause 0.2
+        fields+=("$(field)")
+        [[ ${fields[-1]} == "$(findmnt -no FSTYPE /)" ]] && break
+    done
+    [[ ${fields[0]} == ROOT: && " ${fields[*]} " == *" / "* && ${fields[-1]} == "$(findmnt -no FSTYPE /)" ]] && r=0
+    xd key Escape
+fi
+step "Icons/Information opens a GTK dialog for ROOT showing the selected volume, mount and file system" "$r" \
+    "($(printf '[%s] ' "${fields[@]}"))"
 
 rm -rf "$I"
 finish gui-info

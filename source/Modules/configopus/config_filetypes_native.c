@@ -30,7 +30,7 @@ static void edit_type_actions(config_filetypes_data *data, Cfg_Filetype *type, B
 			function = NewFunction(data->memory, action);
 		if (!function)
 			continue;
-		config_native_instructions(data->ipc, function, data->memory, interrupted);
+		config_native_instructions(data->ipc, function, data->memory, data->command_list, interrupted);
 		if (add && !IsMinListEmpty(&function->instructions))
 			AddTail(&type->function_list, &function->node);
 		else if (add)
@@ -300,7 +300,7 @@ static void edit_icon_menu(config_filetypes_data *data, Cfg_Filetype *type, BOOL
 				AddTail(&type->function_list, &function->node);
 				selected = count;
 			}
-			config_native_instructions(data->ipc, function, data->memory, interrupted);
+			config_native_instructions(data->ipc, function, data->memory, data->command_list, interrupted);
 			Cfg_Instruction *label = icon_menu_label(function);
 			if (!label || !label->string || !label->string[0])
 			{

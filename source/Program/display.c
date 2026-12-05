@@ -523,7 +523,7 @@ BOOL display_open(long flags)
 			SetWindowID(GUI->window, &GUI->id, WINDOW_BACKDROP, (struct MsgPort *)&main_ipc);
 
 			// No screen to front?
-			if (GUI->flags2 & GUIF2_NO_SCREENFRONT)
+			if (DOPUS_ATOMIC_LOAD(GUI->flags2) & GUIF2_NO_SCREENFRONT)
 				DOPUS_ATOMIC_AND(GUI->flags2, ~GUIF2_NO_SCREENFRONT);
 
 			// Bring window's screen to front
@@ -592,7 +592,8 @@ BOOL display_open(long flags)
 
 			// Show icons; the window was opened before the picture was ready, so clear it to
 			// the picture first if we have it
-			backdrop_get_objects(GUI->backdrop, BGOF_SHOW | ((GUI->flags2 & GUIF2_PATTERN_SHOWN) ? 0 : BGOF_FIRST));
+			backdrop_get_objects(GUI->backdrop,
+								 BGOF_SHOW | ((DOPUS_ATOMIC_LOAD(GUI->flags2) & GUIF2_PATTERN_SHOWN) ? 0 : BGOF_FIRST));
 			backdrop_check_groups(GUI->backdrop);
 		}
 

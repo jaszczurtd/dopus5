@@ -291,7 +291,7 @@ column in KB, MB, GB and TB of 1024 bytes (2.6MB, 1.5GB) instead of bytes.
 Many windows open as dialogs of the desktop, drawn by `dopus-dialog`, a GTK
 3 helper in the run directory: the Environment editor (**Other pages...**
 opens the classic editor for the settings it does not show yet), the File
-Types, User Menus and Hotkeys lists with their editors, About, Disk Info,
+Types, User Menus, Hotkeys and Scripts lists, Function Editor, Key Finder, About, Disk Info,
 Protect, Select, Search, Execute Command, the progress bar, simple
 requesters (questions, names, confirmations; not those that ask for a
 number, keep a history or browse for a file) and selection lists. Without
@@ -300,6 +300,38 @@ opens its own windows instead. Alt and the underlined letter press a
 button; when two buttons of a dialog mark the same letter, the first keeps
 it.
 
+The Environment editor opens at 900 by 700 pixels, or smaller to fit within
+90% of the monitor's work area. The page list and the settings each show a
+scrollbar whenever their contents extend beyond the window. The scrollbar
+stays visible while the pointer is elsewhere.
+
+In **Project -> Key Finder**, press a shortcut to see where it is assigned and
+which instructions it runs. The shortcut is captured while the finder has
+focus. To enter a shortcut by name, select **Type shortcut** and press Enter
+after typing it. Tab moves from capture to **Type shortcut**. Modified Tab,
+Enter and Escape can be looked up like other shortcuts.
+
+In **Settings -> Scripts**, select an event and choose **Edit** to open the
+Function Editor. Choose **Linux shell command** to run an instruction through
+`/bin/sh`, or **DOpus command** for an internal command. **AmigaDOS script**
+runs through AxRT's `Execute`. For **Workbench program**, keep the AxRT
+executable and its Tool icon in a regular Linux directory accessible
+through `ROOT:`. AxRT's loader rejects executables on `RAM:` (DOS error
+305). ARexx instructions require an installed `RX` interpreter. Disk events
+marked **AxRT disk** come from the runtime's disk notifications. Mounting a
+Linux file system does not trigger those events.
+
+Applying an unrecognised DOpus command switches the instruction to **Linux
+shell command**. Clearing an instruction removes its row. **Export text**
+asks before replacing an existing file. **Environment / Terminal / Max. line
+length** limits the expanded command in bytes. At the default of 512, an
+instruction that expands beyond 512 bytes stops the function. Increase the
+limit to run longer commands.
+
+While you drag a lister's sizing corner or window border, its title shows
+the current size in pixels, for example **(800 x 600)**. Releasing the
+mouse restores the usual title.
+
 Information on a file or drawer of the Linux file system (the pop-up menu
 of a lister or a desktop icon) opens a dialog of the desktop as well. It
 shows what Linux knows of the object: its type, location, size, dates,
@@ -307,9 +339,11 @@ owner, group, file system, free space and permissions. For a drawer it
 checks a budget of one and a half seconds between entries. It says "at
 least" when the time runs out or part of the drawer cannot be read. Three
 choices there set the access of the owner, the group and others, and OK
-writes the new permissions. A volume, and an object with an
-Amiga icon of its own (`name.info`), keep the icon information of DOpus,
-which edits that icon.
+writes the new permissions. For a selected disk, **Icons -> Information**
+shows its Linux device, file system, location, capacity, used and available
+space, and access mode. Choose **Edit icon...** there to edit the disk's
+`Disk.info` in the root of the selected volume. Files and drawers with their own `name.info` open directly in
+the icon editor.
 
 DOpus quits as after **Quit** (without the requester) on `SIGTERM`, on
 `SIGINT` (Ctrl-C in the terminal that started it) and on `SIGHUP`. File
@@ -534,7 +568,7 @@ pager, while an Intuition menu stays a dock.
   (`tests/mountns.py`; `run-tests.sh` starts DOpus in a user and mount
   namespace of its own when the system gives one to a user, otherwise the
   test does not run), watches its disk icon on the desktop, hides it from
-  the hidden list of the Desktop page and with a right-click and Shift,
+  the Desktop page of the classic editor and with a right-click and Shift,
   takes it off the list again and unmounts it while DOpus runs.
   `gui-images.sh` checks pictures in other
   formats than IFF ILBM: before DOpus starts, `run-tests.sh` puts the
@@ -574,7 +608,8 @@ pager, while an Intuition menu stays a dock.
   back without a damaged place added to the file, Show mounted media off
   hides a medium from the device list but not from the desktop, a medium on
   `/mnt/c` stays out of the device list, and Cancel changes nothing. The
-  editor refuses a place `Fonts` and takes `HOME` with `HOME:`, which the
+  Hidden disks and media tab controls the same medium's desktop icon.
+  The editor refuses a place `Fonts` and takes `HOME` with `HOME:`, which the
   device list shows; Defaults and Save at the end leave no list of its
   own.
   `gui-environment.sh`, last, sets a terminal of its own and keep open off
@@ -755,15 +790,15 @@ Places where AxRT needs different code than AROS, guarded by `DOPUS_AXRT`:
   memory of the DOpus process. Assign paths in the full list are shown by
   volume (`ROOT:...`). The assigns are non-binding (`AssignPath()`): an
   assign to a lock keeps its directory open in emul-handler, and the
-  kernel would refuse to unmount the medium while DOpus runs. The hidden
-  list of the desktop (Desktop page of the Environment editor, or a
-  right-click with Shift on a selected disk icon) hides media too.
-  The places are the list of the Device List page of the Environment
-  editor in GTK (`Modules/configopus/config_environment_native.c`, the
-  place list of `Library/linux_dialog_helper.c`): assign names with their
-  directories, editable in their rows, reordered by dragging or with the
-  move buttons. Until the user changes it the list follows the home and XDG
-  user directories of the system, and Defaults brings that layout back.
+  kernel would refuse to unmount the medium while DOpus runs. In the GTK
+  Environment editor, select Device List and open its Hidden disks and media
+  tab to hide disk icons on the desktop. Shift-right-clicking a selected
+  disk icon also hides it.
+  On the first tab, Device List, you can edit assign names and directories
+  in place and reorder them by dragging or with the move buttons
+  (`Modules/configopus/config_environment_native.c` and
+  `Library/linux_dialog_helper.c`). The list initially follows the system's
+  home and XDG user directories. Defaults restores that layout.
   The device list keeps the order of the list, HOME: first, and shows the
   mounted media after it unless Show mounted media is off; the desktop
   shows them either way. A place named like an assign of the runtime shows

@@ -210,7 +210,7 @@ void quit(BOOL script)
 		PopUpFreeHandle(GUI->desktop_menu);
 
 		// Clear requester pattern hook in library
-		if (GUI->flags2 & GUIF2_BACKFILL_SET)
+		if (DOPUS_ATOMIC_LOAD(GUI->flags2) & GUIF2_BACKFILL_SET)
 			SetReqBackFill(0, 0);
 	}
 

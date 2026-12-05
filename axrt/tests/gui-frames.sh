@@ -66,6 +66,29 @@ step "Frames of the Linux Desktop on: the listers open in the frame of the windo
     $r "(title bar $(top_extent "$(left_lister)"), variable $(cat "$FRAMES_VAR" 2>/dev/null))"
 pause 2
 
+r=1
+goto_dir left "$F" && check_resize_title "$(left_lister)" frame && r=0
+step "the window manager frame shows both live dimensions until release" $r
+
+# Hold the second title-bar click. Marco maximises the window while the
+# button is still down, which must keep the regular lister title.
+maximize_keeps_title() (
+    local target=$1 title top sample
+    eval "$(window_shell "$target")"
+    title=$(xd getwindowname "$target")
+    top=$(top_extent "$target")
+    xd mousemove $((X + WIDTH / 2)) $((Y - top / 2)) click 1 mousedown 1
+    trap 'xd mouseup 1; wmctrl -i -r "$target" -b remove,maximized_vert,maximized_horz' EXIT
+    pause .5
+    xprop -id "$target" _NET_WM_STATE | grep -q '_NET_WM_STATE_MAXIMIZED_VERT' || return 1
+    for sample in {1..5}; do
+        resize_title_is "$target" "$title" || return 1
+        pause .08
+    done
+)
+r=1; maximize_keeps_title "$(left_lister)" && r=0
+step "maximising by double-click keeps the directory title while the button is down" $r
+
 # The palette stays above its editor when the blocked editor is clicked.
 # Use changes the preview and Cancel leaves that colour in place.
 palette_window() { xd search --onlyvisible --name '^Select Colours$' 2>/dev/null | head -n 1; }
@@ -139,9 +162,9 @@ if wait_until "$(scaled 5)" info_popup; then
     xd mousemove $((X + 45)) $((Y + 24)); pause 0.5
 fi
 xd mouseup 3
-disk_info_window() { named_window ' [(]Volume[)]$'; }
+disk_info_window() { named_dialog '^Information: ROOT:$'; }
 if wait_until "$(scaled 15)" disk_info_window; then
-    read -r iw _ <<< "$(disk_info_window)"
+    iw=$(disk_info_window)
     framed "$iw" && r=0
     xwd -id "$iw" -silent | xwdtopnm 2>/dev/null | pnmtopng > "$TEST_WORK/disk-info.png"
     wmctrl -i -c "$iw"
@@ -248,6 +271,8 @@ click "$BUTTON_NONE"; pause 0.5
 # here: it would cover the editor), closed from the window manager
 lister_window right > /dev/null || { xd mousemove 1100 600 click --repeat 2 --delay 200 1; pause 2; }
 read -r rw _ <<< "$(lister_window right)" || true
+r=1; [[ -n ${rw:-} ]] && unrelated_resize "$lw" "$rw" && r=0
+step "resizing a framed lister during a selection in another keeps its title" $r
 r=1
 if [[ -n $rw ]] && framed "$rw"; then
     wmctrl -i -c "$rw"

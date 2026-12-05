@@ -24,6 +24,9 @@ For more information on Directory Opus for Windows please see:
 #include <proto/diskfont.h>
 
 #include "dopus.h"
+#ifdef DOPUS_AXRT
+	#include "../Library/linux_window_host.h"
+#endif
 
 #define SNIFFF_SHOW (1 << 0)
 #define SNIFFF_SLIDERS (1 << 1)
@@ -337,21 +340,36 @@ static void lister_host_notify_check(Lister *lister)
 #endif
 
 #ifdef DOPUS_AXRT
+static BOOL lister_size_gadget_active(struct Window *window)
+{
+	for (struct Gadget *g = window->FirstGadget; g; g = g->NextGadget)
+		if ((g->GadgetType & (GTYP_SYSGADGET | GTYP_SYSTYPEMASK)) == (GTYP_SYSGADGET | GTYP_SIZING))
+			return (g->Activation & GACT_ACTIVEGADGET) != 0;
+	return FALSE;
+}
+
 static BOOL lister_queue_host_resize(Lister *lister, ULONG type)
 {
-	if (type == IDCMP_REFRESHWINDOW && TimerActive(lister->host_resize_timer))
+	if (type == IDCMP_REFRESHWINDOW && lister->host_resize_pending)
 	{
 		lister->host_resize_refresh = TRUE;
 		return TRUE;
 	}
 
-	if (type != IDCMP_NEWSIZE || !lister->host_resize_timer || !lister_host_frame(lister) ||
-		(lister->flags & LISTERF_VIEW_ICONS) || (lister->more_flags & (LISTERF_TITLEBARRED | LISTERF_MODE_CHANGED)))
+	if (type != IDCMP_NEWSIZE || !lister->host_resize_timer)
+		return FALSE;
+
+	BOOL host_frame = lister_host_frame(lister);
+	if (!host_frame && !lister->resize_pointer && !lister_size_gadget_active(lister->window))
 		return FALSE;
 
 	// Keep the deadline of the first event so continuous dragging still updates the display.
 	if (!TimerActive(lister->host_resize_timer))
 		StartTimer(lister->host_resize_timer, 0, 40000);
+	if (!host_frame || (lister->flags & LISTERF_VIEW_ICONS) ||
+		(lister->more_flags & (LISTERF_TITLEBARRED | LISTERF_MODE_CHANGED)))
+		return FALSE;
+	lister->host_resize_pending = TRUE;
 	return TRUE;
 }
 
@@ -668,8 +686,23 @@ IPC_EntryCode(lister_code)
 		}
 
 #ifdef DOPUS_AXRT
-		if (CheckTimer(lister->host_resize_timer))
-			lister_redraw_host_resize(lister);
+		if (CheckTimer(lister->host_resize_timer) && lister->window)
+		{
+			if (lister->host_resize_pending)
+			{
+				lister->host_resize_pending = FALSE;
+				lister_redraw_host_resize(lister);
+			}
+			BOOL was_dragging = lister->resize_pointer != NULL;
+			lister->resize_pointer = linux_window_resize_pointer(lister->resize_pointer,
+																 (uintptr_t)lister->window,
+																 lister_size_gadget_active(lister->window),
+																 lister_host_frame(lister));
+			if (lister->resize_pointer || was_dragging)
+				lister_set_title(lister);
+			if (lister->resize_pointer)
+				StartTimer(lister->host_resize_timer, 0, 40000);
+		}
 
 		// Changes from outside DOpus
 		lister_host_notify_check(lister);

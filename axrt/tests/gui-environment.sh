@@ -106,11 +106,12 @@ startup_page() {
     wait_until "$(scaled 20)" no_env_editor
 }
 rm -f "$AUTOSTART"
+# DOpus writes the autostart entry after the GTK helper closes.
 r=1
-startup_page alt+s && cmp -s "$DOPUS_AUTOSTART_ENTRY" "$AUTOSTART" && r=0
+startup_page alt+s && wait_until "$(scaled 5)" cmp -s "$DOPUS_AUTOSTART_ENTRY" "$AUTOSTART" && r=0
 step "Start at login on and Save: the launcher's entry in the user's autostart directory" $r
 r=1
-startup_page alt+u && [[ ! -e $AUTOSTART ]] && r=0
+startup_page alt+u && wait_until "$(scaled 5)" test ! -e "$AUTOSTART" && r=0
 step "the editor shows start at login on; off and Use remove the user's copy" $r
 r=1
 startup_page Escape && [[ ! -e $AUTOSTART ]] && r=0
@@ -124,8 +125,8 @@ step "Start at login on and Cancel write nothing" $r
 # the pen number; with the switch on, its custom colour (black in the default
 # environment). Use with the switch off again keeps the custom colour. Points
 # from the top left corner of the editor. lc_page: Settings/Environment...,
-# the Lister Colours page (the sixth from the end of the page list)
-FG_PEN=(418 43) FG_SWATCH=(427 124) BG_CUSTOM=(208 218) BG_SWATCH=(427 255)
+# the Lister Colours page (the fifth from the end of the page list)
+FG_PEN=(362 43) FG_SWATCH=(371 124) BG_CUSTOM=(152 218) BG_SWATCH=(371 255)
 lc_page() {
     local editor
     screen_menu 158 186 96
@@ -136,22 +137,34 @@ lc_page() {
     eval "$(window_shell "$editor")"
     xd mousemove $((X + 50)) $((Y + 24)) click 1; pause 0.5
     xd key End; pause 0.5
-    for _ in 1 2 3 4 5; do xd key Up; pause 0.3; done
+    for _ in 1 2 3 4; do xd key Up; pause 0.3; done
     pause 1
 }
 lc_click() { xd mousemove $((X + $1)) $((Y + $2)) click 1; pause 0.5; }
 lc_pixel() { pixel $((X + $1)) $((Y + $2)); }
+lc_scroll() {
+    xd mousemove $((X + WIDTH - 45)) $((Y + HEIGHT / 2)) click --repeat 6 "$1"
+    xd mousemove $((X + 40)) $((Y + 24))
+    pause 3  # Let transient scrollbar indicators fade before sampling.
+}
+lc_scrollbar() { screen_part $((X + WIDTH - 10)) $((Y + 16)) 5 $((HEIGHT - 90)) | md5sum; }
 # the background of the left lister, showing an empty drawer
 C=$TEST_WORK/colours; rm -rf "$C"; mkdir -p "$C"
 goto_dir left "$C"
 read -r -a g <<< "$(lister_window left)"
 background=$(pixel $((g[1] + 30)) $((g[2] + g[4] / 2)))
-r=1; editor_open=1
+r=1; editor_open=1; layout=1
 if lc_page; then
     editor_open=0
+    track=$(lc_scrollbar)
+    lc_scroll 5
+    scrolled=$(lc_scrollbar)
+    lc_scroll 4
+    [[ $WIDTH == 900 && $HEIGHT == 700 && $track != "$scrolled" && $track == "$(lc_scrollbar)" ]] && layout=0
     fg=$(lc_pixel "${FG_SWATCH[@]}") bg=$(lc_pixel "${BG_SWATCH[@]}")
     [[ $bg == "$background" && $fg != "$background" ]] && r=0
 fi
+step "Environment opens at 900x700 on the 1280x800 display and its scrollbar stays visible after scrolling" "$layout"
 step "Lister Colours: Files Background shows the lister's background colour, Files Foreground another" $r \
     "(lister $background, swatches ${fg:-?} ${bg:-?})"
 r=1

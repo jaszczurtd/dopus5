@@ -72,4 +72,41 @@ close_new_listers "$before_ids"
 same() { [[ $(lister_ids) == "$before_ids" ]]; }
 r=1; wait_until "$(scaled 20)" same && r=0
 step "the lister opened by the hotkey closes" $r "($(listers) listers)"
+# The GTK Key Finder looks up a typed local shortcut and receives the
+# broker's global shortcut while its window owns the keyboard.
+finder() { named_dialog '^Key Finder$'; }
+finder_closed() { [[ -z $(finder) ]]; }
+finder_text() {
+    xd mousemove $((X + WIDTH / 2)) $((Y + HEIGHT / 2)) click 1 key ctrl+a ctrl+c
+    pause 0.3
+    timeout 3 "$CLIPBOARD_PEER" read
+}
+screen_menu 15 60 144
+entry=""; extended=""; captured=""; local_description=""; global_description=""
+if wait_until "$(scaled 10)" finder && wait_until "$(scaled 5)" focus_gtk_window "$(finder)"; then
+    eval "$(window_shell "$(finder)")"
+    xd key F11; pause 0.5
+    xd mousemove $((X + WIDTH / 2)) $((Y + HEIGHT / 2)) click 1 key alt+t
+    pause 0.4; xd key ctrl+a ctrl+c; pause 0.3
+    extended=$(timeout 3 "$CLIPBOARD_PEER" read)
+    xd key alt+t shift+alt+w; pause 1
+    captured=$(finder_text)
+    xd key alt+t ctrl+a
+    xd type 'lshift lalt s'
+    xd key Return; pause 1
+    local_description=$(finder_text)
+    xd key alt+k shift+alt+r; pause 1
+    xd key ctrl+a ctrl+c; pause 0.3
+    entry=$(timeout 3 "$CLIPBOARD_PEER" read)
+    global_description=$(finder_text)
+    xd key Escape
+fi
+r=1; [[ $extended == f11 && $captured == *"ScanDir MODE=name Work:"* ]] && r=0
+step "Key Finder names extended keys and shows the instruction of a pressed local shortcut" $r "($extended, $captured)"
+r=1; [[ $local_description == *"ScanDir MODE=name Sys:"* ]] && r=0
+step "Project/Key Finder looks up a typed shortcut in GTK and displays its instruction" $r "($local_description)"
+r=1; [[ $entry == *r && $global_description == *"ScanDir NEW MODE=name Ram:"* ]] &&
+    same && wait_until "$(scaled 10)" finder_closed && r=0
+step "Key Finder displays the pressed global shortcut and its instruction without running it; Escape closes it" $r \
+    "($entry, $global_description, $(listers) listers)"
 finish gui-hotkey
