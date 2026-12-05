@@ -1922,6 +1922,20 @@ IPC_EntryCode(lister_code)
 					lister_do_function(lister, (IPTR)data);
 					break;
 
+#ifdef DOPUS_AXRT
+				// The places changed (Program/linux_places.c): a device list
+				// reads them again, as the same sort of list
+				case LISTER_DEVICE_LIST:
+					if (lister->cur_buffer->more_flags & DWF_DEVICE_LIST)
+						function_launch_quick(
+							FUNCTION_RUN_FUNCTION,
+							(lister->cur_buffer->more_flags & DWF_DEV_FULL)	   ? def_function_devicelist_full
+							: (lister->cur_buffer->more_flags & DWF_DEV_BRIEF) ? def_function_devicelist_brief
+																			   : def_function_devicelist,
+							lister);
+					break;
+#endif
+
 				// Check for refresh
 				case LISTER_CHECK_REFRESH:
 					if ((imsg = check_refresh_msg(lister->window, IDCMP_REFRESHWINDOW)))

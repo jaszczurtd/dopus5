@@ -72,6 +72,8 @@
 	#define DOPUS_ATOMIC_TEST_CLEAR(var, bits) (__atomic_fetch_and(&(var), ~(bits), __ATOMIC_SEQ_CST) & (bits))
 	/* Reads a value that another process may change at the same time */
 	#define DOPUS_ATOMIC_LOAD(var) __atomic_load_n(&(var), __ATOMIC_SEQ_CST)
+	/* Stores a value that another process may read at the same time */
+	#define DOPUS_ATOMIC_STORE(var, value) __atomic_store_n(&(var), (value), __ATOMIC_SEQ_CST)
 	/* A field that several processes read and change: every access, also a
 	   plain read or |=, is atomic. The field must be naturally aligned. */
 	#define DOPUS_SHARED _Atomic
@@ -105,6 +107,7 @@
 	#define DOPUS_ATOMIC_XOR(var, bits) ((var) ^= (bits))
 	#define DOPUS_ATOMIC_ADD(var, n) ((var) += (n))
 	#define DOPUS_ATOMIC_LOAD(var) (var)
+	#define DOPUS_ATOMIC_STORE(var, value) ((var) = (value))
 	#define DOPUS_SHARED
 	#define DOPUS_ATOMIC_MERGE(var, mask, value) ((var) = ((var) & ~(mask)) | ((value) & (mask)))
 	#define DOPUS_WINDOW_RESTORE_FLAGS(window, old, bits) ((window)->Flags = (old))

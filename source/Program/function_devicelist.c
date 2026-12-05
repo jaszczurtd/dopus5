@@ -146,6 +146,48 @@ static BOOL devlist_linux_fsys(const char *device_name, char *fsys, short len)
 	UnLock(lock);
 	return ok;
 }
+
+// The assigns of the device list in the order of the places (the list of the
+// Environment, then the media), each with the rows of its paths behind it
+static void devlist_sort_places(struct List *list)
+{
+	struct List sorted;
+	struct Node *node, *best, *next;
+
+	NewList(&sorted);
+	for (;;)
+	{
+		short index, best_index = 0;
+
+		best = 0;
+		for (node = list->lh_Head; node->ln_Succ; node = node->ln_Succ)
+		{
+			if (node->ln_Type == 255)
+				continue;
+			index = places_index((char *)(node + 1));
+			if (!best || index < best_index)
+			{
+				best = node;
+				best_index = index;
+			}
+		}
+		if (!best)
+			break;
+		do
+		{
+			next = best->ln_Succ;
+			Remove(best);
+			AddTail(&sorted, best);
+			best = next;
+		} while (best->ln_Succ && best->ln_Type == 255);
+	}
+
+	// Rows without an assign, which none of the above took
+	while ((node = RemHead(list)))
+		AddTail(&sorted, node);
+	while ((node = RemHead(&sorted)))
+		AddTail(list, node);
+}
 #endif
 
 // Full name of the target of an assign of the DOS list for the FULL list
@@ -438,6 +480,10 @@ DOPUS_FUNC(function_devicelist)
 
 		// Unlock DOS list
 		UnLockDosList(LDF_DEVICES | LDF_VOLUMES | LDF_ASSIGNS | LDF_READ);
+#ifdef DOPUS_AXRT
+		if (num > 2)
+			devlist_sort_places(&list[2]);
+#endif
 
 		// Go through the lists to get maximum name width
 		for (type = 0; type < num; type++)
@@ -826,6 +872,18 @@ DOPUS_FUNC(function_devicelist)
 						}
 					}
 				}
+
+#ifdef DOPUS_AXRT
+				// The assigns keep the order of the places: add_file_entry()
+				// sorts a device entry by its name, unless it comes after
+				// the last entry of the list
+				if (type == 2 && node->ln_Type != 255)
+				{
+					add_after = (DirEntry *)lister->cur_buffer->entry_list.mlh_TailPred;
+					if (!add_after->de_Node.dn_Pred)
+						add_after = 0;
+				}
+#endif
 
 				// Create an entry for this node
 				last_entry = add_file_entry(lister->cur_buffer,

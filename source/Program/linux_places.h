@@ -15,10 +15,48 @@ modify it under the terms of the AROS Public License version 1.1.
 // Call once from the main process before other processes start
 void places_init(void);
 
-// Make assigns for the XDG user directories and mounted media, remove stale ones
+// Make assigns for the places (the list of the Environment, else the home and
+// XDG directories) and the mounted media, remove the stale ones
 void places_sync(void);
 
 #define PLACES_NAME_LEN 32
+	#define PLACES_PATH_LEN 512
+
+// A place of the Environment (Cfg_Environment.places, the PLCE chunks of the
+// environment file): after its node, the name of the assign without the
+// colon, a zero, its AmigaDOS path (HOME:Music, ROOT:mnt/data) and a zero
+static inline const char *places_entry_name(const struct MinNode *node)
+{
+	return (const char *)(node + 1);
+}
+
+static inline const char *places_entry_path(const struct MinNode *node)
+{
+	const char *name = places_entry_name(node);
+	return name + strlen(name) + 1;
+}
+
+// The bytes of a place after its node
+static inline ULONG places_entry_size(const char *name, const char *path)
+{
+	return (ULONG)(strlen(name) + 1 + strlen(path) + 1);
+}
+
+// Can the len bytes at name be the name of a place: 1 to PLACES_NAME_LEN - 1
+// bytes without a colon, a slash or a control character? The same rule as
+// the place list of the Environment editor (Library/linux_dialog_helper.c),
+// which refuses the whole form for a row that breaks it
+static inline BOOL places_name_valid(const char *name, size_t len)
+{
+	size_t num;
+
+	if (!len || len >= PLACES_NAME_LEN)
+		return FALSE;
+	for (num = 0; num < len; num++)
+		if (name[num] == ':' || name[num] == '/' || (unsigned char)name[num] < ' ')
+			return FALSE;
+	return TRUE;
+}
 
 // Is this directory of the Linux file system (an absolute path) where the
 // desktop mounts removable and extra media: under /media, /run/media or
@@ -42,6 +80,13 @@ short places_media_kind(const char *device_name);
 // Is this entry of the DOS list (type LDF_DEVICES, LDF_VOLUMES or
 // LDF_ASSIGNS; name without the colon) shown in the device list?
 BOOL places_shown(ULONG type, struct DosList *entry, const char *name);
+
+// The position of an assign (name with or without the colon) among the
+// places of the device list, from 0; -1 when it is none of them
+short places_index(const char *name);
+
+// The open device lists read the places again (after places_sync())
+void places_refresh_device_lists(void);
 #endif
 
 #endif

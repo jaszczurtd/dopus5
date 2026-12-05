@@ -181,6 +181,9 @@ enum {
 #define ID_PATH MAKE_ID('P', 'A', 'T', 'H')	 // Path list
 #define ID_BPIC MAKE_ID('B', 'P', 'I', 'C')	 // Background picture
 #define ID_SNDX MAKE_ID('S', 'N', 'D', 'X')	 // Sound entry
+#ifdef DOPUS_AXRT
+	#define ID_PLCE MAKE_ID('P', 'L', 'C', 'E')	 // Linux: place of the device list (assign name, path)
+#endif
 
 // FUNC - Function definition
 typedef struct
@@ -591,6 +594,8 @@ typedef struct
 	#define ENVF_LINUX_FONTS (1 << 29)	   // Linux: listers, icons and button banks in the font of the desktop
 	#define ENVF_LINUX_FONTS_SET (1 << 28)	// Linux: ENVF_LINUX_FONTS turned on once (environment.c)
 	#define ENVF_LINUX_FRAMES (1 << 27)		// Linux: listers and editors in the window frames of the desktop
+	#define ENVF_LINUX_PLACES (1 << 26)		// Linux: the device list shows the places of Cfg_Environment.places
+	#define ENVF_LINUX_NO_MEDIA (1 << 25)	// Linux: the device list leaves out the mounted media
 #endif
 
 #define ENVNIF_ENABLE (1 << 0)
@@ -918,6 +923,16 @@ typedef struct
 
 	struct MinList sound_list;	// Sounds
 	struct SignalSemaphore sound_lock;
+#ifdef DOPUS_AXRT
+	// Linux: the places of the device list of the user (ENVF_LINUX_PLACES),
+	// in their order; each node is followed by the name of the assign, a
+	// zero, its AmigaDOS path and a zero (Program/linux_places.h). Changed
+	// under lock, read under a shared lock. places_system: the places of the
+	// system in the same form (home and XDG directories), which DOpus
+	// refreshes at each synchronisation, for the Environment editor
+	struct MinList places;
+	struct MinList places_system;
+#endif
 } Cfg_Environment;
 
 #define CFGSEF_CHANGED (1 << 15)

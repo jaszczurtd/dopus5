@@ -46,6 +46,30 @@ void get_message(about_data *data);
 short count = 0, first = 1;
 
 #ifdef DOPUS_AXRT
+// A copy of the scroll message with the author of AxRuntime, on which the
+// Linux port runs, first among the people thanked (ISO-8859-1 text has no S
+// with acute), to free with FreeVec(); NULL without memory or without that
+// list in the message
+static STRPTR axrt_thanks_message(const char *message)
+{
+	static const char list[] = "following people:\n\n";
+	static const char name[] = "Krzysztof 'deadwood' Smiechowicz\n";
+	const char *at = strstr(message, list);
+	size_t head, tail;
+	STRPTR copy;
+
+	if (!at)
+		return NULL;
+	head = (size_t)(at - message) + sizeof(list) - 1;
+	tail = strlen(message + head);
+	if (!(copy = AllocVec(head + sizeof(name) - 1 + tail + 1, MEMF_ANY)))
+		return NULL;
+	memcpy(copy, message, head);
+	memcpy(copy + head, name, sizeof(name) - 1);
+	memcpy(copy + head + sizeof(name) - 1, message + head, tail + 1);
+	return copy;
+}
+
 static BOOL show_linux_about(struct List *files, IPCData *ipc)
 {
 	char program[512];
@@ -893,6 +917,11 @@ void get_message(about_data *data)
 	ULONG size;
 
 	message = (STRPTR)about_message;
+#ifdef DOPUS_AXRT
+	STRPTR thanked = axrt_thanks_message(message);
+	if (thanked)
+		message = thanked;
+#endif
 	trans_info = data->trans_info ? data->trans_info : "";
 	trans_len = strlen(trans_info);
 	insert = strstr(message, "%s");
@@ -924,4 +953,7 @@ void get_message(about_data *data)
 		else
 			strcpy(data->message, message);
 	}
+#ifdef DOPUS_AXRT
+	FreeVec(thanked);
+#endif
 }

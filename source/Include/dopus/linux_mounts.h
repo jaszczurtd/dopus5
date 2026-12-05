@@ -13,9 +13,10 @@ modify it under the terms of the AROS Public License version 1.1.
 
 #ifdef DOPUS_AXRT
 
-/* Shared by the program (Program/linux_places.c, the device list) and the
-   Disk Info module: AxRT shows the Linux root as ROOT:, so the list of mounts
-   is ROOT:proc/self/mounts. Needs dos.library and string.h. */
+/* Shared by the program (Program/linux_places.c, the device list, the
+   launch of Linux programs) and the Disk Info and Icon modules: AxRT shows
+   the Linux root as ROOT:, so the list of mounts is ROOT:proc/self/mounts.
+   Needs dos.library and string.h. */
 
 /* Undoes the octal escapes (\040 for a space) of /proc/self/mounts */
 static inline void linux_mount_unescape(char *str)
@@ -117,6 +118,77 @@ static inline BOOL linux_mount_host_path(const char *name, char *out, short len)
 		linux_mount_copy(out + n, name + 9, len - n);
 	}
 	return TRUE;
+}
+
+/* linux_mount_host_path() with the length type of LinuxMountToHost */
+static inline BOOL linux_mount_to_host(const char *name, char *out, LONG len)
+{
+	return len > 0 && len <= 0x7fff && linux_mount_host_path(name, out, (short)len);
+}
+
+/* A component of a path of exactly the length of a name in a FileInfoBlock:
+   perhaps a longer name of Linux, which the runtime cuts at 107 characters */
+static inline BOOL linux_mount_cut_component(const char *path)
+{
+	while (*path)
+	{
+		size_t n = strcspn(path, "/");
+
+		if (n == MAXFILENAMELENGTH - 1)
+			return TRUE;
+		path += n;
+		if (*path)
+			path++;
+	}
+	return FALSE;
+}
+
+/* Turns an AmigaDOS name as NameFromLock() gives it into the path of the host
+   (len bytes in out); FALSE when the name is not on the Linux file system */
+typedef BOOL (*LinuxMountToHost)(const char *name, char *out, LONG len);
+
+/* Host path of an existing object, through NameFromLock() and to_host.
+   NameFromLock() builds the path from the names of FileInfoBlocks, which the
+   runtime cuts at 107 characters, and the names of Linux are longer (up to
+   255 bytes): then the volume or assign of the name goes through
+   NameFromLock() and the rest of the name stays as given. buf: buflen bytes
+   to work in */
+static inline BOOL linux_mount_object_path(const char *name,
+										   char *buf,
+										   LONG buflen,
+										   char *out,
+										   LONG len,
+										   LinuxMountToHost to_host)
+{
+	const char *colon = strchr(name, ':');
+	BPTR lock;
+	BOOL ok;
+
+	if (!(lock = Lock((STRPTR)name, ACCESS_READ)))
+		return FALSE;
+	ok = NameFromLock(lock, buf, buflen) && to_host(buf, out, len);
+	UnLock(lock);
+
+	// A path below a volume or an assign, with a cut name
+	if (ok && linux_mount_cut_component(out) && colon && colon[1] && colon - name + 1 < buflen)
+	{
+		ok = FALSE;
+		memcpy(buf, name, colon - name + 1);
+		buf[colon - name + 1] = 0;
+		if ((lock = Lock(buf, ACCESS_READ)))
+		{
+			if (NameFromLock(lock, buf, buflen) && to_host(buf, out, len) &&
+				strlen(out) + 1 + strlen(colon + 1) < (size_t)len)
+			{
+				if (out[strlen(out) - 1] != '/')
+					strcat(out, "/");
+				strcat(out, colon + 1);
+				ok = TRUE;
+			}
+			UnLock(lock);
+		}
+	}
+	return ok;
 }
 
 #endif

@@ -241,8 +241,9 @@ AmigaDOS-only locations and file requests that need ASL event hooks.
 To start DOpus after logging in, turn on **Start at login** on the Startup
 page of the Environment editor in GTK. It copies `dopus5-axrt.desktop` of
 the run directory into `~/.config/autostart/`; turned off, the copy goes.
-The entry names the run directory by its absolute path, so regenerate the
-desktop file if you move the directory. The option needs `run-dopus`,
+The entry names the run directory by its absolute path; `run-dopus` writes
+it again when the directory has moved, so turn the option off and on after
+moving it. The option needs `run-dopus`,
 which tells DOpus the entry: DOpus started some other way leaves the
 Startup page out.
 
@@ -298,6 +299,17 @@ the helper, or when it does not show its window within five seconds, DOpus
 opens its own windows instead. Alt and the underlined letter press a
 button; when two buttons of a dialog mark the same letter, the first keeps
 it.
+
+Information on a file or drawer of the Linux file system (the pop-up menu
+of a lister or a desktop icon) opens a dialog of the desktop as well. It
+shows what Linux knows of the object: its type, location, size, dates,
+owner, group, file system, free space and permissions. For a drawer it
+checks a budget of one and a half seconds between entries. It says "at
+least" when the time runs out or part of the drawer cannot be read. Three
+choices there set the access of the owner, the group and others, and OK
+writes the new permissions. A volume, and an object with an
+Amiga icon of its own (`name.info`), keep the icon information of DOpus,
+which edits that icon.
 
 DOpus quits as after **Quit** (without the requester) on `SIGTERM`, on
 `SIGINT` (Ctrl-C in the terminal that started it) and on `SIGHUP`. File
@@ -491,6 +503,11 @@ pager, while an Intuition menu stays a dock.
   autostart entry counts (the user's, then the first system directory),
   the switches that turn an entry off, the copies on and off write, and
   failures that leave no file behind.
+- `tests/icon-info-host.c`: a host program that checks what the Information
+  window shows, `Modules/icon/icon_info_host.c`, in a fixture directory:
+  sizes at the steps between units, what is in a directory and when it
+  says "at least", the comment of shared-mime-info, permissions with
+  set-id and sticky bits, links and broken links, and setting the mode.
 - GUI tests (`tests/gui-*.sh`) on a fresh run directory: copy with dates,
   Delete All, makedir, `+XADExtract` on a tar and an LHA archive (written
   by `tests/lha.py`), the type-ahead field of a lister
@@ -541,10 +558,31 @@ pager, while an Intuition menu stays a dock.
   close, CD destination, output to a file. `gui-filereq.sh` checks
   opening and cancelling the chooser from the Environment editor, Copy
   to a folder in the home directory, and open, save and folder requests
-  with paths containing spaces.
+  with paths containing spaces. `gui-info.sh` runs Get sizes from the
+  pop-up menu of a drawer of 40000 files; the bar of the progress window,
+  measured in window dumps (`tests/xwdlines.c`), has to fill step by step.
+  Then it opens Information on a drawer, reads the fields of the dialog
+  through the clipboard, gives others read only access there and checks the
+  mode of the drawer; a drawer with an icon of its own has to keep the icon
+  information.
+  `gui-places.sh` drives the Device List page with its keys: a place added
+  there (its directory typed with `//` and `.`) appears last in the device
+  list after Use and opens its directory, moved up it comes before the
+  place above it, and HOME removed goes from the list. Save writes the
+  cleaned-up directory, Defaults brings the system layout back,
+  LoadEnvironment of the saved environment brings the list of the user
+  back without a damaged place added to the file, Show mounted media off
+  hides a medium from the device list but not from the desktop, a medium on
+  `/mnt/c` stays out of the device list, and Cancel changes nothing. The
+  editor refuses a place `Fonts` and takes `HOME` with `HOME:`, which the
+  device list shows; Defaults and Save at the end leave no list of its
+  own.
   `gui-environment.sh`, last, sets a terminal of its own and keep open off
   on the Terminal page of the Environment editor, checks that Execute
-  Command's Terminal button uses it, opens Information on a file, turns
+  Command's Terminal button uses it, compares the colours of the Lister
+  Colours page in GTK with the background the lister draws (a colour
+  follows its pen number; custom on shows the custom colour, which Use
+  with custom off keeps), opens Information on a file, turns
   Fonts of the Linux Desktop on and off again on the Lister Display page
   (the button bank must grow with the screen font and shrink back, and
   `dopus/LinuxFonts` follow), saves the environment from the Settings menu
@@ -611,7 +649,9 @@ pager, while an Intuition menu stays a dock.
 
 `--sanitize thread` (or `address`) with `--only gui` runs the GUI tests on
 the sanitizer build of the same name (see Diagnostics); any sanitizer report
-fails the run.
+fails the run. `tests/tsan.supp` drops the reports ThreadSanitizer makes
+for the font thread of Pango: glib passes its requests and results through
+futex locks, which ThreadSanitizer does not see.
 
 `--deb <package>` runs the tests on a package of `make-deb.sh` instead of
 the current build: the package unpacked and made read-only, and DOpus run
@@ -718,6 +758,22 @@ Places where AxRT needs different code than AROS, guarded by `DOPUS_AXRT`:
   kernel would refuse to unmount the medium while DOpus runs. The hidden
   list of the desktop (Desktop page of the Environment editor, or a
   right-click with Shift on a selected disk icon) hides media too.
+  The places are the list of the Device List page of the Environment
+  editor in GTK (`Modules/configopus/config_environment_native.c`, the
+  place list of `Library/linux_dialog_helper.c`): assign names with their
+  directories, editable in their rows, reordered by dragging or with the
+  move buttons. Until the user changes it the list follows the home and XDG
+  user directories of the system, and Defaults brings that layout back.
+  The device list keeps the order of the list, HOME: first, and shows the
+  mounted media after it unless Show mounted media is off; the desktop
+  shows them either way. A place named like an assign of the runtime shows
+  that assign only when its directory is the assign itself (`HOME` with
+  `HOME:`); the editor refuses such a name for another directory, and a
+  medium of such a name (`/mnt/c`) stays out of the device list. The editor
+  cleans up a typed Linux directory (`~`, `.`, `..` and repeated slashes,
+  which AmigaDOS reads as the parent). A list of the user is saved in the
+  environment file (`PLCE` chunks); loading it leaves out a damaged place,
+  whose name has a colon, a slash or a control character.
 - `Program/desktop.c`, `Modules/configopus/config_environment_desktop.c`:
   the name of a hidden disk is copied through a pointer into its
   allocation, not through the 4-byte field it runs past (a fortified
@@ -876,9 +932,11 @@ Places where AxRT needs different code than AROS, guarded by `DOPUS_AXRT`:
   `file`, newshell `Linux TERMINAL`.
 - `Program/about.c`, `Modules/about/about.c`, `Modules/about/about_data.c`,
   `Include/dopus/version.h`: the About window names the program Linux Opus
-  (`[Linux-x86_64]`), the author of the Linux port and the port's
-  repository, and is wider, so that the header lines fit in the
-  proportional fonts of the desktop.
+  (`[Linux-x86_64]`), the author of the Linux port, AxRuntime as the base
+  of the port and the port's repository, and is wider, so that the header
+  lines fit in the proportional fonts of the desktop. The author of
+  AxRuntime, Krzysztof 'deadwood' Smiechowicz, opens the list of the people
+  thanked.
 - `Program/backdrop_open.c`: a double-click on a desktop icon of a file
   without an icon of its own opens the file as a double-click in a lister
   does (its filetype, then the Linux desktop), not with the default tool of

@@ -3,13 +3,16 @@
 # Environment editor (Settings menu) sets the terminal of the Linux
 # commands: a command of its own and whether it stays open after a command,
 # which Execute Command's Terminal button then uses. Information on a file
-# opens the window of DOpus. A file type cancelled in its editor (Settings/
-# File Types, in GTK and, without the dialog helper, in the list of DOpus)
-# leaves DOpus running. Start at login on the Startup page of the
-# Environment editor in GTK: on and Save puts a copy of the launcher's entry
-# (DOPUS_AUTOSTART_ENTRY) into the user's autostart directory, the editor
-# opened again shows it on (off and Use then removes the copy, since no
-# system directory starts the entry), and on and Cancel writes nothing.
+# opens the Information window of the Linux desktop. A file type cancelled
+# in its editor (Settings/File Types, in GTK and, without the dialog helper,
+# in the list of DOpus) leaves DOpus running. Start at login on the Startup
+# page of the Environment editor in GTK: on and Save puts a copy of the
+# launcher's entry (DOPUS_AUTOSTART_ENTRY) into the user's autostart
+# directory, the editor opened again shows it on (off and Use then removes
+# the copy, since no system directory starts the entry), and on and Cancel
+# writes nothing. On the Lister Colours page of that editor a colour shows
+# the colour of its pen as the lister draws it and follows the pen number;
+# custom on shows the custom colour, which Use with custom off keeps.
 # Fonts of the Linux Desktop (Lister Display)
 # turned on and off change the font of the button bank at once and tell the
 # next start (dopus/LinuxFonts). An option of the look the AROS port applies,
@@ -114,13 +117,83 @@ startup_page Escape && [[ ! -e $AUTOSTART ]] && r=0
 alive || r=1
 step "Start at login on and Cancel write nothing" $r
 
+# The Lister Colours page of the Environment editor in GTK
+# (Modules/configopus/config_environment_native.c, the pens of
+# Library/linux_dialog_helper.c): with its custom switch off, a colour shows
+# the colour of its pen as the lister draws it, at full strength, and follows
+# the pen number; with the switch on, its custom colour (black in the default
+# environment). Use with the switch off again keeps the custom colour. Points
+# from the top left corner of the editor. lc_page: Settings/Environment...,
+# the Lister Colours page (the sixth from the end of the page list)
+FG_PEN=(418 43) FG_SWATCH=(427 124) BG_CUSTOM=(208 218) BG_SWATCH=(427 255)
+lc_page() {
+    local editor
+    screen_menu 158 186 96
+    wait_until "$(scaled 20)" gtk_env_editor > /dev/null || return 1
+    pause 2
+    editor=$(gtk_env_editor)
+    wait_until "$(scaled 5)" focus_gtk_window "$editor" || return 1
+    eval "$(window_shell "$editor")"
+    xd mousemove $((X + 50)) $((Y + 24)) click 1; pause 0.5
+    xd key End; pause 0.5
+    for _ in 1 2 3 4 5; do xd key Up; pause 0.3; done
+    pause 1
+}
+lc_click() { xd mousemove $((X + $1)) $((Y + $2)) click 1; pause 0.5; }
+lc_pixel() { pixel $((X + $1)) $((Y + $2)); }
+# the background of the left lister, showing an empty drawer
+C=$TEST_WORK/colours; rm -rf "$C"; mkdir -p "$C"
+goto_dir left "$C"
+read -r -a g <<< "$(lister_window left)"
+background=$(pixel $((g[1] + 30)) $((g[2] + g[4] / 2)))
+r=1; editor_open=1
+if lc_page; then
+    editor_open=0
+    fg=$(lc_pixel "${FG_SWATCH[@]}") bg=$(lc_pixel "${BG_SWATCH[@]}")
+    [[ $bg == "$background" && $fg != "$background" ]] && r=0
+fi
+step "Lister Colours: Files Background shows the lister's background colour, Files Foreground another" $r \
+    "(lister $background, swatches ${fg:-?} ${bg:-?})"
+r=1
+if [[ $editor_open == 0 ]]; then
+    lc_click "${FG_PEN[@]}"; xd key Down; pause 0.5
+    down=$(lc_pixel "${FG_SWATCH[@]}")
+    xd key Up; pause 0.5
+    up=$(lc_pixel "${FG_SWATCH[@]}")
+    [[ $down == "$background" && $up == "$fg" ]] && r=0
+fi
+step "Lister Colours: a colour follows its pen number" $r "(pen 0 ${down:-?}, pen 1 again ${up:-?})"
+r=1
+if [[ $editor_open == 0 ]]; then
+    lc_click "${BG_CUSTOM[@]}"
+    on=$(lc_pixel "${BG_SWATCH[@]}")
+    lc_click "${BG_CUSTOM[@]}"
+    off=$(lc_pixel "${BG_SWATCH[@]}")
+    xd key alt+u
+    wait_until "$(scaled 20)" no_env_editor && [[ $on == 000000 && $off == "$background" ]] && r=0
+fi
+step "Lister Colours: custom on shows the custom colour, off the pen's again; Use closes the editor" $r \
+    "(on ${on:-?}, off ${off:-?})"
+r=1
+if lc_page; then
+    lc_click "${BG_CUSTOM[@]}"
+    again=$(lc_pixel "${BG_SWATCH[@]}")
+    xd key Escape
+    wait_until "$(scaled 20)" no_env_editor && [[ $again == 000000 ]] && r=0
+fi
+alive || r=1
+step "Lister Colours: Use with custom off keeps the custom colour" $r "(${again:-?})"
+
 # Information on a file (popup menu of the lister, third item): the
-# information window of DOpus (on Linux the Workbench information of the
-# runtime, WANDERER:Tools/Info, opened nothing)
+# Information window of the Linux desktop (on Linux the Workbench
+# information of the runtime, WANDERER:Tools/Info, opened nothing), closed
+# with Escape
 I=$TEST_WORK/info; rm -rf "$I"; mkdir -p "$I"; echo text > "$I/file.txt"
 goto_dir left "$I"
 new_window() { new_windows "$before_info" | head -n 1; }
 shown() { [[ -n $(new_window) ]]; }
+info_dialog() { named_dialog '^Information: file\.txt$'; }
+no_info_dialog() { [[ -z $(info_dialog) ]]; }
 before_info=$(windows_now)
 xd mousemove "$LIST_X" "$ROW1"; pause 0.3; xd mousedown 3
 wait_until "$(scaled 5)" shown; pause 0.5
@@ -128,14 +201,11 @@ popup_window=$(new_window)
 xd mousemove $((LIST_X + 52)) $((ROW1 + 38)); pause 0.8; xd mouseup 3
 popup_gone() { ! windows_now | grep -qx "$popup_window"; }
 wait_until "$(scaled 5)" popup_gone
-r=1; wait_until "$(scaled 15)" shown && r=0
-step "Information on a file opens the information window of DOpus" $r
-if [[ $r == 0 ]]; then
-    eval "$(window_shell "$(new_window)")"
-    info_window=$(new_window)
-    xd mousemove $((X + 16)) $((Y + 16)) click 1
-    gone_info() { ! windows_now | grep -qx "$info_window"; }
-    wait_until "$(scaled 10)" gone_info
+r=1; wait_until "$(scaled 15)" info_dialog > /dev/null && r=0
+step "Information on a file opens the Information window of the Linux desktop" $r
+if [[ $r == 0 ]] && focus_gtk_window "$(info_dialog)"; then
+    xd key Escape
+    wait_until "$(scaled 10)" no_info_dialog
 fi
 
 # Open and cancel a file type twice through the GTK editor.

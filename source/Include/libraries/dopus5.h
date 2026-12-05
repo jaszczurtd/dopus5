@@ -164,6 +164,9 @@ enum {
 #define ID_PATH MAKE_ID('P', 'A', 'T', 'H')	 // Path list
 #define ID_BPIC MAKE_ID('B', 'P', 'I', 'C')	 // Background picture
 #define ID_SNDX MAKE_ID('S', 'N', 'D', 'X')	 // Sound entry
+#ifdef DOPUS_AXRT
+	#define ID_PLCE MAKE_ID('P', 'L', 'C', 'E')	 // Linux: place of the device list (assign name, path)
+#endif
 
 // FUNC - Function definition
 typedef struct
@@ -356,6 +359,8 @@ typedef struct
 	#define ENVF_LINUX_FONTS (1 << 29)	   // Linux: listers, icons and button banks in the font of the desktop
 	#define ENVF_LINUX_FONTS_SET (1 << 28)	// Linux: ENVF_LINUX_FONTS turned on once (environment.c)
 	#define ENVF_LINUX_FRAMES (1 << 27)		// Linux: DOpus windows use the desktop's window frames
+	#define ENVF_LINUX_PLACES (1 << 26)		// Linux: the device list shows the places of Cfg_Environment.places
+	#define ENVF_LINUX_NO_MEDIA (1 << 25)	// Linux: the device list leaves out the mounted media
 #endif
 
 #define ENVNIF_ENABLE (1 << 0)
@@ -2118,6 +2123,9 @@ typedef struct
 #define OEDF_DESK (1 << 9)
 #define OEDF_PATH (1 << 10)
 #define OEDF_SNDX (1 << 11)
+#ifdef DOPUS_AXRT
+	#define OEDF_PLCE (1 << 12)	 // Linux: places of the device list
+#endif
 #define OEDF_ALL 0xffffffff
 
 // SETS - Settings
@@ -2452,6 +2460,13 @@ typedef struct
 
 	struct MinList sound_list;	// Sounds
 	struct SignalSemaphore sound_lock;
+#ifdef DOPUS_AXRT
+	// Linux: the places of the device list of the user (ENVF_LINUX_PLACES)
+	// and those of the system (Program/linux_places.h), as in
+	// Program/dopus_config.h
+	struct MinList places;
+	struct MinList places_system;
+#endif
 } Cfg_Environment;
 
 struct OpenEnvironmentData
@@ -2472,6 +2487,9 @@ struct OpenEnvironmentData
 	char user_menu_path[256];
 	char scripts_path[256];
 	char hotkeys_path[256];
+#ifdef DOPUS_AXRT
+	struct MinList places;	// Linux: places of the device list (ID_PLCE)
+#endif
 };
 
 struct AllocBitmapPatchNode

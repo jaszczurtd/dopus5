@@ -747,6 +747,9 @@ typedef VOID ASM (*REF_CALLBACK)(REG(d0, ULONG iclass), REG(a0, APTR window), RE
 #define OEDF_DESK (1 << 9)
 #define OEDF_PATH (1 << 10)
 #define OEDF_SNDX (1 << 11)
+#ifdef DOPUS_AXRT
+	#define OEDF_PLCE (1 << 12)	 // Linux: places of the device list
+#endif
 #define OEDF_ALL 0xffffffff
 
 /*
@@ -1280,6 +1283,9 @@ struct OpenEnvironmentData
 	char user_menu_path[256];
 	char scripts_path[256];
 	char hotkeys_path[256];
+#ifdef DOPUS_AXRT
+	struct MinList places;	// Linux: places of the device list (ID_PLCE)
+#endif
 };
 
 struct AllocBitmapPatchNode

@@ -5,6 +5,7 @@
 #include <dopus/lister_spacing.h>
 #include "../../Library/linux_dialog.h"
 #include "../../Library/linux_dialog_host.h"
+#include <Program/linux_places.h>
 
 #include <stddef.h>
 #include <stdlib.h>
@@ -409,6 +410,17 @@ static const struct EnvField env_fields[] = {
 	LISTER_COLOURS(MSG_ENVIRONMENT_TOOLTIP_COLOUR, tooltip_col, ENVCOL_TOOLTIP),
 	LISTER_COLOURS(MSG_ENVIRONMENT_STRIPE_COLOUR, stripe_col, ENVCOL_STRIPE),
 
+	{MSG_LINUX_DEVICE_LIST,
+	 MSG_LINUX_PLACES,
+	 0,
+	 0,
+	 DIALOG_FIELD_PLACE_LIST,
+	 0,
+	 PLACES_PATH_LEN - 1,
+	 VALUE_DIRECT,
+	 0,
+	 NULL},
+	INVERTED(MSG_LINUX_DEVICE_LIST, MSG_LINUX_SHOW_MEDIA, env_flags, ENVF_LINUX_NO_MEDIA),
 	CHECK(MSG_SETTINGS_SUB_PATHLIST, MSG_SETTINGS_USE_PATHLIST, env_flags, ENVF_USE_PATHLIST),
 	{MSG_SETTINGS_SUB_PATHLIST, 0, 0, 0, DIALOG_FIELD_PATH_LIST, 0, DOPUS_PATH_SIZE - 1, VALUE_DIRECT, 0, NULL},
 	CHECK(MSG_SETTINGS_SUB_SOUNDLIST,
@@ -425,6 +437,10 @@ struct EnvForm
 	const char *choices[FIELD_COUNT][5];
 	char labels[DIALOG_FORM_FIELDS_MAX][128];
 	char popkey[128];
+	struct DialogPen pens[LAST_PEN + 1];
+	int palette_fields[ENV_MAX_USER_PENS]; /* 1-based fields of the user pens' colours */
+	char reserved[DIALOG_PLACE_RESERVED_MAX][PLACES_NAME_LEN + 1];
+	const char *reserved_names[DIALOG_PLACE_RESERVED_MAX];
 };
 
 enum EnvEditKind { ENV_DRIVE_HIDDEN, ENV_SOUND_FILE, ENV_SOUND_VOLUME, ENV_AUTOSTART };
@@ -445,6 +461,7 @@ struct EnvEdit
 };
 
 #define PATH_FIELD (FIELD_COUNT - 2)
+#define PLACE_FIELD (FIELD_COUNT - 5)  // On the Device List page
 #define EXTRA_FIELDS_START FIELD_COUNT
 #define EXTRA_FIELDS_MAX (DIALOG_FORM_FIELDS_MAX - EXTRA_FIELDS_START)
 
@@ -672,9 +689,97 @@ static BOOL read_field(CFG_ENVR *config, const struct EnvField *field, char *val
 	return TRUE;
 }
 
+/* The colours the lister draws the pens of the Lister Colours page in:
+   0-3 and 4-7 are the first and the last four pens of the screen, 8 on the
+   user pens through the pen table. Read from the screen, else from the
+   palette of the environment, which keeps the top four in reverse order.
+   A user pen in use follows its colour field on the Palette page. */
+static void env_pens(struct EnvForm *form_data, const CFG_ENVR *config, struct Screen *screen, const UWORD *pen_table)
+{
+	struct ColorMap *map = screen ? screen->ViewPort.ColorMap : NULL;
+
+	for (int pen = 0; pen <= LAST_PEN; ++pen)
+	{
+		ULONG rgb[3];
+		int screen_pen = pen < 4 ? pen : pen < 8 ? 248 + pen : pen_table ? pen_table[pen - 8] : -1;
+		int user = pen - 8;
+
+		if (map && screen_pen >= 0 && screen_pen < map->Count)
+			GetRGB32(map, screen_pen, 1, rgb);
+		else
+			memcpy(rgb, CFG_PEN_RGB(config, pen >= 4 && pen < 8 ? 11 - pen : pen), sizeof(rgb));
+		form_data->pens[pen].rgb = ((rgb[0] >> 24) << 16) | ((rgb[1] >> 24) << 8) | (rgb[2] >> 24);
+		form_data->pens[pen].field = user >= 0 && user < config->palette_count ? form_data->palette_fields[user] : 0;
+	}
+}
+
+// The names of the nodes of a list, at most DIALOG_PLACE_ROWS_MAX; NULL when
+// there are none or no memory
+static const char **place_rows(const Att_List *list, int *count)
+{
+	const Att_Node *node;
+	const char **rows;
+	int position = 0;
+
+	*count = 0;
+	if (!list)
+		return NULL;
+	for (node = (Att_Node *)list->list.lh_Head; node->node.ln_Succ && *count < DIALOG_PLACE_ROWS_MAX;
+		 node = (Att_Node *)node->node.ln_Succ)
+		++*count;
+	if (!*count || !(rows = AllocVec(*count * sizeof(*rows), MEMF_ANY)))
+	{
+		*count = 0;
+		return NULL;
+	}
+	for (node = (Att_Node *)list->list.lh_Head; position < *count; node = (Att_Node *)node->node.ln_Succ)
+		rows[position++] = node->node.ln_Name;
+	return rows;
+}
+
+// A row of the place list from the dialog, "NAME:path": a name and a path
+// that the device list takes (Program/linux_places.c)
+static BOOL place_row_valid(const char *row)
+{
+	const char *colon = strchr(row, ':');
+	return colon && places_name_valid(row, colon - row) && colon[1] && strlen(colon + 1) < PLACES_PATH_LEN;
+}
+
+// The names of the DOS list a place takes only with its own path ("HOME:"
+// for HOME): devices, volumes and assigns, but not the non-binding assigns
+// the device list makes of the places and the media (Program/linux_places.c)
+static int place_reserved(struct EnvForm *form_data)
+{
+	struct DosList *dos;
+	int count = 0;
+
+	if (!(dos = LockDosList(LDF_DEVICES | LDF_VOLUMES | LDF_ASSIGNS | LDF_READ)))
+		return 0;
+	while (count < DIALOG_PLACE_RESERVED_MAX && (dos = NextDosEntry(dos, LDF_DEVICES | LDF_VOLUMES | LDF_ASSIGNS)))
+	{
+		char *name = form_data->reserved[count];
+
+		if (dos->dol_Type == DLT_NONBINDING || !dos->dol_Name)
+			continue;
+		// A longer name is no name of a place
+		BtoCStr(dos->dol_Name, name, PLACES_NAME_LEN + 1);
+		if (*name && strlen(name) < PLACES_NAME_LEN)
+		{
+			form_data->reserved_names[count] = name;
+			++count;
+		}
+	}
+	UnLockDosList(LDF_DEVICES | LDF_VOLUMES | LDF_ASSIGNS | LDF_READ);
+	return count;
+}
+
 static DialogHost *open_form(const char *program,
 							 const CFG_ENVR *config,
+							 struct Screen *screen,
+							 const UWORD *pen_table,
 							 const Att_List *path_list,
+							 const Att_List *places,
+							 const Att_List *places_system,
 							 BOOL latin2,
 							 const struct EnvEdit *edits,
 							 unsigned int extra_count)
@@ -685,11 +790,13 @@ static DialogHost *open_form(const char *program,
 							 GetString(locale, MSG_LINUX_OTHER_SETTINGS)};
 	struct EnvForm *form_data = AllocVec(sizeof(*form_data), MEMF_CLEAR);
 	int linux_fonts = 0, backgrounds = 0, desktop_popup = 0;
-	int path_count = 0;
+	int path_count = 0, place_count, default_count;
 	const Att_Node *node;
 	const char **paths = NULL;
 	if (!form_data)
 		return NULL;
+	const char **place_list = place_rows(places, &place_count);
+	const char **defaults = place_rows(places_system, &default_count);
 	struct DialogField *fields = form_data->fields;
 
 	for (node = (Att_Node *)path_list->list.lh_Head; node->node.ln_Succ; node = (Att_Node *)node->node.ln_Succ)
@@ -719,6 +826,17 @@ static DialogHost *open_form(const char *program,
 		{
 			out->choices = paths;
 			out->choice_count = path_count;
+			continue;
+		}
+		if (field->kind == DIALOG_FIELD_PLACE_LIST)
+		{
+			out->choices = place_list;
+			out->choice_count = place_count;
+			out->defaults = defaults;
+			out->default_count = default_count;
+			out->reserved = form_data->reserved_names;
+			out->reserved_count = place_reserved(form_data);
+			out->number = PLACES_NAME_LEN - 1;
 			continue;
 		}
 		if (field->label == MSG_LINUX_DESKTOP_FONTS)
@@ -754,7 +872,10 @@ static DialogHost *open_form(const char *program,
 			if (field->encoding == VALUE_COLOUR_PEN)
 				out->require_toggle = -((int)i + 2);
 			else if (field->encoding == VALUE_COLOUR_RGB)
+			{
 				out->require_toggle = i;
+				out->pen_field = i - 1;
+			}
 		}
 		if (field->encoding == VALUE_ICON_FONT_LABEL || field->encoding == VALUE_ICON_PEN)
 		{
@@ -787,6 +908,7 @@ static DialogHost *open_form(const char *program,
 			ULONG rgb[3];
 			if (field->encoding == VALUE_PALETTE_RGB)
 			{
+				form_data->palette_fields[field->offset] = i + 1;
 				memcpy(rgb, CFG_USER_PEN_RGB(config, field->offset), sizeof(rgb));
 				snprintf(form_data->labels[i],
 						 sizeof(form_data->labels[i]),
@@ -839,6 +961,7 @@ static DialogHost *open_form(const char *program,
 	}
 	for (unsigned int i = 0; i < extra_count; ++i)
 		add_extra_field(form_data, EXTRA_FIELDS_START + i, &edits[i]);
+	env_pens(form_data, config, screen, pen_table);
 	const struct DialogForm form = {
 		.title = GetString(locale, MSG_ENVIRONMENT_TITLE),
 		.buttons = buttons,
@@ -849,9 +972,13 @@ static DialogHost *open_form(const char *program,
 		.cancel_button = ENV_CANCEL,
 		.latin2 = latin2,
 		.changes_only = TRUE,
+		.pens = form_data->pens,
+		.pen_count = LAST_PEN + 1,
 	};
 	DialogHost *dialog = dialoghost_form(program, &form);
 	FreeVec(paths);
+	FreeVec(place_list);
+	FreeVec(defaults);
 	FreeVec(form_data);
 	return dialog;
 }
@@ -862,7 +989,11 @@ static void normalize_font_name(char *name, const char *old, size_t capacity)
 		strcat(name, ".font");
 }
 
-BOOL config_env_native(config_env_data *data, unsigned long *result, IPCMessage **quit_msg)
+BOOL config_env_native(config_env_data *data,
+					   struct Screen *screen,
+					   const UWORD *pen_table,
+					   unsigned long *result,
+					   IPCMessage **quit_msg)
 {
 	char program[DOPUS_PATH_SIZE], fonts[4];
 	char *field_value;
@@ -871,13 +1002,14 @@ BOOL config_env_native(config_env_data *data, unsigned long *result, IPCMessage 
 	DialogHost *dialog;
 	IPCMessage *message;
 	unsigned int next_field = 0;
-	long paths_to_receive = 0;
-	Att_List *paths = NULL;
+	long items_to_receive = 0;	// rows of the list the dialog answers now
+	Att_List *paths = NULL, *places = NULL, *receiving = NULL;
 	int idle = 0;
 	BOOL handled = FALSE, shown = FALSE, done = FALSE;
 	BOOL latin2 = GetVar("dopus/LinuxFonts", fonts, sizeof(fonts), GVF_GLOBAL_ONLY) > 0 && fonts[0] == '1';
 
-	if (!data->path_list || !linux_dialog_program(program, sizeof(program)))
+	if (!data->path_list || env_fields[PATH_FIELD].kind != DIALOG_FIELD_PATH_LIST ||
+		env_fields[PLACE_FIELD].kind != DIALOG_FIELD_PLACE_LIST || !linux_dialog_program(program, sizeof(program)))
 		return FALSE;
 
 	pending = AllocVec(sizeof(*pending), MEMF_ANY);
@@ -892,7 +1024,16 @@ BOOL config_env_native(config_env_data *data, unsigned long *result, IPCMessage 
 	}
 	unsigned int extra_count = prepare_extras(data, edits);
 	*pending = *data->config;
-	dialog = open_form(program, pending, data->path_list, latin2, edits, extra_count);
+	dialog = open_form(program,
+					   pending,
+					   screen,
+					   pen_table,
+					   data->path_list,
+					   data->places,
+					   data->places_system,
+					   latin2,
+					   edits,
+					   extra_count);
 	if (!dialog)
 		done = TRUE;
 
@@ -912,17 +1053,30 @@ BOOL config_env_native(config_env_data *data, unsigned long *result, IPCMessage 
 			{
 				dialoghost_stop(dialog);
 				dialog = NULL;
+				screen = NULL;
 				next_field = 0;
-				paths_to_receive = 0;
+				items_to_receive = 0;
+				receiving = NULL;
 				Att_RemList(paths, 0);
-				paths = NULL;
+				Att_RemList(places, 0);
+				paths = places = NULL;
 				*pending = *data->config;
 				for (unsigned int i = 0; i < extra_count; ++i)
 					edits[i].changed = FALSE;
 			}
 			else if (message->command == IPC_SHOW && !dialog)
 			{
-				dialog = open_form(program, pending, data->path_list, latin2, edits, extra_count);
+				screen = (struct Screen *)message->data;
+				dialog = open_form(program,
+								   pending,
+								   screen,
+								   pen_table,
+								   data->path_list,
+								   data->places,
+								   data->places_system,
+								   latin2,
+								   edits,
+								   extra_count);
 				idle = 0;
 				shown = FALSE;
 				done = !dialog;
@@ -948,8 +1102,8 @@ BOOL config_env_native(config_env_data *data, unsigned long *result, IPCMessage 
 			shown = TRUE;
 			break;
 		case DIALOGHOST_FIELD:
-			if (value < 0 || (unsigned int)value < next_field || value == PATH_FIELD || paths_to_receive ||
-				(unsigned int)value >= EXTRA_FIELDS_START + extra_count)
+			if (value < 0 || (unsigned int)value < next_field || value == PATH_FIELD || value == PLACE_FIELD ||
+				items_to_receive || (unsigned int)value >= EXTRA_FIELDS_START + extra_count)
 				done = TRUE;
 			else if ((unsigned int)value >= EXTRA_FIELDS_START)
 				done = !read_extra(&edits[value - EXTRA_FIELDS_START], field_value);
@@ -960,18 +1114,24 @@ BOOL config_env_native(config_env_data *data, unsigned long *result, IPCMessage 
 			break;
 		case DIALOGHOST_ITEMS: {
 			char *end;
-			paths_to_receive = strtol(field_value, &end, 10);
-			if (value != PATH_FIELD || next_field > PATH_FIELD || paths || !*field_value || *end ||
-				paths_to_receive < 0 || paths_to_receive > 32767 || !(paths = Att_NewList(0)))
+			Att_List **list = value == PATH_FIELD ? &paths : value == PLACE_FIELD ? &places : NULL;
+			items_to_receive = strtol(field_value, &end, 10);
+			if (!list || (unsigned int)value < next_field || *list || !*field_value || *end || items_to_receive < 0 ||
+				items_to_receive > (list == &paths ? 32767 : DIALOG_PLACE_ROWS_MAX) || !(*list = Att_NewList(0)))
 				done = TRUE;
-			next_field = PATH_FIELD + 1;
+			else
+			{
+				receiving = *list;
+				next_field = (unsigned int)value + 1;
+			}
 			break;
 		}
 		case DIALOGHOST_ITEM:
-			if (value != PATH_FIELD || !paths || !paths_to_receive || !Att_NewNode(paths, field_value, 0, 0))
+			if (!receiving || !items_to_receive || value != (receiving == paths ? PATH_FIELD : PLACE_FIELD) ||
+				(receiving == places && !place_row_valid(field_value)) || !Att_NewNode(receiving, field_value, 0, 0))
 				done = TRUE;
 			else
-				--paths_to_receive;
+				--items_to_receive;
 			break;
 		case DIALOGHOST_BUTTON:
 			done = TRUE;
@@ -980,7 +1140,7 @@ BOOL config_env_native(config_env_data *data, unsigned long *result, IPCMessage 
 				*result = CONFIG_NO_CHANGE;
 				handled = TRUE;
 			}
-			else if (!paths_to_receive && (value == ENV_SAVE || value == ENV_USE || value == ENV_OTHER))
+			else if (!items_to_receive && (value == ENV_SAVE || value == ENV_USE || value == ENV_OTHER))
 			{
 				const int fonts_to_normalize[] = {FONT_DIRS, FONT_ICONS, FONT_WINDOW_ICONS};
 				for (unsigned int i = 0; i < sizeof(fonts_to_normalize) / sizeof(fonts_to_normalize[0]); ++i)
@@ -997,6 +1157,15 @@ BOOL config_env_native(config_env_data *data, unsigned long *result, IPCMessage 
 					data->path_list = paths;
 					data->path_list->list.l_pad = 1;
 					paths = NULL;
+				}
+				// Rows of the place list come only when they changed:
+				// L_Config_Environment() makes them the list of the user
+				if (places)
+				{
+					Att_RemList(data->places, 0);
+					data->places = places;
+					data->places->list.l_pad = 1;
+					places = NULL;
 				}
 				handled = value != ENV_OTHER;
 				*result = value == ENV_SAVE ? CONFIG_OK | CONFIG_SAVE : CONFIG_OK;
@@ -1019,6 +1188,7 @@ BOOL config_env_native(config_env_data *data, unsigned long *result, IPCMessage 
 
 	dialoghost_stop(dialog);
 	Att_RemList(paths, 0);
+	Att_RemList(places, 0);
 	FreeVec(field_value);
 	FreeVec(pending);
 	FreeVec(edits);

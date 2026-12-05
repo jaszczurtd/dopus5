@@ -130,17 +130,9 @@ install -m 755 "$repo/axrt/run-dopus.sh" "$output/run-dopus"
 install -m 644 "$repo/axrt/session-client.py" "$output/session-client.py"
 install -m 644 "$repo/axrt/linuxfonts.py" "$output/linuxfonts.py"
 [[ -z $san_lib ]] || printf '%s\n%s\n' "$sanitize" "$san_lib" > "$output/sanitizer"
-exec_path=$output/run-dopus
-exec_path=${exec_path//\\/\\\\}
-exec_path=${exec_path//\"/\\\"}
-exec_path=${exec_path//\$/\\\$}
-exec_path=${exec_path//\`/\\\`}
-exec_path=${exec_path//%/%%}
-# Desktop Entry string escaping is applied after quoting the Exec argument.
-exec_path=${exec_path//\\/\\\\}
-# Keep the executable field free of field codes: GLib checks it before
-# expanding %% in arguments, so a percent sign in its path would fail.
-printf '[Desktop Entry]\nType=Application\nName=Linux Opus\nExec=/usr/bin/env "%s"\nTerminal=false\n' \
-    "$exec_path" > "$output/dopus5-axrt.desktop"
+# The desktop entry for start at login, which run-dopus writes again when
+# the directory moves
+DOPUS_WRITE_AUTOSTART_ENTRY=1 "$output/run-dopus" ||
+    { echo "prepare-run: no desktop entry $output/dopus5-axrt.desktop" >&2; exit 1; }
 echo "Run: $output/run-dopus"
 echo "Autostart: copy $output/dopus5-axrt.desktop to ~/.config/autostart/"

@@ -1298,6 +1298,8 @@ void startup_init_notification()
 	// Linux places for the device list
 	places_init();
 	places_sync();
+	// device lists of the listers of the environment that came first
+	places_refresh_device_lists();
 	mime_icons_init();
 #endif
 

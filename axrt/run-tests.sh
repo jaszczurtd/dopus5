@@ -33,9 +33,9 @@
 #
 # The GUI tests need a 1280x800 screen without other windows in the middle:
 # use Xvfb unless you know the display is free. The run gets its own HOME and
-# XDG directories with the icon theme fixture as the only icon theme
-# (tests/theme.py); AxRT still takes HOME: from the passwd entry, so two runs
-# of the same user must not overlap.
+# XDG directories with the icon theme fixture as the only icon theme.
+# AxRT takes HOME: from passwd. Tests that write there use their own fixture.
+# Isolate /tmp when overlapping a run with the probes that inspect it.
 # Exit status 0 when every part passed.
 set -uo pipefail
 export LC_ALL=C.UTF-8
@@ -275,14 +275,19 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 
 if [[ -z $display ]]; then
-    for n in $(seq 90 120); do
-        [[ -e /tmp/.X11-unix/X$n || -e /tmp/.X$n-lock ]] && continue
-        Xvfb ":$n" -screen 0 1280x800x24 -nolisten tcp > "$logs/xvfb.log" 2>&1 &
-        xvfb_pid=$!
-        display=:$n
-        break
+    # Xvfb chooses a free display and reports it after it starts listening.
+    Xvfb -displayfd 3 -screen 0 1280x800x24 -nolisten tcp \
+        3> "$logs/xvfb.display" > "$logs/xvfb.log" 2>&1 &
+    xvfb_pid=$!
+    for i in $(seq 50); do
+        if read -r n < "$logs/xvfb.display" && [[ $n =~ ^[0-9]+$ ]]; then
+            display=:$n
+            break
+        fi
+        running "$xvfb_pid" || break
+        sleep 0.2
     done
-    [[ -n $display ]] || { echo "run-tests: no free display for Xvfb" >&2; exit 1; }
+    [[ -n $display ]] || { echo "run-tests: Xvfb did not open a display (see $logs/xvfb.log)" >&2; exit 1; }
 fi
 export DISPLAY=$display
 for i in $(seq 1 50); do xdotool getdisplaygeometry > /dev/null 2>&1 && break; sleep 0.2; done
@@ -918,6 +923,21 @@ if want probes; then
     fi
     record "probe autostart-host" $status
     echo "$([[ $status == 0 ]] && echo PASS || echo FAIL) probe autostart-host"
+
+    # what the Information window shows of a Linux object, host code
+    if gcc -O2 -g -Wall -I"$repo/source/Modules/icon" -I"$repo/source/Program" -I"$repo/source/Library" \
+        "$tests/icon-info-host.c" "$repo/source/Modules/icon/icon_info_host.c" "$repo/source/Program/linux_mime_host.c" \
+        "$repo/source/Program/linux_date_host.c" "$repo/source/Library/linux_host_env.c" -lpthread \
+        -o "$work/probes/icon-info-host" > "$logs/probe-icon-info-host-build.log" 2>&1; then
+        "$work/probes/icon-info-host" "$work" > "$logs/probe-icon-info-host.log" 2>&1 < /dev/null
+        grep -q "^result: PASS" "$logs/probe-icon-info-host.log"
+        status=$?
+        grep '^FAIL' "$logs/probe-icon-info-host.log"
+    else
+        status=1
+    fi
+    record "probe icon-info-host" $status
+    echo "$([[ $status == 0 ]] && echo PASS || echo FAIL) probe icon-info-host"
 fi
 
 # the Linux side of drag and drop (gui-drag.sh), a host program
@@ -940,9 +960,10 @@ if want gui; then
         record "gui: damage-watch build" 1
     if [[ -n $sanitize ]]; then
         # the sanitizers make DOpus several times slower; run-dopus preloads
-        # the runtime, one report file per process
+        # the runtime, one report file per process; tsan.supp: the font
+        # thread of Pango, whose glib locks ThreadSanitizer does not see
         mkdir -p "$logs/sanitizer"
-        export TSAN_OPTIONS="log_path=$logs/sanitizer/r halt_on_error=0 ${TSAN_OPTIONS:-}"
+        export TSAN_OPTIONS="log_path=$logs/sanitizer/r halt_on_error=0 suppressions=$tests/tsan.supp ${TSAN_OPTIONS:-}"
         export ASAN_OPTIONS="log_path=$logs/sanitizer/r halt_on_error=0 ${ASAN_OPTIONS:-}"
         export GUI_WAIT=3 START_LIMIT=600 START_SETTLE=30
         start_cmd=(./run-dopus)
@@ -969,6 +990,7 @@ if want gui; then
         gui_test "$log" gui-execute.sh
         gui_test "$log" gui-menus.sh
         gui_test "$log" gui-wrap.sh
+        gui_test "$log" gui-info.sh
         gui_test "$log" gui-longnames.sh
         gui_test "$log" gui-shell.sh
         gui_test "$log" gui-filereq.sh
@@ -978,6 +1000,8 @@ if want gui; then
         [[ -n $wm ]] && gui_test "$log" gui-windows.sh
         # the window frames of the Linux desktop: needs the window manager
         [[ -n $wm ]] && gui_test "$log" gui-frames.sh
+        # the places of the device list: back on the system afterwards
+        gui_test "$log" gui-places.sh
         # saves the environment
         gui_test "$log" gui-environment.sh
         gui_test "$log" gui-banks.sh
@@ -1143,12 +1167,24 @@ EOF
             python3 -B "$tests/envflags.py" "$env_file" +LINUX_FONTS_SET -LINUX_FONTS
         fi
         log=$logs/dopus-fonts-$mode.log
+        # a run directory unpacked elsewhere: its entry for start at login
+        # names the directory it was made in, and run-dopus writes it again
+        if [[ $mode == linux && -z $deb ]]; then
+            cp "$autostart_entry" "$work/autostart-entry.made"
+            printf '[Desktop Entry]\nType=Application\nName=Linux Opus\nExec=/usr/bin/env "/elsewhere/run-dopus"\nTerminal=false\n' \
+                > "$autostart_entry"
+        fi
         # run-dopus replaces a DOPUS_AUTOSTART_ENTRY of its caller
         if start_dopus "$log" env PATH="$stubs:$PATH" DOPUS_AUTOSTART_ENTRY=/none.desktop ./run-dopus; then
             if [[ $mode == linux ]]; then
                 named=$(tr '\0' '\n' < "/proc/$dopus_pid/environ" 2>/dev/null | sed -n 's/^DOPUS_AUTOSTART_ENTRY=//p')
                 status=1; [[ $named == "$autostart_entry" ]] && status=0
                 record "fonts ($mode): run-dopus names the entry for start at login ($named)" $status
+                if [[ -z $deb ]]; then
+                    status=1; cmp -s "$autostart_entry" "$work/autostart-entry.made" && status=0
+                    record "fonts ($mode): run-dopus writes the entry of a moved run directory again" $status
+                    cp "$work/autostart-entry.made" "$autostart_entry"
+                fi
             fi
             want_var=$([[ $mode == linux ]] && echo 1 || echo 0)
             var=$(cat "$switch" 2>/dev/null)

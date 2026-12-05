@@ -6,6 +6,9 @@ DOpus, which run-tests.sh starts in a user and mount namespace of its own
   mountns.py <pid> mount <dir>...    a tmpfs on each directory in turn
                                      (made first when missing)
   mountns.py <pid> umount <dir>...   unmounts each directory in turn
+  mountns.py private-tmp <dir> <command>...
+                                     runs a test with its own /tmp and shared X sockets
+                                     inside unshare --user --map-current-user --mount --keep-caps
 
 Takes the namespaces with setns() and mounts in this process: nsenter would
 run the mount command, and running a program as a user other than root
@@ -22,6 +25,23 @@ libc.umount2.argtypes = [ctypes.c_char_p, ctypes.c_int]
 def check(result, what):
     if result != 0:
         sys.exit(f"mountns.py: {what}: {os.strerror(ctypes.get_errno())}")
+
+
+if len(sys.argv) >= 4 and sys.argv[1] == "private-tmp":
+    # Keep Xvfb's UNIX sockets visible in every namespace so they reserve
+    # a display across the VM. Temporary DOpus files stay in the test's /tmp.
+    private = os.fsencode(os.path.realpath(sys.argv[2]))
+    if private in (b"/", b"/tmp") or private.startswith(b"/tmp/"):
+        sys.exit("mountns.py: use a scratch directory outside /tmp")
+    sockets = b"/tmp/.X11-unix"
+    private_sockets = private + b"/.X11-unix"
+    os.mkdir(private_sockets)
+    ms_bind, ms_rec = 4096, 16384
+    check(libc.mount(sockets, private_sockets, None, ms_bind, None), "share X sockets")
+    check(libc.mount(private, b"/tmp", None, ms_bind | ms_rec, None), "mount private /tmp")
+    # unshare keeps ambient namespace capabilities until the mounts finish.
+    check(libc.prctl(47, 4, 0, 0, 0), "clear ambient capabilities")
+    os.execvp(sys.argv[3], sys.argv[3:])
 
 
 if len(sys.argv) < 4 or sys.argv[2] not in ("mount", "umount"):

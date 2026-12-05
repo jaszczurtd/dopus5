@@ -312,7 +312,11 @@ EOF
 # session starts Linux Opus, and puts the menu entry into the system
 # autostart directory for yes. A user's own choice (Environment, Startup
 # page: Library/linux_autostart_host.c) is a copy in ~/.config/autostart,
-# which overrides it.
+# which overrides it. The question has no translations and stays in ASCII:
+# Captain of Linux Mint shows it through PackageKit's pk-debconf-helper,
+# which runs the debconf frontend without the locale of the session, and
+# debconf in the C locale drops every text that is not ASCII, so a question
+# translated for the language of the installation shows without words.
 cat > "$pkg/DEBIAN/templates" << 'EOF'
 Template: linux-opus/autostart
 Type: boolean
@@ -323,13 +327,6 @@ Description: Start Linux Opus when a user logs in?
  Each user can still choose otherwise with "Start at login" on the Startup
  page of the Environment editor (Settings menu). To change this default
  later, run "dpkg-reconfigure linux-opus".
-Description-pl.UTF-8: Uruchamiać Linux Opus po zalogowaniu użytkownika?
- Linux Opus może startować razem z sesją X11 każdego użytkownika tego
- systemu.
- .
- Każdy użytkownik może to u siebie zmienić opcją "Start at login" na stronie
- Startup edytora Environment (menu Settings). To ustawienie domyślne zmienia
- później "dpkg-reconfigure linux-opus".
 EOF
 cat > "$pkg/DEBIAN/config" << 'EOF'
 #!/bin/sh
@@ -399,5 +396,7 @@ done
 templates=$(dpkg-deb --info "$package" templates 2> /dev/null || true)
 [[ $templates == "Template: $name/autostart"$'\n'* ]] ||
     { echo "make-deb: no question $name/autostart in the package" >&2; exit 1; }
+[[ $templates != *[![:ascii:]]* ]] ||
+    { echo "make-deb: the debconf templates have text that is not ASCII" >&2; exit 1; }
 (cd "$out" && sha256sum -c --quiet "${package##*/}.sha256")
 deb=$package

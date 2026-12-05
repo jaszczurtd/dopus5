@@ -22,6 +22,9 @@ For more information on Directory Opus for Windows please see:
 */
 
 #include "dopus.h"
+#ifdef DOPUS_AXRT
+	#include "linux_places.h"
+#endif
 
 extern TimerHandle *filetype_timer;
 
@@ -367,6 +370,15 @@ void main_handle_reset(ULONG *flags, APTR data)
 		// Update pathlist environment variable
 		env_update_pathlist();
 	}
+
+#ifdef DOPUS_AXRT
+	// The places of the device list or its media changed
+	if (flags[1] & CONFIG_CHANGE_LINUX_PLACES)
+	{
+		places_sync();
+		places_refresh_device_lists();
+	}
+#endif
 
 	// MUFS flag changed?
 	if (flags[1] & CONFIG_CHANGE_MUFS)

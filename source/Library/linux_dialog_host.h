@@ -18,6 +18,9 @@ modify it under the terms of the AROS Public License version 1.1.
 typedef struct DialogHost DialogHost;
 
 #define DIALOG_FORM_FIELDS_MAX 512
+#define DIALOG_FORM_PENS_MAX 256
+#define DIALOG_PLACE_ROWS_MAX 128	  /* rows of a place list, and of its defaults */
+#define DIALOG_PLACE_RESERVED_MAX 128 /* reserved names of a place list */
 
 /* What dialoghost_poll() saw */
 #define DIALOGHOST_NONE 0	 /* nothing within the time */
@@ -78,6 +81,7 @@ enum DialogFieldKind {
 	DIALOG_FIELD_COLOR,
 	DIALOG_FIELD_PATH_LIST,
 	DIALOG_FIELD_METER,
+	DIALOG_FIELD_PLACE_LIST,
 };
 
 static inline int dialog_field_is_text(int kind)
@@ -93,6 +97,29 @@ struct DialogField
 	int require_toggle;	 // 1-based checkbox index, negative when it must be off
 	int choice_count;	 // for editable lists, whose maximum is a path length
 	unsigned int text_options;
+	/* Colour field: 1-based index of the number field that picks a pen of
+	   DialogForm.pens. While the colour field is unavailable it shows that
+	   pen's colour; its own colour is the one it answers. */
+	int pen_field;
+	/* Place list (DIALOG_FIELD_PLACE_LIST): the rows are choices, each
+	   "NAME:path" (an assign name without its colon, then its AmigaDOS
+	   path), and defaults the rows its Defaults button puts back. number is
+	   the longest name, maximum the longest path. reserved: names of the
+	   DOS list (without the colon) that a name added or edited in the list
+	   takes only for that entry itself, with the path "NAME:" (HOME with
+	   HOME:); the device list shows no other place of such a name. */
+	const char *const *defaults;
+	int default_count;
+	const char *const *reserved;
+	int reserved_count;
+};
+
+/* A pen the colour fields of a form can show: rgb (0xRRGGBB), or the colour
+   now in the colour field with the 1-based index field once it has changed */
+struct DialogPen
+{
+	unsigned int rgb;
+	int field;
 };
 
 enum DialogTextOption {
@@ -113,6 +140,8 @@ struct DialogForm
 	int button_count, field_count, default_button, cancel_button;
 	int modal, latin2, changes_only;
 	int focus_field;
+	const struct DialogPen *pens;
+	int pen_count;
 };
 
 DialogHost *dialoghost_form(const char *program, const struct DialogForm *form);

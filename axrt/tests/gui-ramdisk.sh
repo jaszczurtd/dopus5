@@ -4,7 +4,8 @@
 # Disk: lands in that directory, a file a Linux program writes there shows in
 # a lister of RAM Disk:, and a double-click opens each of them with xdg-open
 # on its host path, in its drawer (run-tests.sh records xdg-open in
-# $TEST_WORK/xdg-open.log as "<working directory>|<arguments>").
+# $TEST_WORK/xdg-open.log as "<working directory>|<arguments>"). At the
+# end the listers leave the drawer of the test in RAM Disk: and it goes.
 # shellcheck source=lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 : "${AXRT_RAM_DIR:?AXRT_RAM_DIR is not set}"
@@ -41,5 +42,11 @@ r=1; wait_until "$(scaled 10)" opened l-linux.txt && r=0
 step "a file a Linux program wrote to RAM Disk: shows and opens" $r "$(tr '\n' ' ' 2>/dev/null < "$OPENED")"
 r=1; wait_until "$(scaled 10)" opened r-note.txt && r=0
 step "the copy opens with xdg-open on its host path" $r "$(tr '\n' ' ' 2>/dev/null < "$OPENED")"
+
+# away from s12 before it goes: RAM Disk: keeps only what the later parts
+# expect (the fonts part counts the rows of its own files there)
+setpath right "RAM Disk:" && setpath left "RAM Disk:"
+wait_screen "$(scaled 10)" 1
+rm -rf "$R" "$M"
 
 finish gui-ramdisk

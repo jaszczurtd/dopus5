@@ -24,6 +24,8 @@ For more information on Directory Opus for Windows please see:
 #include "dopus.h"
 #include <dopus/linux_frames.h>
 
+static void buttons_store_internal(Buttons *buttons, const struct IBox *box);
+
 // Open a button bank display
 BOOL buttons_open(Buttons *buttons, struct Screen *screen, short flags)
 {
@@ -345,10 +347,15 @@ BOOL buttons_open(Buttons *buttons, struct Screen *screen, short flags)
 	}
 
 	// Get internal dimensions
-	buttons->internal.Left = buttons->window->BorderLeft;
-	buttons->internal.Top = buttons->window->BorderTop;
-	buttons->internal.Width = buttons->window->Width - buttons->window->BorderLeft - buttons->window->BorderRight;
-	buttons->internal.Height = buttons->window->Height - buttons->window->BorderTop - buttons->window->BorderBottom;
+	{
+		struct IBox box;
+
+		box.Left = buttons->window->BorderLeft;
+		box.Top = buttons->window->BorderTop;
+		box.Width = buttons->window->Width - buttons->window->BorderLeft - buttons->window->BorderRight;
+		box.Height = buttons->window->Height - buttons->window->BorderTop - buttons->window->BorderBottom;
+		buttons_store_internal(buttons, &box);
+	}
 
 	// Window with borders?
 	if (border)
@@ -627,32 +634,45 @@ BOOL buttons_fix_drag(Buttons *buttons)
 	return ret;
 }
 
+// Store the internal area. The input handler (cx_right_button()) reads it
+// from another task while this one sizes the window: each field goes in
+// whole, as a WORD does on the Amiga
+static void buttons_store_internal(Buttons *buttons, const struct IBox *box)
+{
+	DOPUS_ATOMIC_STORE(buttons->internal.Left, box->Left);
+	DOPUS_ATOMIC_STORE(buttons->internal.Top, box->Top);
+	DOPUS_ATOMIC_STORE(buttons->internal.Width, box->Width);
+	DOPUS_ATOMIC_STORE(buttons->internal.Height, box->Height);
+}
+
 // Get internal dimensions
 void buttons_fix_internal(Buttons *buttons)
 {
+	struct IBox box;
+
 	// No border?
 	if (DOPUS_ATOMIC_LOAD(buttons->window->Flags) & WFLG_BORDERLESS)
 	{
 		// Use absolute size of window
-		buttons->internal.Left = 0;
-		buttons->internal.Top = 0;
-		buttons->internal.Width = buttons->window->Width;
-		buttons->internal.Height = buttons->window->Height;
+		box.Left = 0;
+		box.Top = 0;
+		box.Width = buttons->window->Width;
+		box.Height = buttons->window->Height;
 
 		// Horizontal drag gadget?
 		if (buttons->drag_gadget.Flags & GFLG_RELWIDTH)
 		{
 			if (!(buttons->bank->window.flags & BTNWF_RIGHT_BELOW))
-				buttons->internal.Top += buttons->drag_gadget.Height;
-			buttons->internal.Height -= buttons->drag_gadget.Height;
+				box.Top += buttons->drag_gadget.Height;
+			box.Height -= buttons->drag_gadget.Height;
 		}
 
 		// Vertical
 		else if (buttons->drag_gadget.Flags & GFLG_RELHEIGHT)
 		{
 			if (!(buttons->bank->window.flags & BTNWF_RIGHT_BELOW))
-				buttons->internal.Left += buttons->drag_gadget.Width;
-			buttons->internal.Width -= buttons->drag_gadget.Width;
+				box.Left += buttons->drag_gadget.Width;
+			box.Width -= buttons->drag_gadget.Width;
 		}
 	}
 
@@ -660,11 +680,12 @@ void buttons_fix_internal(Buttons *buttons)
 	else
 	{
 		// Get dimensions from window
-		buttons->internal.Left = buttons->window->BorderLeft;
-		buttons->internal.Top = buttons->window->BorderTop;
-		buttons->internal.Width = buttons->window->Width - buttons->window->BorderLeft - buttons->window->BorderRight;
-		buttons->internal.Height = buttons->window->Height - buttons->window->BorderTop - buttons->window->BorderBottom;
+		box.Left = buttons->window->BorderLeft;
+		box.Top = buttons->window->BorderTop;
+		box.Width = buttons->window->Width - buttons->window->BorderLeft - buttons->window->BorderRight;
+		box.Height = buttons->window->Height - buttons->window->BorderTop - buttons->window->BorderBottom;
 	}
+	buttons_store_internal(buttons, &box);
 }
 
 // Remap buttons

@@ -128,6 +128,12 @@ typedef struct
 	// dopus/DOSPatch: after Save or Use, not after Cancel.
 	int autostart_initial;
 	int autostart_state;
+
+	// The places of the device list as rows "NAME:path": the list the
+	// editor shows (l_pad set once the native editor answered changed rows)
+	// and the layout of the system, for its Defaults
+	Att_List *places;
+	Att_List *places_system;
 #endif
 } config_env_data;
 #ifndef __amigaos3__

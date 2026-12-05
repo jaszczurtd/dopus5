@@ -9,8 +9,8 @@ modify it under the terms of the AROS Public License version 1.1.
 */
 
 /*
- * Host headers only; see linux_host_env.h. The program and the library both
- * build this file.
+ * Host headers only; see linux_host_env.h. The program, the library and the
+ * modules that start Linux programs each build this file.
  */
 
 #define _GNU_SOURCE

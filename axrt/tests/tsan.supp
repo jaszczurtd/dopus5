@@ -1,0 +1,16 @@
+# ThreadSanitizer suppressions for DOpus on AxRT (run-tests.sh --sanitize
+# thread). No rule names DOpus or runtime code.
+#
+# graphics.library draws UTF-8 text through Pango. Every thread that does it
+# gets its own font map, and with it a "[pango] fontconfig" thread that
+# matches fonts. Requests and results go between the two threads through a
+# GAsyncQueue and through GMutex and GCond, and glib builds those on futex
+# calls, which ThreadSanitizer does not see. So every hand-off looks like a
+# race: the queue node freed by the font thread (g_queue_pop_tail), the
+# patterns and strings fontconfig made there and the drawing thread reads.
+# ThreadSanitizer drops a report when one of its two accesses has a frame
+# below matching a rule: a race of two accesses in DOpus or runtime code
+# has none of these frames and stays visible.
+race:libfontconfig.so
+race:libpangoft2-1.0.so
+race:g_queue_pop_tail

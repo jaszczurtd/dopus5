@@ -32,6 +32,7 @@ modify it under the terms of the AROS Public License version 1.1.
 #include <gdk/gdkx.h>
 #include <X11/Xlib.h>
 #include <X11/Xatom.h>
+#include <pwd.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -42,13 +43,20 @@ modify it under the terms of the AROS Public License version 1.1.
 #define MAX_BUTTONS 16
 #define MAX_LINE (CHOOSER_PATH_HEX + 16)
 
+/* The columns of a place list: the assign name, its directory as Linux
+   shows it, its AmigaDOS path */
+enum { PLACE_NAME, PLACE_SHOWN, PLACE_PATH, PLACE_COLUMNS };
+
 struct FormField
 {
 	char *page, *label, *text;
 	int kind, minimum, maximum, number, require_toggle;
+	int pen_field, custom; /* colour field with a pen: its number field, its own colour */
 	unsigned int text_options;
 	GPtrArray *choices;
-	GtkWidget *input, *container, *browse, *entry;
+	GPtrArray *defaults; /* place list: the rows of its Defaults button */
+	GPtrArray *reserved; /* place list: names only for their own entry ("NAME:") */
+	GtkWidget *input, *container, *browse, *entry, *dir_entry;
 };
 
 static struct
@@ -69,9 +77,14 @@ static struct
 	GPtrArray *logo;
 	struct FormField fields[DIALOG_FORM_FIELDS_MAX];
 	unsigned int field_count;
+	struct
+	{
+		int rgb, field;
+	} pens[DIALOG_FORM_PENS_MAX];
+	unsigned int pen_count;
 	char *form_page, *form_label, *form_value;
-	GPtrArray *form_choices;
-	int form_cancel, form_changes_only, form_toggle;
+	GPtrArray *form_choices, *form_defaults, *form_reserved;
+	int form_cancel, form_changes_only, form_toggle, form_pen_field;
 	unsigned int form_focus;
 	int chooser, multiple, reject_icons, editable, filter;
 	unsigned int path_capacity;
@@ -157,6 +170,48 @@ static gboolean add_logo_frame(const char *hex)
 	return TRUE;
 }
 
+/* A place name: not empty, at most the longest name of the field, no
+   colon, slash or control character */
+static gboolean place_name_valid(const struct FormField *field, const char *name, size_t length)
+{
+	if (!length || length > (size_t)field->number)
+		return FALSE;
+	for (size_t i = 0; i < length; ++i)
+		if (name[i] == ':' || name[i] == '/' || (unsigned char)name[i] < ' ')
+			return FALSE;
+	return TRUE;
+}
+
+/* A row of a place list, "NAME:path", with a valid name and a path within
+   the longest path of the field */
+static gboolean place_row_valid(const struct FormField *field, const char *row)
+{
+	const char *colon = strchr(row, ':');
+	return colon && place_name_valid(field, row, colon - row) && colon[1] &&
+		   strlen(colon + 1) <= (size_t)field->maximum;
+}
+
+/* The rows and the defaults of a place list (in req.form_choices and
+   req.form_defaults until its field line) */
+static gboolean place_rows_valid(const struct FormField *field)
+{
+	GPtrArray *sets[] = {req.form_choices, req.form_defaults};
+
+	if (field->number < 1 || field->number > 255 || field->maximum < 1 || field->maximum >= CHOOSER_PATH_BYTES)
+		return FALSE;
+	for (unsigned int set = 0; set < G_N_ELEMENTS(sets); ++set)
+	{
+		if (!sets[set])
+			continue;
+		if (sets[set]->len > DIALOG_PLACE_ROWS_MAX)
+			return FALSE;
+		for (unsigned int i = 0; i < sets[set]->len; ++i)
+			if (!place_row_valid(field, g_ptr_array_index(sets[set], i)))
+				return FALSE;
+	}
+	return TRUE;
+}
+
 /* Reads the request up to "show"; FALSE when it ended before */
 static gboolean read_request(void)
 {
@@ -239,6 +294,19 @@ static gboolean read_request(void)
 			req.form_changes_only = atoi(value) != 0;
 		else if (!strcmp(line, "require-toggle"))
 			req.form_toggle = atoi(value);
+		else if (!strcmp(line, "pen-field"))
+			req.form_pen_field = atoi(value);
+		else if (!strcmp(line, "pen"))
+		{
+			unsigned int rgb;
+			int source;
+
+			if (req.pen_count == DIALOG_FORM_PENS_MAX || sscanf(value, "%x %d", &rgb, &source) != 2 || rgb > 0xffffff ||
+				source < 0 || source > DIALOG_FORM_FIELDS_MAX)
+				return FALSE;
+			req.pens[req.pen_count].rgb = (int)rgb;
+			req.pens[req.pen_count++].field = source;
+		}
 		else if (!strcmp(line, "choice"))
 		{
 			if (!req.form_choices)
@@ -253,6 +321,25 @@ static gboolean read_request(void)
 			if (!req.form_choices)
 				req.form_choices = g_ptr_array_new_with_free_func(g_free);
 			g_ptr_array_add(req.form_choices, g_strdup(decoded));
+		}
+		else if (!strcmp(line, "place-default"))
+		{
+			char decoded[CHOOSER_PATH_BYTES];
+			if (!chooser_decode(decoded, value, sizeof(decoded)))
+				return FALSE;
+			if (!req.form_defaults)
+				req.form_defaults = g_ptr_array_new_with_free_func(g_free);
+			g_ptr_array_add(req.form_defaults, g_strdup(decoded));
+		}
+		else if (!strcmp(line, "place-reserved"))
+		{
+			char decoded[CHOOSER_PATH_BYTES];
+			if (!chooser_decode(decoded, value, sizeof(decoded)) ||
+				(req.form_reserved && req.form_reserved->len >= DIALOG_PLACE_RESERVED_MAX))
+				return FALSE;
+			if (!req.form_reserved)
+				req.form_reserved = g_ptr_array_new_with_free_func(g_free);
+			g_ptr_array_add(req.form_reserved, g_strdup(decoded));
 		}
 		else if (!strcmp(line, "value"))
 		{
@@ -276,10 +363,12 @@ static gboolean read_request(void)
 					   &field->maximum,
 					   &field->number,
 					   &field->text_options) < 4 ||
-				field->kind < DIALOG_FIELD_CHECK || field->kind > DIALOG_FIELD_METER ||
+				field->kind < DIALOG_FIELD_CHECK || field->kind > DIALOG_FIELD_PLACE_LIST ||
 				field->minimum > field->maximum ||
 				(dialog_field_is_text(field->kind) && (!req.form_value || field->maximum >= CHOOSER_PATH_BYTES)) ||
-				(field->kind == DIALOG_FIELD_PATH_LIST && field->maximum >= CHOOSER_PATH_BYTES))
+				(field->kind == DIALOG_FIELD_PATH_LIST && field->maximum >= CHOOSER_PATH_BYTES) ||
+				(field->kind == DIALOG_FIELD_PLACE_LIST && !place_rows_valid(field)) ||
+				(field->kind != DIALOG_FIELD_PLACE_LIST && (req.form_defaults || req.form_reserved)))
 				return FALSE;
 			if ((field->kind == DIALOG_FIELD_COMBO || field->kind == DIALOG_FIELD_LIST) &&
 				(!req.form_choices || req.form_choices->len != (unsigned int)(field->maximum - field->minimum + 1)))
@@ -288,8 +377,13 @@ static gboolean read_request(void)
 			field->label = g_steal_pointer(&req.form_label);
 			field->text = g_steal_pointer(&req.form_value);
 			field->choices = g_steal_pointer(&req.form_choices);
+			field->defaults = g_steal_pointer(&req.form_defaults);
+			field->reserved = g_steal_pointer(&req.form_reserved);
 			field->require_toggle = req.form_toggle;
 			req.form_toggle = 0;
+			field->pen_field = req.form_pen_field;
+			req.form_pen_field = 0;
+			field->custom = field->number;
 			++req.field_count;
 		}
 		else if (!strcmp(line, "chooser"))
@@ -1095,6 +1189,8 @@ static void build_chooser(const char *title)
 	g_signal_connect(dialog, "response", G_CALLBACK(on_chooser_response), NULL);
 }
 
+/* The rows of a path list (its paths) or of a place list ("NAME:path"),
+   when they changed or the form answers every field */
 static void append_form_paths(GString *reply, const struct FormField *field, unsigned int index)
 {
 	GtkTreeModel *model = gtk_tree_view_get_model(GTK_TREE_VIEW(field->input));
@@ -1105,7 +1201,16 @@ static void append_form_paths(GString *reply, const struct FormField *field, uns
 		 valid = gtk_tree_model_iter_next(model, &row))
 	{
 		char *path = NULL;
-		gtk_tree_model_get(model, &row, 1, &path, -1);
+		if (field->kind == DIALOG_FIELD_PLACE_LIST)
+		{
+			char *name = NULL, *place = NULL;
+			gtk_tree_model_get(model, &row, PLACE_NAME, &name, PLACE_PATH, &place, -1);
+			path = g_strconcat(name, ":", place, NULL);
+			g_free(name);
+			g_free(place);
+		}
+		else
+			gtk_tree_model_get(model, &row, 1, &path, -1);
 		g_ptr_array_add(paths, path);
 	}
 	updated = paths->len != (field->choices ? field->choices->len : 0);
@@ -1124,6 +1229,130 @@ static void append_form_paths(GString *reply, const struct FormField *field, uns
 		}
 	}
 	g_ptr_array_unref(paths);
+}
+
+static int rgba_value(const GdkRGBA *colour)
+{
+	return ((int)(colour->red * 255 + 0.5) << 16) | ((int)(colour->green * 255 + 0.5) << 8) |
+		   (int)(colour->blue * 255 + 0.5);
+}
+
+static GdkRGBA value_rgba(int value)
+{
+	return (GdkRGBA){((value >> 16) & 255) / 255.0, ((value >> 8) & 255) / 255.0, (value & 255) / 255.0, 1.0};
+}
+
+static int chooser_value(GtkWidget *input)
+{
+	GdkRGBA colour;
+	gtk_color_chooser_get_rgba(GTK_COLOR_CHOOSER(input), &colour);
+	return rgba_value(&colour);
+}
+
+/* The colour of a pen: its own, or the colour now in the field it follows
+   once that field has changed (a user pen edited on the Palette page) */
+static int pen_colour(unsigned int pen)
+{
+	int source = req.pens[pen].field;
+	if (source)
+	{
+		const struct FormField *from = req.fields + source - 1;
+		int now = chooser_value(from->input);
+		if (now != from->number)
+			return now;
+	}
+	return req.pens[pen].rgb;
+}
+
+/* A colour field with a pen shows its own colour while it is available,
+   else the colour of the pen its number field picks */
+static void show_pen(struct FormField *field)
+{
+	int rgb = field->custom;
+	if (!gtk_widget_get_sensitive(field->input))
+	{
+		int pen = gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(req.fields[field->pen_field - 1].input));
+		if (pen < 0 || (unsigned int)pen >= req.pen_count)
+			return;
+		rgb = pen_colour(pen);
+	}
+	GdkRGBA colour = value_rgba(rgb);
+	gtk_color_chooser_set_rgba(GTK_COLOR_CHOOSER(field->input), &colour);
+}
+
+static void on_pen_picked(GtkSpinButton *spin, gpointer field)
+{
+	(void)spin;
+	show_pen(field);
+}
+
+static void on_pen_available(GObject *input, GParamSpec *spec, gpointer field)
+{
+	(void)input;
+	(void)spec;
+	show_pen(field);
+}
+
+static void on_pen_colour_set(GtkColorButton *button, gpointer data)
+{
+	struct FormField *field = data;
+	field->custom = chooser_value(GTK_WIDGET(button));
+}
+
+static void on_pen_source_set(GtkColorButton *button, gpointer unused)
+{
+	(void)button;
+	(void)unused;
+	for (unsigned int i = 0; i < req.field_count; ++i)
+		if (req.fields[i].pen_field)
+			show_pen(req.fields + i);
+}
+
+/* Links the colour fields with a pen to their number fields and the pens
+   that follow a colour field; drops links to fields of another kind. An
+   unavailable colour field with a pen shows that colour at full strength,
+   not faded as the theme draws a disabled swatch. */
+static void link_pens(void)
+{
+	gboolean any = FALSE;
+
+	for (unsigned int i = 0; i < req.field_count; ++i)
+	{
+		struct FormField *field = req.fields + i;
+		int number = field->pen_field;
+		if (number && (field->kind != DIALOG_FIELD_COLOR || number < 1 || number > (int)req.field_count ||
+					   req.fields[number - 1].kind != DIALOG_FIELD_NUMBER))
+			field->pen_field = 0;
+		any |= field->pen_field != 0;
+	}
+	if (!any)
+		return;
+	for (unsigned int pen = 0; pen < req.pen_count; ++pen)
+	{
+		int source = req.pens[pen].field;
+		if (source && (source > (int)req.field_count || req.fields[source - 1].kind != DIALOG_FIELD_COLOR ||
+					   req.fields[source - 1].pen_field))
+			req.pens[pen].field = source = 0;
+		if (source)
+			g_signal_connect(req.fields[source - 1].input, "color-set", G_CALLBACK(on_pen_source_set), NULL);
+	}
+
+	GtkCssProvider *css = gtk_css_provider_new();
+	gtk_css_provider_load_from_data(css, ".dopus-pen colorswatch:disabled { opacity: 1; }", -1, NULL);
+	gtk_style_context_add_provider_for_screen(
+		gdk_screen_get_default(), GTK_STYLE_PROVIDER(css), GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+	g_object_unref(css);
+	for (unsigned int i = 0; i < req.field_count; ++i)
+	{
+		struct FormField *field = req.fields + i;
+		if (!field->pen_field)
+			continue;
+		gtk_style_context_add_class(gtk_widget_get_style_context(field->input), "dopus-pen");
+		g_signal_connect(req.fields[field->pen_field - 1].input, "value-changed", G_CALLBACK(on_pen_picked), field);
+		g_signal_connect(field->input, "notify::sensitive", G_CALLBACK(on_pen_available), field);
+		g_signal_connect(field->input, "color-set", G_CALLBACK(on_pen_colour_set), field);
+		show_pen(field);
+	}
 }
 
 static void on_form_response(GtkDialog *widget, int response, gpointer unused)
@@ -1145,7 +1374,7 @@ static void on_form_response(GtkDialog *widget, int response, gpointer unused)
 		char *initial = NULL;
 		int selected = 0;
 		char *host_path = NULL;
-		if (field->kind == DIALOG_FIELD_PATH_LIST)
+		if (field->kind == DIALOG_FIELD_PATH_LIST || field->kind == DIALOG_FIELD_PLACE_LIST)
 		{
 			append_form_paths(reply, field, i);
 			continue;
@@ -1166,13 +1395,10 @@ static void on_form_response(GtkDialog *widget, int response, gpointer unused)
 		case DIALOG_FIELD_METER:
 			selected = field->number;
 			break;
-		case DIALOG_FIELD_COLOR: {
-			GdkRGBA colour;
-			gtk_color_chooser_get_rgba(GTK_COLOR_CHOOSER(field->input), &colour);
-			selected = ((int)(colour.red * 255 + 0.5) << 16) | ((int)(colour.green * 255 + 0.5) << 8) |
-					   (int)(colour.blue * 255 + 0.5);
+		case DIALOG_FIELD_COLOR:
+			/* with a pen, the field may show the pen's colour instead of its own */
+			selected = field->pen_field ? field->custom : chooser_value(field->input);
 			break;
-		}
 		case DIALOG_FIELD_LIST: {
 			GtkTreeModel *model;
 			GtkTreeIter row;
@@ -1475,6 +1701,426 @@ static void add_path_editor(struct FormField *field, GtkGrid *grid, int row)
 	g_signal_connect(remove, "clicked", G_CALLBACK(remove_path_row), field);
 }
 
+/* The directory of HOME:, which the runtime takes from the passwd entry of
+   the user, not from $HOME */
+static const char *place_home(void)
+{
+	static char *home;
+
+	if (!home)
+	{
+		struct passwd *entry = getpwuid(getuid());
+		home = g_canonicalize_filename(
+			entry && entry->pw_dir && entry->pw_dir[0] == '/' ? entry->pw_dir : g_get_home_dir(), "/");
+	}
+	return home;
+}
+
+/* A place's directory as Linux shows it: HOME: and ROOT: become the home
+   directory and /, another AmigaDOS path stays */
+static char *place_shown(const char *path)
+{
+	char *text = to_utf8(path), *shown;
+
+	if (!g_ascii_strncasecmp(text, "ROOT:", 5))
+		shown = g_strconcat("/", text + 5, NULL);
+	else if (!g_ascii_strncasecmp(text, "HOME:", 5))
+		shown = text[5] ? g_build_filename(place_home(), text + 5, NULL) : g_strdup(place_home());
+	else
+		return text;
+	g_free(text);
+	return shown;
+}
+
+/* The AmigaDOS path of a directory typed or chosen: HOME: for the home
+   directory and what is in it, ROOT: for another absolute path; an AmigaDOS
+   path (with a colon after its device) stays. A Linux path loses "." and
+   ".." and repeated slashes first: AmigaDOS reads "//" as the parent. NULL
+   when it is none of them, has a control character or a colon in a name,
+   or is too long. */
+static char *place_path(const struct FormField *field, const char *text)
+{
+	const char *home = place_home();
+	size_t home_length = strlen(home);
+	char *trimmed = g_strstrip(g_strdup(text)), *linux_path = NULL, *path = NULL;
+
+	if (trimmed[0] == '~' && (!trimmed[1] || trimmed[1] == '/'))
+		linux_path = g_strconcat(home, "/", trimmed + 1, NULL);
+	else if (trimmed[0] == '/')
+		linux_path = g_strdup(trimmed);
+	if (linux_path)
+	{
+		char *clean = g_canonicalize_filename(linux_path, "/");
+		const char *rest = clean;
+
+		while (rest[0] == '/' && rest[1] == '/')
+			++rest;
+		if (home_length > 1 && !strncmp(rest, home, home_length) && (!rest[home_length] || rest[home_length] == '/'))
+			path = g_strconcat("HOME:", rest[home_length] ? rest + home_length + 1 : "", NULL);
+		else
+			path = g_strconcat("ROOT:", rest + 1, NULL);
+		g_free(clean);
+		g_free(linux_path);
+	}
+	else if (trimmed[0] != ':' && strchr(trimmed, ':'))
+	{
+		size_t length = strlen(trimmed);
+
+		while (length > 1 && trimmed[length - 1] == '/')
+			trimmed[--length] = 0;
+		path = g_strdup(trimmed);
+	}
+	g_free(trimmed);
+	if (path)
+	{
+		gboolean valid = strlen(path) <= (size_t)field->maximum && strchr(path, ':') == strrchr(path, ':');
+		for (const char *c = path; valid && *c; ++c)
+			valid = (unsigned char)*c >= ' ';
+		if (!valid)
+		{
+			g_free(path);
+			path = NULL;
+		}
+	}
+	return path;
+}
+
+/* May an entry of the list have this name and this directory? A name the
+   DOS list holds (field->reserved: a device, a volume or an assign of the
+   runtime) only with its own path "NAME:", as HOME with HOME:. The device
+   list shows no other place of such a name. */
+static gboolean place_allowed(const struct FormField *field, const char *name, const char *path)
+{
+	gboolean allowed = TRUE;
+
+	for (unsigned int i = 0; allowed && field->reserved && i < field->reserved->len; ++i)
+	{
+		char *reserved = to_utf8(g_ptr_array_index(field->reserved, i));
+		if (!g_ascii_strcasecmp(reserved, name))
+		{
+			char *own = g_strconcat(name, ":", NULL), *shown_path = to_utf8(path);
+			allowed = !g_ascii_strcasecmp(shown_path, own);
+			g_free(own);
+			g_free(shown_path);
+		}
+		g_free(reserved);
+	}
+	return allowed;
+}
+
+/* Is no row but self (NULL: none) named so? Names of assigns do not differ
+   in case. */
+static gboolean place_name_free(GtkTreeModel *model, const char *name, GtkTreeIter *self)
+{
+	GtkTreePath *own = self ? gtk_tree_model_get_path(model, self) : NULL;
+	gboolean free_name = TRUE;
+	GtkTreeIter row;
+
+	for (gboolean valid = gtk_tree_model_get_iter_first(model, &row); free_name && valid;
+		 valid = gtk_tree_model_iter_next(model, &row))
+	{
+		GtkTreePath *path = gtk_tree_model_get_path(model, &row);
+		char *other = NULL;
+
+		if (!own || gtk_tree_path_compare(path, own))
+		{
+			gtk_tree_model_get(model, &row, PLACE_NAME, &other, -1);
+			free_name = g_ascii_strcasecmp(other, name) != 0;
+			g_free(other);
+		}
+		gtk_tree_path_free(path);
+	}
+	if (own)
+		gtk_tree_path_free(own);
+	return free_name;
+}
+
+static void insert_place(GtkListStore *store, const char *name, const char *path, GtkTreeIter *row)
+{
+	char *shown_name = to_utf8(name), *shown = place_shown(path);
+	gtk_list_store_insert_with_values(store, row, -1, PLACE_NAME, shown_name, PLACE_SHOWN, shown, PLACE_PATH, path, -1);
+	g_free(shown_name);
+	g_free(shown);
+}
+
+/* The rows of a place list from "NAME:path" lines */
+static void fill_places(struct FormField *field, GPtrArray *rows)
+{
+	GtkListStore *store = GTK_LIST_STORE(gtk_tree_view_get_model(GTK_TREE_VIEW(field->input)));
+
+	gtk_list_store_clear(store);
+	for (unsigned int i = 0; rows && i < rows->len; ++i)
+	{
+		const char *line = g_ptr_array_index(rows, i), *colon = strchr(line, ':');
+		char *name = g_strndup(line, colon - line);
+		GtkTreeIter row;
+		insert_place(store, name, colon + 1, &row);
+		g_free(name);
+	}
+}
+
+static void select_place(struct FormField *field, GtkTreeIter *row)
+{
+	GtkTreeModel *model = gtk_tree_view_get_model(GTK_TREE_VIEW(field->input));
+	GtkTreePath *path = gtk_tree_model_get_path(model, row);
+	gtk_tree_view_set_cursor(GTK_TREE_VIEW(field->input), path, NULL, FALSE);
+	gtk_tree_view_scroll_to_cell(GTK_TREE_VIEW(field->input), path, NULL, FALSE, 0, 0);
+	gtk_tree_path_free(path);
+}
+
+/* Add: the name and the directory of the entries; without a name, the name
+   of the directory */
+static void add_place_row(GtkWidget *widget, gpointer user_data)
+{
+	(void)widget;
+	struct FormField *field = user_data;
+	GtkTreeModel *model = gtk_tree_view_get_model(GTK_TREE_VIEW(field->input));
+	char *path = place_path(field, gtk_entry_get_text(GTK_ENTRY(field->dir_entry)));
+	char *name = g_strstrip(g_strdup(gtk_entry_get_text(GTK_ENTRY(field->entry))));
+
+	if (path && !*name)
+	{
+		char *shown = place_shown(path);
+		g_free(name);
+		name = g_path_get_basename(shown);
+		g_free(shown);
+	}
+	if (path && place_name_valid(field, name, strlen(name)) && place_name_free(model, name, NULL) &&
+		place_allowed(field, name, path) && gtk_tree_model_iter_n_children(model, NULL) < DIALOG_PLACE_ROWS_MAX)
+	{
+		GtkTreeIter row;
+		insert_place(GTK_LIST_STORE(model), name, path, &row);
+		select_place(field, &row);
+		gtk_entry_set_text(GTK_ENTRY(field->entry), "");
+		gtk_entry_set_text(GTK_ENTRY(field->dir_entry), "");
+		gtk_widget_grab_focus(field->entry);
+	}
+	else
+		gtk_widget_error_bell(field->input);
+	g_free(name);
+	g_free(path);
+}
+
+/* Enter in the name: on to the directory, or Add when it is there */
+static void place_name_activated(GtkEntry *entry, gpointer user_data)
+{
+	struct FormField *field = user_data;
+	if (*gtk_entry_get_text(GTK_ENTRY(field->dir_entry)))
+		add_place_row(GTK_WIDGET(entry), field);
+	else
+		gtk_widget_grab_focus(field->dir_entry);
+}
+
+static void move_place_row(GtkButton *button, gpointer user_data)
+{
+	struct FormField *field = user_data;
+	GtkTreeSelection *selection = gtk_tree_view_get_selection(GTK_TREE_VIEW(field->input));
+	gboolean up = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(button), "up"));
+	GtkTreeModel *model;
+	GtkTreeIter row, other;
+
+	if (!gtk_tree_selection_get_selected(selection, &model, &row))
+		return;
+	other = row;
+	if (up ? gtk_tree_model_iter_previous(model, &other) : gtk_tree_model_iter_next(model, &other))
+	{
+		if (up)
+			gtk_list_store_move_before(GTK_LIST_STORE(model), &row, &other);
+		else
+			gtk_list_store_move_after(GTK_LIST_STORE(model), &row, &other);
+		select_place(field, &row);
+	}
+}
+
+static void default_places(GtkButton *button, gpointer user_data)
+{
+	(void)button;
+	struct FormField *field = user_data;
+	fill_places(field, field->defaults);
+}
+
+static void browse_place(GtkButton *button, gpointer user_data)
+{
+	(void)button;
+	struct FormField *field = user_data;
+	GtkWidget *picker = gtk_file_chooser_dialog_new("Choose a folder",
+													GTK_WINDOW(dialog),
+													GTK_FILE_CHOOSER_ACTION_SELECT_FOLDER,
+													"_Cancel",
+													GTK_RESPONSE_CANCEL,
+													"_Select",
+													GTK_RESPONSE_ACCEPT,
+													NULL);
+	const char *current = gtk_entry_get_text(GTK_ENTRY(field->dir_entry));
+
+	if (current[0] == '/')
+		gtk_file_chooser_set_filename(GTK_FILE_CHOOSER(picker), current);
+	if (run_nested(GTK_DIALOG(picker)) == GTK_RESPONSE_ACCEPT)
+	{
+		char *chosen = gtk_file_chooser_get_filename(GTK_FILE_CHOOSER(picker));
+		char *path = chosen && g_utf8_validate(chosen, -1, NULL) ? place_path(field, chosen) : NULL;
+		if (path)
+			gtk_entry_set_text(GTK_ENTRY(field->dir_entry), chosen);
+		else
+		{
+			GtkWidget *error = gtk_message_dialog_new(GTK_WINDOW(picker),
+													  GTK_DIALOG_MODAL,
+													  GTK_MESSAGE_ERROR,
+													  GTK_BUTTONS_CLOSE,
+													  "Choose a shorter path in UTF-8 with no colon.");
+			run_nested(GTK_DIALOG(error));
+			gtk_widget_destroy(error);
+		}
+		g_free(path);
+		g_free(chosen);
+	}
+	gtk_widget_destroy(picker);
+}
+
+static void edit_place_name(GtkCellRendererText *cell, char *row_path, char *text, gpointer user_data)
+{
+	(void)cell;
+	struct FormField *field = user_data;
+	GtkTreeModel *model = gtk_tree_view_get_model(GTK_TREE_VIEW(field->input));
+	GtkTreeIter row;
+	char *path = NULL;
+
+	if (!gtk_tree_model_get_iter_from_string(model, &row, row_path))
+		return;
+	gtk_tree_model_get(model, &row, PLACE_PATH, &path, -1);
+	if (place_name_valid(field, text, strlen(text)) && place_name_free(model, text, &row) &&
+		place_allowed(field, text, path))
+		gtk_list_store_set(GTK_LIST_STORE(model), &row, PLACE_NAME, text, -1);
+	else
+		gtk_widget_error_bell(field->input);
+	g_free(path);
+}
+
+static void edit_place_directory(GtkCellRendererText *cell, char *row_path, char *text, gpointer user_data)
+{
+	(void)cell;
+	struct FormField *field = user_data;
+	GtkTreeModel *model = gtk_tree_view_get_model(GTK_TREE_VIEW(field->input));
+	GtkTreeIter row;
+	char *shown = NULL, *name = NULL, *path;
+
+	if (!gtk_tree_model_get_iter_from_string(model, &row, row_path))
+		return;
+	gtk_tree_model_get(model, &row, PLACE_SHOWN, &shown, PLACE_NAME, &name, -1);
+	if (strcmp(shown, text))
+	{
+		path = place_path(field, text);
+		if (path && place_allowed(field, name, path))
+		{
+			g_free(shown);
+			shown = place_shown(path);
+			gtk_list_store_set(GTK_LIST_STORE(model), &row, PLACE_SHOWN, shown, PLACE_PATH, path, -1);
+		}
+		else
+			gtk_widget_error_bell(field->input);
+		g_free(path);
+	}
+	g_free(shown);
+	g_free(name);
+}
+
+/* A button of the place list, in that box (NULL: placed by the caller) */
+static GtkWidget *place_button(struct FormField *field, GtkWidget *box, const char *label, GCallback action)
+{
+	char *caption = form_caption(label, -1);
+	GtkWidget *button = gtk_button_new_with_mnemonic(caption);
+	g_free(caption);
+	if (box)
+		gtk_box_pack_start(GTK_BOX(box), button, FALSE, FALSE, 0);
+	g_signal_connect(button, "clicked", action, field);
+	return button;
+}
+
+/* An entry with its label (with its key) in a row of the grid */
+static GtkWidget *place_entry(GtkWidget *grid, int row, int width, const char *label, const char *name)
+{
+	char *caption = form_caption(label, -1);
+	GtkWidget *title = gtk_label_new_with_mnemonic(caption), *entry = gtk_entry_new();
+	g_free(caption);
+	gtk_label_set_mnemonic_widget(GTK_LABEL(title), entry);
+	gtk_label_set_xalign(GTK_LABEL(title), 0);
+	atk_object_set_name(gtk_widget_get_accessible(entry), name);
+	gtk_widget_set_hexpand(entry, TRUE);
+	gtk_grid_attach(GTK_GRID(grid), title, 0, row, 1, 1);
+	gtk_grid_attach(GTK_GRID(grid), entry, 1, row, width, 1);
+	return entry;
+}
+
+/* Place list: the assigns and their directories, editable in their rows,
+   reordered by dragging or the move buttons. The label above the list,
+   with its key, leads into the list; the buttons stand beside it, the name
+   and the directory to add below. */
+static void add_place_editor(struct FormField *field, GtkGrid *grid, int row)
+{
+	GtkWidget *editor = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
+	GtkWidget *list = gtk_grid_new(), *entries = gtk_grid_new();
+	GtkWidget *actions = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
+	GtkWidget *scroll = gtk_scrolled_window_new(NULL, NULL);
+	GtkListStore *places = gtk_list_store_new(PLACE_COLUMNS, G_TYPE_STRING, G_TYPE_STRING, G_TYPE_STRING);
+	GtkCellRenderer *name = gtk_cell_renderer_text_new(), *directory = gtk_cell_renderer_text_new();
+	GtkTreeViewColumn *column;
+
+	field->input = gtk_tree_view_new_with_model(GTK_TREE_MODEL(places));
+	g_object_unref(places);
+	if (*field->label)
+	{
+		char *text = to_utf8(field->label), *caption = form_caption(text, -1);
+		GtkWidget *label = gtk_label_new_with_mnemonic(caption);
+		g_free(text);
+		g_free(caption);
+		gtk_label_set_mnemonic_widget(GTK_LABEL(label), field->input);
+		gtk_label_set_xalign(GTK_LABEL(label), 0);
+		gtk_label_set_line_wrap(GTK_LABEL(label), TRUE);
+		gtk_label_set_max_width_chars(GTK_LABEL(label), 50);
+		gtk_box_pack_start(GTK_BOX(editor), label, FALSE, FALSE, 0);
+	}
+	fill_places(field, field->choices);
+	g_object_set(name, "editable", TRUE, NULL);
+	g_object_set(directory, "editable", TRUE, "ellipsize", PANGO_ELLIPSIZE_MIDDLE, NULL);
+	column = gtk_tree_view_column_new_with_attributes("Name", name, "text", PLACE_NAME, NULL);
+	gtk_tree_view_column_set_resizable(column, TRUE);
+	gtk_tree_view_append_column(GTK_TREE_VIEW(field->input), column);
+	column = gtk_tree_view_column_new_with_attributes("Directory", directory, "text", PLACE_SHOWN, NULL);
+	gtk_tree_view_column_set_expand(column, TRUE);
+	gtk_tree_view_append_column(GTK_TREE_VIEW(field->input), column);
+	gtk_tree_view_set_reorderable(GTK_TREE_VIEW(field->input), TRUE);
+	g_signal_connect(name, "edited", G_CALLBACK(edit_place_name), field);
+	g_signal_connect(directory, "edited", G_CALLBACK(edit_place_directory), field);
+	gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(scroll), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+	gtk_scrolled_window_set_min_content_height(GTK_SCROLLED_WINDOW(scroll), 190);
+	gtk_container_add(GTK_CONTAINER(scroll), field->input);
+	gtk_widget_set_hexpand(scroll, TRUE);
+	gtk_widget_set_vexpand(scroll, TRUE);
+	gtk_grid_set_column_spacing(GTK_GRID(list), 8);
+	gtk_grid_attach(GTK_GRID(list), scroll, 0, 0, 1, 1);
+	gtk_grid_attach(GTK_GRID(list), actions, 1, 0, 1, 1);
+	place_button(field, actions, "_Add", G_CALLBACK(add_place_row));
+	place_button(field, actions, "_Remove", G_CALLBACK(remove_path_row));
+	g_object_set_data(
+		G_OBJECT(place_button(field, actions, "Mo_ve up", G_CALLBACK(move_place_row))), "up", GINT_TO_POINTER(TRUE));
+	place_button(field, actions, "Move do_wn", G_CALLBACK(move_place_row));
+	gtk_widget_set_sensitive(place_button(field, actions, "_Defaults", G_CALLBACK(default_places)),
+							 field->defaults && field->defaults->len);
+	gtk_box_pack_start(GTK_BOX(editor), list, TRUE, TRUE, 0);
+
+	gtk_grid_set_column_spacing(GTK_GRID(entries), 8);
+	gtk_grid_set_row_spacing(GTK_GRID(entries), 6);
+	field->entry = place_entry(entries, 0, 2, "_Name", "Name of the assign");
+	field->dir_entry = place_entry(entries, 1, 1, "D_irectory", "Directory of the assign");
+	field->browse = place_button(field, NULL, "_Browse...", G_CALLBACK(browse_place));
+	gtk_grid_attach(GTK_GRID(entries), field->browse, 2, 1, 1, 1);
+	gtk_box_pack_start(GTK_BOX(editor), entries, FALSE, FALSE, 0);
+	gtk_widget_set_hexpand(editor, TRUE);
+	gtk_grid_attach(grid, editor, 0, row, 2, 1);
+	g_signal_connect(field->entry, "activate", G_CALLBACK(place_name_activated), field);
+	g_signal_connect(field->dir_entry, "activate", G_CALLBACK(add_place_row), field);
+}
+
 static gboolean recall_history(GtkWidget *entry, GdkEventKey *event, gpointer data)
 {
 	struct FormField *field = data;
@@ -1568,6 +2214,8 @@ static GtkWidget *build_form(const char *title)
 			add_form_list(field, GTK_GRID(grid), row);
 		else if (field->kind == DIALOG_FIELD_PATH_LIST)
 			add_path_editor(field, GTK_GRID(grid), row);
+		else if (field->kind == DIALOG_FIELD_PLACE_LIST)
+			add_place_editor(field, GTK_GRID(grid), row);
 		else if (field->kind == DIALOG_FIELD_CHECK)
 		{
 			field->input = gtk_check_button_new_with_mnemonic(caption);
@@ -1608,10 +2256,7 @@ static GtkWidget *build_form(const char *title)
 			}
 			else if (field->kind == DIALOG_FIELD_COLOR)
 			{
-				GdkRGBA colour = {((field->number >> 16) & 255) / 255.0,
-								  ((field->number >> 8) & 255) / 255.0,
-								  (field->number & 255) / 255.0,
-								  1.0};
+				GdkRGBA colour = value_rgba(field->number);
 				field->input = gtk_color_button_new_with_rgba(&colour);
 				gtk_color_button_set_title(GTK_COLOR_BUTTON(field->input), caption);
 				gtk_widget_set_halign(field->input, GTK_ALIGN_START);
@@ -1671,6 +2316,7 @@ static GtkWidget *build_form(const char *title)
 				g_object_bind_property(toggle, "active", field->browse, "sensitive", flags);
 		}
 	}
+	link_pens();
 
 	GtkWidget *tools = NULL;
 	if (req.count > 8)
@@ -2016,12 +2662,20 @@ int main(int argc, char **argv)
 		g_free(req.fields[i].text);
 		if (req.fields[i].choices)
 			g_ptr_array_unref(req.fields[i].choices);
+		if (req.fields[i].defaults)
+			g_ptr_array_unref(req.fields[i].defaults);
+		if (req.fields[i].reserved)
+			g_ptr_array_unref(req.fields[i].reserved);
 	}
 	g_free(req.form_page);
 	g_free(req.form_label);
 	g_free(req.form_value);
 	if (req.form_choices)
 		g_ptr_array_unref(req.form_choices);
+	if (req.form_defaults)
+		g_ptr_array_unref(req.form_defaults);
+	if (req.form_reserved)
+		g_ptr_array_unref(req.form_reserved);
 	g_queue_clear_full(&pending_matches, g_free);
 	if (filter_results)
 		g_hash_table_destroy(filter_results);

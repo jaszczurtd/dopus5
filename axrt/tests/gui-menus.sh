@@ -6,7 +6,9 @@
 # active lister; Print and PrintDir hand a file and a listing to lp, Format
 # and Diskcopy start gnome-disks (the lp and gnome-disks of run-tests.sh
 # only record "<working directory>|<arguments>" in $TEST_WORK/<name>.log);
-# Project/Help opens the HTML help with xdg-open.
+# Project/Help opens the HTML help with xdg-open. Project/About shows that
+# the port is based on AxRuntime, whose author opens the list of the people
+# thanked.
 # Menu items and separators are about 16 pixels high, from y 52.
 # shellcheck source=lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
@@ -119,5 +121,39 @@ step "Project/Help opens the main page of the help in the browser" $r "($(tail -
 install_page=$RUN_DIR/DOpus5/Help/html/DOpus5/node-installation.html
 r=1; grep -q 'XDG_CONFIG_HOME' "$install_page" && grep -q 'DOPUS_PORTABLE=1' "$install_page" && r=0
 step "Linux installation help gives both Environment locations" $r
+
+# Project/About (the item over Help): a dialog of the desktop. Its texts are
+# read through the clipboard, one for each Tab: the list of the people
+# thanked has the keyboard when the dialog opens, the text beside the logo
+# comes after the Close button
+about_dialog() { named_dialog '^About Linux Opus$'; }
+no_about_dialog() { [[ -z $(about_dialog) ]]; }
+copied() { xd key ctrl+a ctrl+c; pause 0.3; timeout 3 "$CLIPBOARD_PEER" read; }
+screen_menu 15 60 112
+info=""; people=""; id=""
+if wait_until "$(scaled 20)" about_dialog > /dev/null; then
+    id=$(about_dialog)
+    pause 1
+    if wait_until "$(scaled 5)" focus_gtk_window "$id"; then
+        for _ in 1 2 3 4; do
+            text=$(copied)
+            [[ $text == *"following people:"* ]] && people=$text
+            [[ $text == *"Linux port: "* ]] && info=$text
+            [[ -n $info && -n $people ]] && break
+            xd key Tab; pause 0.3
+        done
+    fi
+fi
+r=1; grep -qx "Linux port: Marcin 'Jaszczur' Kielesinski" <<< "$info" && grep -qx 'Based on AxRuntime' <<< "$info" && r=0
+step "Project/About says that the port is based on AxRuntime" $r "($(tr '\n' '|' <<< "$info"))"
+# the two names after "of the following people:" and the empty line under it
+thanked=$(awk 'found && NF { print; if (++n == 2) exit } /following people:$/ { found = 1 }' <<< "$people" | paste -sd '|')
+r=1
+if [[ -n $id ]]; then
+    xd key Escape
+    wait_until "$(scaled 10)" no_about_dialog && [[ $thanked == "Krzysztof 'deadwood' Smiechowicz|Mark Allen" ]] && r=0
+fi
+alive || r=1
+step "the author of AxRuntime opens the list of the people thanked; Escape closes About" $r "($thanked)"
 
 finish gui-menus

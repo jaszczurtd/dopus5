@@ -20,23 +20,32 @@ modify it under the terms of the AROS Public License version 1.1.
 #include <sys/types.h>
 #include <sys/wait.h>
 #include "play_host.h"
-
-extern char **environ;
+#include "../../Library/linux_host_env.h"
 
 int play_host_start(const char *hostpath)
 {
 	static const char *const players[] = {"pw-play", "paplay", "aplay"};
 	unsigned int num;
+	char **env;
+	int ret = -1;
 
+	// The environment of the session, as for the other programs DOpus
+	// starts: a sanitizer build must not preload its runtime into the player
+	if (!(env = hostenv_environ()))
+		return -1;
 	for (num = 0; num < sizeof(players) / sizeof(players[0]); num++)
 	{
 		char *argv[] = {(char *)players[num], (char *)hostpath, 0};
 		pid_t pid;
 
-		if (posix_spawnp(&pid, players[num], 0, 0, argv, environ) == 0)
-			return (int)pid;
+		if (posix_spawnp(&pid, players[num], 0, 0, argv, env) == 0)
+		{
+			ret = (int)pid;
+			break;
+		}
 	}
-	return -1;
+	hostenv_free(env);
+	return ret;
 }
 
 int play_host_wait(int pid)

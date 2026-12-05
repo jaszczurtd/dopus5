@@ -56,6 +56,7 @@
 #define CONFIG_CHANGE_SOUNDS (1 << 9)		   // Sounds changed
 #ifdef DOPUS_AXRT
 	#define CONFIG_CHANGE_LINUX_FRAMES (1 << 10)  // Reopen the desktop windows with the new frames
+	#define CONFIG_CHANGE_LINUX_PLACES (1 << 11)  // The places or media of the device list changed
 #endif
 
 // Messages for the button editor

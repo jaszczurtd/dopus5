@@ -15,8 +15,89 @@ char *strstri(char *string, char *substring);
 #ifdef DOPUS_AXRT
 	#include "config_linux.h"
 	#include "../../Library/linux_autostart_host.h"
+	#include <Program/linux_places.h>
 static void _config_env_linux_fonts(config_env_data *data, BOOL on);
-BOOL config_env_native(config_env_data *data, unsigned long *result, IPCMessage **quit_msg);
+BOOL config_env_native(config_env_data *data,
+					   struct Screen *screen,
+					   const UWORD *pen_table,
+					   unsigned long *result,
+					   IPCMessage **quit_msg);
+
+// The places of the device list (Program/linux_places.h) as rows
+// "NAME:path" for the editor
+static Att_List *env_copy_places(struct MinList *places)
+{
+	Att_List *rows = Att_NewList(0);
+	char row[PLACES_NAME_LEN + PLACES_PATH_LEN];
+
+	for (struct MinNode *node = places->mlh_Head; rows && node->mln_Succ; node = node->mln_Succ)
+	{
+		const char *name = places_entry_name(node), *path = places_entry_path(node);
+		if (strlen(name) < PLACES_NAME_LEN && strlen(path) < PLACES_PATH_LEN)
+		{
+			snprintf(row, sizeof(row), "%s:%s", name, path);
+			Att_NewNode(rows, row, 0, 0);
+		}
+	}
+	return rows;
+}
+
+// The same rows in the same order?
+static BOOL env_same_places(Att_List *list, Att_List *other)
+{
+	Att_Node *row, *other_row;
+
+	if (!list || !other)
+		return list == other;
+	for (row = (Att_Node *)list->list.lh_Head, other_row = (Att_Node *)other->list.lh_Head;
+		 row->node.ln_Succ && other_row->node.ln_Succ;
+		 row = (Att_Node *)row->node.ln_Succ, other_row = (Att_Node *)other_row->node.ln_Succ)
+		if (strcmp(row->node.ln_Name, other_row->node.ln_Name))
+			return FALSE;
+	return !row->node.ln_Succ && !other_row->node.ln_Succ;
+}
+
+// Use or Save, with env->lock held exclusively. The list of the user stays
+// as it is unless the native editor answered rows (only changed ones come):
+// rows other than the system layout become the list of the user, the
+// system layout itself puts the device list back on the system. The classic
+// editor loads no places with an environment, so the flag of the list
+// follows env->places, not the loaded file.
+static void env_store_places(config_env_data *data, ULONG *change_flags)
+{
+	Cfg_Environment *env = data->env;
+
+	data->config->env_flags =
+		(data->config->env_flags & ~ENVF_LINUX_PLACES) | (env->env->env_flags & ENVF_LINUX_PLACES);
+	if (data->places && data->places->list.l_pad)
+	{
+		BOOL own = !env_same_places(data->places, data->places_system);
+		struct MinNode *node, *next;
+
+		for (node = env->places.mlh_Head; (next = node->mln_Succ); node = next)
+			FreeMemH(node);
+		NewList((struct List *)&env->places);
+		for (Att_Node *row = (Att_Node *)data->places->list.lh_Head; own && row->node.ln_Succ;
+			 row = (Att_Node *)row->node.ln_Succ)
+		{
+			// "NAME:path" becomes the name, a zero, the path and a zero
+			const char *text = row->node.ln_Name, *colon = strchr(text, ':');
+			if (colon && (node = AllocMemH(env->desktop_memory, sizeof(struct MinNode) + strlen(text) + 1)))
+			{
+				strcpy((char *)(node + 1), text);
+				((char *)(node + 1))[colon - text] = 0;
+				AddTail((struct List *)&env->places, (struct Node *)node);
+			}
+		}
+		if (own)
+			data->config->env_flags |= ENVF_LINUX_PLACES;
+		else
+			data->config->env_flags &= ~ENVF_LINUX_PLACES;
+		change_flags[1] |= CONFIG_CHANGE_LINUX_PLACES;
+	}
+	if ((data->config->env_flags ^ env->env->env_flags) & (ENVF_LINUX_PLACES | ENVF_LINUX_NO_MEDIA))
+		change_flags[1] |= CONFIG_CHANGE_LINUX_PLACES;
+}
 #endif
 
 unsigned long LIBFUNC L_Config_Environment(REG(a0, Cfg_Environment *env),
@@ -78,9 +159,15 @@ unsigned long LIBFUNC L_Config_Environment(REG(a0, Cfg_Environment *env),
 	}
 
 #ifdef DOPUS_AXRT
+	// The places of the device list: the list of the user, else the layout
+	// of the system, which Program/linux_places.c keeps current
+	GetSemaphore(&env->lock, SEMF_SHARED, 0);
+	data->places_system = env_copy_places(&env->places_system);
+	data->places = env_copy_places((env->env->env_flags & ENVF_LINUX_PLACES) ? &env->places : &env->places_system);
+	FreeSemaphore(&env->lock);
 	env_init_sounds(data);
 	data->autostart_initial = data->autostart_state = autostarthost_state();
-	if (config_env_native(data, &success, &quit_msg))
+	if (config_env_native(data, screen, pen_table, &success, &quit_msg))
 		goto apply;
 #endif
 
@@ -1619,6 +1706,10 @@ apply:
 			}
 		}
 
+	#ifdef DOPUS_AXRT
+		env_store_places(data, change_flags);
+	#endif
+
 		// Popup menu delay changed?
 		if (data->config->settings.popup_delay != env->env->settings.popup_delay)
 			change_flags[1] |= CONFIG_CHANGE_POPUP_DELAY;
@@ -1946,6 +2037,10 @@ void _config_env_cleanup(config_env_data *data)
 		}
 		Att_RemList(data->options, 0);
 		Att_RemList(data->path_list, 0);
+#ifdef DOPUS_AXRT
+		Att_RemList(data->places, 0);
+		Att_RemList(data->places_system, 0);
+#endif
 		Att_RemList(data->mode_list, 0);
 		Att_RemList(data->lister_items, 0);
 		Att_RemList(data->icon_settings, 0);

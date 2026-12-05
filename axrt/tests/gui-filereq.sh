@@ -88,11 +88,13 @@ close_other_listers() {
 # No destination lister, so Copy asks the chooser for a folder. A relative
 # path in GTK's location entry resolves from the initial folder (HOME:).
 home=$(getent passwd "$(id -u)" | cut -d: -f6)
-# The drawer is in the real home directory: it goes when the test ends,
-# however it ends, and so do the ones of runs that were killed
-rm -rf "${home:?}"/dopus-filereq-*
-D=dopus-filereq-$$-$RANDOM
-trap 'rm -rf "${home:?}/$D"' EXIT
+# AxRT takes HOME: from passwd, so give each run its own drawer there.
+if [[ -z $home ]] || ! home_fixture=$(mktemp -d -- "$home/dopus-filereq.XXXXXXXX"); then
+    echo "FAIL could not create the file requester fixture in HOME:"
+    exit 1
+fi
+D=${home_fixture##*/}
+trap 'rm -rf -- "$home_fixture"' EXIT
 trap 'exit 143' TERM
 trap 'exit 130' INT
 deep=$D
@@ -127,7 +129,7 @@ if goto_dir left "$P/source"; then
 fi
 step "Move uses the full destination returned by the chooser" $r
 cancel_chooser
-rm -rf "${home:?}/$D"
+rm -rf -- "$home_fixture"
 
 if [[ $bank_open == 0 ]]; then
     eval_bank

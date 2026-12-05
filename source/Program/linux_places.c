@@ -12,15 +12,23 @@ modify it under the terms of the AROS Public License version 1.1.
  * On AxRT the devices (EMU:, RAM:) and assigns (C:, LIBS:, DEVS: ...) of the
  * runtime are internal names that mean nothing to a Linux user. The device
  * list shows instead what a Linux file manager shows: the volumes on the
- * Linux file system, the home directory, the XDG user directories (Desktop,
- * Documents ... under their localised names) and the mounted removable media.
+ * Linux file system, the places and the mounted removable media.
  * The volumes on the Linux file system are those of emul-handler: ROOT: and
  * RAM Disk:, which the runtime puts on a directory in the memory of Linux,
  * shared by the AxRT programs of the user. When the runtime could not use
  * that directory, RAM Disk: is memory of this process that no Linux program
- * sees, and stays hidden. The XDG directories and the media are made assigns
- * here, so that the rest of DOpus can use them like any other device:
- * non-binding assigns, which keep no directory open.
+ * sees, and stays hidden.
+ * The places are the list of the user in the Environment (ENVF_LINUX_PLACES,
+ * Cfg_Environment.places), else those of the system: the home directory and
+ * the XDG user directories (Desktop, Documents ... under their localised
+ * names). The places and the media become assigns here, so that the rest of
+ * DOpus can use them like any other device: non-binding assigns, which keep
+ * no directory open. A place named like an assign of the runtime shows that
+ * assign when it names the assign itself (HOME: for HOME); another place and
+ * a medium of such a name stay out, so that the device list never shows a
+ * directory of the runtime (C: for a medium on /mnt/c). The media stay
+ * assigns when the Environment leaves them out of the device list
+ * (ENVF_LINUX_NO_MEDIA): the desktop shows them.
  */
 
 #include "dopus.h"
@@ -29,11 +37,12 @@ modify it under the terms of the AROS Public License version 1.1.
 #include "linux_places_host.h"
 #include "linux_launch.h"
 
-#define MAX_PLACES 32
 #define MAX_HOST_PORTS 8
 #define PLACE_NAME_LEN PLACES_NAME_LEN
-#define PLACE_PATH_LEN 512
+#define PLACE_PATH_LEN PLACES_PATH_LEN
+#define PLACES_MAX 512	// more come from a damaged environment
 
+// A place to show: of the list, of the system or a medium
 typedef struct
 {
 	char name[PLACE_NAME_LEN];
@@ -41,13 +50,30 @@ typedef struct
 	BOOL media;
 } Place;
 
-// places_lock guards the table of our names for readers that may hold the
-// DOS list (the device list); it is never held while the DOS list is taken.
-// places_sync_lock keeps one synchronisation at a time, around the assigns.
+// The places of one synchronisation in their order, allocated as they come
+typedef struct
+{
+	Place *list;
+	short count, size;
+} PlaceList;
+
+// A place of the device list: an assign made here, or the assign of the
+// runtime of that name; hidden: a medium the device list leaves out
+typedef struct
+{
+	char name[PLACE_NAME_LEN];
+	BOOL made, media, hidden;
+} PlaceShown;
+
+enum { PLACE_FREE, PLACE_ASSIGN, PLACE_DEVICE };
+
+// places_lock guards the table of the places shown for readers that may hold
+// the DOS list (the device list); it is never held while the DOS list is
+// taken. places_sync_lock keeps one synchronisation at a time, around the
+// assigns; only a synchronisation changes the table.
 static struct SignalSemaphore places_lock, places_sync_lock;
 static BOOL places_ready;
-static char places_ours[MAX_PLACES][PLACE_NAME_LEN];
-static BOOL places_ours_media[MAX_PLACES];
+static PlaceShown *places_table;  // In the order of the device list
 static short places_count;
 static struct MsgPort *places_host_ports[MAX_HOST_PORTS];  // Handlers of the Linux file system
 static short places_host_count;
@@ -69,21 +95,33 @@ void places_init(void)
 	}
 }
 
-// Add a candidate unless the name is already taken by an earlier one
-static void places_add(Place *list, short *count, const char *name, const char *path, BOOL media)
+// Add a place unless the name is wrong or an earlier one has it
+static void places_add(PlaceList *places, const char *name, const char *path, BOOL media)
 {
 	short num;
 
-	if (!*name || strlen(name) >= PLACE_NAME_LEN || strchr(name, ':') || strchr(name, '/') ||
-		strlen(path) >= PLACE_PATH_LEN || *count >= MAX_PLACES)
+	if (!places_name_valid(name, strlen(name)) || !*path || strlen(path) >= PLACE_PATH_LEN)
 		return;
-	for (num = 0; num < *count; num++)
-		if (!stricmp(list[num].name, name))
+	for (num = 0; num < places->count; num++)
+		if (!stricmp(places->list[num].name, name))
 			return;
-	strcpy(list[*count].name, name);
-	strcpy(list[*count].path, path);
-	list[*count].media = media;
-	(*count)++;
+	if (places->count == places->size)
+	{
+		short size = places->size ? places->size * 2 : 16;
+		Place *list;
+
+		if (size > PLACES_MAX || !(list = AllocVec(sizeof(Place) * size, MEMF_ANY)))
+			return;
+		if (places->count)
+			CopyMem(places->list, list, sizeof(Place) * places->count);
+		FreeVec(places->list);
+		places->list = list;
+		places->size = size;
+	}
+	strcpy(places->list[places->count].name, name);
+	strcpy(places->list[places->count].path, path);
+	places->list[places->count].media = media;
+	places->count++;
 }
 
 static const char *places_basename(const char *path)
@@ -97,7 +135,7 @@ static const char *places_basename(const char *path)
 }
 
 // XDG user directories from ~/.config/user-dirs.dirs
-static void places_read_xdg(Place *list, short *count)
+static void places_read_xdg(PlaceList *places)
 {
 	char line[600], path[PLACE_PATH_LEN], name[PLACE_NAME_LEN];
 	BPTR file;
@@ -125,14 +163,14 @@ static void places_read_xdg(Place *list, short *count)
 		stccpy(name, places_basename(path), sizeof(name));
 		if ((end = name + strlen(name) - 1) >= name && *end == '/')
 			*end = 0;
-		places_add(list, count, name, path, FALSE);
+		places_add(places, name, path, FALSE);
 	}
 
 	Close(file);
 }
 
 // Removable and extra media: what is mounted under /media, /run/media or /mnt
-static void places_read_mounts(Place *list, short *count)
+static void places_read_mounts(PlaceList *places)
 {
 	char line[600], path[PLACE_PATH_LEN];
 	BPTR file;
@@ -154,7 +192,7 @@ static void places_read_mounts(Place *list, short *count)
 			continue;
 
 		lsprintf(path, "ROOT:%s", point + 1);
-		places_add(list, count, places_basename(point), path, TRUE);
+		places_add(places, places_basename(point), path, TRUE);
 	}
 
 	Close(file);
@@ -170,30 +208,98 @@ short places_media_kind(const char *device_name)
 	return (short)placeshost_media_kind(source);
 }
 
+// Did we make the assign of that name? Under places_sync_lock or places_lock
 static BOOL places_is_ours(const char *name)
 {
 	short num;
 
 	for (num = 0; num < places_count; num++)
-		if (!stricmp(places_ours[num], name))
+		if (places_table[num].made && !stricmp(places_table[num].name, name))
 			return TRUE;
 	return FALSE;
 }
 
-// Is there a device, volume or assign of that name that we did not make?
-static BOOL places_taken(const char *name)
+// Is that name free, an assign we did not make (PLACE_ASSIGN) or a device or
+// volume (PLACE_DEVICE)?
+static short places_taken(const char *name)
 {
 	struct DosList *dos;
-	BOOL taken = FALSE;
+	short taken = PLACE_FREE;
 
 	if (places_is_ours(name))
-		return FALSE;
+		return PLACE_FREE;
 	if ((dos = LockDosList(LDF_DEVICES | LDF_VOLUMES | LDF_ASSIGNS | LDF_READ)))
 	{
-		taken = (FindDosEntry(dos, (STRPTR)name, LDF_DEVICES | LDF_VOLUMES | LDF_ASSIGNS) != NULL);
+		if (FindDosEntry(dos, (STRPTR)name, LDF_DEVICES | LDF_VOLUMES))
+			taken = PLACE_DEVICE;
+		else if (FindDosEntry(dos, (STRPTR)name, LDF_ASSIGNS))
+			taken = PLACE_ASSIGN;
 		UnLockDosList(LDF_DEVICES | LDF_VOLUMES | LDF_ASSIGNS | LDF_READ);
 	}
 	return taken;
+}
+
+// Is the path of a place the assign of its name itself ("HOME:" for HOME)?
+static BOOL places_path_is_assign(const char *name, const char *path)
+{
+	size_t len = strlen(name);
+
+	return strlen(path) == len + 1 && path[len] == ':' && !strnicmp(path, name, len);
+}
+
+// The places of the system: the home directory, then the XDG user directories
+static void places_read_system(PlaceList *places)
+{
+	places_add(places, "HOME", "HOME:", FALSE);
+	places_read_xdg(places);
+}
+
+// The places of the list of the user in the Environment
+static void places_read_user(PlaceList *places)
+{
+	struct MinNode *node;
+
+	GetSemaphore(&environment->lock, SEMF_SHARED, 0);
+	for (node = environment->places.mlh_Head; node->mln_Succ; node = node->mln_Succ)
+		places_add(places, places_entry_name(node), places_entry_path(node), FALSE);
+	FreeSemaphore(&environment->lock);
+}
+
+// The places of the system for the Environment editor
+// (Cfg_Environment.places_system), when they changed
+static void places_store_system(const PlaceList *places)
+{
+	struct MinNode *node;
+	short num = 0;
+	BOOL same;
+
+	GetSemaphore(&environment->lock, SEMF_SHARED, 0);
+	for (node = environment->places_system.mlh_Head; node->mln_Succ; node = node->mln_Succ, num++)
+		if (num >= places->count || strcmp(places_entry_name(node), places->list[num].name) ||
+			strcmp(places_entry_path(node), places->list[num].path))
+			break;
+	same = !node->mln_Succ && num == places->count;
+	FreeSemaphore(&environment->lock);
+	if (same)
+		return;
+
+	GetSemaphore(&environment->lock, SEMF_EXCLUSIVE, 0);
+	env_free_desktop(&environment->places_system);
+	for (num = 0; num < places->count; num++)
+	{
+		const Place *place = &places->list[num];
+
+		if ((node = AllocMemH(environment->desktop_memory,
+							  sizeof(struct MinNode) + places_entry_size(place->name, place->path))))
+		{
+			char *text = (char *)(node + 1);
+
+			strcpy(text, place->name);
+			strcpy(text + strlen(place->name) + 1, place->path);
+			AddTail((struct List *)&environment->places_system, (struct Node *)node);
+		}
+	}
+	FreeSemaphore(&environment->lock);
 }
 
 // The handlers of the volumes on the Linux file system: the one of ROOT:
@@ -233,18 +339,32 @@ static short places_host_handlers(struct MsgPort **ports, short max)
 
 void places_sync(void)
 {
-	Place list[MAX_PLACES];
-	char made[MAX_PLACES][PLACE_NAME_LEN];
-	BOOL made_media[MAX_PLACES];
-	short count = 0, num, done = 0, host_count;
+	PlaceList list = {0}, system = {0};
+	PlaceShown *table = 0, *old;
+	short count, num, done = 0, host_count;
 	struct MsgPort *host_ports[MAX_HOST_PORTS];
+	ULONG flags;
 
-	if (!places_ready)
+	if (!places_ready || !environment)
 		return;
 
-	places_read_xdg(list, &count);
-	places_read_mounts(list, &count);
+	flags = environment->env->env_flags;
+	places_read_system(&system);
+	places_store_system(&system);
+	if (flags & ENVF_LINUX_PLACES)
+	{
+		places_read_user(&list);
+		FreeVec(system.list);
+	}
+	else
+		list = system;
+	places_read_mounts(&list);
 	host_count = places_host_handlers(host_ports, MAX_HOST_PORTS);
+	if (list.count && !(table = AllocVec(sizeof(PlaceShown) * list.count, MEMF_CLEAR)))
+	{
+		FreeVec(list.list);
+		return;
+	}
 
 	ObtainSemaphore(&places_sync_lock);
 
@@ -252,61 +372,86 @@ void places_sync(void)
 	// Non-binding: an assign to a lock keeps its directory open in
 	// emul-handler (opendir()), and the kernel then refuses to unmount the
 	// medium (EBUSY) as long as DOpus runs
-	for (num = 0; num < count; num++)
+	for (num = 0; num < list.count; num++)
 	{
+		const Place *place = &list.list[num];
+		short taken = places_taken(place->name);
 		BPTR lock;
 
-		if (places_taken(list[num].name))
+		// An assign of the runtime only for a place that names it: not for
+		// a medium or another directory (C: for a medium on /mnt/c)
+		if (taken == PLACE_DEVICE ||
+			(taken == PLACE_ASSIGN && (place->media || !places_path_is_assign(place->name, place->path))))
 			continue;
-		if (!(lock = Lock(list[num].path, ACCESS_READ)))
-			continue;
-		UnLock(lock);
-		if (!AssignPath(list[num].name, list[num].path))
-			continue;
-		made_media[done] = list[num].media;
-		strcpy(made[done++], list[num].name);
+		if (taken == PLACE_FREE)
+		{
+			if (!(lock = Lock((char *)place->path, ACCESS_READ)))
+				continue;
+			UnLock(lock);
+			if (!AssignPath(place->name, place->path))
+				continue;
+		}
+		strcpy(table[done].name, place->name);
+		table[done].made = (taken == PLACE_FREE);
+		table[done].media = place->media;
+		table[done].hidden = place->media && (flags & ENVF_LINUX_NO_MEDIA);
+		done++;
 	}
 
-	// Remove the ones that are gone (unmounted media, removed directories)
+	// Remove the ones that are gone (unmounted media, removed directories,
+	// places taken off the list)
 	for (num = 0; num < places_count; num++)
 	{
 		short look;
 
+		if (!places_table[num].made)
+			continue;
 		for (look = 0; look < done; look++)
-			if (!stricmp(made[look], places_ours[num]))
+			if (table[look].made && !stricmp(table[look].name, places_table[num].name))
 				break;
 		if (look == done)
-			AssignLock(places_ours[num], BNULL);
+			AssignLock(places_table[num].name, BNULL);
 	}
 
 	ObtainSemaphore(&places_lock);
-	for (num = 0; num < done; num++)
-	{
-		strcpy(places_ours[num], made[num]);
-		places_ours_media[num] = made_media[num];
-	}
+	old = places_table;
+	places_table = table;
 	places_count = done;
-	for (num = 0; num < host_count; num++)
-		places_host_ports[num] = host_ports[num];
+	for (count = 0; count < host_count; count++)
+		places_host_ports[count] = host_ports[count];
 	places_host_count = host_count;
 	ReleaseSemaphore(&places_lock);
 
 	ReleaseSemaphore(&places_sync_lock);
+	FreeVec(old);
+	FreeVec(list.list);
 }
 
-static BOOL places_is_place(const char *name)
+// The position of the place of that name (with or without the colon) in the
+// table, -1 for none; under places_lock
+static short places_find(const char *name)
 {
-	BOOL ok;
+	short num;
+	size_t len = strlen(name);
 
-	if (!stricmp(name, "HOME"))
-		return TRUE;
+	if (len && name[len - 1] == ':')
+		len--;
+	for (num = 0; num < places_count; num++)
+		if (strlen(places_table[num].name) == len && !strnicmp(places_table[num].name, name, len))
+			return num;
+	return -1;
+}
+
+short places_index(const char *name)
+{
+	short index;
+
 	if (!places_ready)
-		return FALSE;
-
+		return -1;
 	ObtainSemaphoreShared(&places_lock);
-	ok = places_is_ours(name);
+	index = places_find(name);
 	ReleaseSemaphore(&places_lock);
-	return ok;
+	return index;
 }
 
 short places_media(char names[][PLACES_NAME_LEN], short max)
@@ -317,8 +462,8 @@ short places_media(char names[][PLACES_NAME_LEN], short max)
 		return 0;
 	ObtainSemaphoreShared(&places_lock);
 	for (num = 0; num < places_count && count < max; num++)
-		if (places_ours_media[num])
-			strcpy(names[count++], places_ours[num]);
+		if (places_table[num].media && places_table[num].made)
+			strcpy(names[count++], places_table[num].name);
 	ReleaseSemaphore(&places_lock);
 	return count;
 }
@@ -332,7 +477,15 @@ BOOL places_shown(ULONG type, struct DosList *entry, const char *name)
 	if (type == LDF_DEVICES)
 		return FALSE;
 	if (type == LDF_ASSIGNS)
-		return places_is_place(name);
+	{
+		if (!places_ready)
+			return FALSE;
+		ObtainSemaphoreShared(&places_lock);
+		num = places_find(name);
+		ok = num >= 0 && !places_table[num].hidden;
+		ReleaseSemaphore(&places_lock);
+		return ok;
+	}
 
 	// Volumes on the Linux file system only; all of them while those handlers
 	// are unknown, so that ROOT: never goes missing
@@ -344,4 +497,15 @@ BOOL places_shown(ULONG type, struct DosList *entry, const char *name)
 		ok = (entry->dol_Task == places_host_ports[num]);
 	ReleaseSemaphore(&places_lock);
 	return ok;
+}
+
+void places_refresh_device_lists(void)
+{
+	IPCData *ipc;
+
+	// Each lister looks at its own buffer (lister_proc.c)
+	lock_listlock(&GUI->lister_list, FALSE);
+	for (ipc = (IPCData *)GUI->lister_list.list.lh_Head; ipc->node.mln_Succ; ipc = (IPCData *)ipc->node.mln_Succ)
+		IPC_Command(ipc, LISTER_DEVICE_LIST, 0, 0, 0, 0);
+	unlock_listlock(&GUI->lister_list);
 }

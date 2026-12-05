@@ -432,6 +432,10 @@ screen_part() {
         pnmcut -left "$1" -top "$2" -width "$3" -height "$4" 2>/dev/null
 }
 
+# pixel <x> <y>: the colour of that point of the screen as rrggbb (xwdtopnm
+# writes 16 bits per channel for some screens)
+pixel() { screen_part "$1" "$2" 1 1 | pamdepth 255 2>/dev/null | tail -c 3 | od -An -tx1 | tr -d ' \n'; }
+
 # Colours of the icon theme fixture (tests/theme.py) on the screen:
 # theme_counts prints "<icon name> <pixels> <x> <y>" for each of them (x y
 # the middle of those pixels, "- -" without any), theme_pixels <name> the

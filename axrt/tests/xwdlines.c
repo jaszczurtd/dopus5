@@ -1,16 +1,22 @@
-/* xwdlines <file.xwd> <x> <y> <w> <h> [all] [pos]: prints the number of
-   text lines in a rectangle of an X window dump with 32 bits per pixel. A
+/* xwdlines <file.xwd> <x> <y> <w> <h> [all] [pos] [bar]: prints the number
+   of text lines in a rectangle of an X window dump with 32 bits per pixel. A
    pixel row holds text when one of its pixels differs from white and from the
    most common colour of the rectangle (the lister background); with "all"
    white is text too (a file requester draws some names in white). A line is
    a run of such rows. With "pos" it prints "<top> <bottom>" (rows of the
-   dump) of each line instead. Built and run on the host by run-tests.sh. */
+   dump) of each line instead. With "bar" it prints how full a progress bar
+   of GTK is, in percent: the row with the most pixels of the accent colour
+   (blue in the GTK themes) holds the bar, and its trough is the run of
+   pixels on that row that differ from the most common colour (the window
+   background). Built and run on the host by run-tests.sh. */
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #define INK_DIFF 60
+#define ACCENT_DIFF 50 /* blue above red and green: the filled bar */
+#define TROUGH_DIFF 8  /* the trough of the bar against the background */
 
 static uint32_t be32(const unsigned char *p)
 {
@@ -56,7 +62,7 @@ int main(int argc, char **argv)
 	uint32_t *rgb, *sorted, header_size, width, height, order, bpp, bpl, rmask, gmask, bmask, ncolors;
 	uint32_t common = 0;
 	long size, x0, y0, w, h, x, y, best = 0, run = 0, lines = 0, i;
-	int rs, gs, bs, in_line = 0, white_ink = 0, positions = 0;
+	int rs, gs, bs, in_line = 0, white_ink = 0, positions = 0, bar = 0;
 	long top = 0;
 	FILE *file;
 
@@ -66,12 +72,14 @@ int main(int argc, char **argv)
 			white_ink = 1;
 		else if (!strcmp(argv[i], "pos"))
 			positions = 1;
+		else if (!strcmp(argv[i], "bar"))
+			bar = 1;
 		else
 			argc = 0;
 	}
 	if (argc < 6)
 	{
-		fprintf(stderr, "usage: xwdlines <file.xwd> <x> <y> <w> <h> [all] [pos]\n");
+		fprintf(stderr, "usage: xwdlines <file.xwd> <x> <y> <w> <h> [all] [pos] [bar]\n");
 		return 2;
 	}
 	if (!(file = fopen(argv[1], "rb")) || fseek(file, 0, SEEK_END) || (size = ftell(file)) < 100 ||
@@ -138,6 +146,42 @@ int main(int argc, char **argv)
 			best = run;
 			common = sorted[i];
 		}
+	}
+
+	// A progress bar: the filled part of the row with the most accent pixels
+	if (bar)
+	{
+		long bar_row = 0, filled = 0, left = -1, right = -1;
+
+		for (y = 0; y < h; y++)
+		{
+			long n = 0;
+
+			for (x = 0; x < w; x++)
+			{
+				uint32_t v = rgb[y * w + x];
+				int r = (v >> 16) & 0xff, g = (v >> 8) & 0xff, b = v & 0xff;
+
+				n += b - (r > g ? r : g) > ACCENT_DIFF;
+			}
+			if (n > filled)
+			{
+				filled = n;
+				bar_row = y;
+			}
+		}
+		for (x = 0; filled && x < w; x++)
+			if (channel_diff(rgb[bar_row * w + x], common) > TROUGH_DIFF)
+			{
+				if (left < 0)
+					left = x;
+				right = x;
+			}
+		printf("%ld\n", filled ? (200 * filled / (right - left + 1) + 1) / 2 : 0);
+		free(sorted);
+		free(rgb);
+		free(data);
+		return 0;
 	}
 
 	// Runs of rows with text

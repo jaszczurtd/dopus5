@@ -122,6 +122,7 @@ static void session_proc(void)
 		// a desktop mounts in steps; let them settle
 		Delay(25);
 		places_sync();
+		places_refresh_device_lists();
 		IPC_Command(&main_ipc, MAINCMD_REFRESH_DRIVES, 0, 0, 0, 0);
 	}
 	if (event > 0)

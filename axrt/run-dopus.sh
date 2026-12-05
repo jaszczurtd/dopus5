@@ -9,6 +9,33 @@ if [[ -f $bundle/installed ]]; then
     autostart_entry=${bundle%/*/*}/share/applications/${bundle##*/}.desktop
 else
     autostart_entry=$bundle/dopus5-axrt.desktop
+    # The entry of the run directory names run-dopus by its absolute path, so
+    # it is written again when the directory has moved (a package unpacked
+    # elsewhere). The path is quoted for Exec, then escaped as a string of a
+    # desktop entry; a percent sign is doubled for the arguments, and
+    # /usr/bin/env keeps the executable field free of field codes, which
+    # GLib checks before it expands %%. Without a right entry start at login
+    # stays off. With DOPUS_WRITE_AUTOSTART_ENTRY=1 run-dopus only writes
+    # the entry (prepare-run.sh).
+    exec_path=$bundle/run-dopus
+    exec_path=${exec_path//\\/\\\\}
+    exec_path=${exec_path//\"/\\\"}
+    exec_path=${exec_path//\$/\\\$}
+    exec_path=${exec_path//\`/\\\`}
+    exec_path=${exec_path//%/%%}
+    exec_path=${exec_path//\\/\\\\}
+    entry=$(printf '[Desktop Entry]\nType=Application\nName=Linux Opus\nExec=/usr/bin/env "%s"\nTerminal=false' "$exec_path")
+    if [[ ! -f $autostart_entry || $(< "$autostart_entry") != "$entry" ]]; then
+        if ! { printf '%s\n' "$entry" > "$autostart_entry.$$" && mv -f -- "$autostart_entry.$$" "$autostart_entry"; } 2> /dev/null; then
+            rm -f -- "$autostart_entry.$$"
+            echo "run-dopus: cannot write $autostart_entry, start at login stays off" >&2
+            autostart_entry=
+        fi
+    fi
+fi
+if [[ ${DOPUS_WRITE_AUTOSTART_ENTRY:-} == 1 ]]; then
+    [[ ! -f $bundle/installed && -n $autostart_entry ]] || exit 1
+    exit 0
 fi
 
 # A system installation (axrt/make-deb.sh, marked by the file "installed") is

@@ -30,6 +30,7 @@ For more information on Directory Opus for Windows please see:
 #include <proto/configopus.h>
 #include <proto/multiuser.h>
 #ifdef DOPUS_AXRT
+	#include "linux_places.h"
 	#include "linux_places_host.h"
 #endif
 
@@ -165,6 +166,10 @@ Cfg_Environment *environment_new(void)
 	NewList((struct List *)&env->path_formats);
 	NewList((struct List *)&env->path_list);
 	NewList((struct List *)&env->sound_list);
+#ifdef DOPUS_AXRT
+	NewList((struct List *)&env->places);
+	NewList((struct List *)&env->places_system);
+#endif
 	strcpy(env->toolbar_path, "PROGDIR:Buttons/Toolbar");
 	strcpy(env->menu_path, "PROGDIR:Buttons/Lister Menu");
 	strcpy(env->user_menu_path, "PROGDIR:Buttons/User Menu");
@@ -194,6 +199,10 @@ void environment_free(Cfg_Environment *env)
 		env_free_desktop(&env->desktop);
 		env_free_desktop(&env->path_list);
 		env_free_desktop(&env->sound_list);
+#ifdef DOPUS_AXRT
+		env_free_desktop(&env->places);
+		env_free_desktop(&env->places_system);
+#endif
 		FreeMemHandle(env->memory);
 		FreeMemHandle(env->volatile_memory);
 		FreeMemHandle(env->desktop_memory);
@@ -870,6 +879,20 @@ BOOL environment_open(Cfg_Environment *env, char *name, BOOL first, APTR prog)
 			env->sound_list.mlh_Head->mln_Pred = (struct MinNode *)&env->sound_list.mlh_Head;
 		}
 
+#ifdef DOPUS_AXRT
+		// The places of the device list; other processes read them under a
+		// shared lock (Program/linux_places.c)
+		GetSemaphore(&env->lock, SEMF_EXCLUSIVE, 0);
+		env_free_desktop(&env->places);
+		if (!environment_minlist_empty(&opendata->places))
+		{
+			env->places = opendata->places;
+			env->places.mlh_TailPred->mln_Succ = (struct MinNode *)&env->places.mlh_Tail;
+			env->places.mlh_Head->mln_Pred = (struct MinNode *)&env->places.mlh_Head;
+		}
+		FreeSemaphore(&env->lock);
+#endif
+
 		// Bump progress
 		main_bump_progress(prog, progress++, 0);
 
@@ -890,6 +913,9 @@ BOOL environment_open(Cfg_Environment *env, char *name, BOOL first, APTR prog)
 		env_free_desktop(&opendata->desktop);
 		env_free_desktop(&opendata->pathlist);
 		env_free_desktop(&opendata->soundlist);
+#ifdef DOPUS_AXRT
+		env_free_desktop(&opendata->places);
+#endif
 		env_free_desktop(&opendata->startmenus);
 		env_free_desktop(&opendata->buttons);
 		env_free_desktop(&opendata->listers);
@@ -1540,6 +1566,27 @@ int environment_save(Cfg_Environment *env, char *name, short snapshot, CFG_ENVR 
 			}
 		}
 
+#ifdef DOPUS_AXRT
+		// The places of the device list of the user, none while it follows
+		// the system (Program/linux_places.c)
+		if (!success && (data->env_flags & ENVF_LINUX_PLACES))
+		{
+			GetSemaphore(&env->lock, SEMF_SHARED, 0);
+			for (node = env->places.mlh_Head; node->mln_Succ; node = node->mln_Succ)
+			{
+				if (!(IFFWriteChunk(iff,
+									(char *)(node + 1),
+									ID_PLCE,
+									places_entry_size(places_entry_name(node), places_entry_path(node)))))
+				{
+					success = IoErr();
+					break;
+				}
+			}
+			FreeSemaphore(&env->lock);
+		}
+#endif
+
 		// Go through sound list
 		for (sound = (Cfg_SoundEntry *)env->sound_list.mlh_Head; sound->dse_Node.ln_Succ;
 			 sound = (Cfg_SoundEntry *)sound->dse_Node.ln_Succ)
@@ -1728,6 +1775,10 @@ IPC_EntryCode(environment_proc)
 
 			// Read environment
 			environment_open(environment, path, 0, progress);
+#ifdef DOPUS_AXRT
+			// Its places (or the system's) before the listers open again
+			places_sync();
+#endif
 
 			// Open display
 			reopen = 1;

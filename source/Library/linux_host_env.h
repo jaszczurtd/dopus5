@@ -14,8 +14,9 @@ modify it under the terms of the AROS Public License version 1.1.
 #include <sys/types.h>
 
 /* Host code shared by the program (Program/linux_launch_host.c,
-   Program/linux_mime_host.c) and the library (linux_dialog_host.c); both
-   build this file.
+   Program/linux_mime_host.c), the library (linux_dialog_host.c) and the
+   modules that start Linux programs (Play: play_host.c); each builds this
+   file.
 
    Environment for programs started from DOpus. run-dopus changes some
    variables for DOpus itself (LC_ALL, LD_LIBRARY_PATH ...) and keeps the

@@ -26,6 +26,9 @@ For more information on Directory Opus for Windows please see:
 #include <Program/dopus_config.h>
 #include "config_open.h"
 #include <stddef.h>
+#ifdef DOPUS_AXRT
+	#include <Program/linux_places.h>
+#endif
 
 #ifndef __amigaos3__
 	#pragma pack(2)
@@ -1401,6 +1404,9 @@ BOOL LIBFUNC L_OpenEnvironment(REG(a0, char *name), REG(a1, struct OpenEnvironme
 	NewList((struct List *)&data->buttons);
 
 	NewList((struct List *)&data->listers);
+#ifdef DOPUS_AXRT
+	NewList((struct List *)&data->places);
+#endif
 	data->toolbar_path[0] = 0;
 	data->menu_path[0] = 0;
 	data->user_menu_path[0] = 0;
@@ -1674,6 +1680,35 @@ BOOL LIBFUNC L_OpenEnvironment(REG(a0, char *name), REG(a1, struct OpenEnvironme
 				}
 			}
 			break;
+
+#ifdef DOPUS_AXRT
+		// Linux: a place of the device list, the name of the assign and its
+		// path, each ending in a zero; two zeros more keep a damaged one
+		// terminated. A damaged place stays out: the Environment editor in
+		// GTK refuses a form with a wrong name in its place list
+		case ID_PLCE:
+			if (data->flags & OEDF_PLCE)
+			{
+				struct MinNode *node;
+				long size = L_IFFChunkSize(iff);
+
+				if (size > 2 && size <= 1024 && (node = L_AllocMemH(data->memory, sizeof(struct MinNode) + size + 2)))
+				{
+					char *text = (char *)(node + 1);
+					const char *path;
+
+					memset(text, 0, size + 2);
+					L_IFFReadChunkBytes(iff, text, size);
+					path = text + strlen(text) + 1;
+					if (memchr(text, 0, size - 1) && places_name_valid(text, strlen(text)) && *path &&
+						strlen(path) < PLACES_PATH_LEN)
+						AddTail((struct List *)&data->places, (struct Node *)node);
+					else
+						L_FreeMemH(node);
+				}
+			}
+			break;
+#endif
 		}
 	}
 

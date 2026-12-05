@@ -46,6 +46,10 @@ modify it under the terms of the AROS Public License version 1.1.
 	#define MSG_LINUX_STARTUP 29022
 	#define MSG_LINUX_AUTOSTART 29023
 	#define MSG_LINUX_AUTOSTART_FAILED 29024
+	// Environment, the Device List page: the places of the device list
+	#define MSG_LINUX_DEVICE_LIST 29025
+	#define MSG_LINUX_PLACES 29026
+	#define MSG_LINUX_SHOW_MEDIA 29027
 #endif
 
 #endif

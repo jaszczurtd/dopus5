@@ -346,7 +346,7 @@ STATIC void SAVEDS cx_right_button(register CxMsg *cxm, CxObj *co)
 			UnlockIBase(ilock);
 
 			// Is our screen active?
-			if (GUI->flags & GUIF_OPEN && scr == GUI->screen_pointer)
+			if (DOPUS_ATOMIC_LOAD(GUI->flags) & GUIF_OPEN && scr == GUI->screen_pointer)
 			{
 				// Ignore button if layerinfo is locked, or right button if mouse is over title bar and control not down
 				if (GUI->screen_pointer->LayerInfo.LockLayersCount == 0 &&
@@ -382,6 +382,7 @@ STATIC void SAVEDS cx_right_button(register CxMsg *cxm, CxObj *co)
 						{
 							IPCData *ipc;
 							Buttons *buttons;
+							struct IBox box;
 
 							// Get buttons ipc pointer
 							if ((ipc = (IPCData *)GetWindowAppPort((struct Window *)layer->Window)) &&
@@ -390,10 +391,16 @@ STATIC void SAVEDS cx_right_button(register CxMsg *cxm, CxObj *co)
 								// Get window pointer
 								window = buttons->window;
 
+								// The bank's task changes the internal area while it sizes
+								// the window (buttons_fix_internal())
+								box.Left = DOPUS_ATOMIC_LOAD(buttons->internal.Left);
+								box.Top = DOPUS_ATOMIC_LOAD(buttons->internal.Top);
+								box.Width = DOPUS_ATOMIC_LOAD(buttons->internal.Width);
+								box.Height = DOPUS_ATOMIC_LOAD(buttons->internal.Height);
+
 								// See if mouse is outside of internal area
-								if (x < buttons->internal.Left || y < buttons->internal.Top ||
-									x >= buttons->internal.Left + buttons->internal.Width ||
-									y >= buttons->internal.Top + buttons->internal.Height)
+								if (x < box.Left || y < box.Top || x >= box.Left + box.Width ||
+									y >= box.Top + box.Height)
 								{
 									// If it's the left or middle button that was pressed, ignore it
 									if (ie->ie_Code == IECODE_LBUTTON || ie->ie_Code == IECODE_MBUTTON)
@@ -401,7 +408,8 @@ STATIC void SAVEDS cx_right_button(register CxMsg *cxm, CxObj *co)
 								}
 
 								// Ignore left button if editor is up
-								else if (ie->ie_Code == IECODE_LBUTTON && GUI->flags & GUIF_BUTTON_EDITOR)
+								else if (ie->ie_Code == IECODE_LBUTTON &&
+										 DOPUS_ATOMIC_LOAD(GUI->flags) & GUIF_BUTTON_EDITOR)
 									window = 0;
 							}
 						}
@@ -439,7 +447,7 @@ STATIC void SAVEDS cx_right_button(register CxMsg *cxm, CxObj *co)
 											{
 												// If editing mode is not enabled, don't trap middle
 												if (!(environment->env->lister_options & LISTEROPTF_EDIT_MID) ||
-													GUI->flags & LISTERF_VIEW_ICONS ||
+													DOPUS_ATOMIC_LOAD(GUI->flags) & LISTERF_VIEW_ICONS ||
 													(lister->cur_buffer->buf_CustomHandler[0] &&
 													 !(lister->cur_buffer->cust_flags & CUSTF_EDITING)))
 													window = 0;
@@ -587,7 +595,7 @@ STATIC void SAVEDS cx_right_button(register CxMsg *cxm, CxObj *co)
 			ULONG id = 0;
 
 			// Display open?
-			if (GUI->flags & GUIF_OPEN)
+			if (DOPUS_ATOMIC_LOAD(GUI->flags) & GUIF_OPEN)
 			{
 				short num;
 

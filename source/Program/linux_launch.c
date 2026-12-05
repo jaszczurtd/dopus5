@@ -32,88 +32,43 @@ modify it under the terms of the AROS Public License version 1.1.
 #define OPENWITH_ALL 256
 #define OPENWITH_MORE "More applications..."
 
-// Host path of what a lock names (NameFromLock()): the Linux root is the
-// volume ROOT:, assigns resolve to it; RAM Disk: is a directory of the host
-// when the runtime shares it with Linux programs
-static BOOL linux_host_path_of_lock(BPTR lock, char *buf, char *out, LONG len)
+// The Linux path of an AmigaDOS name (as NameFromLock() gives it): the Linux
+// root is the volume ROOT:, assigns resolve to it; RAM Disk: is a directory
+// of the host when the runtime shares it with Linux programs
+static BOOL linux_launch_to_host(const char *name, char *out, LONG len)
 {
-	if (!NameFromLock(lock, buf, LAUNCH_PATH_LEN))
-		return FALSE;
-	if (!strnicmp(buf, "ROOT:", 5) && strlen(buf + 5) + 2 <= (size_t)len)
+	if (!strnicmp(name, "ROOT:", 5) && strlen(name + 5) + 2 <= (size_t)len)
 	{
 		out[0] = '/';
-		strcpy(out + 1, buf + 5);
+		strcpy(out + 1, name + 5);
 		return TRUE;
 	}
-	if (!strnicmp(buf, "RAM Disk:", 9) && placeshost_ram_dir(out, len) &&
-		strlen(out) + 1 + strlen(buf + 9) < (size_t)len)
+	if (!strnicmp(name, "RAM Disk:", 9) && placeshost_ram_dir(out, len) &&
+		strlen(out) + 1 + strlen(name + 9) < (size_t)len)
 	{
-		if (buf[9])
-			lsprintf(out + strlen(out), "/%s", buf + 9);
+		if (name[9])
+			lsprintf(out + strlen(out), "/%s", name + 9);
 		return TRUE;
 	}
 	return FALSE;
 }
 
-// A component of a path of exactly the length of a name in a FileInfoBlock:
-// perhaps a longer name of Linux, cut by the runtime
-static BOOL linux_cut_component(const char *path)
+// Host path of what a lock names (NameFromLock())
+static BOOL linux_host_path_of_lock(BPTR lock, char *buf, char *out, LONG len)
 {
-	while (*path)
-	{
-		size_t n = strcspn(path, "/");
-
-		if (n == MAXFILENAMELENGTH - 1)
-			return TRUE;
-		path += n;
-		if (*path)
-			path++;
-	}
-	return FALSE;
+	return NameFromLock(lock, buf, LAUNCH_PATH_LEN) && linux_launch_to_host(buf, out, len);
 }
 
-// Host path of an existing object, through NameFromLock(). That builds the
-// path from the names of FileInfoBlocks, which the runtime cuts at 107
-// characters, and the names of Linux are longer (up to 255 bytes): then the
-// volume or assign of the name goes through NameFromLock() and the rest of
-// the name stays as given
+// Host path of an existing object (<dopus/linux_mounts.h>: whole names of
+// Linux below a volume or an assign, which NameFromLock() cuts)
 BOOL linux_host_path(const char *name, char *out, LONG len)
 {
-	const char *colon = strchr(name, ':');
 	char *buf;
-	BPTR lock;
-	BOOL ok = FALSE;
+	BOOL ok;
 
 	if (!(buf = AllocVec(LAUNCH_PATH_LEN, 0)))
 		return FALSE;
-
-	if ((lock = Lock((STRPTR)name, ACCESS_READ)))
-	{
-		ok = linux_host_path_of_lock(lock, buf, out, len);
-		UnLock(lock);
-
-		// A path below a volume or an assign, with a cut name
-		if (ok && linux_cut_component(out) && colon && colon[1] && colon - name + 1 < LAUNCH_PATH_LEN)
-		{
-			BPTR root;
-
-			ok = FALSE;
-			memcpy(buf, name, colon - name + 1);
-			buf[colon - name + 1] = 0;
-			if ((root = Lock(buf, ACCESS_READ)))
-			{
-				if (linux_host_path_of_lock(root, buf, out, len) && strlen(out) + 1 + strlen(colon + 1) < (size_t)len)
-				{
-					if (out[strlen(out) - 1] != '/')
-						strcat(out, "/");
-					strcat(out, colon + 1);
-					ok = TRUE;
-				}
-				UnLock(root);
-			}
-		}
-	}
-
+	ok = linux_mount_object_path(name, buf, LAUNCH_PATH_LEN, out, len, linux_launch_to_host);
 	FreeVec(buf);
 	return ok;
 }
@@ -145,7 +100,7 @@ int linux_whole_path(char *path, LONG size)
 	BOOL ok = FALSE, slash;
 	BPTR root;
 
-	if (!colon || !linux_cut_component(colon + 1))
+	if (!colon || !linux_mount_cut_component(colon + 1))
 		return 0;
 	if (!(host = AllocVec(LAUNCH_PATH_LEN * 4, 0)))
 		return -1;

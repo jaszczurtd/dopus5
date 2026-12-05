@@ -35,7 +35,10 @@ For more information on Directory Opus for Windows please see:
 #include "icon.h"
 #ifdef DOPUS_AXRT
 	#include "icon_disk_linux.h"
+	#include "icon_info_host.h"
 	#include <dopus/linux_mounts.h>
+	#include "../../Library/linux_dialog.h"
+	#include "../../Library/linux_dialog_host.h"
 #endif
 
 #if defined(__MORPHOS__)
@@ -2043,10 +2046,250 @@ void icon_pick_editor(icon_data *data)
 }
 
 // Icon information
+#ifdef DOPUS_AXRT
+// The Information window of the Linux desktop counts the contents of a
+// directory for at most this long before it shows (milliseconds)
+	#define NATIVE_COUNT_MS 1500
+
+// Choices of access for a class of users: the position is its read (4),
+// write (2) and execute (1) bits
+static const char *const native_access[] = {"No access",
+											"Execute",
+											"Write",
+											"Write and execute",
+											"Read",
+											"Read and execute",
+											"Read and write",
+											"Read, write and execute"};
+
+// The icon information stays for a volume (its disk icon: Disk Info tells
+// of the file system) and for an object with an Amiga icon of its own (name
+// is an icon file, or name.info exists): that window edits the icon
+static BOOL native_keeps_icon(const char *name, char *buf, short len)
+{
+	size_t n = strlen(name);
+	BPTR lock;
+
+	if (!n || name[n - 1] == ':' || !stricmp(name, "disk") || (n >= 5 && !stricmp(name + n - 5, ".info")))
+		return TRUE;
+	if (n + 6 > (size_t)len)
+		return FALSE;
+	memcpy(buf, name, n);
+	strcpy(buf + n, ".info");
+	if (!(lock = Lock(buf, ACCESS_READ)))
+		return FALSE;
+	UnLock(lock);
+	return TRUE;
+}
+
+static void native_text(struct DialogField *field, const char *label, const char *text)
+{
+	*field = (struct DialogField){.page = "",
+								  .label = label,
+								  .text = text,
+								  .kind = DIALOG_FIELD_TEXT,
+								  .maximum = ICONHOST_PATH - 1,
+								  .text_options = DIALOG_TEXT_READ_ONLY};
+}
+
+// Messages to the process of the window (the IPC of the module): FALSE when
+// the window has to go (DOpus quits, hides or aborts)
+static BOOL native_ipc(icon_data *data, DialogHost *dialog)
+{
+	IPCMessage *message;
+	BOOL stay = TRUE;
+
+	while (data->ipc && (message = (IPCMessage *)GetMsg(data->ipc->command_port)))
+	{
+		if (message->command == IPC_QUIT || message->command == IPC_HIDE || message->command == IPC_ABORT)
+			stay = FALSE;
+		else if (message->command == IPC_ACTIVATE)
+			dialoghost_activate(dialog);
+		IPC_Reply(message);
+	}
+	return stay;
+}
+
+// A message of the Linux desktop with an OK button; returns when answered
+// (TRUE) or when DOpus asks the window to go (FALSE)
+static BOOL native_message(icon_data *data, const char *program, const char *title, const char *message, BOOL latin2)
+{
+	const char *const ok[] = {"_OK"};
+	DialogHost *dialog;
+	int value, event;
+	BOOL stay = TRUE;
+
+	if (!(dialog = dialoghost_start(program, title, message, ok, 1, 0, 0, 0, latin2)))
+		return TRUE;
+	do
+		event = dialoghost_read(dialog, 100, &value, NULL, 0);
+	while ((event == DIALOGHOST_NONE || event == DIALOGHOST_SHOWN) && (stay = native_ipc(data, dialog)));
+	dialoghost_stop(dialog);
+	return stay;
+}
+
+// The Information window of the Linux desktop (dopus-dialog) for an object
+// of the Linux file system: what Linux tells of it, and the access of its
+// owner, group and others, which OK sets. -1 when the icon information
+// shows instead (a volume, an icon of its own, no helper, no host path, the
+// helper shows nothing); otherwise as icon_info(): 0 to stop, 1 for the
+// next file, 2 when the permissions changed (the lister reads the entry
+// again)
+static short icon_info_native(icon_data *data, char *name, struct Node *next)
+{
+	enum { BUTTON_OK, BUTTON_SKIP, BUTTON_CANCEL };
+	const char *buttons[] = {"_OK", "_Skip", "_Cancel"};
+	char program[512], fonts[4], *host, *buf, *title;
+	struct DialogField fields[16];
+	struct IconHostInfo *info;
+	int count = 0, access, idle;
+	unsigned int mode;
+	BOOL latin2, shown = FALSE;
+	DialogHost *dialog;
+	short ret = -1;
+
+	if (!linux_dialog_program(program, sizeof(program)) || !(info = AllocVec(sizeof(*info), MEMF_CLEAR)))
+		return -1;
+	if (!(host = AllocVec(3 * ICONHOST_PATH, MEMF_CLEAR)))
+	{
+		FreeVec(info);
+		return -1;
+	}
+	buf = host + ICONHOST_PATH;
+	title = buf + ICONHOST_PATH;
+	if (native_keeps_icon(name, buf, ICONHOST_PATH) ||
+		!linux_mount_object_path(name, buf, ICONHOST_PATH, host, ICONHOST_PATH, linux_mount_to_host) ||
+		!iconhost_info(host, data->decimal_sep, NATIVE_COUNT_MS, info))
+	{
+		FreeVec(host);
+		FreeVec(info);
+		return -1;
+	}
+
+	native_text(&fields[count++], "Name", info->name);
+	native_text(&fields[count++], "Type", info->type);
+	if (info->target[0])
+		native_text(&fields[count++], "Link target", info->target);
+	if (info->location[0])
+		native_text(&fields[count++], "Location", info->location);
+	if (info->size[0])
+		native_text(&fields[count++], info->directory ? "Contents" : "Size", info->size);
+	native_text(&fields[count++], "Modified", info->modified);
+	native_text(&fields[count++], "Accessed", info->accessed);
+	native_text(&fields[count++], "Owner", info->owner);
+	native_text(&fields[count++], "Group", info->group);
+	if (info->volume[0])
+		native_text(&fields[count++], "File system", info->volume);
+	if (info->free_space[0])
+		native_text(&fields[count++], "Free space", info->free_space);
+	native_text(&fields[count++], "Permissions", info->permissions);
+	access = count;
+	for (int i = 0; i < 3; i++)
+		fields[count++] = (struct DialogField){
+			.page = "",
+			.label = (const char *[]){"Access by o_wner", "Access by g_roup", "Access by o_thers"}[i],
+			.kind = DIALOG_FIELD_COMBO,
+			.minimum = 0,
+			.maximum = 7,
+			.number = (info->mode >> (6 - 3 * i)) & 7,
+			.choices = native_access};
+
+	snprintf(title, ICONHOST_PATH, "Information: %s", info->name);
+	latin2 = GetVar("dopus/LinuxFonts", fonts, sizeof(fonts), GVF_GLOBAL_ONLY) > 0 && fonts[0] == '1';
+	{
+		// Skip only when another file follows; Cancel then stops them all
+		const char *shown_buttons[] = {buttons[BUTTON_OK], buttons[BUTTON_SKIP], buttons[BUTTON_CANCEL]};
+		const char *single_buttons[] = {buttons[BUTTON_OK], buttons[BUTTON_CANCEL]};
+		const struct DialogForm form = {.title = title,
+										.buttons = next ? shown_buttons : single_buttons,
+										.fields = fields,
+										.button_count = next ? 3 : 2,
+										.field_count = count,
+										.default_button = 0,
+										.cancel_button = next ? 2 : 1,
+										.changes_only = TRUE,
+										.latin2 = latin2};
+
+		dialog = dialoghost_form(program, &form);
+	}
+
+	mode = info->mode;
+	for (idle = 0; dialog && (shown || idle < 100);)
+	{
+		int value, event;
+
+		if (!native_ipc(data, dialog))
+		{
+			shown = TRUE;
+			ret = 0;
+			break;
+		}
+
+		event = dialoghost_read(dialog, 50, &value, buf, ICONHOST_PATH);
+		// An answer comes from a window on the screen
+		if (event == DIALOGHOST_BUTTON || event == DIALOGHOST_CODE)
+			shown = TRUE;
+		if (event == DIALOGHOST_NONE)
+			++idle;
+		else if (event == DIALOGHOST_SHOWN)
+			shown = TRUE;
+		else if (event == DIALOGHOST_FIELD && value >= access && value < access + 3)
+		{
+			int shift = 6 - 3 * (value - access), bits = atoi(buf);
+
+			if (bits >= 0 && bits <= 7)
+				mode = (mode & ~(7U << shift)) | ((unsigned int)bits << shift);
+		}
+		else if (event == DIALOGHOST_BUTTON)
+		{
+			// The positions of the buttons: Skip is there only with a next file
+			if (!next && value == 1)
+				value = BUTTON_CANCEL;
+			ret = value == BUTTON_CANCEL ? 0 : 1;
+			if (value == BUTTON_OK && mode != info->mode)
+			{
+				char error[200];
+
+				dialoghost_stop(dialog);
+				dialog = 0;
+				if (iconhost_set_mode(host, mode, error, sizeof(error)))
+					ret = 2;
+				else
+				{
+					snprintf(buf, ICONHOST_PATH, "The permissions of %s could not be changed:\n%s", info->name, error);
+					if (!native_message(data, program, title, buf, latin2))
+						ret = 0;
+				}
+			}
+			break;
+		}
+		else if (event != DIALOGHOST_FIELD)
+		{
+			// Escape, the close button of the window: on to the next file
+			ret = shown ? 1 : -1;
+			break;
+		}
+	}
+	dialoghost_stop(dialog);
+	if (!shown)
+		ret = -1;
+	FreeVec(host);
+	FreeVec(info);
+	return ret;
+}
+#endif
+
 short icon_info(icon_data *data, char *name, struct Node *next)
 {
 	short a, ret = 1;
 	BPTR lock;
+
+#ifdef DOPUS_AXRT
+	// A file or drawer of Linux: the Information window of the Linux desktop
+	if ((ret = icon_info_native(data, name, next)) >= 0)
+		return ret;
+	ret = 1;
+#endif
 
 	// Copy name
 	strcpy(data->name, name);

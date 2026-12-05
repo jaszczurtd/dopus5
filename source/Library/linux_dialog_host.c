@@ -295,7 +295,7 @@ DialogHost *dialoghost_form(const char *program, const struct DialogForm *form)
 	const char *page = NULL;
 
 	if (!dialoghost_usable(program) || form->field_count < 1 || form->field_count > DIALOG_FORM_FIELDS_MAX ||
-		form->button_count < 1)
+		form->button_count < 1 || form->pen_count < 0 || form->pen_count > DIALOG_FORM_PENS_MAX)
 		return NULL;
 	common_request(&req, form->title, form->parent, form->modal, form->latin2);
 	if (form->message)
@@ -310,6 +310,13 @@ DialogHost *dialoghost_form(const char *program, const struct DialogForm *form)
 		text_number(&req, "focus-field", form->focus_field, 0);
 	for (int i = 0; i < form->button_count; ++i)
 		text_item(&req, "button", form->buttons[i]);
+	for (int i = 0; i < form->pen_count; ++i)
+	{
+		char spec[32];
+
+		snprintf(spec, sizeof(spec), "%06x %d", form->pens[i].rgb & 0xffffff, form->pens[i].field);
+		text_item(&req, "pen", spec);
+	}
 	for (int i = 0; i < form->field_count; ++i)
 	{
 		const struct DialogField *field = form->fields + i;
@@ -326,12 +333,25 @@ DialogHost *dialoghost_form(const char *program, const struct DialogForm *form)
 			snprintf(spec, sizeof(spec), "%d", field->require_toggle);
 			text_item(&req, "require-toggle", spec);
 		}
+		if (field->pen_field)
+		{
+			snprintf(spec, sizeof(spec), "%d", field->pen_field);
+			text_item(&req, "pen-field", spec);
+		}
 		if (dialog_field_is_text(field->kind))
 			text_path(&req, "value", field->text);
-		if (field->kind == DIALOG_FIELD_PATH_LIST || (field->text_options & DIALOG_TEXT_HISTORY))
+		if (field->kind == DIALOG_FIELD_PATH_LIST || field->kind == DIALOG_FIELD_PLACE_LIST ||
+			(field->text_options & DIALOG_TEXT_HISTORY))
 		{
 			for (int choice = 0; choice < field->choice_count; ++choice)
 				text_path(&req, "path-choice", field->choices[choice]);
+			if (field->kind == DIALOG_FIELD_PLACE_LIST)
+			{
+				for (int row = 0; row < field->default_count; ++row)
+					text_path(&req, "place-default", field->defaults[row]);
+				for (int name = 0; name < field->reserved_count; ++name)
+					text_path(&req, "place-reserved", field->reserved[name]);
+			}
 		}
 		else if (field->choices)
 			for (int choice = field->minimum; choice <= field->maximum; ++choice)

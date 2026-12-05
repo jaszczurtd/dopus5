@@ -35,3 +35,12 @@ int linux_date_format(char *buffer, size_t size, int64_t seconds)
 	pthread_once(&date_locale_once, init_date_locale);
 	return date_locale && gmtime_r(&wall_clock, &date) && strftime_l(buffer, size, "%x %X", &date, date_locale);
 }
+
+int linux_date_format_host(char *buffer, size_t size, int64_t seconds)
+{
+	time_t wall_clock = seconds;
+	struct tm date;
+
+	pthread_once(&date_locale_once, init_date_locale);
+	return date_locale && localtime_r(&wall_clock, &date) && strftime_l(buffer, size, "%x %X", &date, date_locale);
+}

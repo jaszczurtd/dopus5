@@ -25,6 +25,7 @@
 #   WORK      work directory for AxRT sources and build (default ~/axrt-work);
 #             the AxRT build tree in it is deleted and rebuilt
 #   JOBS      parallel make jobs (default: nproc)
+#   DOPUS_GUI_TESTS  --test runs this list of GUI tests for a spot check
 #
 # The %fetch rules of the AxRT build download the sources of its ports into
 # $WORK/portssources once. Seed zlib from the AROS source cache so the AROS
@@ -261,7 +262,11 @@ symbols_status=0
 tests_status=0
 if [[ $run_tests == yes ]]; then
     step "tests (log: $LOGS/tests.log)"
-    "$DOPUS_DIR/axrt/run-tests.sh" --axrt-work "$WORK" > "$LOGS/tests.log" 2>&1 || tests_status=$?
+    test_args=()
+    if [[ -n ${DOPUS_GUI_TESTS:-} ]]; then
+        test_args=(--only gui --gui-tests "$DOPUS_GUI_TESTS")
+    fi
+    "$DOPUS_DIR/axrt/run-tests.sh" --axrt-work "$WORK" "${test_args[@]}" > "$LOGS/tests.log" 2>&1 || tests_status=$?
     sed -n '/^== summary/,$p' "$LOGS/tests.log"
 fi
 

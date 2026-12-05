@@ -211,6 +211,7 @@ static BOOL play_host_path(const char *file, char *buf, int size)
 // Play through the Linux audio server; -1 if that is not possible
 static short play_host_file(play_data *data)
 {
+	struct Task *waiter;
 	char *path;
 	BOOL res;
 
@@ -225,11 +226,22 @@ static short play_host_file(play_data *data)
 	FreeVec(path);
 
 	SetSignal(0, 1 << data->dt_signal);
-	if (!(data->host_waiter = NewCreateTask(TASKTAG_PC, play_host_waiter,
-											TASKTAG_NAME, "dopus_play_host",
-											TASKTAG_ARG1, data,
-											TASKTAG_ARG2, FindTask(0),
-											TAG_DONE)))
+
+	// The waiter clears host_waiter under Forbid() when the player ends: a
+	// short sound can end before NewCreateTask() returns, so the task is
+	// stored in the same Forbid()
+	Forbid();
+	waiter = data->host_waiter = NewCreateTask(TASKTAG_PC,
+											   play_host_waiter,
+											   TASKTAG_NAME,
+											   "dopus_play_host",
+											   TASKTAG_ARG1,
+											   data,
+											   TASKTAG_ARG2,
+											   FindTask(0),
+											   TAG_DONE);
+	Permit();
+	if (!waiter)
 	{
 		play_host_stop(data->host_pid);
 		play_host_wait(data->host_pid);
@@ -244,11 +256,16 @@ static short play_host_file(play_data *data)
 	// Until the player ends, or Next/Abort: then stop it and wait for the waiter
 	res = wait_for_play(data, 1);
 	Forbid();
-	if (data->host_waiter && data->host_pid)
+	if ((waiter = data->host_waiter) && data->host_pid)
 		play_host_stop(data->host_pid);
 	Permit();
-	while (data->host_waiter)
+	while (waiter)
+	{
 		Wait(1 << data->dt_signal);
+		Forbid();
+		waiter = data->host_waiter;
+		Permit();
+	}
 	return res;
 }
 #endif

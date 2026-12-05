@@ -2,7 +2,8 @@
 include makefile.objs
 
 # Playback through the Linux audio server
-COMMON_OBJS   += play_host.o
+COMMON_OBJS   += play_host.o linux_host_env.o
+vpath linux_host_env.c ../../Library
 
 AXRT_TOP      := ../..
 AXRT_KIND     := module

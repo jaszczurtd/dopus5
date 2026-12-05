@@ -56,6 +56,11 @@ static const struct
 	{MSG_LINUX_STARTUP, "Startup"},
 	{MSG_LINUX_AUTOSTART, "Start at _login"},
 	{MSG_LINUX_AUTOSTART_FAILED, "Start at login could not be changed:\n%s"},
+	{MSG_LINUX_DEVICE_LIST, "Device List"},
+	{MSG_LINUX_PLACES,
+	 "The device _list shows these assigns after the disks, in this order. Until you change it, the list follows "
+	 "the home and XDG directories of the system; Defaults brings them back."},
+	{MSG_LINUX_SHOW_MEDIA, "Show mounted _media after them"},
 	{MSG_ENVIRONMENT_SCREENMODE_WB_USE, "Linux desktop"},
 	{MSG_ENVIRONMENT_OPTIONS_ENABLE_SHORTCUTS, "'Create Shortcut' in desktop _icon menus"},
 	{MSG_ENVIRONMENT_OPTIONS_ICONPOS, "Store icon positions in .info files"},
