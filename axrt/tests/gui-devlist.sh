@@ -54,23 +54,27 @@ view_as() { # <offset of the item from the click, downwards>
     xd mousemove $((px + 160)) $((py + $1)); sleep 0.8
     xd mouseup 3
 }
-r=1; hd=1
+r=1; hd=1; user_home=1
 if [[ ${#g[@]} == 5 ]]; then
     # the volumes there show drive-harddisk of the icon theme, as on the
     # desktop (tests/theme.py): ROOT and RAM Disk add at least one icon
     disks=$(theme_pixels drive-harddisk)
+    home_before=$(theme_pixels user-home)
     view_as 60
     wait_screen "$(scaled 20)" 2
     pause 3
     alive && r=0
     n=$(theme_pixels drive-harddisk)
     [[ ${n:-0} -ge $((${disks:-0} + 48 * 48)) ]] && hd=0
+    home_after=$(theme_pixels user-home)
+    [[ ${home_after:-0} -ge $((${home_before:-0} + 48 * 24)) ]] && user_home=0
     view_as 44
     wait_screen "$(scaled 20)" 2
 fi
 step "the device list in icon mode" $r
 step "the volumes in the device list in icon mode show drive-harddisk of the icon theme" $hd \
     "(${disks:-?} pixels before, ${n:-?} in icon mode)"
+step "HOME in the device list shows the theme's user-home icon" $user_home
 
 # The listers DeviceList opened go again: the next tests find the left lister
 # by its place on the screen

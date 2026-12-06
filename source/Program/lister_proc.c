@@ -26,6 +26,7 @@ For more information on Directory Opus for Windows please see:
 #include "dopus.h"
 #ifdef DOPUS_AXRT
 	#include "../Library/linux_window_host.h"
+	#include "linux_session.h"
 #endif
 
 #define SNIFFF_SHOW (1 << 0)
@@ -853,6 +854,7 @@ IPC_EntryCode(lister_code)
 						if (cfg)
 						{
 							BOOL open = 1;
+							ULONG initial_view = cfg->lister.flags;
 
 							// Get position and list format
 							lister->dimensions.wd_Normal = cfg->lister.pos[0];
@@ -891,6 +893,9 @@ IPC_EntryCode(lister_code)
 							if (cfg->lister.flags & DLSTF_NOACTIVE)
 								DOPUS_ATOMIC_OR(lister->more_flags, LISTERF_NO_ACTIVE);
 
+#ifdef DOPUS_AXRT
+							initial_view = session_init_panels(lister, initial_view);
+#endif
 							// Need to open?
 							if (open && data)
 							{
@@ -934,7 +939,7 @@ IPC_EntryCode(lister_code)
 								ActivateWindow(lister->window);
 
 							// Do we need to read a path?
-							if (cfg->path && !(cfg->lister.flags & (DLSTF_DEVICE_LIST | DLSTF_CACHE_LIST)))
+							if (cfg->path && !(initial_view & (DLSTF_DEVICE_LIST | DLSTF_CACHE_LIST)))
 							{
 								read_directory(lister, cfg->path, GETDIRF_CANCHECKBUFS);
 							}
@@ -946,14 +951,14 @@ IPC_EntryCode(lister_code)
 							}
 
 							// Device list?
-							if (cfg->lister.flags & DLSTF_DEVICE_LIST)
+							if (initial_view & DLSTF_DEVICE_LIST)
 							{
 								Cfg_Function *func;
 
 								// Get function pointer
-								if (cfg->lister.flags & DLSTF_DEV_FULL)
+								if (initial_view & DLSTF_DEV_FULL)
 									func = def_function_devicelist_full;
-								else if (cfg->lister.flags & DLSTF_DEV_BRIEF)
+								else if (initial_view & DLSTF_DEV_BRIEF)
 									func = def_function_devicelist_brief;
 								else
 									func = def_function_devicelist;
@@ -967,7 +972,7 @@ IPC_EntryCode(lister_code)
 							}
 
 							// Cache list?
-							else if (cfg->lister.flags & DLSTF_CACHE_LIST)
+							else if (initial_view & DLSTF_CACHE_LIST)
 							{
 								// Dual lister default?
 								if (flags & LISTERF_DUAL)
@@ -982,6 +987,10 @@ IPC_EntryCode(lister_code)
 									lister_dual_enter(lister);
 							}
 
+#ifdef DOPUS_AXRT
+							if (!cfg->path && !(initial_view & (DLSTF_DEVICE_LIST | DLSTF_CACHE_LIST)))
+								session_restore_panel(lister);
+#endif
 							// Clear the 'first time' flag
 							DOPUS_ATOMIC_AND(lister->flags, ~LISTERF_FIRST_TIME);
 							break;
@@ -1212,10 +1221,17 @@ IPC_EntryCode(lister_code)
 						lister_unbusy(lister, flags);
 #ifdef DOPUS_AXRT
 						lister->host_notify_reading = 0;
+						// Watch the first directory before starting the other panel's read.
+						if (lister->session_panel && !lister->session_panel_reading && !pending_quit)
+							lister_host_notify_update(lister);
 #endif
 
 						// Pending flags?
-						if (!(lister->flags & LISTERF_BUSY))
+						if (!(lister->flags & LISTERF_BUSY)
+#ifdef DOPUS_AXRT
+							&& (pending_quit || !session_restore_panel(lister))
+#endif
+						)
 						{
 							// Pending quit
 							if (pending_quit)
@@ -2158,6 +2174,10 @@ IPC_EntryCode(lister_code)
 		}
 	}
 
+#ifdef DOPUS_AXRT
+	if (DOPUS_ATOMIC_LOAD(GUI->flags) & GUIF_PENDING_QUIT)
+		session_record_lister(lister);
+#endif
 	// Set flag to indicate closing
 	DOPUS_ATOMIC_OR(lister->flags, LISTERF_CLOSING);
 

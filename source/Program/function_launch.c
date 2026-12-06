@@ -582,9 +582,10 @@ BOOL function_check_abort(FunctionHandle *handle)
 }
 
 // Check that a lister is valid for a function (list must be locked)
-Lister *function_valid_lister(FunctionHandle *handle, Lister *lister)
+static Lister *function_valid_lister(FunctionHandle *handle, PathNode *path)
 {
 	struct MinNode *node;
+	Lister *lister = path->lister;
 
 	// If no lister needed, return ok
 	if (!lister)
@@ -600,13 +601,11 @@ Lister *function_valid_lister(FunctionHandle *handle, Lister *lister)
 			if (lister->flags & LISTERF_CLOSING)
 				return 0;
 
-			// Showing special buffer?
-			if ((lister->cur_buffer == lister->special_buffer) && !(handle->func_flags & FUNCF_SPECIAL_OK))
-			{
-				// Can only read a directory or get icons in this case
-				if (handle->command != FUNCTION_READ_DIRECTORY && handle->command != FUNCTION_GET_ICONS)
-					return 0;
-			}
+			// Reads and icon loads accept special lists. Other functions
+			// must check their own panel while the lister can switch views.
+			if (handle->command != FUNCTION_READ_DIRECTORY && handle->command != FUNCTION_GET_ICONS &&
+				!(handle->func_flags & FUNCF_SPECIAL_OK) && function_path_buffer(path) == lister->special_buffer)
+				return 0;
 
 			// Make sure it's not busy
 			if (lister_busy_for_function(lister, LISTERF_BUSY))
@@ -649,7 +648,7 @@ BOOL function_lock_paths(FunctionHandle *handle, PathList *list, int locker)
 			// stale if the lister was closed while this function was pending; the
 			// shared lock on GUI->lister_list keeps a validated lister alive until we
 			// either lock it busy or release the list lock.
-			lister = function_valid_lister(handle, node->lister);
+			lister = function_valid_lister(handle, node);
 
 			// Lister is gone (freed or closing)
 			if (!lister)

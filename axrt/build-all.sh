@@ -50,7 +50,7 @@ DEPS=(git gcc g++ make gawk bison flex bzip2 netpbm autoconf automake
       gcc-multilib libsdl1.2-dev byacc python3-mako libxcursor-dev cmake
       genisoimage dh-make yasm curl nasm xorriso mtools libjpeg-dev
       libxinerama-dev unzip patch xz-utils rsync patchelf libarchive-dev libarchive-tools
-      valgrind ca-certificates libgtk-3-dev pkg-config dpkg-dev)
+      valgrind ca-certificates libgtk-3-dev libcinnamon-desktop-dev pkg-config dpkg-dev)
 # run-tests.sh: X server, input and screenshots, pgrep, the MIME database,
 # SVG icons drawn by the dialog helper (gui-themeicons.sh)
 TEST_DEPS=(xvfb xdotool x11-apps x11-utils procps shared-mime-info librsvg2-common)

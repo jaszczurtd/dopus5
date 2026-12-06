@@ -183,6 +183,7 @@ python3 "$tests/theme.py" make "$work/xdg"
 # GTK reads the MIME database and the compiled GSettings schemas from the
 # isolated XDG data directory, alongside the test icon theme.
 cp -RL -- /usr/share/mime "$work/xdg/mime" &&
+    cp -R -- /usr/share/thumbnailers "$work/xdg/thumbnailers" &&
     install -D -m 644 -- /usr/share/glib-2.0/schemas/gschemas.compiled "$work/xdg/glib-2.0/schemas/gschemas.compiled" || {
     echo "run-tests: could not copy the GTK data files" >&2; exit 1; }
 real_home=$HOME
@@ -195,7 +196,10 @@ export HOME=$work/home XDG_CONFIG_HOME=$work/home/.config XDG_CACHE_HOME=$work/h
 export DOPUS_PORTABLE=1
 unset DOPUS_ENVIRONMENT_DIR
 export XDG_DATA_HOME=$work/home/.local/share XDG_DATA_DIRS=$work/xdg
+mkdir -p "$XDG_CONFIG_HOME/gtk-3.0"
+printf '[Settings]\ngtk-icon-theme-name=hicolor\n' > "$XDG_CONFIG_HOME/gtk-3.0/settings.ini"
 export TEST_WORK=$work/files
+printf 'XDG_DOCUMENTS_DIR="%s/mime/drawer"\n' "$TEST_WORK" > "$XDG_CONFIG_HOME/user-dirs.dirs"
 # start at login (Environment, Startup page; gui-environment.sh): the entry
 # run-dopus names, for DOpus started without it; the user's autostart
 # directory is in the run's HOME
@@ -232,16 +236,6 @@ printf '[ "$1" = -e ] && shift && exec "$@" >> "$TEST_WORK/x-terminal-emulator.o
 # temporary file of the listing that DOpus deletes (gui-wrap.sh)
 # shellcheck disable=SC2016 # $f and $TEST_WORK belong to the fake script
 printf 'for f; do [ -f "$f" ] && cat "$f" >> "$TEST_WORK/lp.out"; done\n' >> "$work/bin/lp"
-# gsettings for the icon theme of the session (Program/linux_mime_host.c):
-# the name in $TEST_WORK/icon-theme while that file exists (gui-themeicons.sh
-# changes the theme in the session), every other call to the real program
-# shellcheck disable=SC2016 # $1, $3 and $TEST_WORK belong to the fake script
-printf '%s\n' '#!/bin/sh' \
-    'if [ "$1" = get ] && [ "$3" = icon-theme ] && [ -f "$TEST_WORK/icon-theme" ]; then' \
-    '    printf "'"'"'%s'"'"'\n" "$(cat "$TEST_WORK/icon-theme")"; exit 0' \
-    'fi' \
-    'exec /usr/bin/gsettings "$@"' > "$work/bin/gsettings"
-chmod +x "$work/bin/gsettings"
 export PATH=$work/bin:$PATH
 # The desktop application of the run, for plain text, PNG pictures and MP4
 # video. Tests record which files reach xdg-open.
@@ -318,6 +312,9 @@ fi
 # start-up picture comes first); sets dopus_pid
 start_dopus() {
     local log=$1 i
+    # These independent GUI cases start with the Environment's saved layout.
+    # The session test below exercises restarts against its own profile.
+    rm -f -- "$run/DOpus5/Environment/.sessions/default"
     shift
     (cd "$run" && LD_LIBRARY_PATH=$run/lib AXRT_WINDOW_ICON=$run/window-icon.argb AXRT_FORBID_DIAG=1000 exec "$@") > "$log" 2>&1 < /dev/null &
     dopus_pid=$!
@@ -899,7 +896,7 @@ if want probes; then
 
     # applications for Open With and the XDG desktop directory, host code
     if gcc -O2 -g -Wall -I"$repo/source/Program" -I"$repo/source/Library" "$tests/apps-host.c" "$repo/source/Program/linux_apps_host.c" \
-        "$repo/source/Program/linux_mime_host.c" "$repo/source/Program/linux_launch_host.c" "$repo/source/Library/linux_host_env.c" \
+        "$repo/source/Program/linux_mime_host.c" "$repo/source/Program/linux_icon_temp.c" "$repo/source/Program/linux_launch_host.c" "$repo/source/Library/linux_host_env.c" \
         "$repo/source/Program/linux_places_host.c" -lpthread -o "$work/probes/apps-host" \
         > "$logs/probe-apps-host-build.log" 2>&1; then
         "$work/probes/apps-host" "$TEST_WORK" > "$logs/probe-apps-host.log" 2>&1 < /dev/null
@@ -910,6 +907,30 @@ if want probes; then
     fi
     record "probe apps-host" $status
     echo "$([[ $status == 0 ]] && echo PASS || echo FAIL) probe apps-host"
+
+    if gcc -O2 -Wall -I"$repo/source/Program" "$tests/icon-settings.c" "$repo/source/Program/linux_mime_host.c" \
+        "$repo/source/Program/linux_icon_temp.c" "$repo/source/Library/linux_host_env.c" -pthread \
+        -o "$work/probes/icon-settings" > "$logs/probe-icon-settings-build.log" 2>&1 &&
+        mkdir "$work/probes/icon-settings-profile" &&
+        timeout 15 "$work/probes/icon-settings" "$work/probes/icon-settings-profile" > "$logs/probe-icon-settings.log" 2>&1; then
+        status=0
+    else
+        status=1
+    fi
+    record "probe icon settings" $status
+    echo "$([[ $status == 0 ]] && echo PASS || echo FAIL) probe icon settings"
+
+    # One stuck thumbnailer times out and releases the next desktop preview.
+    if gcc -O2 -Wall -I"$repo/source/Program" "$tests/thumbnail-queue.c" \
+        "$repo/source/Program/linux_thumbnail_host.c" "$repo/source/Program/linux_icon_temp.c" "$repo/source/Library/linux_host_env.c" \
+        -pthread -Wl,--wrap=clock_gettime -o "$work/probes/thumbnail-queue" > "$logs/probe-thumbnail-queue-build.log" 2>&1 &&
+        timeout 10 "$work/probes/thumbnail-queue" "$work" > "$logs/probe-thumbnail-queue.log" 2>&1; then
+        status=0
+    else
+        status=1
+    fi
+    record "probe thumbnail-queue" $status
+    echo "$([[ $status == 0 ]] && echo PASS || echo FAIL) probe thumbnail-queue"
 
     # start at login (XDG autostart), host code
     if gcc -O2 -g -Wall -I"$repo/source/Library" "$tests/autostart-host.c" "$repo/source/Library/linux_autostart_host.c" \
@@ -926,7 +947,7 @@ if want probes; then
 
     # what the Information window shows of a Linux object, host code
     if gcc -O2 -g -Wall -I"$repo/source/Modules/icon" -I"$repo/source/Program" -I"$repo/source/Library" \
-        "$tests/icon-info-host.c" "$repo/source/Modules/icon/icon_info_host.c" "$repo/source/Program/linux_mime_host.c" \
+        "$tests/icon-info-host.c" "$repo/source/Modules/icon/icon_info_host.c" "$repo/source/Program/linux_mime_host.c" "$repo/source/Program/linux_icon_temp.c" \
         "$repo/source/Program/linux_date_host.c" "$repo/source/Library/linux_host_env.c" -lpthread \
         -o "$work/probes/icon-info-host" > "$logs/probe-icon-info-host-build.log" 2>&1; then
         "$work/probes/icon-info-host" "$work" > "$logs/probe-icon-info-host.log" 2>&1 < /dev/null
@@ -969,6 +990,11 @@ if want gui; then
         start_cmd=(./run-dopus)
     else
         start_cmd=(./DOpus5/DirectoryOpus)
+    fi
+    # This case copies the factory Environment before the editor tests save it.
+    if [[ -z $gui_tests || ,$gui_tests, == *,lister-session,* ]]; then
+        bash "$tests/gui-lister-session.sh" "$run" > "$logs/lister-session.log" 2>&1
+        record "gui: listers restored across restarts" $?
     fi
     # the frame of the window manager: needs the window manager
     [[ -n $wm ]] && frames_host

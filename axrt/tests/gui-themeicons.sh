@@ -10,16 +10,16 @@
 # shows that .info. Snapshot of the icon of a file of the desktop directory keeps
 # its position in the position list of DOpus: no .info appears beside the
 # Linux file. A change of the icon theme in the session reaches the desktop
-# (the gsettings of run-tests.sh answers with $TEST_WORK/icon-theme; DOpus
-# looks again once the dconf database of the user was written).
+# (the GTK settings of the isolated X display).
 # Menu items and separators are about 16 pixels high, from y 52.
 # shellcheck source=lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+THEME_FIXTURE=$(dirname "${BASH_SOURCE[0]}")/theme.py
 D=$HOME/Desktop
 APP=$D/dopus-theme-test.desktop
 SNAP=$D/dopus-theme-snap.txt
 OWN=$D/dopus-theme-own.txt
-DCONF=$HOME/.config/dconf/user
+GTK_SETTINGS=$XDG_CONFIG_HOME/gtk-3.0/settings.ini
 ICON=$((48 * 48))
 
 at_least() { local n; n=$(theme_pixels "$1"); [[ ${n:-0} -ge $2 ]]; }
@@ -36,7 +36,7 @@ desk() { { screen_part 60 0 640 48; screen_part 0 80 205 700; } | md5sum > "$TES
 desk_changed() { ! { screen_part 60 0 640 48; screen_part 0 80 205 700; } | md5sum | cmp -s "$TEST_WORK/$1.sum" -; }
 desk_same() { ! desk_changed "$1"; }
 
-rm -f "$APP" "$SNAP" "$OWN" "$D"/*.info "$TEST_WORK/icon-theme"
+rm -f -- "$APP" "$SNAP" "$SNAP.info" "$OWN" "$OWN.info"
 wait_screen "$(scaled 20)" 1
 
 # ROOT: and RAM Disk:: two icons of drive-harddisk (at least half of each)
@@ -48,17 +48,114 @@ step "ROOT: and RAM Disk: show drive-harddisk of the icon theme" $r "(${n:-0} pi
 printf '[Desktop Entry]\nType=Application\nName=DOpus theme test\nExec=true\nIcon=dopus-test-app\n' > "$APP"
 r=1; wait_until "$(scaled 30)" at_least dopus-test-app $((ICON / 2)) && r=0
 step "a desktop file on the desktop shows the icon of its program (Icon=)" $r "($(theme_pixels dopus-test-app) pixels)"
+sed -i 's/^Icon=dopus-test-app$/Icon=dopus-test-svg/' "$APP"
+r=1; wait_until "$(scaled 30)" at_least dopus-test-svg $((ICON / 2)) && below dopus-test-app 1 && r=0
+step "editing Icon= on an existing launcher replaces its image" $r
 rm -f "$APP"
-r=1; wait_until "$(scaled 30)" below dopus-test-app $((ICON / 4)) && r=0
+r=1; wait_until "$(scaled 30)" below dopus-test-svg $((ICON / 4)) && r=0
 step "the icon of the desktop file goes with the file" $r
 
 # a launcher whose icon the theme has only as SVG: the dialog helper draws it
 printf '[Desktop Entry]\nType=Application\nName=DOpus SVG test\nExec=true\nIcon=dopus-test-svg\n' > "$APP"
 r=1; wait_until "$(scaled 30)" at_least dopus-test-svg $((ICON / 2)) && r=0
 step "an icon the theme has only as SVG shows (drawn by the dialog helper)" $r "($(theme_pixels dopus-test-svg) pixels)"
+cache_base=${XDG_CACHE_HOME:-$HOME/.cache}/dopus5
+transfer_count() {
+    local -a files
+    (shopt -s nullglob; files=("$cache_base/$1/$2"-*.info); echo "${#files[@]}")
+}
+step "loading the SVG releases its rendered PNG" "$(transfer_count mime-icons render)"
 rm -f "$APP"
 wait_until "$(scaled 30)" below dopus-test-svg $((ICON / 4))
 wait_screen "$(scaled 20)" 1
+
+# A new local image has no thumbnail yet. On the desktop its 2:1 image
+# becomes 48x24. Overwriting the file updates the same desktop object.
+PREVIEW=$D/dopus-preview.png
+preview_count=$(transfer_count thumbnails preview)
+SIDECAR=$PREVIEW.info
+HELPER=$RUN_DIR/DOpus5/dopus-thumbnail
+PROBE=$(mktemp -d "$RUN_DIR/DOpus5/.theme-test.XXXXXX") || exit 1
+# The runner owns this copy, including in --deb runs. Count launches only
+# for our image, and keep the original inode to restore on every exit.
+ln -- "$HELPER" "$PROBE/original" || exit 1
+restore_helper() {
+    if [[ $PROBE/original -ef $HELPER ]]; then
+        rm -f -- "$PROBE/original"
+    else
+        mv -fT -- "$PROBE/original" "$HELPER"
+    fi
+    rm -f -- "$PROBE/wrapper" "$PROBE/calls"
+    rmdir -- "$PROBE"
+    if [[ -d $SIDECAR ]]; then rmdir -- "$SIDECAR"; else rm -f -- "$SIDECAR"; fi
+    rm -f -- "$PREVIEW"
+}
+trap restore_helper EXIT
+: > "$PROBE/calls"
+printf '#!/bin/bash\nif [[ $4 == %q ]]; then echo 1 >> %q; fi\nexec %q "$@"\n' \
+    "$PREVIEW" "$PROBE/calls" "$PROBE/original" > "$PROBE/wrapper"
+chmod 755 "$PROBE/wrapper" && mv -fT -- "$PROBE/wrapper" "$HELPER" || exit 1
+preview_visible() {
+    local pixels
+    pixels=$(theme_pixels "$1")
+    [[ ${pixels:-0} -ge $((48 * 24 - 5)) && ${pixels:-0} -le $((48 * 24 + 5)) ]]
+}
+rm -f -- "$PREVIEW" "$PREVIEW.info"
+python3 "$THEME_FIXTURE" preview "$PREVIEW"
+r=1; wait_until "$(scaled 40)" preview_visible preview && r=0
+step "a new desktop image shows its thumbnail at the original aspect ratio" $r
+sleep 1.1  # freedesktop thumbnails record the source time in seconds
+python3 "$THEME_FIXTURE" preview-alt "$PREVIEW"
+r=1; wait_until "$(scaled 40)" preview_visible preview-alt && below preview 1 && r=0
+step "overwriting the desktop image replaces its thumbnail" $r
+cp "$RUN_DIR/DOpus5/Icons/Group.info" "$PREVIEW.info"
+r=1; wait_until "$(scaled 30)" below preview-alt 1 && r=0
+step "an explicit .info added beside the image takes precedence over its thumbnail" $r
+rm -f -- "$PREVIEW.info"
+r=1; wait_until "$(scaled 40)" preview_visible preview-alt && r=0
+step "removing the explicit .info restores the thumbnail" $r
+printf 'malformed icon\n' > "$SIDECAR"
+# Five seconds for the desktop-directory notification. A broken .info used
+# to discard the ready thumbnail and start another helper on every redraw.
+pause 7
+calls_before=$(wc -l < "$PROBE/calls")
+pause 4
+calls_after=$(wc -l < "$PROBE/calls")
+r=1; [[ $calls_before -gt 0 && $calls_before == "$calls_after" ]] && preview_visible preview-alt && r=0
+step "a corrupt .info leaves the normal thumbnail visible and the helper idle ($calls_before -> $calls_after calls)" \
+    $r "($(theme_pixels preview-alt) thumbnail pixels)"
+own_png=$XDG_DATA_DIRS/icons/hicolor/48x48/apps/dopus-test-app.png
+cp -- "$own_png" "$SIDECAR"
+r=1; wait_until "$(scaled 20)" at_least dopus-test-app $((ICON / 2)) && below preview-alt 1 && r=0
+step "repairing a corrupt .info in place shows the repaired icon" $r
+cp -- "$RUN_DIR/DOpus5/Icons/Group.info" "$SIDECAR"
+r=1; wait_until "$(scaled 20)" below dopus-test-app 1 && below preview-alt 1 && r=0
+step "overwriting a readable .info replaces the previous explicit icon" $r
+printf 'malformed again\n' > "$SIDECAR"
+r=1; wait_until "$(scaled 20)" preview_visible preview-alt && r=0
+step "damaging a valid .info in place restores the thumbnail" $r
+cp -- "$own_png" "$SIDECAR"
+wait_until "$(scaled 20)" at_least dopus-test-app $((ICON / 2))
+chmod 000 "$SIDECAR"
+r=1; wait_until "$(scaled 20)" preview_visible preview-alt && below dopus-test-app 1 && r=0
+step "losing read permission on a valid .info restores the thumbnail" $r
+chmod 600 "$SIDECAR"
+r=1; wait_until "$(scaled 20)" at_least dopus-test-app $((ICON / 2)) && r=0
+step "restoring read permission shows the explicit icon again" $r
+rm -f -- "$SIDECAR" && mkdir -- "$SIDECAR"
+r=1; wait_until "$(scaled 20)" preview_visible preview-alt && below dopus-test-app 1 && r=0
+step "a directory in place of .info leaves the normal thumbnail visible" $r
+rmdir -- "$SIDECAR"
+cp -- "$own_png" "$SIDECAR"
+r=1; wait_until "$(scaled 20)" at_least dopus-test-app $((ICON / 2)) && r=0
+step "replacing the .info directory with an icon shows the explicit icon" $r
+restore_helper
+trap - EXIT
+wait_until "$(scaled 20)" below dopus-test-app 1
+wait_until "$(scaled 20)" below preview-alt 1
+previews_released() { [[ $(transfer_count thumbnails preview) == "$preview_count" ]]; }
+r=1; wait_until "$(scaled 20)" previews_released && r=0
+step "removing the desktop image releases its converted thumbnails" $r
 
 # Icons/Snapshot/Icons on a selected file of the desktop directory: no .info
 strip theme-snap-before
@@ -83,13 +180,13 @@ if wait_until "$(scaled 30)" grows; then
         xd mousemove 15 15; sleep 0.3; xd mousemove 118 16; sleep 0.3
         xd mousemove 140 116; sleep 0.5; xd mousemove 240 116; sleep 0.5; xd mouseup 3
         pause 2
-        alive && ! compgen -G "$D/*.info" > /dev/null && r=0
+        alive && [[ ! -e $SNAP.info ]] && r=0
     fi
 fi
 step "a selected desktop file shows the selected image of the icon theme" "${sel:-1}" \
     "($(theme_pixels text-x-generic@selected) pixels)"
 step "Snapshot of a desktop file writes no .info beside it" $r "($(cd "$D" && printf '%s ' *))"
-rm -f "$SNAP" "$D"/*.info
+rm -f -- "$SNAP" "$SNAP.info"
 # gone from the desktop before the next step (and before gui-media.sh takes
 # its picture of the desktop without a medium)
 wait_until "$(scaled 30)" strip_same theme-snap-before
@@ -148,16 +245,11 @@ wait_screen "$(scaled 20)" 1
 
 # the icon theme of the session changes: ROOT: and RAM Disk: take
 # drive-harddisk of the new theme, and of the old one after the change back
-mkdir -p "${DCONF%/*}"
-echo dopus-test-alt > "$TEST_WORK/icon-theme"
-touch "$DCONF"
+printf '[Settings]\ngtk-icon-theme-name=dopus-test-alt\n' > "$GTK_SETTINGS"
 r=1; wait_until "$(scaled 30)" at_least drive-harddisk@alt "$ICON" && r=0
 step "a new icon theme of the session reaches the desktop" $r "($(theme_pixels drive-harddisk@alt) pixels)"
-rm -f "$TEST_WORK/icon-theme"
-sleep 1.1
-touch "$DCONF"
+printf '[Settings]\ngtk-icon-theme-name=hicolor\n' > "$GTK_SETTINGS"
 r=1; wait_until "$(scaled 30)" at_least drive-harddisk "$ICON" && below drive-harddisk@alt $((ICON / 4)) && r=0
 step "back to the old icon theme, the desktop follows" $r "($(theme_pixels drive-harddisk) pixels)"
-rm -f "$DCONF"
 
 finish gui-themeicons

@@ -12,6 +12,7 @@ modify it under the terms of the AROS Public License version 1.1.
  */
 
 #include <limits.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -68,6 +69,46 @@ int placeshost_user_dir(const char *key, char *out, int len)
 		*dst = 0;
 	}
 	return found;
+}
+
+static struct
+{
+	const char *key, *icon;
+	char *path;
+} special_dirs[] = {
+	{"DESKTOP", "user-desktop", NULL},
+	{"DOCUMENTS", "folder-documents", NULL},
+	{"DOWNLOAD", "folder-download", NULL},
+	{"MUSIC", "folder-music", NULL},
+	{"PICTURES", "folder-pictures", NULL},
+	{"PUBLICSHARE", "folder-publicshare", NULL},
+	{"TEMPLATES", "folder-templates", NULL},
+	{"VIDEOS", "folder-videos", NULL},
+};
+
+static void read_special_dirs(void)
+{
+	char path[PATH_MAX];
+	for (size_t i = 0; i < sizeof(special_dirs) / sizeof(special_dirs[0]); i++)
+		if (placeshost_user_dir(special_dirs[i].key, path, sizeof(path)))
+			special_dirs[i].path = strdup(path);
+}
+
+const char *placeshost_directory_icon(const char *path)
+{
+	static pthread_once_t once = PTHREAD_ONCE_INIT;
+	const char *home = getenv("HOME");
+	size_t len = strlen(path);
+
+	while (len > 1 && path[len - 1] == '/')
+		len--;
+	if (home && strlen(home) == len && !strncmp(path, home, len))
+		return "user-home";
+	pthread_once(&once, read_special_dirs);
+	for (size_t i = 0; i < sizeof(special_dirs) / sizeof(special_dirs[0]); i++)
+		if (special_dirs[i].path && strlen(special_dirs[i].path) == len && !strncmp(special_dirs[i].path, path, len))
+			return special_dirs[i].icon;
+	return NULL;
 }
 
 int placeshost_ram_dir(char *out, int len)

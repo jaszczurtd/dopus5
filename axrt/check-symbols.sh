@@ -7,7 +7,7 @@
 # every ELF file in the bin directory and removes the ones exported by
 # libaxrt-4.0.so, its dependencies, and the libraries each ELF links to
 # directly or transitively. Whatever remains has no provider at run time. Linux
-# programs of the build (dopus-dialog, the GTK dialog helper of the library)
+# programs of the build (the GTK dialog helper and the thumbnail helper)
 # are checked against the libraries ldd finds for them instead.
 #
 #   check-symbols.sh <bin.x86_64-axrt> <AxRT Development dir> [report]
@@ -42,7 +42,7 @@ exports_of() {
         while read -r lib; do nm -D --defined-only "$lib" | awk 'NF >= 3 { sub(/@.*/, "", $3); print $3 }'; done |
         sort -u
 }
-linux_programs=" dopus-dialog "
+linux_programs=" dopus-dialog dopus-thumbnail "
 
 total=0
 {

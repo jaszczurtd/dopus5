@@ -494,7 +494,7 @@ typedef struct ListerWindow
 	char edit_buffer[256];				// Edit buffer
 	short edit_field_pos;				// Field position
 
-	UWORD flags2;  // More flags
+	DOPUS_SHARED UWORD flags2;	// Availability and dual mode, also read by other tasks
 
 	char *edit_ptr;		   // Edit pointer
 	char *edit_old_ptr;	   // Old edit pointer
@@ -530,6 +530,8 @@ typedef struct ListerWindow
 	struct Window *host_title_window;  // NULL after the window closes
 	struct xcb_connection_t *resize_pointer;  // Non-NULL during an interactive resize
 	BOOL host_resize_pending;				  // The resize timer has a batched redraw to run
+	BOOL session_panel_reading;
+	struct SessionPanel *session_panel;	 // Present until both panels have finished restoring
 #endif
 } Lister;
 
@@ -541,6 +543,7 @@ typedef struct ListerWindow
 // The structure is packed; atomic access needs the fields aligned
 _Static_assert(offsetof(Lister, flags) % 4 == 0, "Lister.flags not aligned");
 _Static_assert(offsetof(Lister, more_flags) % 4 == 0, "Lister.more_flags not aligned");
+_Static_assert(offsetof(Lister, flags2) % 2 == 0, "Lister.flags2 not aligned");
 #endif
 
 #define LISTERF_BUSY (1 << 1)			   // Lister is busy

@@ -19,6 +19,12 @@ void mime_icons_cleanup(void);
    that replaces it (the old one is freed), or the icon itself when the
    theme has no image for the type. */
 struct DiskObject *mime_icon_apply(char *name, struct DiskObject *icon);
+/* The system folder image for this drawer, assign or cached directory. */
+struct DiskObject *directory_icon_apply(const char *name, struct DiskObject *icon);
+#ifdef DOPUS_AXRT
+BOOL desktop_sidecar_changed(BackdropObject *object);
+void desktop_thumbnail_update(BackdropInfo *info, BackdropObject *object, BOOL show);
+#endif
 /* The same with the image of the first of these icon names the Linux icon
    theme has (e.g. "drive-harddisk", "folder"); at most 8 names */
 struct DiskObject *named_icon_apply(struct DiskObject *icon, const char *const names[], int count);

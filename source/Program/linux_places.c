@@ -454,6 +454,20 @@ short places_index(const char *name)
 	return index;
 }
 
+BOOL places_is_medium(const char *name)
+{
+	short index;
+	BOOL medium;
+
+	if (!places_ready || !name)
+		return FALSE;
+	ObtainSemaphoreShared(&places_lock);
+	index = places_find(name);
+	medium = index >= 0 && places_table[index].media;
+	ReleaseSemaphore(&places_lock);
+	return medium;
+}
+
 short places_media(char names[][PLACES_NAME_LEN], short max)
 {
 	short num, count = 0;

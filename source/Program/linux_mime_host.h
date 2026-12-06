@@ -35,10 +35,21 @@ int mimehost_desktop_icon(const char *desktop, char *out, int outlen);
 /* The program (host path) that draws an icon the search above does not
    find, e.g. one the theme has only as SVG (dopus-dialog --icon); 0: none */
 void mimehost_set_renderer(const char *program);
+/* Program that reads the same desktop preferences used to draw previews. */
+void mimehost_set_thumbnail_helper(const char *program);
 /* Has the icon theme changed since the last call? Icon lookups can detect
-   changes as well, without consuming this notification. */
-int mimehost_theme_changed(void);
+   changes as well, without consuming this notification. Pass a change of
+   the XSettings manager or its serial. previews_changed reports a change
+   to the desktop's thumbnail policy. */
+int mimehost_theme_changed(int xsettings_changed, int *previews_changed);
+void mimehost_render_loaded(const char *path);
+void mimehost_render_cleanup(void);
 /* Theme file behind it (for checks) */
 const char *mimehost_theme_file_for(const char *mime, char *out, int outlen);
+
+/* Remember the revision the desktop tried to load, even if its data could
+   not be decoded. A missing path clears the previous revision. */
+struct DesktopSidecar;
+int mimehost_update_sidecar(struct DesktopSidecar **slot, const char *path);
 
 #endif

@@ -32,6 +32,7 @@ For more information on Directory Opus for Windows please see:
 #ifdef DOPUS_AXRT
 	#include "linux_places.h"
 	#include "linux_places_host.h"
+	#include "linux_session.h"
 #endif
 
 static int write_env_string(APTR, char *, ULONG);
@@ -828,6 +829,10 @@ BOOL environment_open(Cfg_Environment *env, char *name, BOOL first, APTR prog)
 		// Bump progress
 		main_bump_progress(prog, progress++, 0);
 
+#ifdef DOPUS_AXRT
+		if (first && success)
+			session_restore_listers(env, &opendata->listers);
+#endif
 		// Go through listers to open
 		for (lister = (OpenListerNode *)opendata->listers.mlh_Head; lister->node.ln_Succ;)
 		{

@@ -28,6 +28,8 @@ ICONS = {
     'application-x-generic': (10, 20, 250),
     'text-x-script': (200, 90, 10),
     'folder': (90, 10, 200),
+    'user-home': (60, 170, 15),
+    'folder-documents': (70, 120, 235),
     # devices of the desktop (Program/backdrop.c) and the program of a
     # desktop file (Icon=, gui-themeicons.sh)
     'drive-harddisk': (20, 230, 230),
@@ -44,21 +46,23 @@ ALT_THEME = 'dopus-test-alt'
 ALT_ICONS = {
     'drive-harddisk': (250, 250, 120),
 }
+PREVIEWS = {'preview': (22, 185, 184), 'preview-alt': (235, 32, 201)}
 
 
-def png(rgb):
+def png(rgb, width=SIZE, height=SIZE):
     def chunk(kind, data):
         body = kind + data
         return struct.pack('>I', len(data)) + body + struct.pack('>I', zlib.crc32(body) & 0xffffffff)
-    row = b'\0' + bytes(rgb + (255,)) * SIZE
-    return (b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', SIZE, SIZE, 8, 6, 0, 0, 0)) +
-            chunk(b'IDAT', zlib.compress(row * SIZE)) + chunk(b'IEND', b''))
+    row = b'\0' + bytes(rgb + (255,)) * width
+    return (b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', width, height, 8, 6, 0, 0, 0)) +
+            chunk(b'IDAT', zlib.compress(row * height)) + chunk(b'IEND', b''))
 
 
 def make(data):
     import os
     base = os.path.join(data, 'icons', 'hicolor')
-    dirs = {'folder': 'places', 'drive-harddisk': 'devices', 'drive-removable-media': 'devices',
+    dirs = {'folder': 'places', 'user-home': 'places', 'folder-documents': 'places',
+            'drive-harddisk': 'devices', 'drive-removable-media': 'devices',
             'dopus-test-app': 'apps'}
     for sub in ('mimetypes', 'places', 'devices', 'apps'):
         os.makedirs(os.path.join(base, '48x48', sub), exist_ok=True)
@@ -90,8 +94,10 @@ def make(data):
                 'Directories=48x48/devices\n\n'
                 '[48x48/devices]\nSize=48\nContext=Devices\nType=Threshold\n' % ALT_THEME)
     for name, rgb in ALT_ICONS.items():
-        with open(os.path.join(alt, '48x48', dirs.get(name, 'mimetypes'), name + '.png'), 'wb') as f:
-            f.write(png(rgb))
+        # A parent's PNG competes with the active theme's SVG for this name.
+        with open(os.path.join(alt, '48x48', dirs[name], name + '.svg'), 'w') as f:
+            f.write('<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48">'
+                    '<rect width="48" height="48" fill="#%02x%02x%02x"/></svg>\n' % rgb)
 
 
 def count(path):
@@ -110,6 +116,7 @@ def count(path):
         return (mask & -mask).bit_length() - 1
     rs, gs, bs = shift(rmask), shift(gmask), shift(bmask)
     colours = dict(ICONS)
+    colours.update(PREVIEWS)
     colours.update({n + '@alt': rgb for n, rgb in ALT_ICONS.items()})
     colours.update({n + '@selected': tuple((c >> 1) + 128 for c in rgb) for n, rgb in ICONS.items()})
     want = {((r << rs) | (g << gs) | (b << bs)): n for n, (r, g, b) in colours.items()}
@@ -133,6 +140,10 @@ def grey(path):
 
 
 if __name__ == '__main__':
+    if len(sys.argv) == 3 and sys.argv[1] in PREVIEWS:
+        with open(sys.argv[2], 'wb') as f:
+            f.write(png(PREVIEWS[sys.argv[1]], 96, 48))
+        sys.exit(0)
     modes = {'make': make, 'png': grey, 'count': count}
     if len(sys.argv) != 3 or sys.argv[1] not in modes:
         sys.exit(__doc__)

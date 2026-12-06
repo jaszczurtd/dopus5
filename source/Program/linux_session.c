@@ -29,7 +29,9 @@ modify it under the terms of the AROS Public License version 1.1.
 #include "linux_session.h"
 #include "linux_session_host.h"
 #include "linux_mime_host.h"
+#include "linux_thumbnail_host.h"
 #include "linux_filechooser.h"
+#include "../Library/linux_window_host.h"
 #include <dopus/linux_filechooser.h>
 
 static int signals_caught;
@@ -105,17 +107,30 @@ static void session_asl_abort(void)
 
 static void session_proc(void)
 {
-	int event;
+	int event, interval = 2000, until_settings = 0;
+	struct LinuxXSettings xsettings = {0};
 
 	// Every 2 s a look at the icon theme of the session: when it changes, the
 	// desktop reads its icons again (Icons/Reset), with the images of the
 	// new theme
-	while ((event = session_host_wait(2000)) == SESSION_HOST_MOUNTS || event == SESSION_HOST_TIMEOUT)
+	while ((event = session_host_wait(interval)) == SESSION_HOST_MOUNTS || event == SESSION_HOST_TIMEOUT)
 	{
 		if (event == SESSION_HOST_TIMEOUT)
 		{
-			if (mimehost_theme_changed())
-				IPC_Command(&main_ipc, MAINCMD_COMMAND, MENU_ICON_RESET, 0, 0, 0);
+			int redraw;
+			until_settings -= interval;
+			if (until_settings <= 0)
+			{
+				int previews_changed;
+				if (mimehost_theme_changed(linux_window_xsettings_changed(&xsettings), &previews_changed))
+					IPC_Command(&main_ipc, MAINCMD_COMMAND, MENU_ICON_RESET, 0, 0, 0);
+				if (previews_changed)
+					thumbhost_invalidate();
+				until_settings = 2000;
+			}
+			interval = thumbhost_poll(&redraw);
+			if (redraw)
+				IPC_Command(&main_ipc, MAINCMD_THUMBNAILS_READY, 0, 0, 0, 0);
 			continue;
 		}
 
@@ -125,6 +140,8 @@ static void session_proc(void)
 		places_refresh_device_lists();
 		IPC_Command(&main_ipc, MAINCMD_REFRESH_DRIVES, 0, 0, 0, 0);
 	}
+	linux_window_end_xsettings(&xsettings);
+	thumbhost_stop();
 	if (event > 0)
 	{
 		IPC_Command(&main_ipc, IPC_QUIT, 0, 0, 0, 0);

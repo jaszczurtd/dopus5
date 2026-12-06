@@ -227,6 +227,12 @@ continue to use the run directory. Set `DOPUS_PORTABLE=1` to keep the
 Environment there as well. You can also pass `ENVIRONMENT=<AmigaDOS path>`
 to select a specific file.
 
+On a normal exit, Linux Opus remembers the open listers for the current
+Environment, including their directories and window sizes. Closing every
+lister before quitting starts the next session with the desktop alone.
+**Settings / Save Layout** saves the layout that **Load Environment** opens.
+**Default Lister Size** sets the size of new listers.
+
 The bundled runtime opens local file and folder choosers in GTK by default.
 Ctrl+L opens the location field. Save asks before overwriting an existing file.
 When a requester offers a **Pattern** field, use **Apply** or press Enter
@@ -372,6 +378,13 @@ the desktop keeps its position
 in `DOpus5:System/position-info` instead of writing `Disk.info` into the
 volume's root (`ROOT:` is the read-only `/`, and media should not get
 `.info` files).
+
+Desktop files show the previews used by the Linux file manager. Linux Opus
+reads valid freedesktop thumbnails and asks the system thumbnailer to create
+missing previews in the background. This includes photos and, with a PDF
+thumbnailer installed, PDF pages. It follows the file manager's preview
+preferences. A readable Workbench `.info` with a valid icon takes
+precedence. If it is damaged or unreadable, Linux Opus shows the preview.
 
 Double-click the DOpus backdrop to open a lister. Linux files are available
 through `HOME:` and `ROOT:`. `RAM Disk:` is a directory in the memory of
@@ -822,9 +835,11 @@ Places where AxRT needs different code than AROS, guarded by `DOPUS_AXRT`:
 - `Program/linux_mime.c`, `Program/linux_mime_host.c`: a file or drawer
   without its own `.info` shows the image that the session's Linux icon
   theme has for its MIME type (shared-mime-info type, icon names and theme
-  search as GIO and GTK do, PNG icons only); the icon keeps its type and
-  default tool. The PNGs are copied to `~/.cache/dopus5/mime-icons`. Icons
-  read after a change of the theme use the new one.
+  selection by GTK, including scalable icons). The icon keeps its type and
+  default tool. Linux Opus caches native-size theme PNGs in
+  `~/.cache/dopus5/mime-icons` and keeps rendered icons in memory. Desktop
+  thumbnails use the file manager's cache. Linux Opus releases its scaled
+  copy when the file leaves the desktop or the program quits.
 - `Program/linux_session.c`, `Program/linux_session_host.c`: `SIGTERM`,
   `SIGINT` and `SIGHUP` reach a DOpus task through a pipe, and the task
   sends the main process the quit command. A process waiting in an ASL

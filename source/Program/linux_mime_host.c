@@ -16,8 +16,8 @@ modify it under the terms of the AROS Public License version 1.1.
  *    then a text or binary guess), as GIO and Caja do;
  *  - the icon names are those of GIO: the "icons" entry, the type with '-'
  *    for '/', then the generic icon ("generic-icons", else "<media>-x-generic");
- *  - the theme is the session's (gsettings), searched with its parents as in
- *    the freedesktop icon theme specification, PNG files only.
+ *  - the GTK session theme is searched before its parents, including their
+ *    scalable images. The GTK helper renders those images at the icon size.
  * The PNG found is copied into ~/.cache/dopus5/mime-icons as a .info file,
  * which icon.library reads as a PNG icon. When the desktop settings change
  * (dconf's database is written), the theme is read again; icons read after
@@ -42,6 +42,7 @@ modify it under the terms of the AROS Public License version 1.1.
 #include <unistd.h>
 #include "../Library/linux_host_env.h"
 #include "linux_mime_host.h"
+#include "linux_icon_temp.h"
 
 #define ICON_SIZE 48
 
@@ -369,6 +370,7 @@ static Theme themes[16];
 static int nthemes;
 static char *basedirs[8];
 static int nbasedirs;
+static char renderer[PATH_MAX];
 
 static void add_basedir(const char *path)
 {
@@ -481,14 +483,9 @@ static void add_theme(const char *name)
 	load_theme(&themes[nthemes++]);
 }
 
-/* First line that "gsettings get <schema> <key>" prints, empty on failure.
-   gsettings starts directly, without a shell, and with the environment of
-   other programs started from DOpus: in a sanitizer build the sanitizer
-   runtime is preloaded into DOpus only, as under a preloaded
-   ThreadSanitizer the shell and gsettings crash. */
-static void gsettings_get(const char *schema, const char *key, char *line, size_t size)
+/* Read a setting with the session environment, without DOpus' sanitizer. */
+static void setting_output(char *const argv[], char *line, size_t size)
 {
-	char *argv[] = {"gsettings", "get", (char *)schema, (char *)key, 0};
 	char **envp;
 	posix_spawn_file_actions_t fa;
 	int fds[2], status, ok;
@@ -507,7 +504,7 @@ static void gsettings_get(const char *schema, const char *key, char *line, size_
 	posix_spawn_file_actions_init(&fa);
 	posix_spawn_file_actions_adddup2(&fa, fds[1], 1);
 	posix_spawn_file_actions_addopen(&fa, 2, "/dev/null", O_WRONLY, 0);
-	ok = posix_spawnp(&pid, "gsettings", &fa, 0, argv, envp) == 0;
+	ok = posix_spawnp(&pid, argv[0], &fa, 0, argv, envp) == 0;
 	posix_spawn_file_actions_destroy(&fa);
 	hostenv_free(envp);
 	close(fds[1]);
@@ -527,23 +524,29 @@ static void gsettings_get(const char *schema, const char *key, char *line, size_
 			;
 }
 
-/* Theme of the session: MATE, then GNOME settings */
+/* Use the setting of GTK applications on this display, including XSettings.
+   Without the GTK helper use the settings of the running desktop. */
 static void session_theme(char *name, size_t size)
 {
-	static const char *const schemas[] = {"org.mate.interface", "org.gnome.desktop.interface"};
-	unsigned int i;
+	char *query[] = {renderer, "--icon-theme", NULL};
+	const char *desktop = getenv("XDG_CURRENT_DESKTOP");
+	char *settings[] = {"gsettings", "get", "org.gnome.desktop.interface", "icon-theme", NULL};
+	char line[256], *s;
 
-	name[0] = 0;
-	for (i = 0; i < sizeof(schemas) / sizeof(schemas[0]) && !name[0]; i++)
+	if (renderer[0])
 	{
-		char line[256], *s = line, *e;
-
-		gsettings_get(schemas[i], "icon-theme", line, sizeof(line));
-		s += strspn(s, " '\"");
-		e = s + strcspn(s, "'\"");
-		*e = 0;
-		snprintf(name, size, "%s", s);
+		setting_output(query, name, size);
+		if (name[0])
+			return;
 	}
+	if (desktop && strcasestr(desktop, "cinnamon"))
+		settings[2] = "org.cinnamon.desktop.interface";
+	else if (desktop && strcasestr(desktop, "mate"))
+		settings[2] = "org.mate.interface";
+	setting_output(settings, line, sizeof(line));
+	s = line + strspn(line, " '\"");
+	s[strcspn(s, "'\"")] = 0;
+	snprintf(name, size, "%s", s);
 }
 
 static int dir_matches(const ThemeDir *d, int size)
@@ -572,14 +575,14 @@ static int theme_file(const Theme *t, const ThemeDir *d, const char *icon, char 
 
 	for (b = 0; b < nbasedirs; b++)
 	{
-		snprintf(out, outlen, "%s/%s/%s/%s.png", basedirs[b], t->name, d->path, icon);
-		if (access(out, R_OK) == 0)
+		if (snprintf(out, outlen, "%s/%s/%s/%s.png", basedirs[b], t->name, d->path, icon) < (int)outlen &&
+			access(out, R_OK) == 0)
 			return 1;
 	}
 	return 0;
 }
 
-/* The specification's LookupIcon(), PNG only */
+/* PNG fallback when the native lookup is unavailable */
 static int theme_lookup(const Theme *t, const char *icon, char *out, size_t outlen)
 {
 	char best[PATH_MAX];
@@ -611,11 +614,23 @@ static pthread_once_t once = PTHREAD_ONCE_INIT;
 static pthread_mutex_t theme_lock = PTHREAD_MUTEX_INITIALIZER; /* themes, found */
 static Pair *found;
 static int nfound;
-static char cachedir[PATH_MAX], dconf[PATH_MAX], theme_name[128];
-static struct timespec dconf_time;
+static char cachedir[PATH_MAX], dconf[PATH_MAX], gtk_settings[PATH_MAX], theme_name[128];
+static struct timespec dconf_time, gtk_settings_time;
 static int theme_refresh_pending;
+static char thumbnail_helper[PATH_MAX], preview_settings[160];
+static int preview_settings_dirty;
 
-static void free_themes(void)
+static void clear_icon_answers(void)
+{
+	for (int i = 0; i < nfound; i++)
+	{
+		free(found[i].key);
+		free(found[i].value);
+	}
+	nfound = 0;
+}
+
+static void load_themes(const char *name)
 {
 	int t, d;
 
@@ -627,44 +642,48 @@ static void free_themes(void)
 		free(themes[t].name);
 	}
 	nthemes = 0;
-	for (t = 0; t < nfound; t++)
-	{
-		free(found[t].key);
-		free(found[t].value);
-	}
-	nfound = 0;
-}
-
-static void load_themes(void)
-{
-	session_theme(theme_name, sizeof(theme_name));
+	clear_icon_answers();
+	snprintf(theme_name, sizeof(theme_name), "%s", name);
 	if (theme_name[0])
 		add_theme(theme_name);
 	add_theme("hicolor");
 }
 
-/* With theme_lock held: read the theme again after the settings changed */
-static void check_theme(void)
+static int settings_changed(const char *path, struct timespec *previous)
 {
 	struct stat st;
-	char name[128];
+	struct timespec now = {0, 0};
 
-	if (!dconf[0] || stat(dconf, &st) != 0 ||
-		(st.st_mtim.tv_sec == dconf_time.tv_sec && st.st_mtim.tv_nsec == dconf_time.tv_nsec))
+	if (*path && stat(path, &st) == 0)
+		now = st.st_mtim;
+	if (now.tv_sec == previous->tv_sec && now.tv_nsec == previous->tv_nsec)
+		return 0;
+	*previous = now;
+	return 1;
+}
+
+/* With theme_lock held: read the theme again after the settings changed */
+static void check_theme(int xsettings_changed)
+{
+	char name[128];
+	int changed = settings_changed(dconf, &dconf_time);
+
+	if (changed)
+		preview_settings_dirty = 1;
+	if (!settings_changed(gtk_settings, &gtk_settings_time) && !changed && !xsettings_changed)
 		return;
-	dconf_time = st.st_mtim;
 	session_theme(name, sizeof(name));
 	if (!strcmp(name, theme_name))
 		return;
-	free_themes();
-	load_themes();
+	load_themes(name);
 	theme_refresh_pending = 1;
 }
 
 static void mime_init(void)
 {
 	const char *home = getenv("HOME"), *data = getenv("XDG_DATA_DIRS"), *cache = getenv("XDG_CACHE_HOME");
-	char path[PATH_MAX];
+	const char *config = getenv("XDG_CONFIG_HOME"), *user_data = getenv("XDG_DATA_HOME");
+	char path[PATH_MAX], name[sizeof(theme_name)];
 	char *copy, *tok, *save = 0;
 
 	read_globs("/usr/share/mime/globs2");
@@ -677,9 +696,14 @@ static void mime_init(void)
 	{
 		snprintf(path, sizeof(path), "%s/.icons", home);
 		add_basedir(path);
-		snprintf(path, sizeof(path), "%s/.local/share/icons", home);
-		add_basedir(path);
 	}
+	if (user_data && *user_data == '/')
+		snprintf(path, sizeof(path), "%s/icons", user_data);
+	else if (home)
+		snprintf(path, sizeof(path), "%s/.local/share/icons", home);
+	else
+		path[0] = 0;
+	add_basedir(path);
 	copy = strdup(data && *data ? data : "/usr/local/share:/usr/share");
 	for (tok = strtok_r(copy, ":", &save); tok; tok = strtok_r(0, ":", &save))
 	{
@@ -688,20 +712,27 @@ static void mime_init(void)
 	}
 	free(copy);
 
-	if (home)
+	if ((config && *config == '/') || home)
 	{
-		struct stat st;
-
-		snprintf(dconf, sizeof(dconf), "%s/.config/dconf/user", home);
-		if (stat(dconf, &st) == 0)
-			dconf_time = st.st_mtim;
+		const char *base = config && *config == '/' ? config : home;
+		const char *suffix = base == home ? "/.config" : "";
+		const char *backend = getenv("GSETTINGS_BACKEND");
+		const char *database = backend && !strcmp(backend, "keyfile") ? "glib-2.0/settings/keyfile" : "dconf/user";
+		snprintf(dconf, sizeof(dconf), "%s%s/%s", base, suffix, database);
+		snprintf(gtk_settings, sizeof(gtk_settings), "%s%s/gtk-3.0/settings.ini", base, suffix);
 	}
-	load_themes();
+	pthread_mutex_lock(&theme_lock);
+	preview_settings_dirty |= settings_changed(dconf, &dconf_time);
+	settings_changed(gtk_settings, &gtk_settings_time);
+	session_theme(name, sizeof(name));
+	load_themes(name);
+	pthread_mutex_unlock(&theme_lock);
 
 	if (cache && *cache)
 		snprintf(cachedir, sizeof(cachedir), "%s/dopus5/mime-icons", cache);
 	else if (home)
 		snprintf(cachedir, sizeof(cachedir), "%s/.cache/dopus5/mime-icons", home);
+	icon_temp_prune(cachedir, "render", 0);
 }
 
 /* Is a a kind of b: shared-mime-info subclasses, and any text type is plain text */
@@ -849,21 +880,6 @@ static int copy_file(const char *src, const char *dst)
 	return 1;
 }
 
-static void make_dirs(const char *path)
-{
-	char tmp[PATH_MAX], *p;
-
-	snprintf(tmp, sizeof(tmp), "%s", path);
-	for (p = tmp + 1; *p; p++)
-		if (*p == '/')
-		{
-			*p = 0;
-			mkdir(tmp, 0755);
-			*p = '/';
-		}
-	mkdir(tmp, 0755);
-}
-
 /* GIO's icon names for a type */
 static int icon_names(const char *mime, char names[3][256])
 {
@@ -884,11 +900,22 @@ static int icon_names(const char *mime, char names[3][256])
 	return n;
 }
 
-/* Each theme in turn with all the names, as GTK does */
+/* One native lookup per distinct set of names, cached by the caller. */
 static int theme_find_names(char names[][256], int n, char *out, size_t outlen)
 {
 	int i, t;
 
+	if (renderer[0] && n <= 8)
+	{
+		char size[8], *argv[12] = {renderer, "--icon-file", size};
+
+		snprintf(size, sizeof(size), "%d", ICON_SIZE);
+		for (i = 0; i < n; i++)
+			argv[i + 3] = names[i];
+		setting_output(argv, out, outlen);
+		if (out[0] == '/' && access(out, R_OK) == 0)
+			return 1;
+	}
 	for (t = 0; t < nthemes; t++)
 		for (i = 0; i < n; i++)
 			if (theme_lookup(&themes[t], names[i], out, outlen))
@@ -929,7 +956,7 @@ static int cached_icon(const char *key, const char *file, char *out, int outlen)
 		size_t used = strlen(cachedir);
 		const char *p;
 
-		make_dirs(cachedir);
+		icon_cache_mkdirs(cachedir);
 		if (used + strlen(file) + 6 < sizeof(copy))
 		{
 			memcpy(copy, cachedir, used);
@@ -946,58 +973,89 @@ static int cached_icon(const char *key, const char *file, char *out, int outlen)
 	return out[0] != 0;
 }
 
-/* The program that draws icons the search above does not find (an icon the
-   theme has only as SVG): dopus-dialog --icon (Library/linux_dialog_helper.c),
-   set by linux_mime.c; empty: none */
-static char renderer[PATH_MAX];
-
 void mimehost_set_renderer(const char *program)
 {
 	pthread_mutex_lock(&theme_lock);
-	snprintf(renderer, sizeof(renderer), "%s", program ? program : "");
+	if (strcmp(renderer, program ? program : ""))
+	{
+		snprintf(renderer, sizeof(renderer), "%s", program ? program : "");
+		if (nthemes)
+		{
+			/* Recheck answers obtained without this renderer. Only a
+			   different GTK theme needs a desktop-wide notification. */
+			clear_icon_answers();
+			check_theme(1);
+		}
+	}
 	pthread_mutex_unlock(&theme_lock);
 }
 
-/* Lets the renderer draw the first of names that the theme has into the
-   cache (<cache>/render-<n>.info); the path in out. Call with theme_lock
-   held */
+void mimehost_set_thumbnail_helper(const char *program)
+{
+	char *argv[] = {thumbnail_helper, "--settings", NULL};
+
+	pthread_mutex_lock(&theme_lock);
+	snprintf(thumbnail_helper, sizeof(thumbnail_helper), "%s", program);
+	setting_output(argv, preview_settings, sizeof(preview_settings));
+	pthread_mutex_unlock(&theme_lock);
+}
+
+/* icon.library reads this temporary PNG on the first use of its name. */
 static int render_icon(const char *const names[], int n, char *out, int outlen)
 {
-	static int count;
-	char file[PATH_MAX], size[8], *argv[16];
-	char **env;
-	pid_t pid;
-	int status, i, k = 0;
-	pid_t waited;
+	char size[8], *argv[16], **env, *file;
+	int status, k = 0, ok = 0;
+	pid_t pid, waited;
 
 	if (!renderer[0] || !cachedir[0] || access(renderer, X_OK) != 0 || n > 10)
 		return 0;
-	make_dirs(cachedir);
-	if (snprintf(file, sizeof(file), "%s/render-%d-%ld.info", cachedir, ++count, (long)getpid()) >= (int)sizeof(file))
+	icon_cache_mkdirs(cachedir);
+	if (!(file = icon_temp_create(cachedir, "render")))
 		return 0;
 	snprintf(size, sizeof(size), "%d", ICON_SIZE);
 	argv[k++] = renderer;
 	argv[k++] = "--icon";
 	argv[k++] = size;
 	argv[k++] = file;
-	for (i = 0; i < n; i++)
+	for (int i = 0; i < n; i++)
 		argv[k++] = (char *)names[i];
-	argv[k] = 0;
-	if (!(env = hostenv_environ()))
-		return 0;
-	if (posix_spawn(&pid, renderer, 0, 0, argv, env) != 0)
+	argv[k] = NULL;
+	if ((env = hostenv_environ()))
 	{
+		if (posix_spawn(&pid, renderer, NULL, NULL, argv, env) == 0)
+		{
+			do
+				waited = waitpid(pid, &status, 0);
+			while (waited < 0 && errno == EINTR);
+			ok = waited == pid && WIFEXITED(status) && WEXITSTATUS(status) == 0 && strlen(file) < (size_t)outlen;
+		}
 		hostenv_free(env);
-		return 0;
 	}
-	hostenv_free(env);
-	do
-		waited = waitpid(pid, &status, 0);
-	while (waited < 0 && errno == EINTR);
-	if (waited < 0 || !WIFEXITED(status) || WEXITSTATUS(status) != 0 || access(file, R_OK) != 0)
-		return 0;
-	snprintf(out, outlen, "%s", file);
-	return 1;
+	if (ok)
+		strcpy(out, file);
+	else
+		unlink(file);
+	free(file);
+	return ok;
+}
+
+void mimehost_render_loaded(const char *path)
+{
+	char prefix[64];
+	int len = snprintf(prefix, sizeof(prefix), "/render-p%ld-", (long)getpid());
+	size_t dirlen = strlen(cachedir);
+	if (strncmp(path, cachedir, dirlen) || strncmp(path + dirlen, prefix, len))
+		return;
+	const char *serial = path + dirlen + len;
+	size_t digits = strspn(serial, "0123456789");
+	if (digits && !strcmp(serial + digits, ".info"))
+		unlink(path);
+}
+
+void mimehost_render_cleanup(void)
+{
+	/* A failed allocation in icon.library can leave a transfer awaiting a retry. */
+	icon_temp_prune(cachedir, "render", 1);
 }
 
 /* A cached answer for key: 1 and out set (empty for "none"), else 0 */
@@ -1011,6 +1069,31 @@ static int cached_answer(const char *key, char *out, int outlen)
 	return 1;
 }
 
+/* icon.library reads PNGs directly. Rasterize the actual theme file that
+   won the lookup, even when a parent theme has a PNG of the same name. */
+static int theme_file_icon(const char *key, const char *file, char *out, int outlen)
+{
+	const char *extension = strrchr(file, '.');
+	int png = extension && !strcasecmp(extension, ".png");
+
+	if (png)
+	{
+		/* Preserve pixels and avoid starting a renderer for native-size PNGs. */
+		FILE *in = fopen(file, "rb");
+		unsigned char header[24];
+		int fits = in && fread(header, 1, sizeof(header), in) == sizeof(header) &&
+				   !memcmp(header + 16, (unsigned char[]){0, 0, 0, ICON_SIZE, 0, 0, 0, ICON_SIZE}, 8);
+		if (in)
+			fclose(in);
+		if (fits)
+			return cached_icon(key, file, out, outlen);
+	}
+	if (!render_icon(&file, 1, out, outlen))
+		return png && cached_icon(key, file, out, outlen);
+	remember(key, out);
+	return 1;
+}
+
 int mimehost_icon_file(const char *mime, char *out, int outlen)
 {
 	char file[PATH_MAX];
@@ -1019,11 +1102,11 @@ int mimehost_icon_file(const char *mime, char *out, int outlen)
 	pthread_once(&once, mime_init);
 	out[0] = 0;
 	pthread_mutex_lock(&theme_lock);
-	check_theme();
+	check_theme(0);
 	if (cached_answer(mime, out, outlen))
 		ok = out[0] != 0;
 	else if (theme_find(mime, file, sizeof(file)))
-		ok = cached_icon(mime, file, out, outlen);
+		ok = theme_file_icon(mime, file, out, outlen);
 	else
 	{
 		char names[3][256];
@@ -1057,11 +1140,11 @@ int mimehost_named_icon_file(const char *const names[], int count, char *out, in
 	pthread_once(&once, mime_init);
 	out[0] = 0;
 	pthread_mutex_lock(&theme_lock);
-	check_theme();
+	check_theme(0);
 	if (cached_answer(key, out, outlen))
 		ok = out[0] != 0;
 	else if (theme_find_names(list, count, file, sizeof(file)))
-		ok = cached_icon(key, file, out, outlen);
+		ok = theme_file_icon(key, file, out, outlen);
 	else
 	{
 		ok = render_icon(names, count, out, outlen);
@@ -1099,7 +1182,6 @@ int mimehost_desktop_icon(const char *desktop, char *out, int outlen)
 	if (value[0] == '/')
 	{
 		char key[PATH_MAX + 8];
-		size_t len = strlen(value);
 		struct stat st;
 
 		if (stat(value, &st) != 0 || !S_ISREG(st.st_mode) || access(value, R_OK) != 0)
@@ -1109,16 +1191,8 @@ int mimehost_desktop_icon(const char *desktop, char *out, int outlen)
 		pthread_mutex_lock(&theme_lock);
 		if (cached_answer(key, out, outlen))
 			ok = out[0] != 0;
-		else if (len >= 4 && !strcasecmp(value + len - 4, ".png"))
-			ok = cached_icon(key, value, out, outlen);
 		else
-		{
-			const char *args[] = {value};
-
-			ok = render_icon(args, 1, out, outlen);
-			if (ok)
-				remember(key, out);
-		}
+			ok = theme_file_icon(key, value, out, outlen);
 		pthread_mutex_unlock(&theme_lock);
 		return ok;
 	}
@@ -1135,21 +1209,67 @@ const char *mimehost_theme_file_for(const char *mime, char *out, int outlen)
 
 	pthread_once(&once, mime_init);
 	pthread_mutex_lock(&theme_lock);
-	check_theme();
+	check_theme(0);
 	ok = theme_find(mime, out, outlen);
 	pthread_mutex_unlock(&theme_lock);
 	return ok ? out : 0;
 }
 
-int mimehost_theme_changed(void)
+int mimehost_theme_changed(int xsettings_changed, int *previews_changed)
 {
 	int changed;
 
 	pthread_once(&once, mime_init);
 	pthread_mutex_lock(&theme_lock);
-	check_theme();
+	check_theme(xsettings_changed);
 	changed = theme_refresh_pending;
 	theme_refresh_pending = 0;
+	*previews_changed = 0;
+	if (preview_settings_dirty && thumbnail_helper[0])
+	{
+		char current[sizeof(preview_settings)];
+		char *argv[] = {thumbnail_helper, "--settings", NULL};
+		setting_output(argv, current, sizeof(current));
+		if (current[0] && strcmp(preview_settings, current))
+		{
+			strcpy(preview_settings, current);
+			*previews_changed = 1;
+		}
+	}
+	preview_settings_dirty = 0;
 	pthread_mutex_unlock(&theme_lock);
 	return changed;
+}
+
+struct DesktopSidecar
+{
+	struct stat file;
+};
+
+int mimehost_update_sidecar(struct DesktopSidecar **slot, const char *path)
+{
+	struct stat file;
+	struct DesktopSidecar *previous = *slot;
+
+	if (!path || stat(path, &file) != 0 || !S_ISREG(file.st_mode) || access(path, R_OK) != 0)
+	{
+		if (!previous)
+			return 0;
+		free(previous);
+		*slot = NULL;
+		return 1;
+	}
+	if (previous)
+	{
+		const struct stat *old = &previous->file;
+		if (old->st_dev == file.st_dev && old->st_ino == file.st_ino && old->st_size == file.st_size &&
+			old->st_mtim.tv_sec == file.st_mtim.tv_sec && old->st_mtim.tv_nsec == file.st_mtim.tv_nsec &&
+			old->st_ctim.tv_sec == file.st_ctim.tv_sec && old->st_ctim.tv_nsec == file.st_ctim.tv_nsec)
+			return 0;
+	}
+	else if (!(previous = malloc(sizeof(*previous))))
+		return 0;
+	previous->file = file;
+	*slot = previous;
+	return 1;
 }

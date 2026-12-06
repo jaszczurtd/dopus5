@@ -391,7 +391,7 @@ void function_read_directory(FunctionHandle *handle, Lister *lister, ULONG side,
 #ifdef DOPUS_AXRT
 		if (!(handle->flags & GETDIRF_HOSTCHANGE))
 #endif
-			status_text(lister, GetString(&locale, MSG_READING_DIRECTORY));
+			status_text_side(lister, side, GetString(&locale, MSG_READING_DIRECTORY));
 
 		// Need to do reslection? Asked before the buffer is locked: the lister
 		// may have to finish a refresh that waits for the buffer before it gets

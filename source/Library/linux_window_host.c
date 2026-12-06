@@ -1,9 +1,66 @@
 /* Linux window manager hints for AxRuntime windows. */
 
 #include <stdlib.h>
+#include <stdio.h>
+#include <string.h>
 #include <unistd.h>
 #include <xcb/xcb.h>
 #include "linux_window_host.h"
+
+/* A desktop can publish its new theme through XSettings after it writes
+   dconf. Observe the manager and its serial independently of either file. */
+int linux_window_xsettings_changed(struct LinuxXSettings *settings)
+{
+	if (!settings->connection)
+	{
+		char selection[40];
+		int screen;
+		settings->connection = xcb_connect(NULL, &screen);
+		if (xcb_connection_has_error(settings->connection))
+			return 0;
+		snprintf(selection, sizeof(selection), "_XSETTINGS_S%d", screen);
+		static const char property[] = "_XSETTINGS_SETTINGS";
+		xcb_intern_atom_cookie_t sc = xcb_intern_atom(settings->connection, 0, strlen(selection), selection);
+		xcb_intern_atom_cookie_t pc = xcb_intern_atom(settings->connection, 0, sizeof(property) - 1, property);
+		xcb_intern_atom_reply_t *sel = xcb_intern_atom_reply(settings->connection, sc, NULL);
+		xcb_intern_atom_reply_t *prop = xcb_intern_atom_reply(settings->connection, pc, NULL);
+		settings->selection = sel ? sel->atom : XCB_ATOM_NONE;
+		settings->property = prop ? prop->atom : XCB_ATOM_NONE;
+		free(sel);
+		free(prop);
+	}
+	if (!settings->selection || !settings->property)
+		return 0;
+	xcb_connection_t *c = settings->connection;
+	xcb_get_selection_owner_reply_t *owner =
+		xcb_get_selection_owner_reply(c, xcb_get_selection_owner(c, settings->selection), NULL);
+	if (!owner)
+		return 0;
+	uint64_t stamp = (uint64_t)owner->owner << 32;
+	if (owner->owner)
+	{
+		xcb_get_property_reply_t *rep = xcb_get_property_reply(
+			c, xcb_get_property(c, 0, owner->owner, settings->property, settings->property, 0, 2), NULL);
+		if (rep && rep->format == 8 && xcb_get_property_value_length(rep) == 8)
+		{
+			/* Compare the four serial bytes as written by the manager. */
+			uint32_t serial;
+			memcpy(&serial, (const char *)xcb_get_property_value(rep) + 4, sizeof(serial));
+			stamp |= serial;
+		}
+		free(rep);
+	}
+	free(owner);
+	int changed = stamp != settings->stamp;
+	settings->stamp = stamp;
+	return changed;
+}
+
+void linux_window_end_xsettings(struct LinuxXSettings *settings)
+{
+	if (settings->connection)
+		xcb_disconnect(settings->connection);
+}
 
 static xcb_atom_t window_address_atom(xcb_connection_t *connection)
 {

@@ -22,6 +22,8 @@ modify it under the terms of the AROS Public License version 1.1.
 #include "linux_mime.h"
 #include "linux_mime_host.h"
 #include "linux_launch.h"
+#include "linux_places_host.h"
+#include "linux_thumbnail_host.h"
 
 #define MIME_HEAD 4096
 
@@ -48,12 +50,17 @@ void mime_icons_init(void)
 
 		NewList((struct List *)&mime_icons);
 		InitSemaphore(&mime_lock);
-		mime_ready = TRUE;
 
 		// Icons the theme has only as SVG: the dialog helper of the library
 		// draws them (dopus-dialog --icon)
 		if (linux_host_path("DOpus5:dopus-dialog", renderer, sizeof(renderer)))
 			mimehost_set_renderer(renderer);
+		if (linux_host_path("DOpus5:dopus-thumbnail", renderer, sizeof(renderer)))
+		{
+			mimehost_set_thumbnail_helper(renderer);
+			thumbhost_init(renderer);
+		}
+		mime_ready = TRUE;
 	}
 }
 
@@ -69,21 +76,19 @@ void mime_icons_cleanup(void)
 		FreeDiskObject(mi->source);
 		FreeVec(mi);
 	}
+	mimehost_render_cleanup();
 }
 
-// The loaded theme image for a PNG copy; call with mime_lock held
-static MimeIcon *mime_source(const char *hostpath)
+static MimeIcon *load_image(const char *hostpath)
 {
 	MimeIcon *mi;
-	char name[600], *ext;
+	char *name, *ext;
 	ULONG *argb = 0, *argb2 = 0, width = 0, height = 0;
 	struct DiskObject *source;
 
-	for (mi = (MimeIcon *)mime_icons.mlh_Head; mi->node.mln_Succ; mi = (MimeIcon *)mi->node.mln_Succ)
-		if (!strcmp(mi->path, hostpath))
-			return mi->argb ? mi : 0;
-
 	// icon.library wants the AmigaDOS name without .info; the host root is ROOT:
+	if (hostpath[0] != '/' || !(name = AllocVec(strlen(hostpath) + 5, MEMF_ANY)))
+		return NULL;
 	lsprintf(name, "ROOT:%s", hostpath + 1);
 	if ((ext = isicon(name)))
 		*ext = 0;
@@ -101,6 +106,7 @@ static MimeIcon *mime_source(const char *hostpath)
 					TAG_END);
 	}
 
+	FreeVec(name);
 	// Remember failures too, so the file is not read again
 	if (!(mi = AllocVec(sizeof(MimeIcon) + strlen(hostpath), MEMF_CLEAR)))
 	{
@@ -119,11 +125,30 @@ static MimeIcon *mime_source(const char *hostpath)
 	}
 	else if (source)
 		FreeDiskObject(source);
-	AddTail((struct List *)&mime_icons, (struct Node *)mi);
-	return mi->argb ? mi : 0;
+	return mi;
 }
 
 static struct DiskObject *theme_image_apply(struct DiskObject *icon, const char *hostpath);
+
+struct DiskObject *directory_icon_apply(const char *name, struct DiskObject *icon)
+{
+	const char *names[2];
+	int count = 0;
+	char *path;
+
+	if (!icon || !mime_ready)
+		return icon;
+	if (name && !stricmp(name, "HOME:"))
+		names[count++] = "user-home";
+	else if (name && (path = AllocVec(DOPUS_PATH_SIZE, MEMF_ANY)))
+	{
+		if (linux_host_path(name, path, DOPUS_PATH_SIZE) && (names[count] = placeshost_directory_icon(path)))
+			count++;
+		FreeVec(path);
+	}
+	names[count++] = "folder";
+	return named_icon_apply(icon, names, count);
+}
 
 struct DiskObject *mime_icon_apply(char *name, struct DiskObject *icon)
 {
@@ -146,8 +171,10 @@ struct DiskObject *mime_icon_apply(char *name, struct DiskObject *icon)
 
 	// Protection bits are inverted: a clear E bit means executable
 	is_dir = fib->fib_DirEntryType > 0;
-	is_exec = !is_dir && !(fib->fib_Protection & FIBF_EXECUTE);
-	if (!is_dir && fib->fib_Size != 0 && (file = Open(name, MODE_OLDFILE)))
+	if (is_dir)
+		return directory_icon_apply(name, icon);
+	is_exec = !(fib->fib_Protection & FIBF_EXECUTE);
+	if (fib->fib_Size != 0 && (file = Open(name, MODE_OLDFILE)))
 	{
 		len = Read(file, head, sizeof(head));
 		Close(file);
@@ -180,23 +207,10 @@ struct DiskObject *named_icon_apply(struct DiskObject *icon, const char *const n
 
 // The icon with the image of a cached theme PNG (hostpath): a duplicate that
 // replaces it, or the icon itself when the image does not load
-static struct DiskObject *theme_image_apply(struct DiskObject *icon, const char *hostpath)
+static struct DiskObject *apply_image(struct DiskObject *icon, const MimeIcon *mi)
 {
-	MimeIcon *mi;
 	struct DiskObject *themed;
-	ULONG width = 0, height = 0;
-	ULONG *argb = 0, *argb2 = 0;
-
-	ObtainSemaphore(&mime_lock);
-	if ((mi = mime_source(hostpath)))
-	{
-		argb = mi->argb;
-		argb2 = mi->argb2;
-		width = mi->width;
-		height = mi->height;
-	}
-	ReleaseSemaphore(&mime_lock);
-	if (!mi)
+	if (!mi || !mi->argb)
 		return icon;
 
 	// The icon is already laid out for the screen; a duplicate is not, so it
@@ -206,20 +220,119 @@ static struct DiskObject *theme_image_apply(struct DiskObject *icon, const char 
 	// the selected bitmap of the replaced icon (the Amiga default icon)
 	if (!(themed = DupDiskObject(icon, TAG_END)))
 		return icon;
+	// Any palettized fallback belongs to the old dimensions. icon.library
+	// can derive one from the new ARGB data if a caller requests it.
 	IconControl(themed,
+				ICONCTRLA_SetImageData1,
+				(IPTR)NULL,
+				ICONCTRLA_SetImageData2,
+				(IPTR)NULL,
 				ICONCTRLA_SetWidth,
-				width,
+				mi->width,
 				ICONCTRLA_SetHeight,
-				height,
+				mi->height,
 				ICONCTRLA_SetARGBImageData1,
-				(IPTR)argb,
+				(IPTR)mi->argb,
 				ICONCTRLA_SetARGBImageData2,
-				(IPTR)(argb2 ? argb2 : argb),
+				(IPTR)(mi->argb2 ? mi->argb2 : mi->argb),
 				TAG_END);
-	themed->do_Gadget.Width = width;
-	themed->do_Gadget.Height = height;
+	themed->do_Gadget.Width = mi->width;
+	themed->do_Gadget.Height = mi->height;
 	if (GUI->screen_pointer)
 		LayoutIconA(themed, GUI->screen_pointer, 0);
 	FreeCachedDiskObject(icon);
 	return themed;
+}
+
+static struct DiskObject *theme_image_apply(struct DiskObject *icon, const char *hostpath)
+{
+	MimeIcon *mi;
+	ObtainSemaphore(&mime_lock);
+	for (mi = (MimeIcon *)mime_icons.mlh_Head; mi->node.mln_Succ; mi = (MimeIcon *)mi->node.mln_Succ)
+		if (!strcmp(mi->path, hostpath))
+			break;
+	if (!mi->node.mln_Succ && (mi = load_image(hostpath)))
+	{
+		AddTail((struct List *)&mime_icons, (struct Node *)mi);
+		mimehost_render_loaded(hostpath);
+	}
+	ReleaseSemaphore(&mime_lock);
+	return apply_image(icon, mi);
+}
+
+/* The current directory is the object's parent. Resolve the sidecar itself
+   so AmigaDOS also finds differently cased names and siblings of links. */
+BOOL desktop_sidecar_changed(BackdropObject *object)
+{
+	char *name, *host;
+	BOOL changed = FALSE;
+
+	if ((name = AllocVec(strlen(object->name) + sizeof(".info") + DOPUS_PATH_SIZE, MEMF_ANY)))
+	{
+		lsprintf(name, "%s.info", (IPTR)object->name);
+		host = name + strlen(name) + 1;
+		changed = mimehost_update_sidecar(&object->sidecar, linux_host_path(name, host, DOPUS_PATH_SIZE) ? host : NULL);
+		FreeVec(name);
+	}
+	return changed;
+}
+
+/* The caller holds the desktop object list and is in the desktop directory.
+   The helper runs independently; this only applies an available result. */
+void desktop_thumbnail_update(BackdropInfo *info, BackdropObject *object, BOOL show)
+{
+	char *path;
+	int changed;
+
+	if (!object->icon || !(path = AllocVec(DOPUS_PATH_SIZE, MEMF_ANY)))
+		return;
+	if (desktop_sidecar_changed(object))
+	{
+		if (show && info->window)
+			backdrop_erase_icon(info, object, 0);
+		backdrop_get_icon(info, object, GETICON_SAVE_POS);
+		if (show && info->window && object->icon)
+			backdrop_render_object(info, object, BRENDERF_CLIP);
+	}
+	if (!(object->flags & BDOF_FAKE_ICON) || !object->icon || object->icon->do_Type == WBDRAWER)
+	{
+		thumbhost_release(object->thumbnail);
+		object->thumbnail = NULL;
+		FreeVec(path);
+		return;
+	}
+	changed = linux_host_path(object->name, path, DOPUS_PATH_SIZE)
+				  ? thumbhost_request(&object->thumbnail, path, path, DOPUS_PATH_SIZE)
+				  : 0;
+	if (changed)
+	{
+		MimeIcon *image = changed > 0 ? load_image(path) : NULL;
+		if (show && info->window)
+			backdrop_erase_icon(info, object, 0);
+		if (image && image->source)
+		{
+			struct DiskObject *old = object->icon;
+			object->icon = apply_image(old, image);
+			if (old != object->icon)
+			{
+				if (object->thumbnail_source)
+					FreeDiskObject(object->thumbnail_source);
+				object->thumbnail_source = image->source;
+				image->source = NULL;
+				backdrop_get_icon(info, object, GETICON_KEEP | GETICON_POS_ONLY | GETICON_SAVE_POS);
+				backdrop_get_masks(object);
+			}
+		}
+		else
+			backdrop_get_icon(info, object, GETICON_SAVE_POS);
+		if (image)
+		{
+			if (image->source)
+				FreeDiskObject(image->source);
+			FreeVec(image);
+		}
+		if (show && info->window && object->icon)
+			backdrop_render_object(info, object, BRENDERF_CLIP);
+	}
+	FreeVec(path);
 }

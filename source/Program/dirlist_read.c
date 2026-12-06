@@ -24,14 +24,15 @@ For more information on Directory Opus for Windows please see:
 #include "dopus.h"
 
 // Launches read directory function for a lister
-void read_directory(Lister *lister, char *path, int flags)
+BOOL read_directory(Lister *lister, char *path, int flags)
 {
 	// Check path for FTP
 	if (!(lister_check_ftp(lister, path)))
 	{
 		// Launch read function
-		function_launch(FUNCTION_READ_DIRECTORY, 0, 0, flags, lister, 0, path, 0, 0, 0, 0);
+		return function_launch(FUNCTION_READ_DIRECTORY, 0, 0, flags, lister, 0, path, 0, 0, 0, 0);
 	}
+	return TRUE;
 }
 
 // Create a new lister and read a directory into it

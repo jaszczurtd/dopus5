@@ -486,7 +486,6 @@ FunctionHandle *function_new_handle(struct MsgPort *, BOOL);
 void function_handle_init(FunctionHandle *, BOOL);
 void function_free(FunctionHandle *);
 BOOL function_check_abort(FunctionHandle *);
-Lister *function_valid_lister(FunctionHandle *handle, Lister *lister);
 BOOL function_lock_paths(FunctionHandle *handle, PathList *, int);
 void function_unlock_paths(FunctionHandle *handle, PathList *, int);
 

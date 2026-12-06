@@ -12,4 +12,13 @@ struct xcb_connection_t *linux_window_resize_pointer(struct xcb_connection_t *co
 													 int host_frame);
 void linux_window_end_resize(struct xcb_connection_t *connection);
 
+struct LinuxXSettings
+{
+	struct xcb_connection_t *connection;
+	uint32_t selection, property;
+	uint64_t stamp;
+};
+int linux_window_xsettings_changed(struct LinuxXSettings *settings);
+void linux_window_end_xsettings(struct LinuxXSettings *settings);
+
 #endif

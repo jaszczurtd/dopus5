@@ -17,7 +17,7 @@ include $(AXRT_TOP)/axrt.mk
 # The dialog helper of linux_dialog.c: a Linux program with GTK 3, built with
 # the host compiler (no AxRT)
 HELPER := $(DESTDIR)/dopus-dialog
-all : $(HELPER)
+all : $(HELPER) $(DESTDIR)/dopus-thumbnail
 X11_KEYMAP := ../../third_party/AxRuntime/arch/all-hosted/hidd/x11
 RAW_KEYS := ../../third_party/AxRuntime/rom/devs/keyboard
 $(HELPER) : linux_dialog_helper.c linux_dialog_key.c linux_dialog_key.h linux_dialog_host.h linux_filechooser_protocol.h \
@@ -26,3 +26,8 @@ $(HELPER) : linux_dialog_helper.c linux_dialog_key.c linux_dialog_key.h linux_di
 	@mkdir -p $(DESTDIR)
 	@echo ">>>>>Compiling $<"
 	@gcc -O2 -g -Wall -Wextra -I$(X11_KEYMAP) -I$(RAW_KEYS) -o $@ $< linux_dialog_key.c $$(pkg-config --cflags --libs gtk+-3.0 x11)
+
+$(DESTDIR)/dopus-thumbnail : linux_thumbnail.c
+	@mkdir -p $(DESTDIR)
+	@echo ">>>>>Compiling $<"
+	@gcc -O2 -g -Wall -Wextra -o $@ $< $$(pkg-config --cflags --libs gio-2.0 cinnamon-desktop)

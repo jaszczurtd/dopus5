@@ -73,6 +73,10 @@ void quit(BOOL script)
 		if (script)
 			RunScript(SCRIPT_SHUTDOWN, 0);
 
+#ifdef DOPUS_AXRT
+		if (script)
+			session_begin_listers(environment);
+#endif
 		// Set quit flag
 		DOPUS_ATOMIC_OR(GUI->flags, GUIF_PENDING_QUIT);
 
@@ -81,6 +85,10 @@ void quit(BOOL script)
 
 		// Shut the display down
 		close_display(CLOSE_ALL, TRUE);
+#ifdef DOPUS_AXRT
+		if (script)
+			session_end_listers();
+#endif
 
 		// Stop notifications
 		stop_file_notify(GUI->pattern_notify);

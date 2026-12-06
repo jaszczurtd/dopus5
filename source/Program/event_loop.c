@@ -503,6 +503,12 @@ void event_loop()
 				break;
 
 			// Refresh drives
+#ifdef DOPUS_AXRT
+			case MAINCMD_THUMBNAILS_READY:
+				if (GUI->window)
+					StartTimer(desktop_timer, 0, 100000);
+				break;
+#endif
 			case MAINCMD_REFRESH_DRIVES:
 
 				// Update device list

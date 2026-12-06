@@ -1070,6 +1070,26 @@ static int render_icon(int argc, char **argv)
 	return 1;
 }
 
+/* GTK chooses from all names in the active theme before trying its parents.
+   Return its chosen source; the host caches it as an icon.library PNG. */
+static int theme_icon_file(int argc, char **argv)
+{
+	GtkIconInfo *icon;
+	const char *file;
+
+	if (argc < 4 || !gtk_init_check(NULL, NULL))
+		return 1;
+	icon = gtk_icon_theme_choose_icon(
+		gtk_icon_theme_get_default(), (const gchar **)argv + 3, atoi(argv[2]), GTK_ICON_LOOKUP_FORCE_SIZE);
+	if (!icon)
+		return 1;
+	file = gtk_icon_info_get_filename(icon);
+	if (file && file[0] == '/')
+		puts(file);
+	g_object_unref(icon);
+	return 0;
+}
+
 /************************************ File chooser ************************************/
 
 /* The ASL caller is already waiting on this socket. Bound the wait so a
@@ -2838,6 +2858,20 @@ int main(int argc, char **argv)
 
 	if (argc > 1 && !strcmp(argv[1], "--icon"))
 		return render_icon(argc, argv);
+	if (argc > 1 && !strcmp(argv[1], "--icon-file"))
+		return theme_icon_file(argc, argv);
+	if (argc == 2 && !strcmp(argv[1], "--icon-theme"))
+	{
+		gchar *name = NULL;
+		if (!gtk_init_check(NULL, NULL))
+			return 1;
+		g_object_get(gtk_settings_get_default(), "gtk-icon-theme-name", &name, NULL);
+		if (!name)
+			return 1;
+		puts(name);
+		g_free(name);
+		return 0;
+	}
 	if (!read_request())
 		return 1;
 	g_set_prgname("dopus-dialog");

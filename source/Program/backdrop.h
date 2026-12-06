@@ -65,6 +65,11 @@ typedef struct _BackdropObject
 #else
 	unsigned long size;	 // File size
 #endif
+#ifdef DOPUS_AXRT
+	struct DesktopThumbnail *thumbnail;
+	struct DiskObject *thumbnail_source;
+	struct DesktopSidecar *sidecar;
+#endif
 } BackdropObject;
 
 typedef struct _BackdropInfo

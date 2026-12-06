@@ -11,6 +11,8 @@ modify it under the terms of the AROS Public License version 1.1.
 #ifndef LINUX_SESSION_HOST_H
 #define LINUX_SESSION_HOST_H
 
+#include <stddef.h>
+
 /* Catches SIGTERM, SIGINT and SIGHUP and opens the mount table; returns 0
    when the signals are caught */
 int session_host_init(void);
@@ -27,5 +29,10 @@ int session_host_wait(int timeout_ms);
 
 /* Ends a session_host_wait() without a signal */
 void session_host_stop(void);
+
+// The session beside an Environment, in .sessions/. For a write, reserve a
+// unique temporary file in that same directory so publication is atomic.
+int session_host_lister_path(const char *profile, char *path, char *temporary, size_t capacity);
+int session_host_publish_listers(const char *temporary, const char *path, int complete);
 
 #endif

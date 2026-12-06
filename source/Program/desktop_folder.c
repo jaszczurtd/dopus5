@@ -22,6 +22,9 @@ For more information on Directory Opus for Windows please see:
 */
 
 #include "dopus.h"
+#ifdef DOPUS_AXRT
+	#include "linux_mime.h"
+#endif
 
 short read_desktop_folder(BackdropInfo *info, BOOL show)
 {
@@ -103,6 +106,9 @@ short read_desktop_folder(BackdropInfo *info, BOOL show)
 				{
 					// Mark as ok
 					icon->flags |= BDOF_OK;
+#ifdef DOPUS_AXRT
+					desktop_thumbnail_update(info, icon, show);
+#endif
 					break;
 				}
 
@@ -140,6 +146,9 @@ short read_desktop_folder(BackdropInfo *info, BOOL show)
 					// Position icon if showing
 					if (show)
 						backdrop_place_object(info, icon);
+#ifdef DOPUS_AXRT
+					desktop_thumbnail_update(info, icon, show);
+#endif
 				}
 			}
 		}

@@ -26,8 +26,10 @@ For more information on Directory Opus for Windows please see:
 #include "dopus.h"
 #ifdef DOPUS_AXRT
 	#include "linux_mime.h"
+	#include "linux_mime_host.h"
 	#include "linux_places.h"
 	#include "linux_places_host.h"
+	#include "linux_thumbnail_host.h"
 #endif
 
 // Create a new backdrop handle
@@ -306,6 +308,12 @@ void backdrop_remove_object(BackdropInfo *info, BackdropObject *object)
 	// Not an appicon? Free icon
 	if (object->type != BDO_APP_ICON && object->icon)
 		backdrop_free_icon(info, object->icon);
+#ifdef DOPUS_AXRT
+	if (object->thumbnail_source)
+		FreeDiskObject(object->thumbnail_source);
+	thumbhost_release(object->thumbnail);
+	mimehost_update_sidecar(&object->sidecar, NULL);
+#endif
 
 	// Mask plane?
 	for (a = 0; a < 2; a++)
@@ -371,6 +379,14 @@ void backdrop_get_icon(BackdropInfo *info, BackdropObject *object, short flags)
 			// Free icon
 			backdrop_free_icon(info, object->icon);
 			object->icon = 0;
+#ifdef DOPUS_AXRT
+			if (object->thumbnail_source)
+			{
+				FreeDiskObject(object->thumbnail_source);
+				object->thumbnail_source = NULL;
+				thumbhost_reapply(object->thumbnail);
+			}
+#endif
 			had_icon = 0;
 
 			// We'll be getting a new one
@@ -394,7 +410,15 @@ void backdrop_get_icon(BackdropInfo *info, BackdropObject *object, short flags)
 		{
 			// Get default drawer icon
 			if (!object->icon)
+			{
 				object->icon = GetCachedDefDiskObject(WBDRAWER);
+#ifdef DOPUS_AXRT
+				if ((object->flags & BDOF_ASSIGN) && places_is_medium(object->device_name))
+					object->icon = backdrop_linux_volume_icon(object, object->icon);
+				else
+					object->icon = directory_icon_apply(object->device_name, object->icon);
+#endif
+			}
 		}
 
 		// Get lock on directory
@@ -523,6 +547,13 @@ void backdrop_get_icon(BackdropInfo *info, BackdropObject *object, short flags)
 				if (!object->icon)
 				{
 					short fake = 0;
+#ifdef DOPUS_AXRT
+					if (object->flags & BDOF_DESKTOP_FOLDER)
+					{
+						desktop_sidecar_changed(object);
+						object->flags &= ~BDOF_FAKE_ICON;
+					}
+#endif
 
 					// Want real icon?
 					if (flags & GETICON_FAIL)

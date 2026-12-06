@@ -24,12 +24,13 @@ For more information on Directory Opus for Windows please see:
 */
 
 #include "dopus.h"
+#ifdef DOPUS_AXRT
+	#include "linux_session.h"
+#endif
 
-// Create a new lister
-Lister *lister_new(Cfg_Lister *cfg_lister)
+static Lister *lister_alloc(Cfg_Lister *cfg_lister)
 {
 	Lister *lister;
-	IPCData *ipc;
 
 	// Allocate new lister structure
 	if (!(lister = AllocVec(sizeof(Lister), MEMF_CLEAR)) || !(lister->memory = NewMemHandle(1500, 400, MEMF_CLEAR)) ||
@@ -101,7 +102,12 @@ Lister *lister_new(Cfg_Lister *cfg_lister)
 	// Set refresh callback
 	lister->backdrop_info->callback = GET_CALLBACK(lister_refresh_callback);
 
-	// Start lister process
+	return lister;
+}
+
+static Lister *lister_start(Lister *lister)
+{
+	IPCData *ipc;
 	if (!(IPC_Launch(&GUI->lister_list,
 					 &ipc,
 					 "dopus_lister",
@@ -118,11 +124,34 @@ Lister *lister_new(Cfg_Lister *cfg_lister)
 	return lister;
 }
 
+Lister *lister_new(Cfg_Lister *cfg)
+{
+	Lister *lister = lister_alloc(cfg);
+	return lister ? lister_start(lister) : NULL;
+}
+
+#ifdef DOPUS_AXRT
+void lister_new_from_session(Cfg_Lister *cfg, struct SessionPanel *panel)
+{
+	Lister *lister = lister_alloc(cfg);
+	if (lister)
+	{
+		lister->session_panel = panel;
+		lister_start(lister);
+	}
+	else
+		FreeVec(panel);
+}
+#endif
+
 // Free lister data
 void lister_free(Lister *lister)
 {
 	if (lister)
 	{
+#ifdef DOPUS_AXRT
+		FreeVec(lister->session_panel);
+#endif
 		FreeMemHandle(lister->progress_memory);
 		backdrop_free(lister->backdrop_info);
 		FreeDosObject(DOS_FIB, lister->fib);

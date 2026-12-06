@@ -14,11 +14,11 @@ THEME=${XDG_DATA_DIRS%%:*}/icons/hicolor
 CACHE=$HOME/.cache/dopus5/mime-icons
 # the icons of the types of these files (the fixture also has icons of
 # devices and programs, which the desktop shows)
-MIME_ICONS=" text-x-generic image-x-generic application-x-executable application-x-generic text-x-script folder "
+MIME_ICONS=" text-x-generic image-x-generic application-x-executable application-x-generic text-x-script folder folder-documents "
 
 # run-tests.sh starts DOpus again for the memcheck part with the same HOME:
 # without the copies of the previous part, the cache shows this part's work
-rm -rf "$M" "$CACHE"; mkdir -p "$M/drawer"
+rm -rf "$M" "$CACHE"; mkdir -p "$M/drawer" "$M/ordinary"
 echo "plain text" > "$M/note.txt"; echo "more text" > "$M/readme.txt"
 python3 "$T/theme.py" png "$M/picture.png"
 printf '#!/bin/sh\necho hi\n' > "$M/script.sh"; chmod +x "$M/script.sh"
@@ -61,12 +61,14 @@ for f in "$CACHE"/*.info; do
     for t in "$THEME"/48x48/*/*.png; do cmp -s "$f" "$t" && hit=0 && break; done
     strange=$((strange + hit))
 done
-step "theme icons copied for DOpus ($n)" "$([[ $n -ge 6 && $strange == 0 ]] && echo 0 || echo 1)" "($strange not from the theme)"
+step "theme icons copied for DOpus ($n)" "$([[ $n -ge 7 && $strange == 0 ]] && echo 0 || echo 1)" "($strange not from the theme)"
 
 shot=$TEST_WORK/mimeicons.xwd
-xwd -root -silent > "$shot"
-missing=$(python3 "$T/theme.py" count "$shot" |
-    awk -v want="$MIME_ICONS" 'index(want, " " $1 " ") && $2 < 600 { printf " %s:%s", $1, $2 }')
+missing=window
+if [[ -n $win ]] && xwd -silent -id "$win" > "$shot"; then
+    missing=$(python3 "$T/theme.py" count "$shot" |
+        awk -v want="$MIME_ICONS" 'index(want, " " $1 " ") && $2 < 600 { printf " %s:%s", $1, $2 }')
+fi
 step "theme icons on the screen" "$([[ -z $missing ]] && echo 0 || echo 1)" "(too few pixels:$missing)"
 
 if [[ -n $win ]]; then

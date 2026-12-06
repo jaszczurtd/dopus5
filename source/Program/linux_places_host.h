@@ -13,6 +13,8 @@ modify it under the terms of the AROS Public License version 1.1.
    $HOME/.config), else $HOME/Desktop for DESKTOP. 0 when there is none or
    it does not fit; the directory may not exist. */
 int placeshost_user_dir(const char *key, char *out, int len);
+/* Icon name of the home or an XDG user directory, NULL for an ordinary folder. */
+const char *placeshost_directory_icon(const char *path);
 
 /* Host directory of RAM: when the runtime put it on a directory of the host
    (RAM Disk: shared with Linux programs), from AXRT_RAM_MOUNT; 0 when RAM:

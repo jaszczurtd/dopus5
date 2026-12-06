@@ -70,6 +70,7 @@ static inline BOOL places_media_dir(const char *path)
 // Names (without colon) of the assigns made for mounted media, at most max;
 // the desktop shows them as disks (backdrop_devices.c)
 short places_media(char names[][PLACES_NAME_LEN], short max);
+BOOL places_is_medium(const char *name);
 
 // The kind of drive of a volume of the desktop (device_name: its name with
 // the colon): PLACESHOST_USB, _OPTICAL or _REMOVABLE (linux_places_host.h)
