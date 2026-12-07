@@ -2,6 +2,7 @@
 #include <gdk-pixbuf/gdk-pixbuf.h>
 #include <glib/gstdio.h>
 #include <string.h>
+#include <unistd.h>
 
 static GdkPixbuf *render(char **args, const char *path, gboolean expected)
 {
@@ -42,19 +43,6 @@ int main(int argc, char **argv)
 	g_assert_cmpint(gdk_pixbuf_get_height(image), ==, 24);
 	g_assert_cmpmem(pixel(image, 24, 12), 3, "\x20\x60\xb0", 3);
 
-	/* Two red MPEG-1 frames (64x32, libavcodec's mpeg1video encoder). */
-	gsize length;
-	g_autofree guchar *mpeg = g_base64_decode(
-		"AAABswQAIBP//+AYAAABuAAIAEAAAAEAAA//+AAAAQET8hSlL5m/cLlKUiLlKUiLlKUiIAAAAQIT"
-		"8hSlL5m/cLlKUiLlKUiLlKUiIAAAAQAAV//4gAAAAQESdHAAAAECEnRw",
-		&length);
-	g_assert_true(g_file_set_contents(movie, (const char *)mpeg, length, NULL));
-	g_autoptr(GdkPixbuf) frame = render(args, movie, TRUE);
-	const guchar *centre = pixel(frame, gdk_pixbuf_get_width(frame) / 2, gdk_pixbuf_get_height(frame) / 2);
-	g_assert_cmpint(centre[0], >, 200);
-	g_assert_cmpint(centre[1], <, 40);
-	g_assert_cmpint(centre[2], <, 40);
-
 	g_assert_true(g_file_set_contents(note, "MMMMMM", -1, NULL));
 	g_autoptr(GdkPixbuf) first = render(args, note, TRUE);
 	g_assert_true(g_file_set_contents(note, "iiiiii", -1, NULL));
@@ -74,6 +62,33 @@ int main(int argc, char **argv)
 	g_assert_cmpint(different, >, 10);
 	g_assert_true(g_file_set_contents(note, "binary\0data", 11, NULL));
 	render(args, note, FALSE);
+
+	/* Two red MPEG-1 frames (64x32, libavcodec's mpeg1video encoder). */
+	gsize length;
+	g_autofree guchar *mpeg = g_base64_decode(
+		"AAABswQAIBP//+AYAAABuAAIAEAAAAEAAA//+AAAAQET8hSlL5m/cLlKUiLlKUiLlKUiIAAAAQIT"
+		"8hSlL5m/cLlKUiLlKUiLlKUiIAAAAQAAV//4gAAAAQESdHAAAAECEnRw",
+		&length);
+	g_assert_true(g_file_set_contents(movie, (const char *)mpeg, length, NULL));
+	/* The lister's sampler works even without a registered desktop
+	   thumbnailer. MIME types and preferences still come from the system. */
+	g_autofree char *data = g_build_filename(argv[2], "data", NULL);
+	g_assert_cmpint(g_mkdir(data, 0700), ==, 0);
+	g_autofree char *mime = g_build_filename(data, "mime", NULL);
+	g_autofree char *glib = g_build_filename(data, "glib-2.0", NULL);
+	g_assert_cmpint(g_mkdir(glib, 0700), ==, 0);
+	g_autofree char *schemas = g_build_filename(glib, "schemas", NULL);
+	g_assert_cmpint(symlink("/usr/share/mime", mime), ==, 0);
+	g_assert_cmpint(symlink("/usr/share/glib-2.0/schemas", schemas), ==, 0);
+	g_setenv("XDG_DATA_HOME", data, TRUE);
+	g_setenv("XDG_DATA_DIRS", data, TRUE);
+	g_autoptr(GdkPixbuf) frame = render(args, movie, TRUE);
+	g_assert_cmpint(g_unlink(mime), ==, 0);
+	g_assert_cmpint(g_unlink(schemas), ==, 0);
+	const guchar *centre = pixel(frame, gdk_pixbuf_get_width(frame) / 2, gdk_pixbuf_get_height(frame) / 2);
+	g_assert_cmpint(centre[0], >, 200);
+	g_assert_cmpint(centre[1], <, 40);
+	g_assert_cmpint(centre[2], <, 40);
 	g_print("result: PASS\n");
 	return 0;
 }

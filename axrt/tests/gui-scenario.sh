@@ -159,7 +159,7 @@ A=$M/archive-formats
 mkdir -p "$A/source/nested"
 printf 'selected payload\n' > "$A/source/nested/child.txt"
 printf 'unselected payload\n' > "$A/source/nested/other.txt"
-for format in zip 7z tar tar.gz gz xz; do
+for format in zip 7z tar tar.gz gz xz rar rar5; do
     mkdir -p "$A/src-$format" "$A/dst-$format"
     source=$A/src-$format
     archive=$source/item.$format
@@ -168,13 +168,31 @@ for format in zip 7z tar tar.gz gz xz; do
         tar.gz) tar -czf "$archive" -C "$A/source" nested ;;
         gz) gzip -c "$A/source/nested/child.txt" > "$archive" ;;
         xz) xz -c "$A/source/nested/child.txt" > "$archive" ;;
+        # Two stored members with no explicit directory entry. RAR4 has a
+        # Windows UTF-16 directory name, and RAR5 a UTF-8 file name.
+        rar) base64 -d > "$archive" <<'RAR4'
+UmFyIRoHAM+QcwAADQAAAAAAAADUqXQAglAAEQAAABEAAAACKzgNZwAAAVwdMDAAIAAAAHpv
+bGNcY2hpbGQudHh0AACqfAHzAEIBBwGqXABjAGgAaQCqbABkAC4AdACqeAB0AHNlbGVjdGVk
+IHBheWxvYWQKZJl0AIJQABMAAAATAAAAAqz2SMwAAAFcHTAwACAAAAB6b2xjXG90aGVyLnR4
+dAAAqnwB8wBCAQcBqlwAbwB0AGgAqmUAcgAuAHQAqngAdAB1bnNlbGVjdGVkIHBheWxvYWQK
+xD17AEAHAA==
+RAR4
+            ;;
+        rar5) base64 -d > "$source/item 5.rar" <<'RAR5'
+UmFyIRoHAQDFGjMyAwEAACkpBo8fAgIRBBGkgwIrOA1nAAEQbmVzdGVkL2NoaWxkLnR4dHNlbGVj
+dGVkIHBheWxvYWQKVO8UkSICAhMEE6SDAqz2SMwAARNuZXN0ZWQvxbzDs8WCxIcudHh0dW5zZWxl
+Y3RlZCBwYXlsb2FkChmyOjUDBQAA
+RAR5
+            ;;
         *) bsdtar -a -cf "$archive" -C "$A/source" nested ;;
     esac
 done
 
-for format in zip 7z tar tar.gz gz xz; do
+for format in zip 7z tar tar.gz gz xz rar rar5; do
     source=$A/src-$format
     dest=$A/dst-$format
+    archive=item.$format
+    [[ $format == rar5 ]] && archive='item 5.rar'
     if ! goto_dir right "$dest" || ! goto_dir left "$source"; then
         step "$format: open the source and destination listers" 1
         continue
@@ -182,7 +200,7 @@ for format in zip 7z tar tar.gz gz xz; do
     read -r left _ <<< "$(lister_window left)"
     before=$(windows_now)
     opened_format() {
-        [[ $(xd getwindowname "$left") == "XADopus: item.$format" && $(windows_now) == "$before" ]]
+        [[ $(xd getwindowname "$left") == "XADopus: $archive" && $(windows_now) == "$before" ]]
     }
     double_row "$ROW1"
     r=1; wait_until "$(scaled 10)" opened_format && r=0

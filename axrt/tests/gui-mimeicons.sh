@@ -23,7 +23,7 @@ printf '#!/bin/sh\necho hi\n' > "$M/script.sh"; chmod +x "$M/script.sh"
 cp /bin/true "$M/program"
 binary_file "$M/blob.bin" 3000
 
-# a new lister in icon mode with Show All; the two listers of the other
+# a new lister in icon mode with default settings; the two listers of the other
 # tests stay as they are
 before=$(xd search --onlyvisible --name "" 2>/dev/null | sort)
 # new_lister: a window larger than 200x200 that was not there before the
@@ -41,7 +41,7 @@ new_lister() {
 }
 cache_filled() { [[ -n $(ls "$CACHE" 2>/dev/null) ]]; }
 win=""
-dopus_cmd "+ScanDir $(aros_path "$M")/ NEW MODE=ICON SHOWALL"
+dopus_cmd "+ScanDir $(aros_path "$M")/ NEW MODE=ICON"
 # under memcheck the lister opens and the first icons arrive seconds after
 # the command; DOpus then reads the icons in the background and draws them
 wait_until "$(scaled 30)" new_lister

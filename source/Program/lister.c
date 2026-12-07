@@ -263,6 +263,9 @@ void lister_update(Lister *lister)
 			lister->lister->lister.flags |= DLSTF_SHOW_ALL;
 		else
 			lister->lister->lister.flags &= ~DLSTF_SHOW_ALL;
+#ifdef DOPUS_AXRT
+		lister->lister->lister.flags |= DLSTF_AXRT_SHOW_ALL_SET;
+#endif
 
 		// Update position in configuration structure
 		lister->lister->lister.pos[0] = lister->dimensions.wd_Normal;

@@ -81,6 +81,9 @@ void lister_get_icons(FunctionHandle *handle, Lister *lister, char *add_name, sh
 	char *path;
 	struct MsgPort *icon_reply_port = 0;
 	long icons_pending = 0;
+#ifdef DOPUS_AXRT
+	BOOL place_visible = FALSE;
+#endif
 
 	// Initialise positions
 	info->last_x_pos = 0;
@@ -118,6 +121,14 @@ void lister_get_icons(FunctionHandle *handle, Lister *lister, char *add_name, sh
 	// to the synchronous REPLY_NO_PORT path below.
 	if (handle && (icon_reply_port = CreateMsgPort()))
 		icon_reply_port->mp_Node.ln_Pri = PORT_ASYNC_MAGIC;
+
+#ifdef DOPUS_AXRT
+	// Give the first screen of a new directory positions as icons arrive.
+	// A reread keeps the current layout until the replacement is ready.
+	lock_listlock(&info->objects, 0);
+	place_visible = !add_name && IsListEmpty(&info->objects.list);
+	unlock_listlock(&info->objects);
+#endif
 
 	// If not adding a specific file, get first entry
 	if (!add_name && !((entry = (DirEntry *)buffer->entry_list.mlh_Head)->de_Node.dn_Succ))
@@ -213,6 +224,9 @@ void lister_get_icons(FunctionHandle *handle, Lister *lister, char *add_name, sh
 				if (!object)
 				{
 					BOOL show_icon = 0;
+#ifdef DOPUS_AXRT
+					BOOL provisional = FALSE;
+#endif
 
 					// Lock icon list for writing
 					lock_listlock(&info->objects, 1);
@@ -222,10 +236,14 @@ void lister_get_icons(FunctionHandle *handle, Lister *lister, char *add_name, sh
 					{
 						BPTR file;
 						D_S(struct FileInfoBlock, fib)
-						DirEntry *fent;
+						DirEntry *fent = 0;
 
 						// Try and find entry in buffer
-						if (!add_name && ((fent = find_entry(&buffer->entry_list, name, 0, 0)) ||
+#ifdef DOPUS_AXRT
+						if (!add_name && !strcmp(name, ptr))
+							fent = entry;
+#endif
+						if (!add_name && (fent || (fent = find_entry(&buffer->entry_list, name, 0, 0)) ||
 										  (fent = find_entry(&buffer->reject_list, name, 0, 0))))
 						{
 							// Fill out date and size
@@ -280,13 +298,29 @@ void lister_get_icons(FunctionHandle *handle, Lister *lister, char *add_name, sh
 						{
 							++count;
 
+#ifdef DOPUS_AXRT
+							if (!(object->flags & BDOF_NO_POSITION))
+								object->flags |= BDOF_LISTER_PINNED;
+							else if (place_visible)
+							{
+								GetSemaphore(&info->window_lock, SEMF_EXCLUSIVE, 0);
+								place_visible = info->window != NULL;
+								if (place_visible)
+								{
+									backdrop_place_object(info, object);
+									place_visible = object->show_rect.MinY <= info->size.MaxY;
+									provisional = place_visible;
+								}
+								if (!place_visible)
+									object->flags |= BDOF_NO_POSITION;
+								FreeSemaphore(&info->window_lock);
+							}
+#endif
+
 							// Shown now if it has a position. Until the lister has drawn it,
 							// other redraws leave it out, or it would be drawn twice
 							if (!(object->flags & BDOF_NO_POSITION))
 							{
-#ifdef DOPUS_AXRT
-								object->flags |= BDOF_LISTER_PINNED;
-#endif
 								// Newest on top: it is drawn over the others, and the head
 								// of the list is drawn last and hit first. Icons without a
 								// position stay in directory order for the cleanup
@@ -310,7 +344,13 @@ void lister_get_icons(FunctionHandle *handle, Lister *lister, char *add_name, sh
 
 						if (handle)
 						{
-							if (icon_reply_port)
+							// Draw the provisional icons before loading the next file.
+							// Its I/O may hold the object list for a long time.
+							if (icon_reply_port
+#ifdef DOPUS_AXRT
+								&& !provisional
+#endif
+							)
 							{
 								if ((queued = (IPC_Command(lister->ipc, LISTER_SHOW_ICON, 0, object, 0, icon_reply_port) != 0)))
 									++icons_pending;

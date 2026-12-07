@@ -1,7 +1,9 @@
 /* Linux archive reader for the XAD lister. XAD still owns the file list,
  * destination, progress hook and overwrite decisions. */
+#define _GNU_SOURCE
 #include <archive.h>
 #include <archive_entry.h>
+#include <locale.h>
 #include <stdint.h>
 #include <stdio.h>
 
@@ -10,11 +12,25 @@
 struct linux_archive
 {
 	struct archive *reader;
+	locale_t utf8;
 	BPTR file;
 	uint64_t ordinal;
 	char buffer[32768];
 	unsigned char output[32768];
 };
+
+static int next_header(struct linux_archive *input, struct archive_entry **entry, const char **name)
+{
+	/* libarchive converts Unicode archive names to the calling
+	   thread's locale, which can still be C under AxRuntime. */
+	locale_t previous = input->utf8 ? uselocale(input->utf8) : (locale_t)0;
+	int result = archive_read_next_header(input->reader, entry);
+	if (name)
+		*name = result == ARCHIVE_OK ? archive_entry_pathname(*entry) : NULL;
+	if (previous)
+		uselocale(previous);
+	return result;
+}
 
 static la_ssize_t read_archive(struct archive *reader, void *arg, const void **buffer)
 {
@@ -68,6 +84,8 @@ static void close_linux_archive(struct xadArchiveInfo *info)
 
 	if (input->reader)
 		archive_read_free(input->reader);
+	if (input->utf8)
+		freelocale(input->utf8);
 	Close(input->file);
 	FreeVec(input);
 	info->xai_PrivateClient = NULL;
@@ -89,7 +107,7 @@ static xadERROR extract_linux_entry(struct xadArchiveInfo *info)
 	}
 	do
 	{
-		if (archive_read_next_header(input->reader, &entry) != ARCHIVE_OK)
+		if (next_header(input, &entry, NULL) != ARCHIVE_OK)
 			return XADERR_DECRUNCH;
 		++input->ordinal;
 	} while (input->ordinal < target);
@@ -166,10 +184,12 @@ xadERROR xad_linux_open(struct xadArchiveInfo *info, const char *path)
 
 	info->xai_Client = &linux_archive_client;
 	info->xai_PrivateClient = input;
+	input->utf8 = newlocale(LC_CTYPE_MASK, "C.UTF-8", (locale_t)0);
 	error = start_reader(input);
 	if (!error)
 	{
-		result = archive_read_next_header(input->reader, &entry);
+		const char *name;
+		result = next_header(input, &entry, &name);
 		format = archive_format(input->reader) & ARCHIVE_FORMAT_BASE_MASK;
 		filter = archive_filter_code(input->reader, 0);
 
@@ -183,7 +203,6 @@ xadERROR xad_linux_open(struct xadArchiveInfo *info, const char *path)
 		{
 			while (result == ARCHIVE_OK)
 			{
-				const char *name = archive_entry_pathname(entry);
 				size_t length = name ? strlen(name) : 0;
 
 				if (format == ARCHIVE_FORMAT_RAW)
@@ -196,7 +215,7 @@ xadERROR xad_linux_open(struct xadArchiveInfo *info, const char *path)
 				++input->ordinal;
 				if (length && (error = add_linux_entry(info, entry, name, length, input->ordinal)))
 					break;
-				result = archive_read_next_header(input->reader, &entry);
+				result = next_header(input, &entry, &name);
 			}
 			if (!error && (result != ARCHIVE_EOF || !format))
 				error = format ? XADERR_ILLEGALDATA : XADERR_FILETYPE;

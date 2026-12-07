@@ -387,12 +387,19 @@ preferences. A readable Workbench `.info` with a valid icon takes
 precedence. If it is damaged or unreadable, Linux Opus shows the preview.
 
 In a lister, choose **Lister > View As > Icon** from the screen menu, or
-right-click the directory background and choose **View As > Icon**. The
-lister arranges files by name and keeps icons you have positioned yourself.
+right-click the directory background and choose **View As > Icon**. New
+listers include files without `.info` icons by default. **Show All** switches
+between all files and files with icons. The first icons appear as the lister
+loads them. It arranges files by name and keeps icons you have positioned
+yourself.
+
 Photos show the image, movies show a frame, and text files show their first
 characters. The Debian package installs `ffmpegthumbnailer` for video
-previews. A valid `.info` takes precedence, and files without a preview keep
-their usual icons. Choose **View As > Name** to return to the file list.
+previews. Listers can sample a frame on a mounted network share even when
+desktop previews are set to local files only. The desktop's **Never**
+setting also turns off lister previews. A valid `.info` takes precedence,
+and files without a preview keep their usual icons. Choose **View As >
+Name** to return to the file list.
 
 Double-click the DOpus backdrop to open a lister. Linux files are available
 through `HOME:` and `ROOT:`. `RAM Disk:` is a directory in the memory of

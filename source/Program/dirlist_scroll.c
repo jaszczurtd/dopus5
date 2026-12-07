@@ -590,7 +590,27 @@ BOOL lister_fix_horiz_len(Lister *lister)
 
 	// Is window empty?
 	if (IsListEmpty((struct List *)&buffer->entry_list))
-		;
+	{
+#ifdef DOPUS_AXRT
+		if ((buffer->flags & DWF_VALID) && !(buffer->more_flags & (DWF_DEVICE_LIST | DWF_CACHE_LIST)))
+		{
+			struct RastPort *title = &lister->title_area.rast;
+			for (short item = 0; item < DISPLAY_LAST; ++item)
+			{
+				short field = buffer->buf_ListFormat.display_pos[item];
+				if (field < 0 || field >= DISPLAY_LAST)
+					break;
+				if (!(buffer->buf_CustomWidthFlags & (1 << field)))
+				{
+					char *label = lister_title_string(buffer, item);
+					// Leave room for the borders and the sort arrow.
+					buffer->buf_FieldWidth[field] = TextLength(title, label, strlen(label)) + 24;
+				}
+				width += buffer->buf_FieldWidth[field];
+			}
+		}
+#endif
+	}
 
 	// Device list?
 	else if (((DirEntry *)buffer->entry_list.mlh_Head)->de_Node.dn_Type == ENTRY_DEVICE)

@@ -77,28 +77,28 @@ struct EnvField
 			VALUE_PALETTE_RGB, 0, NULL                                                                 \
 	}
 #define LAST_PEN 23
-#define LISTER_COLOUR(label, field, index, channel)                                                            \
-	{MSG_ENVIRONMENT_SUB_LISTER_COLOURS,                                                                       \
-	 label,                                                                                                    \
-	 MEMBER(field[channel]),                                                                                   \
-	 DIALOG_FIELD_NUMBER,                                                                                      \
-	 0,                                                                                                        \
-	 LAST_PEN,                                                                                                 \
-	 VALUE_COLOUR_PEN,                                                                                         \
-	 channel,                                                                                                  \
-	 NULL},                                                                                                    \
-		{MSG_ENVIRONMENT_SUB_LISTER_COLOURS,                                                                   \
-		 label,                                                                                                \
-		 MEMBER(env_ColourFlag),                                                                               \
-		 DIALOG_FIELD_CHECK,                                                                                   \
-		 0,                                                                                                    \
-		 1,                                                                                                    \
-		 VALUE_COLOUR_CUSTOM,                                                                                  \
-		 1UL << (index + channel * CUST_PENS),                                                                 \
-		 NULL},                                                                                                \
-	{                                                                                                          \
-		MSG_ENVIRONMENT_SUB_LISTER_COLOURS, label, MEMBER(env_Colours[index][channel]), DIALOG_FIELD_COLOR, 0, \
-			0xffffff, VALUE_COLOUR_RGB, channel, NULL                                                          \
+#define LISTER_COLOUR(label, field, index, channel)                                                  \
+	{MSG_ENVIRONMENT_SUB_LISTER_COLOURS,                                                             \
+	 label,                                                                                          \
+	 MEMBER(field[channel]),                                                                         \
+	 DIALOG_FIELD_NUMBER,                                                                            \
+	 0,                                                                                              \
+	 LAST_PEN,                                                                                       \
+	 VALUE_COLOUR_PEN,                                                                               \
+	 channel,                                                                                        \
+	 NULL},                                                                                          \
+		{MSG_ENVIRONMENT_SUB_LISTER_COLOURS,                                                         \
+		 label,                                                                                      \
+		 MEMBER(env_Colours[index][channel]),                                                        \
+		 DIALOG_FIELD_COLOR,                                                                         \
+		 0,                                                                                          \
+		 0xffffff,                                                                                   \
+		 VALUE_COLOUR_RGB,                                                                           \
+		 channel,                                                                                    \
+		 NULL},                                                                                      \
+	{                                                                                                \
+		MSG_ENVIRONMENT_SUB_LISTER_COLOURS, label, MEMBER(env_ColourFlag), DIALOG_FIELD_CHECK, 0, 1, \
+			VALUE_COLOUR_CUSTOM, 1UL << (index + channel * CUST_PENS), NULL                          \
 	}
 #define LISTER_COLOURS(label, field, index) LISTER_COLOUR(label, field, index, 0), LISTER_COLOUR(label, field, index, 1)
 #define ICON_COLOUR(label, idx, field, min, max, kind, labels)                                                     \
@@ -870,11 +870,11 @@ static DialogHost *open_form(const char *program,
 					 suffix);
 			out->label = form_data->labels[i];
 			if (field->encoding == VALUE_COLOUR_PEN)
-				out->require_toggle = -((int)i + 2);
+				out->require_toggle = -((int)i + 3);
 			else if (field->encoding == VALUE_COLOUR_RGB)
 			{
-				out->require_toggle = i;
-				out->pen_field = i - 1;
+				out->require_toggle = i + 2;
+				out->pen_field = i;
 			}
 		}
 		if (field->encoding == VALUE_ICON_FONT_LABEL || field->encoding == VALUE_ICON_PEN)

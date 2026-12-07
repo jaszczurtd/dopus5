@@ -787,8 +787,12 @@ void lister_show_title(Lister *lister, BOOL show)
 		lister->title_boxes[item].tb_ItemNum = item;
 	}
 
-	// If buffer is empty, just clear area
-	if (IsListEmpty((struct List *)&buffer->entry_list))
+	// A real directory keeps its column controls even when it has no entries.
+	if (IsListEmpty((struct List *)&buffer->entry_list)
+#ifdef DOPUS_AXRT
+		&& (!(buffer->flags & DWF_VALID) || (buffer->more_flags & (DWF_DEVICE_LIST | DWF_CACHE_LIST)))
+#endif
+	)
 	{
 		// Clear area
 		if (show)

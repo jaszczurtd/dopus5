@@ -2527,7 +2527,11 @@ void rexx_set_lister_mode(Lister *lister, char *args)
 
 		// Action?
 		else if (val == 3)
+#ifdef DOPUS_AXRT
+			flags |= LISTERF_VIEW_ICONS | LISTERF_ICON_ACTION;
+#else
 			flags |= LISTERF_ICON_ACTION;
+#endif
 
 		// Show all?
 		if (val == 2)

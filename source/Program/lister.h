@@ -27,6 +27,8 @@ For more information on Directory Opus for Windows please see:
 #ifdef DOPUS_AXRT
 	#include <graphics/utf8text.h>
 
+	#define DLSTF_AXRT_SHOW_ALL_SET (1 << 15)  // Saved with Linux's Show All default
+
 static inline BOOL lister_utf8_string(const char *text)
 {
 	return text && UTF8Multibyte(text, strlen(text));

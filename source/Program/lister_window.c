@@ -316,13 +316,6 @@ struct Window *lister_open_window(Lister *lister, struct Screen *screen)
 	lister->drawinfo = GetScreenDrawInfo(lister->window->WScreen);
 
 	// Set menus
-#ifdef DOPUS_AXRT
-	// Linux files normally have no .info. Start name-mode listers with
-	// Show All ready for the first switch to icons. Explicit icon modes
-	// and later changes keep their own Show All setting.
-	if ((lister->flags & (LISTERF_FIRST_TIME | LISTERF_VIEW_ICONS)) == LISTERF_FIRST_TIME)
-		DOPUS_ATOMIC_OR(lister->flags, LISTERF_SHOW_ALL);
-#endif
 	display_get_menu(lister->window);
 	display_fix_menu(
 		lister->window, (lister->flags & LISTERF_VIEW_ICONS) ? WINDOW_LISTER_ICONS : WINDOW_LISTER, lister);

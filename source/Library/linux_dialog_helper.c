@@ -2415,6 +2415,25 @@ static void configure_preferences_window(GtkWindow *window)
 	g_object_set(gtk_widget_get_settings(GTK_WIDGET(window)), "gtk-overlay-scrolling", FALSE, NULL);
 }
 
+static gboolean starts_pen_row(unsigned int i)
+{
+	if (i + 2 >= req.field_count || req.fields[i].kind != DIALOG_FIELD_NUMBER)
+		return FALSE;
+
+	const struct FormField *pen = req.fields + i, *swatch = pen + 1, *custom = pen + 2;
+	return swatch->kind == DIALOG_FIELD_COLOR && custom->kind == DIALOG_FIELD_CHECK &&
+		   swatch->pen_field == (int)i + 1 && swatch->require_toggle == (int)i + 3 &&
+		   pen->require_toggle == -swatch->require_toggle && !strcmp(pen->page, swatch->page) &&
+		   !strcmp(pen->page, custom->page);
+}
+
+static void wrap_pen_label(GtkWidget *label)
+{
+	gtk_label_set_max_width_chars(GTK_LABEL(label), 24);
+	gtk_label_set_line_wrap(GTK_LABEL(label), TRUE);
+	gtk_label_set_line_wrap_mode(GTK_LABEL(label), PANGO_WRAP_WORD_CHAR);
+}
+
 static GtkWidget *build_form(const char *title)
 {
 	GtkWidget *root = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
@@ -2424,7 +2443,8 @@ static GtkWidget *build_form(const char *title)
 	GtkWidget *notebook = NULL;
 	GtkWidget *message = NULL;
 	const char *page = NULL;
-	int row = 0;
+	int row = 0, column = 0;
+	gboolean pen_row = FALSE;
 
 	dialog = gtk_dialog_new();
 	form_stack = stack;
@@ -2490,6 +2510,8 @@ static GtkWidget *build_form(const char *title)
 		}
 
 		field->container = scroll;
+		if (!column)
+			pen_row = starts_pen_row(i);
 		if (field->kind == DIALOG_FIELD_LIST)
 			add_form_list(field, GTK_GRID(grid), row);
 		else if (field->kind == DIALOG_FIELD_PATH_LIST)
@@ -2499,21 +2521,27 @@ static GtkWidget *build_form(const char *title)
 		else if (field->kind == DIALOG_FIELD_CHECK)
 		{
 			field->input = gtk_check_button_new_with_mnemonic(caption);
+			if (pen_row)
+				wrap_pen_label(gtk_bin_get_child(GTK_BIN(field->input)));
 			field->number = field->number != 0;
 			gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(field->input), field->number);
-			gtk_grid_attach(GTK_GRID(grid), field->input, 0, row, 2, 1);
+			gtk_grid_attach(GTK_GRID(grid), field->input, column, row, pen_row ? 1 : 2, 1);
 		}
 		else
 		{
 			label = gtk_label_new_with_mnemonic(caption);
+			if (pen_row)
+				wrap_pen_label(label);
 			gtk_widget_set_halign(label, GTK_ALIGN_START);
-			gtk_grid_attach(GTK_GRID(grid), label, 0, row, 1, 1);
+			gtk_grid_attach(GTK_GRID(grid), label, column, row, 1, 1);
 			if (field->kind == DIALOG_FIELD_NUMBER)
 			{
 				field->number = CLAMP(field->number, field->minimum, field->maximum);
 				field->input = gtk_spin_button_new_with_range(field->minimum, field->maximum, 1);
 				gtk_spin_button_set_numeric(GTK_SPIN_BUTTON(field->input), TRUE);
 				gtk_spin_button_set_value(GTK_SPIN_BUTTON(field->input), field->number);
+				if (pen_row)
+					gtk_entry_set_width_chars(GTK_ENTRY(field->input), 3);
 				gtk_widget_set_halign(field->input, GTK_ALIGN_START);
 			}
 			else if (field->kind == DIALOG_FIELD_COMBO)
@@ -2567,7 +2595,7 @@ static GtkWidget *build_form(const char *title)
 			}
 			gtk_label_set_mnemonic_widget(GTK_LABEL(label), field->input);
 			atk_object_set_name(gtk_widget_get_accessible(field->input), gtk_label_get_text(GTK_LABEL(label)));
-			gtk_grid_attach(GTK_GRID(grid), field->input, 1, row, 1, 1);
+			gtk_grid_attach(GTK_GRID(grid), field->input, column + 1, row, 1, 1);
 			if (field->kind == DIALOG_FIELD_FILE || field->kind == DIALOG_FIELD_DIRECTORY)
 			{
 				field->browse = gtk_button_new_with_label("Browse...");
@@ -2578,7 +2606,13 @@ static GtkWidget *build_form(const char *title)
 				g_signal_connect(field->browse, "clicked", G_CALLBACK(browse_form_path), field);
 			}
 		}
-		++row;
+		if (pen_row && field->kind != DIALOG_FIELD_CHECK)
+			column += 2;
+		else
+		{
+			column = 0;
+			++row;
+		}
 		g_free(caption);
 	}
 	for (unsigned int i = 0; i < req.field_count; ++i)

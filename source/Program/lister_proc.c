@@ -894,9 +894,16 @@ IPC_EntryCode(lister_code)
 								DOPUS_ATOMIC_OR(lister->flags, LISTERF_VIEW_ICONS);
 								if (cfg->lister.flags & DLSTF_ICON_ACTION)
 									DOPUS_ATOMIC_OR(lister->flags, LISTERF_ICON_ACTION);
-								if (cfg->lister.flags & DLSTF_SHOW_ALL)
-									DOPUS_ATOMIC_OR(lister->flags, LISTERF_SHOW_ALL);
 							}
+							if ((cfg->lister.flags & DLSTF_SHOW_ALL)
+#ifdef DOPUS_AXRT
+								// Saved Linux configurations preserve an explicit Show All choice.
+								|| !(cfg->lister.flags & DLSTF_AXRT_SHOW_ALL_SET)
+#else
+								&& (cfg->lister.flags & DLSTF_ICON)
+#endif
+							)
+								DOPUS_ATOMIC_OR(lister->flags, LISTERF_SHOW_ALL);
 
 							// No activate?
 							if (cfg->lister.flags & DLSTF_NOACTIVE)
@@ -1930,8 +1937,10 @@ IPC_EntryCode(lister_code)
 					{
 						ULONG old_flags = lister->flags;
 
-						// Get flags
+						// Keep the Linux view's current Show All setting unless requested on.
+#ifndef DOPUS_AXRT
 						DOPUS_ATOMIC_AND(lister->flags, ~LISTERF_SHOW_ALL);
+#endif
 						DOPUS_ATOMIC_OR(lister->flags, flags & ~(LISTERF_ICON_ACTION | LISTERF_VIEW_ICONS));
 
 						// Switch to icon mode

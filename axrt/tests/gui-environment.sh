@@ -126,7 +126,7 @@ step "Start at login on and Cancel write nothing" $r
 # environment). Use with the switch off again keeps the custom colour. Points
 # from the top left corner of the editor. lc_page: Settings/Environment...,
 # the Lister Colours page (the fifth from the end of the page list)
-FG_PEN=(362 43) FG_SWATCH=(371 124) BG_CUSTOM=(152 218) BG_SWATCH=(371 255)
+FG_PEN=(308 43) FG_SWATCH=(662 43) BG_CUSTOM=(708 101) BG_SWATCH=(662 101)
 lc_page() {
     local editor
     screen_menu 158 186 96
@@ -153,6 +153,16 @@ C=$TEST_WORK/colours; rm -rf "$C"; mkdir -p "$C"
 goto_dir left "$C"
 read -r -a g <<< "$(lister_window left)"
 background=$(pixel $((g[1] + 30)) $((g[2] + g[4] / 2)))
+empty_headings() {
+    local shot=$TEST_WORK/empty-columns.xwd region
+    xwd -silent -id "${g[0]}" > "$shot" || return 1
+    # Sample the text within Name, Size, Date and Access, inside their borders.
+    for region in 10:37 68:30 115:34 169:43; do
+        [[ $("$XWDLINES" "$shot" "${region%:*}" $((ROW1 - g[2] - 21)) "${region#*:}" 13) == 1 ]] || return 1
+    done
+}
+wait_until "$(scaled 10)" empty_headings
+step "the empty lister still shows Name, Size, Date and Access" "$?"
 r=1; editor_open=1; layout=1
 if lc_page; then
     editor_open=0

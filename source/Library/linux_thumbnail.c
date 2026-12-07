@@ -59,7 +59,7 @@ static void print_preview_settings(void)
 		   digest);
 }
 
-static gboolean previews_allowed(GFile *file, GFileInfo *info, gboolean bounded_read)
+static gboolean previews_allowed(GFile *file, GFileInfo *info, gboolean bounded_read, gboolean mounted_video)
 {
 	g_autofree gchar *policy = NULL;
 	guint64 max_bytes;
@@ -67,6 +67,9 @@ static gboolean previews_allowed(GFile *file, GFileInfo *info, gboolean bounded_
 	goffset file_size = g_file_info_get_size(info);
 	if (!strcmp(policy, "never") || (!bounded_read && file_size > 0 && (guint64)file_size > max_bytes))
 		return FALSE;
+	/* A lister can sample a video through a mounted filesystem path even
+	   when the desktop only generates previews for local files. */
+	gboolean allow_remote = !strcmp(policy, "always") || mounted_video;
 	g_autoptr(GFileInfo) fs =
 		g_file_query_filesystem_info(file, "filesystem::remote,filesystem::use-preview", NULL, NULL);
 	if (!fs)
@@ -75,24 +78,25 @@ static gboolean previews_allowed(GFile *file, GFileInfo *info, gboolean bounded_
 	{
 		guint32 preview = g_file_info_get_attribute_uint32(fs, G_FILE_ATTRIBUTE_FILESYSTEM_USE_PREVIEW);
 		if (preview == G_FILESYSTEM_PREVIEW_TYPE_NEVER ||
-			(preview == G_FILESYSTEM_PREVIEW_TYPE_IF_ALWAYS && g_strcmp0(policy, "always") != 0))
+			(preview == G_FILESYSTEM_PREVIEW_TYPE_IF_ALWAYS && !allow_remote))
 			return FALSE;
 	}
-	return g_strcmp0(policy, "always") == 0 ||
-		   !g_file_info_get_attribute_boolean(fs, G_FILE_ATTRIBUTE_FILESYSTEM_REMOTE);
+	return allow_remote || !g_file_info_get_attribute_boolean(fs, G_FILE_ATTRIBUTE_FILESYSTEM_REMOTE);
+}
+
+static gboolean thumbnailer_allowed(const char *type)
+{
+	g_autoptr(GSettings) prefs = thumbnailer_settings();
+	if (!prefs)
+		return TRUE;
+	g_auto(GStrv) disabled = g_settings_get_strv(prefs, "disable");
+	return !g_settings_get_boolean(prefs, "disable-all") && !g_strv_contains((const gchar *const *)disabled, type);
 }
 
 /* Render a short prefix as plain text, including non-Latin scripts. Only
    the queue's private transfer file contains this DOpus-specific preview. */
-static gboolean write_text_preview(GFile *file, const char *type, const char *output, int size)
+static gboolean write_text_preview(GFile *file, const char *output, int size)
 {
-	g_autoptr(GSettings) prefs = thumbnailer_settings();
-	if (prefs)
-	{
-		g_auto(GStrv) disabled = g_settings_get_strv(prefs, "disable");
-		if (g_settings_get_boolean(prefs, "disable-all") || g_strv_contains((const gchar *const *)disabled, type))
-			return FALSE;
-	}
 	g_autoptr(GFileInputStream) stream = g_file_read(file, NULL, NULL);
 	char bytes[512];
 	gsize length;
@@ -179,13 +183,12 @@ static GdkPixbuf *generate_preview(GFile *file, GFileInfo *info, int size, char 
 		return NULL;
 	GnomeDesktopThumbnailFactory *factory = gnome_desktop_thumbnail_factory_new(GNOME_DESKTOP_THUMBNAIL_SIZE_NORMAL);
 	g_autoptr(GdkPixbuf) preview = NULL;
-	if (gnome_desktop_thumbnail_factory_can_thumbnail(factory, uri, type, mtime))
-	{
-		if (movie_output)
-			preview = sample_movie(file, movie_output);
-		if (!preview)
-			preview = gnome_desktop_thumbnail_factory_generate_thumbnail(factory, uri, type);
-	}
+	/* Video sampling is built in to this helper. The desktop's MIME list
+	   and failed-thumbnail cache only apply to its own thumbnailers. */
+	if (movie_output)
+		preview = sample_movie(file, movie_output);
+	if (!preview && gnome_desktop_thumbnail_factory_can_thumbnail(factory, uri, type, mtime))
+		preview = gnome_desktop_thumbnail_factory_generate_thumbnail(factory, uri, type);
 	if (preview)
 		gnome_desktop_thumbnail_factory_save_thumbnail(factory, preview, uri, mtime);
 	g_object_unref(factory);
@@ -229,13 +232,17 @@ int main(int argc, char **argv)
 	/* A movie frame is sampled by seeking and text needs only a prefix.
 	   The file manager's image size limit would exclude ordinary movies. */
 	gboolean video = lister && type && g_str_has_prefix(type, "video/");
-	if (!previews_allowed(file, info, text || video))
+	if (!previews_allowed(file, info, text || video, video))
 		return 1;
 	g_autoptr(GdkPixbuf) preview = cached_preview(info, (int)size);
-	if (!preview && text)
-		return write_text_preview(file, type, argv[3], (int)size) ? 0 : 1;
 	if (!preview)
+	{
+		if ((video || text) && !thumbnailer_allowed(type))
+			return 1;
+		if (text)
+			return write_text_preview(file, argv[3], (int)size) ? 0 : 1;
 		preview = generate_preview(file, info, (int)size, video ? argv[3] : NULL);
+	}
 	if (!preview)
 		return 1;
 
