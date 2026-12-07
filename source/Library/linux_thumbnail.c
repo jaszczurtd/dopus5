@@ -1,7 +1,8 @@
 /* Directory Opus 5, AROS Public License version 1.1.
- * Thumbnails for files on the Linux desktop. Use the same freedesktop cache
- * and thumbnail factory as Nemo, including the system's PDF thumbnailer. */
+ * File previews for desktop and lister icons. Use the freedesktop cache
+ * and thumbnail factory shared with Nemo. */
 #include <gio/gio.h>
+#include <pango/pangocairo.h>
 #define GNOME_DESKTOP_USE_UNSTABLE_API
 #include <libcinnamon-desktop/gnome-desktop-thumbnail.h>
 #include <stdio.h>
@@ -33,17 +34,21 @@ static void preview_policy(gchar **policy, guint64 *max_bytes)
 	}
 }
 
-/* The thumbnail factory also observes these preferences for its generators.
-   Compare the effective settings before submitting desktop files again. */
+static GSettings *thumbnailer_settings(void)
+{
+	GSettingsSchemaSource *source = g_settings_schema_source_get_default();
+	g_autoptr(GSettingsSchema) schema =
+		source ? g_settings_schema_source_lookup(source, "org.cinnamon.desktop.thumbnailers", TRUE) : NULL;
+	return schema ? g_settings_new_full(schema, NULL, NULL) : NULL;
+}
+
+/* Compare the effective settings before submitting files again. */
 static void print_preview_settings(void)
 {
 	g_autofree gchar *policy = NULL;
 	guint64 max_bytes;
 	preview_policy(&policy, &max_bytes);
-	GSettingsSchemaSource *source = g_settings_schema_source_get_default();
-	g_autoptr(GSettingsSchema) schema =
-		source ? g_settings_schema_source_lookup(source, "org.cinnamon.desktop.thumbnailers", TRUE) : NULL;
-	g_autoptr(GSettings) prefs = schema ? g_settings_new_full(schema, NULL, NULL) : NULL;
+	g_autoptr(GSettings) prefs = thumbnailer_settings();
 	g_autoptr(GVariant) disabled = prefs ? g_settings_get_value(prefs, "disable") : NULL;
 	g_autofree gchar *types = disabled ? g_variant_print(disabled, FALSE) : g_strdup("");
 	g_autofree gchar *digest = g_compute_checksum_for_string(G_CHECKSUM_SHA256, types, -1);
@@ -54,12 +59,13 @@ static void print_preview_settings(void)
 		   digest);
 }
 
-static gboolean previews_allowed(GFile *file, goffset file_size)
+static gboolean previews_allowed(GFile *file, GFileInfo *info, gboolean bounded_read)
 {
 	g_autofree gchar *policy = NULL;
 	guint64 max_bytes;
 	preview_policy(&policy, &max_bytes);
-	if (!strcmp(policy, "never") || (file_size > 0 && (guint64)file_size > max_bytes))
+	goffset file_size = g_file_info_get_size(info);
+	if (!strcmp(policy, "never") || (!bounded_read && file_size > 0 && (guint64)file_size > max_bytes))
 		return FALSE;
 	g_autoptr(GFileInfo) fs =
 		g_file_query_filesystem_info(file, "filesystem::remote,filesystem::use-preview", NULL, NULL);
@@ -74,6 +80,55 @@ static gboolean previews_allowed(GFile *file, goffset file_size)
 	}
 	return g_strcmp0(policy, "always") == 0 ||
 		   !g_file_info_get_attribute_boolean(fs, G_FILE_ATTRIBUTE_FILESYSTEM_REMOTE);
+}
+
+/* Render a short prefix as plain text, including non-Latin scripts. Only
+   the queue's private transfer file contains this DOpus-specific preview. */
+static gboolean write_text_preview(GFile *file, const char *type, const char *output, int size)
+{
+	g_autoptr(GSettings) prefs = thumbnailer_settings();
+	if (prefs)
+	{
+		g_auto(GStrv) disabled = g_settings_get_strv(prefs, "disable");
+		if (g_settings_get_boolean(prefs, "disable-all") || g_strv_contains((const gchar *const *)disabled, type))
+			return FALSE;
+	}
+	g_autoptr(GFileInputStream) stream = g_file_read(file, NULL, NULL);
+	char bytes[512];
+	gsize length;
+	if (!stream || !g_input_stream_read_all(G_INPUT_STREAM(stream), bytes, sizeof(bytes), &length, NULL, NULL) ||
+		!length || memchr(bytes, 0, length))
+		return FALSE;
+	g_autofree char *text = g_utf8_make_valid(bytes, length);
+	char *start = text;
+	if (g_str_has_prefix(start, "\xef\xbb\xbf"))
+		start += 3;
+	cairo_surface_t *surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, size, size);
+	cairo_t *cr = cairo_create(surface);
+	cairo_scale(cr, size / 48.0, size / 48.0);
+	cairo_rectangle(cr, 2.5, 0.5, 43, 47);
+	cairo_set_source_rgb(cr, 1, 1, 0.98);
+	cairo_fill_preserve(cr);
+	cairo_set_source_rgb(cr, 0.37, 0.39, 0.42);
+	cairo_set_line_width(cr, 1);
+	cairo_stroke(cr);
+	cairo_rectangle(cr, 5, 3, 38, 42);
+	cairo_clip(cr);
+	cairo_move_to(cr, 5, 3);
+	g_autoptr(PangoLayout) layout = pango_cairo_create_layout(cr);
+	g_autoptr(PangoFontDescription) font = pango_font_description_from_string("Monospace");
+	pango_font_description_set_absolute_size(font, 9 * PANGO_SCALE);
+	pango_layout_set_font_description(layout, font);
+	pango_layout_set_width(layout, 38 * PANGO_SCALE);
+	pango_layout_set_wrap(layout, PANGO_WRAP_WORD_CHAR);
+	pango_layout_set_text(layout, start, -1);
+	cairo_set_source_rgb(cr, 0.10, 0.12, 0.15);
+	pango_cairo_show_layout(cr, layout);
+	gboolean ok =
+		cairo_status(cr) == CAIRO_STATUS_SUCCESS && cairo_surface_write_to_png(surface, output) == CAIRO_STATUS_SUCCESS;
+	cairo_destroy(cr);
+	cairo_surface_destroy(surface);
+	return ok;
 }
 
 static GdkPixbuf *cached_preview(GFileInfo *info, int size)
@@ -100,7 +155,22 @@ static GdkPixbuf *cached_preview(GFileInfo *info, int size)
 	return NULL;
 }
 
-static GdkPixbuf *generate_preview(GFile *file, GFileInfo *info, int size)
+/* Pick a frame once, when populating the normal (128px) freedesktop cache.
+   The queue's temporary path remains private until conversion is complete. */
+static GdkPixbuf *sample_movie(GFile *file, char *output)
+{
+	g_autofree char *path = g_file_get_path(file);
+	char percent[4];
+	g_snprintf(percent, sizeof(percent), "%d", g_random_int_range(10, 91));
+	char *argv[] = {"ffmpegthumbnailer", "-i", path, "-o", output, "-c", "png", "-s", "128", "-t", percent, NULL};
+	int status;
+	if (!path || !g_spawn_sync(NULL, argv, NULL, G_SPAWN_SEARCH_PATH, NULL, NULL, NULL, NULL, &status, NULL) ||
+		!g_spawn_check_wait_status(status, NULL))
+		return NULL;
+	return gdk_pixbuf_new_from_file(output, NULL);
+}
+
+static GdkPixbuf *generate_preview(GFile *file, GFileInfo *info, int size, char *movie_output)
 {
 	g_autofree gchar *uri = g_file_get_uri(file);
 	const char *type = g_file_info_get_content_type(info);
@@ -110,7 +180,12 @@ static GdkPixbuf *generate_preview(GFile *file, GFileInfo *info, int size)
 	GnomeDesktopThumbnailFactory *factory = gnome_desktop_thumbnail_factory_new(GNOME_DESKTOP_THUMBNAIL_SIZE_NORMAL);
 	g_autoptr(GdkPixbuf) preview = NULL;
 	if (gnome_desktop_thumbnail_factory_can_thumbnail(factory, uri, type, mtime))
-		preview = gnome_desktop_thumbnail_factory_generate_thumbnail(factory, uri, type);
+	{
+		if (movie_output)
+			preview = sample_movie(file, movie_output);
+		if (!preview)
+			preview = gnome_desktop_thumbnail_factory_generate_thumbnail(factory, uri, type);
+	}
 	if (preview)
 		gnome_desktop_thumbnail_factory_save_thumbnail(factory, preview, uri, mtime);
 	g_object_unref(factory);
@@ -124,8 +199,7 @@ static GdkPixbuf *generate_preview(GFile *file, GFileInfo *info, int size)
 								   GDK_INTERP_BILINEAR);
 }
 
-/* --thumbnail <size> <temporary PNG> <file>. The queue owns this output
- * and publishes it only after the helper finishes successfully. */
+/* The queue owns the output and publishes it after a successful exit. */
 int main(int argc, char **argv)
 {
 	guint64 size;
@@ -134,8 +208,10 @@ int main(int argc, char **argv)
 		print_preview_settings();
 		return 0;
 	}
-	if (argc != 5 || strcmp(argv[1], "--thumbnail") || !g_ascii_string_to_unsigned(argv[2], 10, 1, 256, &size, NULL) ||
-		!g_path_is_absolute(argv[3]) || !g_path_is_absolute(argv[4]))
+	gboolean lister = argc == 5 && !strcmp(argv[1], "--lister-thumbnail");
+	if (argc != 5 || (!lister && strcmp(argv[1], "--thumbnail")) ||
+		!g_ascii_string_to_unsigned(argv[2], 10, 1, 256, &size, NULL) || !g_path_is_absolute(argv[3]) ||
+		!g_path_is_absolute(argv[4]))
 		return 1;
 	g_autoptr(GFile) file = g_file_new_for_path(argv[4]);
 	g_autoptr(GFileInfo) info = g_file_query_info(
@@ -145,12 +221,21 @@ int main(int argc, char **argv)
 		NULL,
 		NULL);
 	if (!info || g_file_info_get_file_type(info) != G_FILE_TYPE_REGULAR ||
-		!g_file_info_get_attribute_boolean(info, G_FILE_ATTRIBUTE_ACCESS_CAN_READ) ||
-		!previews_allowed(file, g_file_info_get_size(info)))
+		!g_file_info_get_attribute_boolean(info, G_FILE_ATTRIBUTE_ACCESS_CAN_READ))
+		return 1;
+	const char *type = g_file_info_get_content_type(info);
+	gboolean text = lister && type && g_content_type_is_a(type, "text/plain") && !g_str_has_prefix(type, "image/") &&
+					!g_content_type_is_a(type, "application/x-desktop");
+	/* A movie frame is sampled by seeking and text needs only a prefix.
+	   The file manager's image size limit would exclude ordinary movies. */
+	gboolean video = lister && type && g_str_has_prefix(type, "video/");
+	if (!previews_allowed(file, info, text || video))
 		return 1;
 	g_autoptr(GdkPixbuf) preview = cached_preview(info, (int)size);
+	if (!preview && text)
+		return write_text_preview(file, type, argv[3], (int)size) ? 0 : 1;
 	if (!preview)
-		preview = generate_preview(file, info, (int)size);
+		preview = generate_preview(file, info, (int)size, video ? argv[3] : NULL);
 	if (!preview)
 		return 1;
 

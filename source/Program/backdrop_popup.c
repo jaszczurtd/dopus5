@@ -337,6 +337,11 @@ BOOL backdrop_popup(BackdropInfo *info, short x, short y, UWORD qual, long bpfla
 	}
 
 #ifdef DOPUS_AXRT
+	if (info->lister && !entry && (object || filename))
+	{
+		PopUpSeparator(menu);
+		popup_lister_view_menu(info->lister, menu);
+	}
 	if (info->lister && filename && !entry && handle)
 	{
 		PopUpSeparator(menu);
@@ -362,7 +367,16 @@ BOOL backdrop_popup(BackdropInfo *info, short x, short y, UWORD qual, long bpfla
 	}
 
 	// Do pop-up menu
-	if ((res = DoPopUpMenu(info->window, &menu->ph_Menu, &item, MENUDOWN)) != (UWORD)-1)
+#ifdef DOPUS_AXRT
+	// A right click on an inactive lister arrives through commodities.
+	// Its popup needs the parent to receive motion and keys after release.
+	if (info->lister && !(DOPUS_ATOMIC_LOAD(info->window->Flags) & WFLG_WINDOWACTIVE))
+		ActivateWindow(info->window);
+#endif
+	if (bpflags & BPOPF_STICKY)
+		menu->ph_Menu.flags |= POPUPMF_STICKY;
+	if ((res = DoPopUpMenu(info->window, &menu->ph_Menu, &item, (bpflags & BPOPF_STICKY) ? SELECTDOWN : MENUDOWN)) !=
+		(UWORD)-1)
 	{
 		// Set busy pointer
 		SetBusyPointer(info->window);
@@ -502,6 +516,14 @@ BOOL backdrop_popup(BackdropInfo *info, short x, short y, UWORD qual, long bpfla
 			}
 		}
 
+#ifdef DOPUS_AXRT
+		else if (filename && info->lister && lister_is_view_command(res))
+		{
+			// A mode change may replace the entries and icons this popup
+			// still holds. Let the lister apply it after the menu is gone.
+			backdrop_command(info, res, 0);
+		}
+#endif
 		// Got filename?
 		else if (filename)
 		{

@@ -932,6 +932,18 @@ if want probes; then
     record "probe thumbnail-queue" $status
     echo "$([[ $status == 0 ]] && echo PASS || echo FAIL) probe thumbnail-queue"
 
+    if gcc -O2 -Wall "$tests/thumbnail-content.c" $(pkg-config --cflags --libs gdk-pixbuf-2.0) \
+        -o "$work/probes/thumbnail-content" > "$logs/probe-thumbnail-content-build.log" 2>&1 &&
+        mkdir "$work/probes/thumbnail-files" &&
+        timeout 30 "$work/probes/thumbnail-content" "$run/DOpus5/dopus-thumbnail" "$work/probes/thumbnail-files" \
+            > "$logs/probe-thumbnail-content.log" 2>&1; then
+        status=0
+    else
+        status=1
+    fi
+    record "probe thumbnail-content" $status
+    echo "$([[ $status == 0 ]] && echo PASS || echo FAIL) probe thumbnail-content"
+
     # start at login (XDG autostart), host code
     if gcc -O2 -g -Wall -I"$repo/source/Library" "$tests/autostart-host.c" "$repo/source/Library/linux_autostart_host.c" \
         -o "$work/probes/autostart-host" > "$logs/probe-autostart-host-build.log" 2>&1; then

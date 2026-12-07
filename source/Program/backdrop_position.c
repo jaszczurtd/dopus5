@@ -284,7 +284,7 @@ void backdrop_position_object(BackdropInfo *info,
 			}
 
 			// Check position for room
-			if ((incumbent = backdrop_icon_in_rect(info, &rect)))
+			if ((incumbent = backdrop_icon_in_rect(info, &rect, NULL)))
 			{
 				// If this is the first for the row, save it
 				if (x == pos_area->ip_Area.Left)

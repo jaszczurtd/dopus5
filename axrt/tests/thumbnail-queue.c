@@ -62,7 +62,8 @@ static int wait_for_preview(struct DesktopThumbnail **slot, const char *path, ch
 	{
 		int redraw;
 		thumbhost_poll(&redraw);
-		if (thumbhost_request(slot, path, out, size) == 1)
+		if (redraw == THUMB_REDRAW_LISTER && thumbhost_changed(*slot) &&
+			thumbhost_request(slot, path, out, size, 1) == 1)
 		{
 			FILE *file = fopen(out, "r");
 			if (!file)
@@ -82,8 +83,11 @@ int main(int argc, char **argv)
 	struct DesktopThumbnail *stall = NULL, *next = NULL;
 	int redraw, ok = 0;
 
-	if (argc == 5 && !strcmp(argv[1], "--thumbnail"))
-		return helper(argv[3], argv[4]);
+	if (argc == 5)
+	{
+		const char *mode = !strcmp(strrchr(argv[4], '/') + 1, "stall") ? "--thumbnail" : "--lister-thumbnail";
+		return strcmp(mode, argv[1]) ? 1 : helper(argv[3], argv[4]);
+	}
 	if (argc != 2 || !realpath(argv[0], executable) || chdir(argv[1]) || !mkdtemp(work) || chdir(work))
 		return 2;
 	int first = creat("stall", 0600), second = creat("next", 0600);
@@ -97,13 +101,13 @@ int main(int argc, char **argv)
 		if (!realpath("stall", stalled) || !realpath("next", normal))
 			return 2;
 		thumbhost_init(executable);
-		thumbhost_request(&stall, stalled, output, sizeof(output));
+		thumbhost_request(&stall, stalled, output, sizeof(output), 0);
 		thumbhost_poll(&redraw);
 		for (int i = 0; i < 100 && access("started", F_OK); i++)
 			usleep(10000);
 		if (!access("started", F_OK))
 		{
-			thumbhost_request(&next, normal, output, sizeof(output));
+			thumbhost_request(&next, normal, output, sizeof(output), 1);
 			advance = 31;
 			ok = wait_for_preview(&next, normal, output, sizeof(output), 'A');
 			char original[sizeof(output)];
@@ -116,7 +120,7 @@ int main(int argc, char **argv)
 				/* Grow the source to distinguish revisions even on coarse filesystems. */
 				ok = pwrite(fd, &value, 1, 0) == 1 && pwrite(fd, &value, 1, value - 'A') == 1;
 				close(fd);
-				thumbhost_request(&next, normal, output, sizeof(output));
+				thumbhost_request(&next, normal, output, sizeof(output), 1);
 				ok = ok && wait_for_preview(&next, normal, output, sizeof(output), value) && !strcmp(original, output);
 			}
 		}

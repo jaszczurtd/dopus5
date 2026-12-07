@@ -215,6 +215,9 @@ enum {
 	LISTER_FILE_PROGRESS_TOTAL64,	// Set 64bit file progress total
 	LISTER_FILE_PROGRESS_UPDATE64,	// Set 64bit file progress update
 	LISTER_DUAL,					// Toggle dual lister mode
+#ifdef DOPUS_AXRT
+	LISTER_THUMBNAILS,
+#endif
 };
 
 #define LISTER_SHOW_BUFFER_SIDE_SHIFT 16
@@ -576,7 +579,7 @@ _Static_assert(offsetof(Lister, flags2) % 2 == 0, "Lister.flags2 not aligned");
 #define LISTERF_TEMP_FLAG (1 << 28)		   // Temporary magic flag
 #define LISTERF_TOOLBAR (1 << 29)		   // Valid toolbar
 #define LISTERF_DEVICE_LIST (1 << 30)	   // Showing device list
-#define LISTERF_FIRST_TIME (1 << 31)	   // First initialisation
+#define LISTERF_FIRST_TIME (1U << 31)	   // First initialisation
 
 // Is the lister busy (bits: LISTERF_BUSY or LISTERF_LOCK) for a function that
 // chooses its source and destination listers? On AxRT not while only a reread
@@ -591,6 +594,9 @@ _Static_assert(offsetof(Lister, flags2) % 2 == 0, "Lister.flags2 not aligned");
 
 #define LISTERF2_UNAVAILABLE (1 << 0)  // Lister is unavailable for functions
 #define LISTERF2_DUAL (1 << 1)		 // Lister is in dual-panel mode
+#ifdef DOPUS_AXRT
+	#define LISTERF2_WINDOW_OPEN (1 << 2)  // Available to the screen menu
+#endif
 
 #define LISTERF_PROP_FONT (1 << 0)	   // Proportional font
 #define LISTERF_TITLE (1 << 1)		   // Title for fields
@@ -661,6 +667,11 @@ void lister_free_buffer(struct DirectoryBuffer *);
 void lister_process_msg(Lister *, struct IntuiMessage *);
 void lister_send_abort(Lister *);
 int lister_do_function(Lister *, IPTR);
+#ifdef DOPUS_AXRT
+extern Lister *last_view_lister;
+Lister *lister_view_target(void);
+BOOL lister_is_view_command(IPTR);
+#endif
 
 void lister_busy(Lister *, int);
 void lister_unbusy(Lister *, int);
@@ -885,6 +896,7 @@ void lister_clear_busy_icon(Lister *lister);
 void lister_build_icon_name(Lister *lister);
 
 void lister_fix_menus(Lister *lister, BOOL);
+void lister_check_view_menu(struct Menu *, BOOL, BOOL, BOOL);
 
 void lister_fix_cd(Lister *lister);
 

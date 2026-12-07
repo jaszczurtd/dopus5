@@ -1418,7 +1418,7 @@ void lister_process_msg(Lister *lister, struct IntuiMessage *msg)
 				{
 					lister->rmb_old_seconds = lister->seconds;
 					lister->rmb_old_micros = lister->micros;
-					select_rmb_scroll(lister_dual_active_side(lister), lister->window->MouseX, lister->window->MouseY);
+					select_rmb_scroll(lister_dual_active_side(lister), msg->MouseX, msg->MouseY);
 				}
 				break;
 			}

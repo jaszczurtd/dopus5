@@ -21,6 +21,9 @@ For more information on Directory Opus for Windows please see:
 
 */
 
+#ifdef DOPUS_AXRT
+	#include <stdlib.h>
+#endif
 #include "dopus.h"
 
 // Position an icon
@@ -30,6 +33,10 @@ void backdrop_icon_position(BackdropInfo *info, BackdropObject *icon, short x, s
 	icon->pos.Left = x;
 	icon->pos.Top = y;
 	icon->flags &= ~BDOF_NO_POSITION;
+#ifdef DOPUS_AXRT
+	if (icon->flags & BDOF_ICON_VIEW)
+		icon->flags |= BDOF_LISTER_PINNED;
+#endif
 
 	// If a backdrop window, check if object off screen now
 	if (DOPUS_ATOMIC_LOAD(info->window->Flags) & WFLG_BACKDROP)
@@ -53,16 +60,21 @@ BOOL backdrop_cleanup(BackdropInfo *info, short type, UWORD flags)
 	BOOL align = 0;
 	short sort_type;
 
-	// Check list is not empty
-	if (IsListEmpty(&info->objects.list))
-		return 0;
-
 	// If flag is set, see if control is down; if so, we want to align
 	if (flags & CLEANUPF_ALIGN_OK && PeekQualifier() & IEQUALIFIER_CONTROL)
 		align = 1;
 
 	// Lock backdrop list
 	lock_listlock(&info->objects, 1);
+#ifdef DOPUS_AXRT
+	if (info->lister && type >= BSORT_NAME && !(flags & CLEANUPF_CHECK_POS))
+		info->lister_sort = type;
+#endif
+	if (IsListEmpty(&info->objects.list))
+	{
+		unlock_listlock(&info->objects);
+		return 0;
+	}
 
 	// Default ("Cleanup", type==BSORT_NORM) sorts by current position. The
 	// new row-fill layout walks icons row-major, so when we're going to use
@@ -356,6 +368,7 @@ static short backdrop_cleanup_objects_rows(BackdropInfo *info, UWORD flags)
 static BOOL backdrop_cleanup_objects_grid(BackdropInfo *info, UWORD flags)
 {
 	BackdropObject *object;
+	struct Node *after_positioned;
 	long start_x, start_y, off_x, off_y;
 	long usable_width;
 	long space_x, space_y;
@@ -370,6 +383,7 @@ static BOOL backdrop_cleanup_objects_grid(BackdropInfo *info, UWORD flags)
 
 	// Lock backdrop list for the duration of placement
 	lock_listlock(&info->objects, 0);
+	after_positioned = info->objects.list.lh_Head;
 
 	// Get drawing offset for collision tests in CHECK_POS mode
 	off_x = info->size.MinX - info->offset_x;
@@ -390,6 +404,11 @@ static BOOL backdrop_cleanup_objects_grid(BackdropInfo *info, UWORD flags)
 		short obj_image_h;
 		short obj_label_h;
 
+		// The following pass only needs to check collisions through the
+		// last placed icon. A directory can have one pinned icon followed
+		// by thousands of unpositioned icons.
+		if (!(object->flags & BDOF_NO_POSITION))
+			after_positioned = object->node.ln_Succ;
 		if (!backdrop_cleanup_eligible(object, flags))
 			continue;
 
@@ -470,7 +489,7 @@ static BOOL backdrop_cleanup_objects_grid(BackdropInfo *info, UWORD flags)
 			test_rect.MaxX = test_rect.MinX + cell_width - 1;
 			test_rect.MaxY = test_rect.MinY + cell_height - 1;
 
-			if ((blocker = backdrop_icon_in_rect(info, &test_rect)))
+			if ((blocker = backdrop_icon_in_rect(info, &test_rect, after_positioned)))
 			{
 				// Hop over the blocker; reuse the same icon next iteration
 				current_x = blocker->show_rect.MaxX - off_x + space_x + 1;
@@ -689,7 +708,7 @@ BOOL backdrop_cleanup_objects(BackdropInfo *info, struct Rectangle *rect, UWORD 
 					rect.MaxY = rect.MinY + ((vert) ? col_height : icon_height) - 1;
 
 					// See if there's an icon there already
-					if ((icon = backdrop_icon_in_rect(info, &rect)))
+					if ((icon = backdrop_icon_in_rect(info, &rect, NULL)))
 					{
 						// Skip this position
 						if (vert)
@@ -859,6 +878,50 @@ BOOL backdrop_cleanup_objects(BackdropInfo *info, struct Rectangle *rect, UWORD 
 	return ret;
 }
 
+static int backdrop_compare_names(BackdropObject *a, BackdropObject *b)
+{
+	char *name_a = (a->flags & BDOF_CUSTOM_LABEL) ? a->device_name : a->name;
+	char *name_b = (b->flags & BDOF_CUSTOM_LABEL) ? b->device_name : b->name;
+	return stricmp(name_a, name_b);
+}
+
+#ifdef DOPUS_AXRT
+static int backdrop_compare_name_ptrs(const void *a, const void *b)
+{
+	return backdrop_compare_names(*(BackdropObject *const *)a, *(BackdropObject *const *)b);
+}
+
+// Name ordering is automatic on every directory change. The normal case
+// (already alphabetical, for example after previews change size) takes one
+// pass; a reverse-sorted directory needs O(n log n) comparisons.
+static BOOL backdrop_sort_lister_names(struct List *list)
+{
+	BackdropObject *object, *previous = NULL, **objects;
+	size_t count = 0, i = 0;
+	BOOL sorted = TRUE;
+
+	for (object = (BackdropObject *)list->lh_Head; object->node.ln_Succ;
+		 object = (BackdropObject *)object->node.ln_Succ)
+	{
+		if (sorted && previous && backdrop_compare_names(previous, object) > 0)
+			sorted = FALSE;
+		previous = object;
+		++count;
+	}
+	if (sorted)
+		return TRUE;
+	if (!(objects = AllocVec(count * sizeof(*objects), 0)))
+		return FALSE;
+	while ((object = (BackdropObject *)RemHead(list)))
+		objects[i++] = object;
+	qsort(objects, count, sizeof(*objects), backdrop_compare_name_ptrs);
+	for (i = 0; i < count; ++i)
+		AddTail(list, &objects[i]->node);
+	FreeVec(objects);
+	return TRUE;
+}
+#endif
+
 // Sort objects in position order
 void backdrop_sort_objects(BackdropInfo *info, short type, BOOL align)
 {
@@ -874,6 +937,11 @@ void backdrop_sort_objects(BackdropInfo *info, short type, BOOL align)
 		info->flags |= BDIF_LAST_SORT_HORIZ;
 	else
 		info->flags &= ~BDIF_LAST_SORT_HORIZ;
+
+#ifdef DOPUS_AXRT
+	if (info->lister && type == BSORT_NAME && !align && backdrop_sort_lister_names(&info->objects.list))
+		return;
+#endif
 
 	// Initialise temporary list
 	NewList(&temp);
@@ -1017,14 +1085,7 @@ void backdrop_sort_objects(BackdropInfo *info, short type, BOOL align)
 			// Sort by name?
 			if (sort_type == BSORT_NAME)
 			{
-				char *name1, *name2;
-
-				// Get name pointers
-				name1 = (object->flags & BDOF_CUSTOM_LABEL) ? object->device_name : object->name;
-				name2 = (sort_object->flags & BDOF_CUSTOM_LABEL) ? sort_object->device_name : sort_object->name;
-
-				// Compare names
-				if (stricmp(name1, name2) < 0)
+				if (backdrop_compare_names(object, sort_object) < 0)
 					break;
 			}
 

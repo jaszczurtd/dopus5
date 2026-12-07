@@ -107,7 +107,7 @@ short read_desktop_folder(BackdropInfo *info, BOOL show)
 					// Mark as ok
 					icon->flags |= BDOF_OK;
 #ifdef DOPUS_AXRT
-					desktop_thumbnail_update(info, icon, show);
+					backdrop_thumbnail_update(info, icon, show);
 #endif
 					break;
 				}
@@ -147,7 +147,7 @@ short read_desktop_folder(BackdropInfo *info, BOOL show)
 					if (show)
 						backdrop_place_object(info, icon);
 #ifdef DOPUS_AXRT
-					desktop_thumbnail_update(info, icon, show);
+					backdrop_thumbnail_update(info, icon, show);
 #endif
 				}
 			}

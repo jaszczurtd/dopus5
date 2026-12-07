@@ -1228,9 +1228,7 @@ void select_rmb_scroll(Lister *lister, short x, short y)
 	short line, show_line = 0;
 	long total_timer = 1000;
 	DirEntry *entry = 0;
-
-	// Initial time request
-	StartTimer(lister->scroll_timer, 0, 1000);
+	long popup_flags = BPOPF_ICONS;
 
 	// Get wait bits
 	wait = 1 << lister->window->UserPort->mp_SigBit | 1 << lister->timer_port->mp_SigBit;
@@ -1259,6 +1257,14 @@ void select_rmb_scroll(Lister *lister, short x, short y)
 				show_line -= sub;
 		}
 
+#ifdef DOPUS_AXRT
+		if (!entry)
+		{
+			backdrop_popup(lister->backdrop_info, x, y, 0, 0, 0, 0);
+			return;
+		}
+#endif
+
 		// Got an entry?
 		if (entry)
 		{
@@ -1284,6 +1290,8 @@ void select_rmb_scroll(Lister *lister, short x, short y)
 		}
 	}
 
+	StartTimer(lister->scroll_timer, 0, 1000);
+
 	// Loop forever
 	FOREVER
 	{
@@ -1291,7 +1299,21 @@ void select_rmb_scroll(Lister *lister, short x, short y)
 		while ((msg = (struct IntuiMessage *)GetMsg(lister->window->UserPort)))
 		{
 			// Right button up?
-			if ((msg->Class == IDCMP_MOUSEBUTTONS && msg->Code == MENUUP) || msg->Class == IDCMP_INACTIVEWINDOW)
+			if (msg->Class == IDCMP_MOUSEBUTTONS && msg->Code == MENUUP)
+			{
+#ifdef DOPUS_AXRT
+				// A click released before the hold timer opens the menu for a left-click choice.
+				if (entry && msg->MouseX >= x - 1 && msg->MouseX <= x + 1 && msg->MouseY >= y - 1 &&
+					msg->MouseY <= y + 1)
+				{
+					popup_flags |= BPOPF_STICKY;
+					total_timer = POPUP_DELAY + 1;
+				}
+				else
+#endif
+					break_flag = 1;
+			}
+			else if (msg->Class == IDCMP_INACTIVEWINDOW)
 				break_flag = 1;
 
 			// Refresh?
@@ -1313,14 +1335,14 @@ void select_rmb_scroll(Lister *lister, short x, short y)
 			break;
 
 		// Timer returned?
-		if (CheckTimer(lister->scroll_timer))
+		if (popup_flags & BPOPF_STICKY || CheckTimer(lister->scroll_timer))
 		{
 			short mouse_x, mouse_y;
 			unsigned short delay = 100;
 
 			// Get current mouse position
-			mouse_x = lister->window->MouseX;
-			mouse_y = lister->window->MouseY;
+			mouse_x = (popup_flags & BPOPF_STICKY) ? x : lister->window->MouseX;
+			mouse_y = (popup_flags & BPOPF_STICKY) ? y : lister->window->MouseY;
 
 			// Got an entry?
 			if (entry)
@@ -1373,7 +1395,7 @@ void select_rmb_scroll(Lister *lister, short x, short y)
 
 					// Do the popup
 					if (backdrop_popup(
-							lister->backdrop_info, mouse_x, mouse_y, 0, BPOPF_ICONS, lister->work_buffer, pass_entry))
+							lister->backdrop_info, mouse_x, mouse_y, 0, popup_flags, lister->work_buffer, pass_entry))
 					{
 						UWORD id = 0;
 

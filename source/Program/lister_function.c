@@ -34,6 +34,14 @@ int lister_do_function(Lister *lister, IPTR func)
 
 	lister = lister_dual_active_side(lister);
 
+#ifdef DOPUS_AXRT
+	if (lister->flags & LISTERF_BUSY && lister_is_view_command(func))
+	{
+		IPC_Command(lister->ipc, LISTER_DO_FUNCTION, 0, (APTR)func, 0, 0);
+		return 1;
+	}
+#endif
+
 	// Not special buffer or icons, and state not locked, and not iconified?
 	if (lister->cur_buffer != lister->special_buffer && !(lister->cur_buffer->more_flags & DWF_LOCK_STATE) &&
 		!(lister->flags & LISTERF_ICONIFIED) &&

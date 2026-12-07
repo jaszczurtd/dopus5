@@ -140,6 +140,9 @@ typedef struct _BackdropInfo
 	ULONG drag_mic;	 // Drag start micros
 
 	struct Region *temp_region;
+#ifdef DOPUS_AXRT
+	short lister_sort;	// Arrange By order for unpinned directory icons
+#endif
 } BackdropInfo;
 
 #ifndef __amigaos3__
@@ -179,6 +182,9 @@ enum {
 #define BDOF_GHOSTED (1 << 21)		   // Icon to be rendered ghosted
 #define BDOF_REMAPPED (1 << 22)		   // Icon has been remapped at least once
 #define BDOF_SHOW_PENDING (1 << 23)   // LISTER_SHOW_ICON will draw it first
+#ifdef DOPUS_AXRT
+	#define BDOF_LISTER_PINNED (1 << 24)  // Snapshot or user-placed lister icon
+#endif
 
 #define BDOF_TEMP_FLAG (1 << 26)	 // A temporary flag
 #define BDOF_REFRESH (1 << 27)		 // Icon needs to be refreshed
@@ -285,10 +291,13 @@ void backdrop_show_objects(BackdropInfo *, UWORD);
 void backdrop_render_object(BackdropInfo *, BackdropObject *, UWORD);
 void backdrop_draw_object(BackdropInfo *, BackdropObject *, UWORD, struct RastPort *, short, short);
 BOOL backdrop_cleanup_objects(BackdropInfo *, struct Rectangle *, UWORD);
+#ifdef DOPUS_AXRT
+BOOL lister_arrange_icons(BackdropInfo *);
+#endif
 void backdrop_lineup_objects(BackdropInfo *);
 long backdrop_arrange_objects(BackdropInfo *);
 BackdropObject *backdrop_get_object(BackdropInfo *info, short x, short y, UWORD flags);
-BackdropObject *backdrop_icon_in_rect(BackdropInfo *, struct Rectangle *);
+BackdropObject *backdrop_icon_in_rect(BackdropInfo *, struct Rectangle *, struct Node *);
 BackdropObject *backdrop_icon_in_rect_full(BackdropInfo *, struct Rectangle *);
 void backdrop_object_open(BackdropInfo *, BackdropObject *, UWORD, BOOL, long, struct WBArg *);
 void backdrop_update_window(BackdropInfo *, BackdropObject *, struct ListerWindow *);
@@ -388,6 +397,7 @@ BOOL backdrop_popup(BackdropInfo *, short, short, UWORD, long, char *, DirEntry 
 
 #define BPOPF_ICONS (1 << 0)
 #define BPOPF_DIRENTRY (1 << 1)
+#define BPOPF_STICKY (1 << 2)
 
 void backdrop_clear_region(BackdropInfo *info);
 void backdrop_add_region(BackdropInfo *info, struct Rectangle *rect);

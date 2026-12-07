@@ -25,6 +25,44 @@ For more information on Directory Opus for Windows please see:
 
 void lister_get_device_icons(Lister *, BOOL);
 
+#ifdef DOPUS_AXRT
+// Reinsert new icons in the directory's displayed order. Keep saved or dragged
+// icons in place and preserve their stacking order if several overlap.
+BOOL lister_arrange_icons(BackdropInfo *info)
+{
+	struct List pinned;
+	struct Node *node;
+	BackdropObject *object, *next;
+	BOOL arrange;
+
+	if (!info->window)
+		return FALSE;
+	NewList(&pinned);
+	lock_listlock(&info->objects, 1);
+	for (object = (BackdropObject *)info->objects.list.lh_Head; object->node.ln_Succ; object = next)
+	{
+		next = (BackdropObject *)object->node.ln_Succ;
+		if (object->flags & (BDOF_LISTER_PINNED | BDOF_LOCKED))
+		{
+			Remove(&object->node);
+			AddTail(&pinned, &object->node);
+		}
+		else
+			object->flags |= BDOF_NO_POSITION;
+	}
+
+	arrange = !IsListEmpty(&info->objects.list);
+	if (arrange)
+		backdrop_sort_objects(info, info->lister_sort, FALSE);
+	while ((node = RemTail(&pinned)))
+		AddHead(&info->objects.list, node);
+	if (arrange)
+		backdrop_cleanup_objects(info, NULL, CLEANUPF_CHECK_POS);
+	unlock_listlock(&info->objects);
+	return arrange;
+}
+#endif
+
 // Get icons for display in a lister
 void lister_get_icons(FunctionHandle *handle, Lister *lister, char *add_name, short flags)
 {
@@ -246,6 +284,9 @@ void lister_get_icons(FunctionHandle *handle, Lister *lister, char *add_name, sh
 							// other redraws leave it out, or it would be drawn twice
 							if (!(object->flags & BDOF_NO_POSITION))
 							{
+#ifdef DOPUS_AXRT
+								object->flags |= BDOF_LISTER_PINNED;
+#endif
 								// Newest on top: it is drawn over the others, and the head
 								// of the list is drawn last and hit first. Icons without a
 								// position stay in directory order for the cleanup
@@ -393,46 +434,56 @@ void lister_get_icons(FunctionHandle *handle, Lister *lister, char *add_name, sh
 	// Clear position flag
 	info->flags &= ~BDIF_LAST_POS_OK;
 
-	// Any new objects?
-	if (count > 0)
+#ifdef DOPUS_AXRT
+	// A file added to an open directory can belong between two old icons.
+	// Erase their old positions as well as drawing the new layout.
+	if (count && lister_arrange_icons(info))
 	{
-		BOOL only_new = 0;
-
-		// Arrange unpositioned icons (this sorts the list)
-		if (shown_icons < count)
-			backdrop_cleanup(info, BSORT_NORM, CLEANUPF_CHECK_POS);
-
-		// Nothing in the list but new icons?
-		else
+		backdrop_show_objects(info, BDSF_CLEAR | BDSF_RECALC);
+		shown = TRUE;
+	}
+	else
+#endif
+		// Any new objects?
+		if (count > 0)
 		{
-			long objects = 0;
+			BOOL only_new = 0;
 
-			lock_listlock(&info->objects, 0);
-			for (object = (BackdropObject *)info->objects.list.lh_Head; object->node.ln_Succ;
-				 object = (BackdropObject *)object->node.ln_Succ)
-				++objects;
-			unlock_listlock(&info->objects);
-			only_new = (objects == count);
+			// Arrange unpositioned icons (this sorts the list)
+			if (shown_icons < count)
+				backdrop_cleanup(info, BSORT_NORM, CLEANUPF_CHECK_POS);
+
+			// Nothing in the list but new icons?
+			else
+			{
+				long objects = 0;
+
+				lock_listlock(&info->objects, 0);
+				for (object = (BackdropObject *)info->objects.list.lh_Head; object->node.ln_Succ;
+					 object = (BackdropObject *)object->node.ln_Succ)
+					++objects;
+				unlock_listlock(&info->objects);
+				only_new = (objects == count);
+			}
+
+			// All of them were shown as they were read, newest on top as the list stacks
+			// them; drawing them again would double the soft edges of alpha icons
+			if (only_new)
+				backdrop_calc_virtual(info);
+
+			// Otherwise draw everything in the list's order. Icons are cleared before they
+			// are drawn, so the ones shown already are not doubled
+			else
+				backdrop_show_objects(info, BDSF_RECALC);
+			shown = 1;
 		}
 
-		// All of them were shown as they were read, newest on top as the list stacks
-		// them; drawing them again would double the soft edges of alpha icons
-		if (only_new)
+		// Recalculate after a remove?
+		else if (count < 0)
+		{
+			// Recalculate virtual size
 			backdrop_calc_virtual(info);
-
-		// Otherwise draw everything in the list's order. Icons are cleared before they
-		// are drawn, so the ones shown already are not doubled
-		else
-			backdrop_show_objects(info, BDSF_RECALC);
-		shown = 1;
-	}
-
-	// Recalculate after a remove?
-	else if (count < 0)
-	{
-		// Recalculate virtual size
-		backdrop_calc_virtual(info);
-	}
+		}
 
 	// Need to show?
 	if (flags & GETICONSF_SHOW && !shown)
@@ -440,6 +491,12 @@ void lister_get_icons(FunctionHandle *handle, Lister *lister, char *add_name, sh
 		// Show icons
 		backdrop_show_objects(info, 0);
 	}
+
+#ifdef DOPUS_AXRT
+	// Register previews after the icons have their positions. The lister task
+	// owns the window and applies completed images in batches.
+	IPC_Command(lister->ipc, LISTER_THUMBNAILS, 1, 0, 0, 0);
+#endif
 
 	// Restore current dir
 	UnLock(CurrentDir(dir));

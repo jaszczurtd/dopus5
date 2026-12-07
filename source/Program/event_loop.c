@@ -24,6 +24,9 @@ For more information on Directory Opus for Windows please see:
 */
 
 #include "dopus.h"
+#ifdef DOPUS_AXRT
+	#include "linux_thumbnail_host.h"
+#endif
 
 #define DELETE_TIMER 300
 #define MENU_TIMER 5
@@ -505,7 +508,9 @@ void event_loop()
 			// Refresh drives
 #ifdef DOPUS_AXRT
 			case MAINCMD_THUMBNAILS_READY:
-				if (GUI->window)
+				if (ipc_msg->flags & THUMB_REDRAW_LISTER)
+					IPC_ListCommand(&GUI->lister_list, LISTER_THUMBNAILS, 0, 0, FALSE);
+				if ((ipc_msg->flags & THUMB_REDRAW_DESKTOP) && GUI->window)
 					StartTimer(desktop_timer, 0, 100000);
 				break;
 #endif
@@ -709,6 +714,10 @@ void event_loop()
 				{
 					// See if want to swallow it
 					backdrop_test_rmb(GUI->backdrop, int_msg, &msg_copy, BTRM_ICON);
+#ifdef DOPUS_AXRT
+					if (int_msg->Code == MENUHOT)
+						display_check_view_menu(GUI->window->MenuStrip);
+#endif
 				}
 
 				// Reply to message if not refresh
@@ -1060,6 +1069,24 @@ BOOL menu_process_event(IPTR id, struct MenuItem *item, struct Window *window)
 	Cfg_Function *function = 0;
 	static short cookie = 0;
 	static ULONG cookie_seconds, cookie_micros;
+
+#ifdef DOPUS_AXRT
+	if (lister_is_view_command(id))
+	{
+		Lister *lister;
+		lock_listlock(&GUI->lister_list, FALSE);
+		lister = lister_view_target();
+		if (lister)
+			IPC_Command(lister->ipc, LISTER_DO_FUNCTION, 0, (APTR)id, 0, 0);
+		unlock_listlock(&GUI->lister_list);
+		if (lister)
+			return 0;
+		// With no open lister the screen menu sets defaults for new ones.
+		if (!(DOPUS_ATOMIC_LOAD(GUI->flags) & (GUIF_ICON_ACTION | GUIF_VIEW_ICONS)) &&
+			(id == MENU_LISTER_VIEW_ICON || id == MENU_LISTER_ICON_ACTION))
+			DOPUS_ATOMIC_OR(GUI->flags, GUIF_SHOW_ALL);
+	}
+#endif
 
 	// Select all?
 	if (id == MENU_ICON_SELECT_ALL)

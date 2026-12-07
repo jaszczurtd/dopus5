@@ -386,6 +386,14 @@ thumbnailer installed, PDF pages. It follows the file manager's preview
 preferences. A readable Workbench `.info` with a valid icon takes
 precedence. If it is damaged or unreadable, Linux Opus shows the preview.
 
+In a lister, choose **Lister > View As > Icon** from the screen menu, or
+right-click the directory background and choose **View As > Icon**. The
+lister arranges files by name and keeps icons you have positioned yourself.
+Photos show the image, movies show a frame, and text files show their first
+characters. The Debian package installs `ffmpegthumbnailer` for video
+previews. A valid `.info` takes precedence, and files without a preview keep
+their usual icons. Choose **View As > Name** to return to the file list.
+
 Double-click the DOpus backdrop to open a lister. Linux files are available
 through `HOME:` and `ROOT:`. `RAM Disk:` is a directory in the memory of
 Linux, `/dev/shm/axrt-ram-<uid>` (or the directory in `AXRT_RAM_DIR`): the
@@ -837,9 +845,9 @@ Places where AxRT needs different code than AROS, guarded by `DOPUS_AXRT`:
   theme has for its MIME type (shared-mime-info type, icon names and theme
   selection by GTK, including scalable icons). The icon keeps its type and
   default tool. Linux Opus caches native-size theme PNGs in
-  `~/.cache/dopus5/mime-icons` and keeps rendered icons in memory. Desktop
-  thumbnails use the file manager's cache. Linux Opus releases its scaled
-  copy when the file leaves the desktop or the program quits.
+  `~/.cache/dopus5/mime-icons` and keeps rendered icons in memory. The desktop and icon
+  listers share the file manager's thumbnail cache. Linux Opus releases
+  the scaled copy when it removes the icon.
 - `Program/linux_session.c`, `Program/linux_session_host.c`: `SIGTERM`,
   `SIGINT` and `SIGHUP` reach a DOpus task through a pipe, and the task
   sends the main process the quit command. A process waiting in an ASL

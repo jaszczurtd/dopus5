@@ -548,9 +548,10 @@ void backdrop_get_icon(BackdropInfo *info, BackdropObject *object, short flags)
 				{
 					short fake = 0;
 #ifdef DOPUS_AXRT
-					if (object->flags & BDOF_DESKTOP_FOLDER)
+					if ((object->flags & BDOF_DESKTOP_FOLDER) ||
+						((object->flags & BDOF_ICON_VIEW) && object->path && object->path[0] != '/'))
 					{
-						desktop_sidecar_changed(object);
+						backdrop_sidecar_changed(object);
 						object->flags &= ~BDOF_FAKE_ICON;
 					}
 #endif

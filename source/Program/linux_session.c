@@ -130,7 +130,7 @@ static void session_proc(void)
 			}
 			interval = thumbhost_poll(&redraw);
 			if (redraw)
-				IPC_Command(&main_ipc, MAINCMD_THUMBNAILS_READY, 0, 0, 0, 0);
+				IPC_Command(&main_ipc, MAINCMD_THUMBNAILS_READY, redraw, 0, 0, 0);
 			continue;
 		}
 

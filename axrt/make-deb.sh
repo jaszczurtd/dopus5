@@ -297,7 +297,7 @@ Version: $version
 Architecture: amd64
 Maintainer: $maintainer
 Installed-Size: $(du -sk "$pkg/usr" | cut -f1)
-Depends: $shlibs, python3, debconf (>= 0.5) | debconf-2.0
+Depends: $shlibs, ffmpegthumbnailer, python3, debconf (>= 0.5) | debconf-2.0
 Recommends: python3-gi, xdg-utils, libglib2.0-bin
 Section: utils
 Priority: optional

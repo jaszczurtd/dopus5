@@ -22,8 +22,9 @@ struct DiskObject *mime_icon_apply(char *name, struct DiskObject *icon);
 /* The system folder image for this drawer, assign or cached directory. */
 struct DiskObject *directory_icon_apply(const char *name, struct DiskObject *icon);
 #ifdef DOPUS_AXRT
-BOOL desktop_sidecar_changed(BackdropObject *object);
-void desktop_thumbnail_update(BackdropInfo *info, BackdropObject *object, BOOL show);
+void lister_update_thumbnails(Lister *lister, BOOL scan);
+BOOL backdrop_sidecar_changed(BackdropObject *object);
+BOOL backdrop_thumbnail_update(BackdropInfo *info, BackdropObject *object, BOOL show);
 #endif
 /* The same with the image of the first of these icon names the Linux icon
    theme has (e.g. "drive-harddisk", "folder"); at most 8 names */

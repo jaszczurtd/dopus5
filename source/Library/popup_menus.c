@@ -29,6 +29,50 @@ For more information on Directory Opus for Windows please see:
 #define SHADOW_X 4
 #define SHADOW_Y 4
 
+// Coordinates are relative to the parent lister or backdrop window.
+static void popup_mouse_move(PopUpData *data, short x, short y)
+{
+	// Do selection
+	if (!popup_select(data, data->menu_current, x, y))
+	{
+		// Nothing changed; is this a sub-menu?
+		if (data->menu_current > 0)
+		{
+			short which;
+
+			// See if mouse is over a parent window
+			for (which = data->menu_current - 1; which >= 0; which--)
+			{
+				// Which layer?
+				if (WhichLayer(&data->parent_window->WScreen->LayerInfo,
+							   x + data->parent_window->LeftEdge,
+							   y + data->parent_window->TopEdge) == data->menu_list[which].window->WLayer)
+				{
+					// Do selection for parent menu
+					if (popup_select(data, which, x, y))
+					{
+						short old;
+
+						// Kill sub-menus
+						for (old = which + 1; old <= data->menu_current; old++)
+						{
+							// Remove wait bit
+							data->wait_bits &= ~(1 << data->menu_list[old].window->UserPort->mp_SigBit);
+
+							// Close menu display
+							popup_close_display(&data->menu_list[old]);
+						}
+
+						// On parent menu again
+						data->menu_current = which;
+					}
+					break;
+				}
+			}
+		}
+	}
+}
+
 // Do a pop-up menu
 UWORD LIBFUNC L_DoPopUpMenu(REG(a0, struct Window *window),
 							REG(a1, PopUpMenu *menu),
@@ -41,6 +85,9 @@ UWORD LIBFUNC L_DoPopUpMenu(REG(a0, struct Window *window),
 	unsigned short qual, bullet, sub;
 	BOOL first_move = 1;
 	short first_x, first_y, still_ticks;
+#ifdef DOPUS_AXRT
+	short last_x, last_y;
+#endif
 
 #if defined(__amigaos4__) || defined(__AROS__)
 	libbase = dopuslibbase_global;
@@ -63,7 +110,13 @@ UWORD LIBFUNC L_DoPopUpMenu(REG(a0, struct Window *window),
 	else if (code == MENUDOWN)
 	{
 		code = MENUUP;
+#ifdef DOPUS_AXRT
+		// After activating a lister, X11 can report motion without the RMB
+		// qualifier while the button is still held. Wait for the release.
+		qual = 0;
+#else
 		qual = IEQUALIFIER_RBUTTON;
+#endif
 	}
 	else
 		return (UWORD)-1;
@@ -375,11 +428,15 @@ UWORD LIBFUNC L_DoPopUpMenu(REG(a0, struct Window *window),
 	L_StartTimer(data->timer, 0, TICK_TIME);
 
 	// Get initial wait bits
-	data->wait_bits = 1 << data->port->mp_SigBit | 1 << data->timer->port->mp_SigBit;
+	data->wait_bits |= 1 << data->port->mp_SigBit | 1 << data->timer->port->mp_SigBit;
 
 	// Get initial mouse position
 	first_x = window->MouseX;
 	first_y = window->MouseY;
+#ifdef DOPUS_AXRT
+	last_x = first_x;
+	last_y = first_y;
+#endif
 
 	// Event loop
 	FOREVER
@@ -474,6 +531,21 @@ UWORD LIBFUNC L_DoPopUpMenu(REG(a0, struct Window *window),
 		{
 			// Restart timer
 			L_StartTimer(data->timer, 0, TICK_TIME);
+
+#ifdef DOPUS_AXRT
+			// A popup is a separate X11 window. Motion over it can update the
+			// screen position without sending IDCMP_MOUSEMOVE to the lister.
+			short x = DOPUS_ATOMIC_LOAD(window->WScreen->MouseX) - window->LeftEdge;
+			short y = DOPUS_ATOMIC_LOAD(window->WScreen->MouseY) - window->TopEdge;
+			if ((x != last_x || y != last_y) &&
+				(!first_move || x < first_x - 2 || x > first_x + 2 || y < first_y - 2 || y > first_y + 2))
+			{
+				first_move = 0;
+				last_x = x;
+				last_y = y;
+				popup_mouse_move(data, x, y);
+			}
+#endif
 
 			// Are we scrolling?
 			if (data->menu_list[data->menu_current].scroll_dir)
@@ -604,7 +676,7 @@ UWORD LIBFUNC L_DoPopUpMenu(REG(a0, struct Window *window),
 				continue;
 
 			// If correct button isn't down any longer, force cancel (unless locked)
-			if (msg_copy.Class != IDCMP_MOUSEBUTTONS && !(msg_copy.Qualifier & qual) && !data->locked)
+			if (qual && msg_copy.Class != IDCMP_MOUSEBUTTONS && !(msg_copy.Qualifier & qual) && !data->locked)
 			{
 				msg_copy.Class = IDCMP_RAWKEY;
 				msg_copy.Code = 0x45;
@@ -746,46 +818,7 @@ UWORD LIBFUNC L_DoPopUpMenu(REG(a0, struct Window *window),
 					first_move = 0;
 				}
 
-				// Do selection
-				if (!popup_select(data, data->menu_current, window->MouseX, window->MouseY))
-				{
-					// Nothing changed; is this a sub-menu?
-					if (data->menu_current > 0)
-					{
-						short which;
-
-						// See if mouse is over a parent window
-						for (which = data->menu_current - 1; which >= 0; which--)
-						{
-							// Which layer?
-							if (WhichLayer(&data->parent_window->WScreen->LayerInfo,
-										   window->MouseX + data->parent_window->LeftEdge,
-										   window->MouseY + data->parent_window->TopEdge) ==
-								data->menu_list[which].window->WLayer)
-							{
-								// Do selection for parent menu
-								if (popup_select(data, which, window->MouseX, window->MouseY))
-								{
-									short old;
-
-									// Kill sub-menus
-									for (old = which + 1; old <= data->menu_current; old++)
-									{
-										// Remove wait bit
-										data->wait_bits &= ~(1 << data->menu_list[which].window->UserPort->mp_SigBit);
-
-										// Close menu display
-										popup_close_display(&data->menu_list[old]);
-									}
-
-									// On parent menu again
-									data->menu_current = which;
-								}
-								break;
-							}
-						}
-					}
-				}
+				popup_mouse_move(data, window->MouseX, window->MouseY);
 				break;
 			}
 		}

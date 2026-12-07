@@ -1,5 +1,5 @@
-/* Desktop previews. The session task runs one helper at a time; the desktop
-   can be redrawn or closed while a thumbnailer is working. */
+/* The session task runs one helper at a time. Views can be redrawn or
+   closed while a thumbnailer is working. */
 #define _GNU_SOURCE
 #include <errno.h>
 #include <fcntl.h>
@@ -23,7 +23,7 @@ struct DesktopThumbnail
 	struct DesktopThumbnail *next;
 	char *image;
 	struct stat source;
-	int queued, changed, valid;
+	int queued, changed, valid, lister;
 	char path[];
 };
 
@@ -65,7 +65,7 @@ static void queue_job(struct DesktopThumbnail *job)
 	job->changed = 1;
 }
 
-int thumbhost_request(struct DesktopThumbnail **slot, const char *path, char *out, int capacity)
+int thumbhost_request(struct DesktopThumbnail **slot, const char *path, char *out, int capacity, int lister)
 {
 	struct DesktopThumbnail *job = *slot;
 	struct stat source;
@@ -92,6 +92,7 @@ int thumbhost_request(struct DesktopThumbnail **slot, const char *path, char *ou
 	{
 		strcpy(job->path, path);
 		job->queued = 1;
+		job->lister = lister;
 		job->source = source;
 		job->next = jobs;
 		jobs = *slot = job;
@@ -111,6 +112,17 @@ int thumbhost_request(struct DesktopThumbnail **slot, const char *path, char *ou
 	}
 	pthread_mutex_unlock(&lock);
 	return result;
+}
+
+int thumbhost_changed(struct DesktopThumbnail *job)
+{
+	int changed;
+	if (!job)
+		return 0;
+	pthread_mutex_lock(&lock);
+	changed = job->changed;
+	pthread_mutex_unlock(&lock);
+	return changed;
 }
 
 void thumbhost_release(struct DesktopThumbnail *job)
@@ -167,7 +179,7 @@ static void start_job(struct DesktopThumbnail *job)
 	pending = icon_temp_create(cache, "preview");
 	if (!pending)
 		return;
-	char *argv[] = {helper, "--thumbnail", "48", pending, job->path, NULL};
+	char *argv[] = {helper, job->lister ? "--lister-thumbnail" : "--thumbnail", "48", pending, job->path, NULL};
 	char **env = hostenv_environ();
 	if (env)
 	{
@@ -242,7 +254,7 @@ int thumbhost_poll(int *redraw)
 		if (!next && job->queued)
 			next = job;
 		if (job->changed && now.tv_sec != last_redraw)
-			*redraw = 1;
+			*redraw |= job->lister ? THUMB_REDRAW_LISTER : THUMB_REDRAW_DESKTOP;
 	}
 	if (*redraw)
 		last_redraw = now.tv_sec;

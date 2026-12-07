@@ -59,6 +59,12 @@ done
 # colour, transparent around it
 I=$TEST_WORK/pngicon
 rm -rf "$I"; mkdir -p "$I"; echo text > "$I/note"; cp "$PICTURES/icon.png" "$I/note.info"
+# The standalone Alpha.info is read after the files with icons of their own.
+# Its name still puts it before Zulu on screen. Coloured .info files of equal
+# dimensions let us read their row and column from the lister window.
+theme_images=${XDG_DATA_DIRS%%:*}/icons/hicolor/48x48/mimetypes
+cp "$theme_images/text-x-generic.png" "$I/Alpha.info"
+touch "$I/Zulu"; cp "$theme_images/image-x-generic.png" "$I/Zulu.info"
 before=$(xd search --onlyvisible --name "" 2>/dev/null | sort)
 new_lister() {
     local w X Y WIDTH HEIGHT SCREEN WINDOW
@@ -75,6 +81,14 @@ win=""
 dopus_cmd "+ScanDir $(aros_path "$I")/ NEW MODE=ICON SHOWALL"
 wait_until "$(scaled 30)" new_lister
 new_lister
+icon_order() {
+    local shot=$TEST_WORK/icon-order.xwd observed
+    [[ -n $win ]] && xwd -id "$win" -silent > "$shot" || return 1
+    observed=$(python3 "$T/theme.py" count "$shot" |
+        awk '$2 > 500 && ($1 == "text-x-generic" || $1 == "application-x-executable" || $1 == "image-x-generic")' |
+        sort -k4,4n -k3,3n | cut -d' ' -f1 | paste -sd' ' -)
+    [[ $observed == "$1" ]]
+}
 r=1 found=""
 if [[ -n $win ]]; then
     wait_screen 60 2
@@ -82,8 +96,15 @@ if [[ -n $win ]]; then
     found=$(python3 "$T/pictures.py" find "$S" "$PICTURES/icon.png" "$wx" "$wy" $((wx + ww)) $((wy + wh)) 0)
     read -r x y opaque worst clear colours part worst_part <<< "$found"
     [[ $x != not && $worst == 0 && $colours == 1 && $worst_part -le 1 ]] && r=0
-    xd mousemove $((wx + 16)) $((wy + 16)) click 1; pause 2
 fi
 step "a lister in icon mode shows a PNG icon in full colour" $r "(${found:-no lister})"
+wait_until "$(scaled 12)" icon_order "text-x-generic image-x-generic"
+step "standalone and paired icons are arranged by name" $?
+cp "$theme_images/application-x-executable.png" "$I/middle.info" &&
+    wait_until "$(scaled 20)" icon_order "text-x-generic application-x-executable image-x-generic"
+step "an icon added to the open directory appears in name order" $?
+if [[ -n $win ]]; then
+    xd mousemove $((wx + 16)) $((wy + 16)) click 1; pause 2
+fi
 
 finish gui-images

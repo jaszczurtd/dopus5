@@ -406,6 +406,37 @@ void display_free_menu(struct Window *window)
 	}
 }
 
+void display_check_view_menu(struct Menu *menustrip)
+{
+	ULONG flags;
+
+	if (!menustrip)
+		return;
+#ifdef DOPUS_AXRT
+	// MENUVERIFY must reply even when another task holds the list lock.
+	if (GetSemaphore(&GUI->lister_list.lock, SEMF_SHARED | SEMF_ATTEMPT, 0))
+	{
+		Lister *lister = lister_view_target();
+		if (lister)
+		{
+			flags = lister->flags;
+			unlock_listlock(&GUI->lister_list);
+			lister_check_view_menu(menustrip,
+								   (flags & LISTERF_VIEW_ICONS) != 0,
+								   (flags & LISTERF_ICON_ACTION) != 0,
+								   (flags & LISTERF_SHOW_ALL) != 0);
+			return;
+		}
+		unlock_listlock(&GUI->lister_list);
+	}
+#endif
+	flags = DOPUS_ATOMIC_LOAD(GUI->flags);
+	lister_check_view_menu(menustrip,
+						   (flags & (GUIF_ICON_ACTION | GUIF_VIEW_ICONS)) != 0,
+						   (flags & GUIF_ICON_ACTION) != 0,
+						   (flags & GUIF_SHOW_ALL) != 0);
+}
+
 // Fix menus for a window
 void display_fix_menu(struct Window *window, long type, APTR spec)
 {
@@ -464,47 +495,9 @@ void display_fix_menu(struct Window *window, long type, APTR spec)
 			item->Flags &= ~CHECKED;
 	}
 
-	// Main backdrop window?
+	// The screen menu reflects the lister its View As items will change.
 	if (type == WINDOW_BACKDROP)
-	{
-		// Show as name
-		if ((item = find_menu_item(menustrip, MENU_LISTER_VIEW_NAME)))
-		{
-			if (DOPUS_ATOMIC_LOAD(GUI->flags) & (GUIF_VIEW_ICONS | GUIF_ICON_ACTION))
-				item->Flags &= ~CHECKED;
-			else
-				item->Flags |= CHECKED;
-		}
-
-		// Show as icon
-		if ((item = find_menu_item(menustrip, MENU_LISTER_VIEW_ICON)))
-		{
-			if (DOPUS_ATOMIC_LOAD(GUI->flags) & GUIF_VIEW_ICONS)
-				item->Flags |= CHECKED;
-			else
-				item->Flags &= ~CHECKED;
-		}
-
-		// Icon action?
-		if ((item = find_menu_item(menustrip, MENU_LISTER_ICON_ACTION)))
-		{
-			if (DOPUS_ATOMIC_LOAD(GUI->flags) & GUIF_ICON_ACTION)
-				item->Flags |= CHECKED;
-			else
-				item->Flags &= ~CHECKED;
-		}
-
-		// Show all
-		if ((item = find_menu_item(menustrip, MENU_LISTER_SHOW_ALL)))
-		{
-			item->Flags &= ~CHECKED;
-			if (DOPUS_ATOMIC_LOAD(GUI->flags) & (GUIF_VIEW_ICONS | GUIF_ICON_ACTION))
-			{
-				if (DOPUS_ATOMIC_LOAD(GUI->flags) & GUIF_SHOW_ALL)
-					item->Flags |= CHECKED;
-			}
-		}
-	}
+		display_check_view_menu(menustrip);
 
 	// Go through all menus
 	for (menu = menustrip; menu; menu = menu->NextMenu)

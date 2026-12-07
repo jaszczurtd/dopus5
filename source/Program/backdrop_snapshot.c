@@ -363,6 +363,12 @@ void backdrop_snapshot(BackdropInfo *info, BOOL unsnapshot, BOOL all, BackdropOb
 					else if (info->lister)
 					{
 						char name[256];
+#ifdef DOPUS_AXRT
+						if (unsnapshot)
+							object->flags &= ~BDOF_LISTER_PINNED;
+						else
+							object->flags |= BDOF_LISTER_PINNED;
+#endif
 
 						// Get icon name
 						strcpy(name, (object->icon->do_Type == WBDISK) ? "Disk" : object->name);

@@ -30,4 +30,4 @@ $(HELPER) : linux_dialog_helper.c linux_dialog_key.c linux_dialog_key.h linux_di
 $(DESTDIR)/dopus-thumbnail : linux_thumbnail.c
 	@mkdir -p $(DESTDIR)
 	@echo ">>>>>Compiling $<"
-	@gcc -O2 -g -Wall -Wextra -o $@ $< $$(pkg-config --cflags --libs gio-2.0 cinnamon-desktop)
+	@gcc -O2 -g -Wall -Wextra -o $@ $< $$(pkg-config --cflags --libs gio-2.0 cinnamon-desktop pangocairo)

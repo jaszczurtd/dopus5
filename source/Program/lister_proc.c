@@ -27,6 +27,7 @@ For more information on Directory Opus for Windows please see:
 #ifdef DOPUS_AXRT
 	#include "../Library/linux_window_host.h"
 	#include "linux_session.h"
+	#include "linux_mime.h"
 #endif
 
 #define SNIFFF_SHOW (1 << 0)
@@ -622,6 +623,14 @@ IPC_EntryCode(lister_code)
 				// Store timestamp
 				lister->seconds = msg_copy.Seconds;
 				lister->micros = msg_copy.Micros;
+
+#ifdef DOPUS_AXRT
+				// RMB can open the context menu of an inactive lister.
+				if (!(lister->more_flags & LISTERF_TITLEBARRED) &&
+					(msg_copy.Class == IDCMP_ACTIVEWINDOW ||
+					 (msg_copy.Class == IDCMP_MOUSEBUTTONS && !(msg_copy.Code & IECODE_UP_PREFIX))))
+					DOPUS_ATOMIC_STORE(last_view_lister, lister);
+#endif
 
 				// Are we dragging an icon?
 				if ((lister->flags & LISTERF_VIEW_ICONS) && (lister->backdrop_info->flags & BDIF_DRAGGING))
@@ -1968,6 +1977,14 @@ IPC_EntryCode(lister_code)
 
 				// Do a function
 				case LISTER_DO_FUNCTION:
+#ifdef DOPUS_AXRT
+					if (lister->flags & LISTERF_BUSY && lister_is_view_command((IPTR)data))
+					{
+						if (lister_new_waiter(lister, lmsg, 0, LISTERWAIT_AUTO_CMD))
+							lmsg = 0;
+						break;
+					}
+#endif
 					lister_do_function(lister, (IPTR)data);
 					break;
 
@@ -2000,6 +2017,12 @@ IPC_EntryCode(lister_code)
 										 (devname_change *)lmsg->data_free,
 										 (lister->flags & LISTERF_VIEW_ICONS) ? TRUE : FALSE);
 					break;
+
+#ifdef DOPUS_AXRT
+				case LISTER_THUMBNAILS:
+					lister_update_thumbnails(lister, lmsg->flags);
+					break;
+#endif
 
 				// Show an icon
 				case LISTER_SHOW_ICON:

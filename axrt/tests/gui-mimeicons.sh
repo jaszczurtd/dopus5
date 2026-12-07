@@ -1,11 +1,7 @@
 #!/usr/bin/env bash
-# After gui-scenario.sh: a new lister shows files without icons of several
-# MIME types in icon mode with Show All. DOpus must take their icons
-# from the icon theme by MIME type: run-tests.sh starts it with the theme
-# fixture of theme.py as the only icon theme (XDG_DATA_DIRS) and its own
-# HOME. Checks the copies of the theme icons in the cache and counts the
-# pixels of each icon's colour on the screen; then scrolls and closes the
-# lister.
+# A lister shows the contents of previewable files and themed icons for
+# directories, programs and files without a readable preview. Count their
+# known colours in the lister window, including after a file is replaced.
 # shellcheck source=lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 T=$(dirname "${BASH_SOURCE[0]}")
@@ -14,13 +10,15 @@ THEME=${XDG_DATA_DIRS%%:*}/icons/hicolor
 CACHE=$HOME/.cache/dopus5/mime-icons
 # the icons of the types of these files (the fixture also has icons of
 # devices and programs, which the desktop shows)
-MIME_ICONS=" text-x-generic image-x-generic application-x-executable application-x-generic text-x-script folder folder-documents "
+MIME_ICONS=" text-x-generic image-x-generic application-x-executable application-x-generic folder folder-documents "
 
 # run-tests.sh starts DOpus again for the memcheck part with the same HOME:
 # without the copies of the previous part, the cache shows this part's work
 rm -rf "$M" "$CACHE"; mkdir -p "$M/drawer" "$M/ordinary"
 echo "plain text" > "$M/note.txt"; echo "more text" > "$M/readme.txt"
-python3 "$T/theme.py" png "$M/picture.png"
+python3 "$T/theme.py" preview "$M/picture.png"
+printf 'unreadable image' > "$M/damaged.png"
+printf 'broken\0text' > "$M/damaged.txt"
 printf '#!/bin/sh\necho hi\n' > "$M/script.sh"; chmod +x "$M/script.sh"
 cp /bin/true "$M/program"
 binary_file "$M/blob.bin" 3000
@@ -65,6 +63,14 @@ step "theme icons copied for DOpus ($n)" "$([[ $n -ge 7 && $strange == 0 ]] && e
 
 shot=$TEST_WORK/mimeicons.xwd
 missing=window
+picture_visible() {
+    xwd -silent -id "$win" > "$shot" &&
+        python3 "$T/theme.py" count "$shot" | awk -v colour="$1" '$1 == colour && $2 == 48 * 24 { found=1 } END { exit !found }'
+}
+r=1
+if [[ -n $win ]] && wait_until "$(scaled 40)" picture_visible preview; then r=0; fi
+step "the lister shows pixels from the image at its original aspect ratio" $r
+
 if [[ -n $win ]] && xwd -silent -id "$win" > "$shot"; then
     missing=$(python3 "$T/theme.py" count "$shot" |
         awk -v want="$MIME_ICONS" 'index(want, " " $1 " ") && $2 < 600 { printf " %s:%s", $1, $2 }')
@@ -72,6 +78,12 @@ fi
 step "theme icons on the screen" "$([[ -z $missing ]] && echo 0 || echo 1)" "(too few pixels:$missing)"
 
 if [[ -n $win ]]; then
+    # Change the source after the thumbnail has been installed. The host
+    # notifies the lister of the write without a manual reread.
+    sleep 1.1
+    python3 "$T/theme.py" preview-alt "$M/picture.png"
+    r=1; wait_until "$(scaled 40)" picture_visible preview-alt && r=0
+    step "overwriting an image replaces its lister thumbnail" $r
     xd mousemove $((wx + ww / 2)) $((wy + wh / 2))
     for _ in $(seq 1 8); do xd click --repeat 10 --delay 20 5; done
     for _ in $(seq 1 8); do xd click --repeat 10 --delay 20 4; done

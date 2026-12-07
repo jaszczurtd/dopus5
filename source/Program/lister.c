@@ -49,6 +49,9 @@ static Lister *lister_alloc(Cfg_Lister *cfg_lister)
 
 	// Initialise backdrop info
 	lister->backdrop_info->lister = lister;
+#ifdef DOPUS_AXRT
+	lister->backdrop_info->lister_sort = BSORT_NAME;
+#endif
 
 	// Memory handle for progress names
 	lister->progress_memory = NewMemHandle(640, 60, MEMF_PUBLIC | MEMF_CLEAR);

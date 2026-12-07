@@ -23,6 +23,39 @@ For more information on Directory Opus for Windows please see:
 
 #include "dopus.h"
 
+#ifdef DOPUS_AXRT
+// The screen menu can take focus from the lister, including an icon lister
+// which has no source or destination role.
+Lister *last_view_lister;
+
+// Caller holds the lister list lock through use of the target.
+Lister *lister_view_target(void)
+{
+	Lister *recent = DOPUS_ATOMIC_LOAD(last_view_lister), *target = 0;
+	IPCData *ipc;
+
+	for (ipc = (IPCData *)GUI->lister_list.list.lh_Head; ipc->node.mln_Succ; ipc = (IPCData *)ipc->node.mln_Succ)
+	{
+		Lister *lister = IPCDATA(ipc);
+
+		if (!lister || !(lister->flags2 & LISTERF2_WINDOW_OPEN) || lister->more_flags & LISTERF_TITLEBARRED ||
+			lister->flags & (LISTERF_CLOSING | LISTERF_ICONIFIED))
+			continue;
+		if (lister == recent)
+			return lister;
+		if (!target || lister->flags & LISTERF_SOURCE)
+			target = lister;
+	}
+	return target;
+}
+
+BOOL lister_is_view_command(IPTR id)
+{
+	return id == MENU_LISTER_VIEW_ICON || id == MENU_LISTER_VIEW_NAME || id == MENU_LISTER_ICON_ACTION ||
+		   id == MENU_LISTER_SHOW_ALL;
+}
+#endif
+
 #define set_item(item, true)     \
 	if (true)                    \
 	{                            \
@@ -41,6 +74,29 @@ For more information on Directory Opus for Windows please see:
 	{                                \
 		item->Flags |= ITEMENABLED;  \
 	}
+
+// Check the selected mode in the View As submenu.
+void lister_check_view_menu(struct Menu *menu, BOOL icon, BOOL action, BOOL show_all)
+{
+	struct MenuItem *item;
+
+	if ((item = find_menu_item(menu, MENU_LISTER_VIEW_NAME)))
+	{
+		set_item(item, !icon);
+	}
+	if ((item = find_menu_item(menu, MENU_LISTER_VIEW_ICON)))
+	{
+		set_item(item, icon && !action);
+	}
+	if ((item = find_menu_item(menu, MENU_LISTER_ICON_ACTION)))
+	{
+		set_item(item, action);
+	}
+	if ((item = find_menu_item(menu, MENU_LISTER_SHOW_ALL)))
+	{
+		set_item(item, icon && show_all);
+	}
+}
 
 // Fix menu ghosting for a lister
 void lister_fix_menus(Lister *lister, BOOL sel_only)
@@ -105,29 +161,7 @@ void lister_fix_menus(Lister *lister, BOOL sel_only)
 	// Not just doing things dependant on selected icon?
 	if (!sel_only)
 	{
-		// Show as name (set)
-		if ((item = find_menu_item(menu, MENU_LISTER_VIEW_NAME)))
-		{
-			set_item(item, !icon);
-		}
-
-		// Show as icon (set)
-		if ((item = find_menu_item(menu, MENU_LISTER_VIEW_ICON)))
-		{
-			set_item(item, icon && !action);
-		}
-
-		// Icon action (set)
-		if ((item = find_menu_item(menu, MENU_LISTER_ICON_ACTION)))
-		{
-			set_item(item, icon && action);
-		}
-
-		// Show all
-		if ((item = find_menu_item(menu, MENU_LISTER_SHOW_ALL)))
-		{
-			set_item(item, icon && lister->flags & LISTERF_SHOW_ALL);
-		}
+		lister_check_view_menu(menu, icon, action, (lister->flags & LISTERF_SHOW_ALL) != 0);
 
 		// Dual lister
 		if ((item = find_menu_item(menu, MENU_LISTER_DUAL)))

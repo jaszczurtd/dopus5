@@ -74,6 +74,95 @@ fi
 step "Lister/Dual Lister of the menu of the screen toggles the active lister" $r
 pause 1
 
+# A normal directory has no Amiga .info. Its folder image must appear in
+# the same lister when a View As item is picked, then vanish in Name mode.
+V=$TEST_WORK/menus-view
+mkdir -p "$V/child"
+printf 'plain text\n' > "$V/file.txt"
+view_pixels() {
+    local count
+    xwd -silent -id "$left" > "$TEST_WORK/menus-view.xwd" 2>/dev/null || return 1
+    count=$(python3 "$(dirname "${BASH_SOURCE[0]}")/theme.py" count "$TEST_WORK/menus-view.xwd" |
+        awk '$1 == "folder" {print $2}')
+    [[ -n $count ]] || return 1
+    if [[ $1 == icon ]]; then ((count >= 600)); else ((count == 0)); fi
+}
+screen_view_as() (
+    local row=$1 before menu sub WINDOW X Y WIDTH HEIGHT
+    before=$(windows_now)
+    screen_menu 70
+    trap 'xd mouseup 3' EXIT
+    # The menu strip and the Lister menu have separate X windows. View As
+    # is the last submenu, immediately above the separator and Filter.
+    for menu in $(new_windows "$before"); do
+        eval "$(window_shell "$menu")"
+        ((HEIGHT > 200)) && break
+    done
+    [[ -n $menu ]] && ((HEIGHT > 200)) || return 1
+    before=$(windows_now)
+    xd mousemove $((X + WIDTH / 2)) $((Y + HEIGHT - 48))
+    wait_until "$(scaled 8)" opened "$before" || return 1
+    sub=$(new_windows "$before" | head -n 1)
+    eval "$(window_shell "$sub")"
+    xd mousemove $((X + WIDTH / 2)) $((Y + 10 + row * 18)); pause 0.4
+    xd mouseup 3
+    trap - EXIT
+    wait_until "$(scaled 8)" gone "$sub" && wait_until "$(scaled 8)" gone "$menu"
+)
+popup_view_as() (
+    local location=$1 row=$2 before parent child WINDOW X Y WIDTH HEIGHT
+    eval "$(window_shell "$left")"
+    before=$(windows_now)
+    if [[ $location == hold ]]; then
+        xd mousemove "$LIST_X" "$ROW1"; pause 0.3; xd mousedown 3
+        trap 'xd mouseup 3' EXIT
+    elif [[ $location == row ]]; then
+        xd mousemove "$LIST_X" "$ROW2" click 3
+    else
+        xd mousemove $((X + WIDTH / 2)) $((Y + HEIGHT / 2)) click 3
+    fi
+    wait_until "$(scaled 8)" opened "$before" || return 1
+    parent=$(new_windows "$before" | head -n 1)
+    # Let the window finish mapping and drawing before moving off the entry.
+    pause 0.5
+    eval "$(window_shell "$parent")"
+    [[ ${WINDOW:-} == "$parent" ]] || return 1
+    if [[ $location != background ]]; then
+        # Last items of the file menu: View As, separator, Copy Path.
+        xd mousemove $((X + WIDTH / 2)) $((Y + HEIGHT - 32))
+    else
+        # Iconify, Snapshot, separator, View As.
+        xd mousemove $((X + WIDTH / 2)) $((Y + 46))
+    fi
+    before=$(printf '%s\n%s\n' "$before" "$parent" | sort)
+    if ! wait_until "$(scaled 8)" opened "$before"; then
+        xwd -silent -id "$parent" > "$TEST_WORK/menus-view-$location.xwd" 2>/dev/null
+        xd key Escape
+        return 1
+    fi
+    child=$(new_windows "$before" | head -n 1)
+    eval "$(window_shell "$child")"
+    xd mousemove $((X + WIDTH / 2)) $((Y + 8 + row * 16)); pause 0.3
+    xd mousemove $((X + WIDTH / 2 + 2)) $((Y + 8 + row * 16)); pause 0.3
+    if [[ $location != hold ]]; then xd click 1; fi
+)
+goto_dir left "$V"
+read -r left _ <<< "$(lister_window left)"
+r=1; screen_view_as 1 && wait_until "$(scaled 18)" view_pixels icon && r=0
+step "screen Lister/View As/Icon shows the directory in the same lister" $r
+r=1; screen_view_as 0 && wait_until "$(scaled 15)" view_pixels name && r=0
+step "screen Lister/View As/Name restores the last active icon lister" $r
+r=1; popup_view_as background 1 && wait_until "$(scaled 18)" view_pixels icon && r=0
+step "right-clicking an empty part of the name list offers View As/Icon" $r
+r=1; popup_view_as background 0 && wait_until "$(scaled 15)" view_pixels name && r=0
+step "right-clicking an empty part of the icon lister offers View As/Name" $r
+r=1; popup_view_as row 1 && wait_until "$(scaled 18)" view_pixels icon && r=0
+step "a short right-click on a file offers View As/Icon" $r
+screen_view_as 0 && wait_until "$(scaled 15)" view_pixels name
+r=1; popup_view_as hold 1 && wait_until "$(scaled 18)" view_pixels icon && r=0
+step "holding the right button on a directory can also switch to icons" $r
+screen_view_as 0
+
 # Print of the selected file, PrintDir of the drawer (None first: a click
 # on a selected row would take the selection off)
 goto_dir left "$M"

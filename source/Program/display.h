@@ -408,6 +408,7 @@ void display_clock(void);
 void display_get_menu(struct Window *window);
 void display_free_menu(struct Window *window);
 void display_fix_menu(struct Window *window, long type, APTR);
+void display_check_view_menu(struct Menu *);
 void menu_check_disable(struct MenuItem *item, unsigned long type);
 short display_get_pattern(BOOL);
 void display_free_pattern(void);

@@ -260,37 +260,58 @@ static struct DiskObject *theme_image_apply(struct DiskObject *icon, const char 
 	return apply_image(icon, mi);
 }
 
-/* The current directory is the object's parent. Resolve the sidecar itself
-   so AmigaDOS also finds differently cased names and siblings of links. */
-BOOL desktop_sidecar_changed(BackdropObject *object)
+// Keep the full AmigaDOS path: AxRT can truncate a long component when
+// converting a relative lock to a host pathname.
+static BOOL object_host_path(const BackdropObject *object, BOOL sidecar, char *host)
 {
-	char *name, *host;
-	BOOL changed = FALSE;
+	const char *parent = object->path ? object->path : "";
+	size_t size = strlen(parent) + strlen(object->name) + sizeof("/.info");
+	char *name = AllocVec(size, MEMF_ANY);
+	BOOL ok = FALSE;
 
-	if ((name = AllocVec(strlen(object->name) + sizeof(".info") + DOPUS_PATH_SIZE, MEMF_ANY)))
+	if (name)
 	{
-		lsprintf(name, "%s.info", (IPTR)object->name);
-		host = name + strlen(name) + 1;
-		changed = mimehost_update_sidecar(&object->sidecar, linux_host_path(name, host, DOPUS_PATH_SIZE) ? host : NULL);
+		strcpy(name, parent);
+		if (AddPart(name, object->name, size))
+		{
+			if (sidecar)
+				strcat(name, ".info");
+			ok = linux_host_path(name, host, DOPUS_PATH_SIZE);
+		}
 		FreeVec(name);
+	}
+	return ok;
+}
+
+BOOL backdrop_sidecar_changed(BackdropObject *object)
+{
+	char *host = AllocVec(DOPUS_PATH_SIZE, MEMF_ANY);
+	BOOL changed = FALSE;
+	if (host)
+	{
+		changed = mimehost_update_sidecar(&object->sidecar, object_host_path(object, TRUE, host) ? host : NULL);
+		FreeVec(host);
 	}
 	return changed;
 }
 
-/* The caller holds the desktop object list and is in the desktop directory.
-   The helper runs independently; this only applies an available result. */
-void desktop_thumbnail_update(BackdropInfo *info, BackdropObject *object, BOOL show)
+/* The caller holds the object list and has set the current directory to the
+   parent of the file. The helper decodes files outside the drawing task. */
+BOOL backdrop_thumbnail_update(BackdropInfo *info, BackdropObject *object, BOOL show)
 {
 	char *path;
 	int changed;
+	BOOL sidecar_changed;
+	short position = GETICON_SAVE_POS | (info->lister ? GETICON_REMAP : 0);
 
 	if (!object->icon || !(path = AllocVec(DOPUS_PATH_SIZE, MEMF_ANY)))
-		return;
-	if (desktop_sidecar_changed(object))
+		return FALSE;
+	sidecar_changed = backdrop_sidecar_changed(object);
+	if (sidecar_changed)
 	{
 		if (show && info->window)
 			backdrop_erase_icon(info, object, 0);
-		backdrop_get_icon(info, object, GETICON_SAVE_POS);
+		backdrop_get_icon(info, object, position);
 		if (show && info->window && object->icon)
 			backdrop_render_object(info, object, BRENDERF_CLIP);
 	}
@@ -299,11 +320,16 @@ void desktop_thumbnail_update(BackdropInfo *info, BackdropObject *object, BOOL s
 		thumbhost_release(object->thumbnail);
 		object->thumbnail = NULL;
 		FreeVec(path);
-		return;
+		return sidecar_changed;
 	}
-	changed = linux_host_path(object->name, path, DOPUS_PATH_SIZE)
-				  ? thumbhost_request(&object->thumbnail, path, path, DOPUS_PATH_SIZE)
-				  : 0;
+	if (object_host_path(object, FALSE, path))
+		changed = thumbhost_request(&object->thumbnail, path, path, DOPUS_PATH_SIZE, info->lister != NULL);
+	else
+	{
+		thumbhost_release(object->thumbnail);
+		object->thumbnail = NULL;
+		changed = object->thumbnail_source ? -1 : 0;
+	}
 	if (changed)
 	{
 		MimeIcon *image = changed > 0 ? load_image(path) : NULL;
@@ -319,12 +345,12 @@ void desktop_thumbnail_update(BackdropInfo *info, BackdropObject *object, BOOL s
 					FreeDiskObject(object->thumbnail_source);
 				object->thumbnail_source = image->source;
 				image->source = NULL;
-				backdrop_get_icon(info, object, GETICON_KEEP | GETICON_POS_ONLY | GETICON_SAVE_POS);
+				backdrop_get_icon(info, object, GETICON_KEEP | GETICON_POS_ONLY | position);
 				backdrop_get_masks(object);
 			}
 		}
 		else
-			backdrop_get_icon(info, object, GETICON_SAVE_POS);
+			backdrop_get_icon(info, object, position);
 		if (image)
 		{
 			if (image->source)
@@ -335,4 +361,63 @@ void desktop_thumbnail_update(BackdropInfo *info, BackdropObject *object, BOOL s
 			backdrop_render_object(info, object, BRENDERF_CLIP);
 	}
 	FreeVec(path);
+	return sidecar_changed || changed;
+}
+
+void lister_update_thumbnails(Lister *lister, BOOL scan)
+{
+	BackdropInfo *info = lister->backdrop_info;
+	BackdropObject *object;
+	const char *parent = NULL;
+	BPTR directory = 0, old = 0;
+	BOOL redraw = FALSE, arrange = FALSE;
+
+	if ((scan && !(lister->flags & LISTERF_VIEW_ICONS)) || (!scan && (info->flags & BDIF_DRAGGING)))
+		return;
+
+	lock_listlock(&info->objects, TRUE);
+	// New jobs enter the head of the queue. Register the list backwards
+	// so the first row starts decoding before the end of a large drawer.
+	for (object = (BackdropObject *)info->objects.list.lh_TailPred; object->node.ln_Pred;
+		 object = (BackdropObject *)object->node.ln_Pred)
+	{
+		if (!(object->flags & BDOF_ICON_VIEW) || !object->path || object->path[0] == '/' ||
+			(object->flags & (BDOF_NO_POSITION | BDOF_SHOW_PENDING)) ||
+			(!scan && !thumbhost_changed(object->thumbnail)))
+			continue;
+
+		// File names and .info sidecars are relative to the icon's own drawer.
+		if (!parent || strcmp(parent, object->path))
+		{
+			if (directory)
+				UnLock(CurrentDir(old));
+			parent = object->path;
+			if ((directory = backdrop_icon_lock(object)))
+				old = CurrentDir(directory);
+		}
+		if (directory)
+		{
+			short width = object->pos.Width, height = object->pos.Height;
+			if (backdrop_thumbnail_update(info, object, FALSE))
+			{
+				redraw = TRUE;
+				if (object->pos.Width > width || object->pos.Height > height)
+					arrange = TRUE;
+			}
+		}
+		else
+		{
+			thumbhost_release(object->thumbnail);
+			object->thumbnail = NULL;
+		}
+	}
+	if (directory)
+		UnLock(CurrentDir(old));
+	if (redraw && lister_valid_window(lister) && (lister->flags & LISTERF_VIEW_ICONS))
+	{
+		if (arrange)
+			lister_arrange_icons(info);
+		backdrop_show_objects(info, BDSF_CLEAR | BDSF_RECALC);
+	}
+	unlock_listlock(&info->objects);
 }

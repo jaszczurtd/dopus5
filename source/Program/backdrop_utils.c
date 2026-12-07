@@ -189,12 +189,12 @@ BackdropObject *backdrop_get_object(BackdropInfo *info, short x, short y, UWORD 
 }
 
 // Find an icon in a rectangle
-BackdropObject *backdrop_icon_in_rect(BackdropInfo *info, struct Rectangle *testrect)
+BackdropObject *backdrop_icon_in_rect(BackdropInfo *info, struct Rectangle *testrect, struct Node *end)
 {
 	BackdropObject *object;
 
 	// Go through backdrop list
-	for (object = (BackdropObject *)info->objects.list.lh_Head; object->node.ln_Succ;
+	for (object = (BackdropObject *)info->objects.list.lh_Head; &object->node != end && object->node.ln_Succ;
 		 object = (BackdropObject *)object->node.ln_Succ)
 	{
 		// Is object position ok?
