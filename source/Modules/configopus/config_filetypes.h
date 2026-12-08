@@ -1,3 +1,6 @@
+// The import has an installation path but has not been written there yet.
+#define FTLISTF_IMPORTED (1 << 3)
+
 #ifndef __amigaos3__
 	#pragma pack(2)
 #endif
@@ -248,6 +251,7 @@ BOOL filetypeed_end_drag(filetype_ed_data *data, BOOL ok);
 void filetypeed_no_iconsel(filetype_ed_data *data);
 BOOL filetypeed_get_button(filetype_ed_data *data, Cfg_Button *button, Point *pos);
 
+Att_Node *filetype_resolve_name(config_filetypes_data *, char *, Cfg_FiletypeList **);
 void filetype_edit_name(config_filetypes_data *data, char *name);
 
 void filetype_new_node(config_filetypes_data *data, Att_Node *node);

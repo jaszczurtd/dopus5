@@ -56,6 +56,10 @@ typedef struct ListerDualState
 	GUI_Element text_area[LISTER_DUAL_SIDES];
 	UWORD text_width[LISTER_DUAL_SIDES];
 	UWORD text_height[LISTER_DUAL_SIDES];
+#ifdef DOPUS_AXRT
+	const struct MimeIconPixels *folder_icon[LISTER_DUAL_SIDES];
+	const struct MimeIconPixels *drive_icon[LISTER_DUAL_SIDES];
+#endif
 	struct Rectangle header_rect[LISTER_DUAL_SIDES];
 	struct Rectangle scroll_border[LISTER_DUAL_SIDES];
 	struct Gadget *path_field[LISTER_DUAL_SIDES];
@@ -279,6 +283,12 @@ static void lister_dual_apply_panel(Lister *lister, short side)
 		lister->format = state->format[side];
 		state->old_buffer[state->view] = lister->old_buffer;
 		lister->old_buffer = state->old_buffer[side];
+#ifdef DOPUS_AXRT
+		state->folder_icon[state->view] = lister->folder_icon;
+		state->drive_icon[state->view] = lister->drive_icon;
+		lister->folder_icon = state->folder_icon[side];
+		lister->drive_icon = state->drive_icon[side];
+#endif
 	}
 	state->view = side;
 	lister->cur_buffer = state->buffer[side];

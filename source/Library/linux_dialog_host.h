@@ -79,6 +79,9 @@ enum DialogViewerMode {
 	DIALOG_VIEW_IMAGE,
 };
 
+/* Viewer replies. An unavailable decoder leaves the file to the classic viewer. */
+enum { LINUX_VIEWER_UNAVAILABLE = -1, LINUX_VIEWER_CLOSE, LINUX_VIEWER_NEXT, LINUX_VIEWER_SELECT, LINUX_VIEWER_DELETE };
+
 struct DialogViewer
 {
 	const char *title, *path, *search;
@@ -104,6 +107,7 @@ enum DialogPanelAction {
 	DIALOG_PANEL_DROP,
 };
 enum DialogPanelButton { DIALOG_PANEL_PRIMARY, DIALOG_PANEL_SECONDARY, DIALOG_PANEL_MIDDLE, DIALOG_PANEL_SELECT };
+enum { DIALOG_DROP_DIR = 1, DIALOG_DROP_LINK = 2, DIALOG_DROP_STRIDE = 4, DIALOG_PANEL_PATH_BYTES = 256 };
 #define DIALOG_PANEL_ITEM_BITS 18
 #define DIALOG_PANEL_ITEM_LIMIT (1U << DIALOG_PANEL_ITEM_BITS)
 #define DIALOG_PANEL_REVISION_LIMIT (1U << (31 - DIALOG_PANEL_ITEM_BITS - 2))
@@ -111,12 +115,14 @@ enum DialogPanelButton { DIALOG_PANEL_PRIMARY, DIALOG_PANEL_SECONDARY, DIALOG_PA
 struct DialogPanel
 {
 	const char *title;
-	int kind, columns, left, top, width, height, borderless, latin2;
+	int kind, columns, left, top, width, height, borderless, font_pixels, latin2;
 };
 
 struct DialogPanelItem
 {
 	const char *label, *icon, *file;
+	unsigned int foreground, background;  // 0xRRGGBB
+	int button_colours;
 };
 
 DialogHost *dialoghost_panel(const char *program, const struct DialogPanel *panel);

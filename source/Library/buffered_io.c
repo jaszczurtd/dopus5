@@ -88,7 +88,8 @@ long LIBFUNC L_CloseBuf(REG(a0, APTR file))
 		FreeVec(((BufFile *)file)->buffer);
 
 		// Close file
-		Close(((BufFile *)file)->file);
+		if (!Close(((BufFile *)file)->file))
+			total = -1;
 
 		// Free handle
 		FreeVec(file);

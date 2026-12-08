@@ -67,7 +67,9 @@ int linux_viewer(IPCData *ipc, const char *name, struct DialogViewer *request)
 		else if (event == DIALOGHOST_GONE || event == DIALOGHOST_CODE)
 		{
 			if (shown)
-				result = event == DIALOGHOST_CODE && value == 1 ? LINUX_VIEWER_NEXT : LINUX_VIEWER_CLOSE;
+				result = event == DIALOGHOST_CODE && value >= LINUX_VIEWER_CLOSE && value <= LINUX_VIEWER_DELETE
+							 ? value
+							 : LINUX_VIEWER_CLOSE;
 			break;
 		}
 	}

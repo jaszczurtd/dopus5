@@ -182,6 +182,11 @@ belong to the user and stay. The default Environment stays in
 start again from the default settings, quit Linux Opus and remove
 `~/.local/share/dopus5`.
 
+Each Linux user can run one instance of Linux Opus at a time. The
+installed launcher, portable launcher and direct start of DirectoryOpus
+share the same lock. Close the running copy before starting another
+profile or version.
+
 The installation asks whether Linux Opus starts when a user logs in (no
 by default, and without a question in a non-interactive installation). Yes
 puts the menu entry into `/etc/xdg/autostart`, which starts it in the
@@ -315,9 +320,12 @@ and fit controls. The original viewer can open IFF pictures and ANIM
 animations. Configure opens the List Format editor in GTK.
 
 With **Linux desktop frames** on, standalone button banks and icon groups
-open in GTK. The bank's Actions menu opens, saves, iconifies or edits the
-bank. Its editor opens the classic bank layout while editing. An icon group
-accepts local files as shortcuts and opens them with a double-click.
+open in GTK. Banks use the configured button colours and show the desktop
+through empty cells. Shift+right-click or Shift+F10 opens the bank's
+Actions menu. Alt+drag moves the bank. Its editor opens the classic bank
+layout while editing. A button can run its function on several dropped files
+from one directory. Drop files from different directories separately.
+An icon group accepts local files as shortcuts and opens them with a double-click.
 Its Actions menu can snapshot the window or remove selected shortcuts.
 **Arrange Icons** brings up the classic group layout for manual placement.
 

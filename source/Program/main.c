@@ -23,11 +23,17 @@ For more information on Directory Opus for Windows please see:
 
 #include <ctype.h>
 #include <stdlib.h>
+#ifdef DOPUS_AXRT
+	#include <stdio.h>
+#endif
 
 #include "dopus.h"
 #include "linux_places.h"
 #include "linux_mime.h"
 #include "linux_session.h"
+#ifdef DOPUS_AXRT
+	#include "linux_session_host.h"
+#endif
 #include "eliza.h"
 //#include "scripts.h"
 #include <proto/newicon.h>
@@ -59,6 +65,15 @@ int main(int argc, char **argv)
 {
 	IPCData *startup_pic;
 
+#ifdef DOPUS_AXRT
+	int instance = session_host_claim_instance();
+	if (instance <= 0)
+	{
+		fputs(instance == 0 ? "Linux Opus is already running.\n" : "Linux Opus cannot lock its instance.\n", stderr);
+		return instance < 0 ? EXIT_FAILURE : EXIT_SUCCESS;
+	}
+#endif
+
 	/******** Startup Stuff that happens before the progress bar is displayed ********/
 
 	startup_misc_init();						 // Miscellaneous startup stuff
@@ -68,7 +83,9 @@ int main(int argc, char **argv)
 	startup_check_assign();						 // Check for DOPUS5: assignment
 	startup_open_dopuslib();					 // Open dopus5.library
 	init_locale_data(&locale);					 // Initialise locale info
+#ifndef DOPUS_AXRT
 	startup_check_duplicate();					 // See if DOpus is already running
+#endif
 	startup_open_libraries();					 // Open libraries
 	startup_run_update();						 // Run the update module
 	startup_init_gui();							 // Create a global memory pool and GUI structure

@@ -16,4 +16,11 @@ static inline unsigned int lister_spacing_pixels(unsigned int stored)
 	return stored && stored <= LISTER_SPACING_MAX + 1 ? stored - 1 : LISTER_SPACING_DEFAULT;
 }
 
+#define LISTER_ICON_SPACING_MAX 24
+
+static inline unsigned int lister_icon_spacing_pixels(unsigned int stored)
+{
+	return stored && stored <= LISTER_ICON_SPACING_MAX + 1 ? stored - 1 : 6;
+}
+
 #endif

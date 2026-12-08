@@ -29,6 +29,8 @@ For more information on Directory Opus for Windows please see:
 #define BUTREFRESH_RESIZE (1 << 2)
 #define BUTREFRESH_REFRESH (1 << 3)
 
+UWORD buttons_screen_pen(UBYTE pen);
+
 // flags of BUTTONEDIT_REDRAW: the font may have changed too (the fonts of the
 // Linux desktop turned on or off, main_reset.c)
 #define BUTREDRAW_FONT 1

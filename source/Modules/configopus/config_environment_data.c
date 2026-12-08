@@ -651,6 +651,15 @@ const ObjectDef _config_environment_objects[] =
 						 PLACETEXT_RIGHT,
 						 GAD_ENVIRONMENT_FOLDER_ICONS,
 						 _environment_relative_taglist},
+
+						{OD_GADGET,
+						 INTEGER_KIND,
+						 {40, 8 - LISTER_PAGE_UP, 3, 1},
+						 {5, 28 - LISTER_PAGE_FINE, 8, 6},
+						 MSG_LINUX_ICON_SPACING,
+						 PLACETEXT_RIGHT,
+						 GAD_ENVIRONMENT_ICON_SPACING,
+						 _environment_icon_int_tags},
 #endif
 
 						// Hide padlock gadget

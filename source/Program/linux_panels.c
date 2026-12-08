@@ -7,7 +7,12 @@
 #include "../Library/linux_dialog_host.h"
 #include "../Library/linux_filechooser_protocol.h"
 
-static DialogHost *open_panel(const char *title, const struct IBox *box, int kind, int columns, BOOL borderless)
+static DialogHost *open_panel(const char *title,
+							  const struct IBox *box,
+							  int kind,
+							  int columns,
+							  BOOL borderless,
+							  int font_pixels)
 {
 	char program[512], fonts[4];
 	struct DialogPanel request = {
@@ -15,6 +20,7 @@ static DialogHost *open_panel(const char *title, const struct IBox *box, int kin
 		.kind = kind,
 		.columns = columns,
 		.borderless = borderless,
+		.font_pixels = font_pixels,
 		.left = box->Left,
 		.top = box->Top,
 		.width = box->Width,
@@ -43,9 +49,21 @@ static Cfg_Button *bank_item(Buttons *buttons, int at)
 	return NULL;
 }
 
-static BOOL send_bank(Buttons *buttons)
+static unsigned int bank_pen_rgb(struct ColorMap *map, UBYTE pen, unsigned int fallback)
+{
+	ULONG rgb[3];
+	UWORD screen_pen = buttons_screen_pen(pen);
+
+	if (!map || screen_pen >= map->Count)
+		return fallback;
+	GetRGB32(map, screen_pen, 1, rgb);
+	return ((rgb[0] >> 24) << 16) | ((rgb[1] >> 24) << 8) | (rgb[2] >> 24);
+}
+
+static BOOL send_bank(Buttons *buttons, struct Screen *screen)
 {
 	Cfg_ButtonBank *bank = buttons->bank;
+	struct ColorMap *map = screen ? screen->ViewPort.ColorMap : NULL;
 	struct DialogPanelItem *items;
 	int count = 0, index = 0;
 	BOOL result = FALSE;
@@ -60,14 +78,22 @@ static BOOL send_bank(Buttons *buttons)
 		for (Cfg_Button *button = (Cfg_Button *)bank->buttons.lh_Head; button->node.ln_Succ;
 			 button = (Cfg_Button *)button->node.ln_Succ, ++index)
 		{
-			Cfg_ButtonFunction *function = button_find_function(button, FTYPE_LEFT_BUTTON, NULL);
+			Cfg_ButtonFunction *function = button_find_function(button, button->current, NULL);
+			if (!function)
+				function = button_find_function(button, FTYPE_RIGHT_BUTTON, NULL);
+			if (!function)
+				function = button_find_function(button, FTYPE_MID_BUTTON, NULL);
 			if (!function)
 				continue;
-			items[index].label = function->node.ln_Name ? function->node.ln_Name : function->label;
+			items[index].foreground = bank_pen_rgb(map, button->button.fpen, 0x000000);
+			items[index].background = bank_pen_rgb(map, button->button.bpen, 0xb0b0b0);
+			items[index].button_colours = TRUE;
+			items[index].label = function->label;
 			if ((button->button.flags & BUTNF_GRAPHIC) && function->label)
 			{
 				char host[CHOOSER_PATH_BYTES];
 
+				items[index].label = function->node.ln_Name;
 				if (linux_host_path(function->label, host, sizeof(host)))
 					items[index].file = strdup(host);
 				items[index].icon = "application-x-executable";
@@ -100,8 +126,9 @@ BOOL linux_bank_open(Buttons *buttons, struct Screen *screen)
 										&position,
 										DIALOG_PANEL_BANK,
 										buttons->bank->window.columns,
-										buttons->bank->window.flags & BTNWF_NO_BORDER);
-	if (!buttons->native_window || !send_bank(buttons))
+										buttons->bank->window.flags & BTNWF_NO_BORDER,
+										buttons->font ? buttons->font->tf_YSize : buttons->bank->window.font_size);
+	if (!buttons->native_window || !send_bank(buttons, screen ? screen : GUI->screen_pointer))
 	{
 		linux_bank_close(buttons);
 		return FALSE;
@@ -132,41 +159,37 @@ void linux_bank_close(Buttons *buttons)
 
 static BOOL panel_dos_path(const char *host, char path[256])
 {
-	if (host[0] != '/' || strchr(host, ':') || strlen(host) >= 251)
+	if (!chooser_path_fits(host, DIALOG_PANEL_PATH_BYTES, FALSE))
 		return FALSE;
 	lsprintf(path, "ROOT:%s", host + 1);
 	return TRUE;
 }
 
-static void bank_drop_add(Buttons *buttons, int at, const char *host)
+static void bank_drop_add(Buttons *buttons, int field, const char *host)
 {
-	char path[256];
-	D_S(struct FileInfoBlock, fib)
-	BPTR lock;
+	char path[DIALOG_PANEL_PATH_BYTES];
+	int at = field / DIALOG_DROP_STRIDE;
 
-	if (at < 0 || !panel_dos_path(host, path) || !(lock = Lock(path, ACCESS_READ)))
+	if (field < 0 || !panel_dos_path(host, path))
 		return;
-	BOOL directory = Examine(lock, fib) && fib->fib_DirEntryType > 0;
 	if (!buttons->native_drop)
 	{
-		BPTR parent = ParentDir(lock);
-		if (parent && DevNameFromLockDopus(parent, buttons->native_drop_dir, sizeof(buttons->native_drop_dir)))
-		{
-			buttons->native_drop = NewArgArray();
-			buttons->native_drop_at = at;
-		}
-		UnLock(parent);
+		/* Preserve the parent of the dropped name, including for links. */
+		size_t length = (char *)FilePart(path) - path;
+		memcpy(buttons->native_drop_dir, path, length);
+		buttons->native_drop_dir[length] = 0;
+		buttons->native_drop = NewArgArray();
+		buttons->native_drop_at = at;
 	}
-	UnLock(lock);
 	if (buttons->native_drop && at == buttons->native_drop_at)
 	{
-		if (directory)
-			AddPart(path, "", sizeof(path));
 		struct ArgArrayEntry *entry = NewArgArrayEntry(buttons->native_drop, path);
 		if (entry)
 		{
-			if (directory)
+			if (field & DIALOG_DROP_DIR)
 				entry->ae_Flags |= AEF_DIR;
+			if (field & DIALOG_DROP_LINK)
+				entry->ae_Flags |= AEF_LINK;
 			++buttons->native_drop->aa_Count;
 		}
 	}
@@ -322,7 +345,7 @@ BOOL linux_group_open(GroupData *group)
 {
 	if (!linux_frames_on() || group->native_edit)
 		return FALSE;
-	group->native_window = open_panel(group->name, &group->dimensions, DIALOG_PANEL_GROUP, 0, FALSE);
+	group->native_window = open_panel(group->name, &group->dimensions, DIALOG_PANEL_GROUP, 0, FALSE, 0);
 	if (!group->native_window)
 		return FALSE;
 	if (!send_group(group))

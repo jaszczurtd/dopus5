@@ -55,6 +55,8 @@ typedef struct _IFFHandle
 	char iff_Name[1];  // Filename
 } IFFHandle;
 
+LONG iff_close_file_status(IFFHandle *handle);
+
 typedef struct
 {
 	struct MinNode chk_Node;

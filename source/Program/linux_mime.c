@@ -264,9 +264,9 @@ static struct DiskObject *theme_image_apply(struct DiskObject *icon, const char 
 	return apply_image(icon, cached_theme_image(hostpath));
 }
 
-const struct MimeIconPixels *mime_list_folder_icon(short size)
+const struct MimeIconPixels *mime_list_icon(short size, BOOL drive)
 {
-	const char *const names[] = {"folder"};
+	const char *const names[] = {drive ? "drive-harddisk" : "folder"};
 	char hostpath[600];
 	const MimeIcon *image;
 

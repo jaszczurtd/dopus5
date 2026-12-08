@@ -112,6 +112,23 @@ select_panel() {
 }
 
 launch first
+stage="second instance is refused"
+first_windows=$(windows_now)
+timeout -k 3 12 env DOPUS_PORTABLE=1 "$bundle/run-dopus" > "$TEST_WORK/lister-session/second-launcher.log" 2>&1
+grep -q 'Linux Opus is already running' "$TEST_WORK/lister-session/second-launcher.log"
+direct=(./DOpus5/DirectoryOpus)
+if [[ -f $bundle/sanitizer ]]; then
+    # Give the direct start the exact diagnostic runtime and options that
+    # run-dopus selected for the first process, including the caller's options.
+    mapfile -d '' -t diagnostic_env < <(grep -zE '^(LD_PRELOAD|TSAN_OPTIONS|ASAN_OPTIONS)=' "/proc/$DOPUS_PID/environ")
+    direct=(setarch "$(uname -m)" -R env "${diagnostic_env[@]}" "${direct[@]}")
+fi
+(cd "$bundle" && LD_LIBRARY_PATH=$bundle/lib timeout -k 3 "$(scaled 12)" "${direct[@]}") > "$TEST_WORK/lister-session/second-program.log" 2>&1
+grep -q 'Linux Opus is already running' "$TEST_WORK/lister-session/second-program.log"
+[[ $(windows_now) == "$first_windows" ]]
+kill -0 "$DOPUS_PID"
+echo "PASS the launcher and the binary both refuse a second instance"
+stage=first
 ram=$(one_lister '^[Rr][Aa][Mm]')
 size_is "$ram" 950 710 || { echo "stock RAM: lister did not take the configured dimensions"; exit 1; }
 # With no active lister the screen's Dual Lister item opens a new one.

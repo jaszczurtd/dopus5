@@ -26,6 +26,8 @@ modify it under the terms of the AROS Public License version 1.1.
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <limits.h>
+#include <sys/file.h>
 #include <sys/stat.h>
 #include <string.h>
 #include <unistd.h>
@@ -33,6 +35,52 @@ modify it under the terms of the AROS Public License version 1.1.
 
 static int fds[2] = {-1, -1};
 static int mounts_fd = -1;
+
+int session_host_claim_instance(void)
+{
+	const char *inherited = getenv("DOPUS_INSTANCE_LOCK_FD");
+	uid_t uid = geteuid();
+	char directory[64];
+	struct stat st, other;
+	int dir, fd, result = -1;
+
+	// run-dopus uses the same private directory before preparing the profile.
+	snprintf(directory, sizeof(directory), "/tmp/.linux-opus-%lu", (unsigned long)uid);
+	if (mkdir(directory, 0700) < 0 && errno != EEXIST)
+		return -1;
+	dir = open(directory, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+	if (dir < 0)
+		return -1;
+	fd = fstat(dir, &st) == 0 && st.st_uid == uid && !(st.st_mode & 077)
+			 ? openat(dir, "instance.lock", O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0600)
+			 : -1;
+	close(dir);
+	if (fd < 0)
+		return -1;
+	if (fstat(fd, &st) < 0 || !S_ISREG(st.st_mode) || st.st_uid != uid)
+		goto failed;
+	if (inherited)
+	{
+		char *end;
+		long candidate = strtol(inherited, &end, 10);
+		if (!*end && candidate >= 3 && candidate <= INT_MAX && fstat((int)candidate, &other) == 0 &&
+			other.st_dev == st.st_dev && other.st_ino == st.st_ino)
+		{
+			close(fd);
+			fd = (int)candidate;
+			if (fcntl(fd, F_SETFD, FD_CLOEXEC) < 0)
+				goto failed;
+		}
+		unsetenv("DOPUS_INSTANCE_LOCK_FD");
+	}
+	if (flock(fd, LOCK_EX | LOCK_NB) == 0)
+		return 1;
+	if (errno == EWOULDBLOCK)
+		result = 0;
+failed:
+	close(fd);
+	return result;
+}
 
 static void handler(int sig)
 {

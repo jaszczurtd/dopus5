@@ -52,6 +52,7 @@ modify it under the terms of the AROS Public License version 1.1.
 	#define MSG_LINUX_SHOW_MEDIA 29027
 	#define MSG_LINUX_ICON_LABEL_ROWS 29028
 	#define MSG_LINUX_FOLDER_ICONS 29029
+	#define MSG_LINUX_ICON_SPACING 29030
 #endif
 
 #endif

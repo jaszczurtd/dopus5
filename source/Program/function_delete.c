@@ -53,6 +53,13 @@ static BOOL delete_directory_has_entries(char *name, struct FileInfoBlock *info)
 	}
 	return has_entries;
 }
+
+static BOOL delete_confirm_contents(FunctionHandle *handle, char *path)
+{
+	lsprintf(handle->work_buffer, GetString(&locale, MSG_DELETE_DIR_NOT_EMPTY), FilePart(path));
+	return function_request(
+			   handle, handle->work_buffer, 0, GetString(&locale, MSG_PROCEED), GetString(&locale, MSG_ABORT), 0) == 1;
+}
 #endif
 
 // DELETE internal function
@@ -65,7 +72,7 @@ DOPUS_FUNC(function_delete)
 	PathNode *path;
 	DeleteData *data;
 	BOOL change_info = 0, del_trash = 0;
-	BOOL confirmed_contents = FALSE;
+	BOOL confirmed_contents = FALSE, confirmed_tree = FALSE;
 	CommandList *delete_cmd;
 	TimerHandle *timer = 0;
 	ULONG side;
@@ -87,8 +94,21 @@ DOPUS_FUNC(function_delete)
 	if (instruction->funcargs && instruction->funcargs->FA_Arguments[DELARG_QUIET])
 		data->confirm_each = 0;
 
+#ifdef DOPUS_AXRT
+	// A literal Linux name from a lister must never become an AmigaDOS volume path.
+	for (entry = function_current_entry(handle); entry && entry->node.mln_Succ;
+		 entry = (FunctionEntry *)entry->node.mln_Succ)
+	{
+		if ((entry->entry || (entry->flags & FUNCENTF_ICON)) && entry->type != ENTRY_DEVICE && strchr(entry->name, ':'))
+		{
+			function_error_text(handle, ERROR_INVALID_COMPONENT_NAME);
+			return 0;
+		}
+	}
+#endif
+
 	// Allocate memory for source path
-	if (!(source_file = AllocVec(512, MEMF_CLEAR)))
+	if (!(source_file = AllocVec(FUNC_PATH_LEN, MEMF_CLEAR)))
 		return 0;
 
 	// Run from icon mode?
@@ -128,9 +148,7 @@ DOPUS_FUNC(function_delete)
 		*FilePart(entry->name) && function_build_source(handle, entry, source_file) &&
 		delete_directory_has_entries(source_file, handle->s_info))
 	{
-		lsprintf(handle->work_buffer, GetString(&locale, MSG_DELETE_DIR_NOT_EMPTY), FilePart(source_file));
-		if (function_request(
-				handle, handle->work_buffer, 0, GetString(&locale, MSG_PROCEED), GetString(&locale, MSG_ABORT), 0) != 1)
+		if (!delete_confirm_contents(handle, source_file))
 		{
 			function_abort(handle);
 			FreeVec(source_file);
@@ -200,6 +218,9 @@ DOPUS_FUNC(function_delete)
 
 	// Set flags
 	handle->instruction_flags = INSTF_RECURSE_DIRS | INSTF_WANT_DIRS | INSTF_WANT_DIRS_END | INSTF_DIR_CLEAR_SIZES;
+#ifdef DOPUS_AXRT
+	handle->instruction_flags |= INSTF_DELETE_SCAN;
+#endif
 
 	// Turn progress indicator on
 	function_progress_on(handle,
@@ -226,6 +247,9 @@ DOPUS_FUNC(function_delete)
 	while ((entry = function_get_entry(handle)))
 	{
 		BOOL file_ok = 1;
+
+		if (entry->flags & FUNCENTF_TOP_LEVEL)
+			confirmed_tree = FALSE;
 
 		// Update?
 		if (timer && CheckTimer(timer))
@@ -278,8 +302,24 @@ DOPUS_FUNC(function_delete)
 		// Check this isn't an exited directory
 		if (!(entry->flags & FUNCENTF_EXITED))
 		{
+#ifdef DOPUS_AXRT
+			if (!del_trash && !confirmed_contents && data->confirm_each && (entry->flags & FUNCENTF_TOP_LEVEL) &&
+				entry->type > 0 && !(entry->flags & FUNCENTF_LINK) && *FilePart(source_file) &&
+				(environment->env->settings.delete_flags & (DELETE_ASK | DELETE_DIRS)) &&
+				delete_directory_has_entries(source_file, handle->s_info))
+			{
+				if (!delete_confirm_contents(handle, source_file))
+				{
+					function_abort(handle);
+					ret = 0;
+					break;
+				}
+				confirmed_tree = TRUE;
+				change_info = 1;
+			}
+#endif
 			// Confirm each is on?
-			if (data->confirm_each && !confirmed_contents)
+			if (data->confirm_each && !confirmed_contents && !confirmed_tree)
 			{
 				BOOL ask = 1;
 
@@ -508,6 +548,10 @@ DOPUS_FUNC(function_delete)
 	// Free data
 	FreeVec(source_file);
 
+#ifdef DOPUS_AXRT
+	if (handle->instruction_flags & INSTF_ABORT_DIR)
+		return 0;
+#endif
 	return ret;
 }
 

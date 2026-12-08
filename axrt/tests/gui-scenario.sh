@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # GUI scenario on a freshly started DOpus (see lib.sh): opens a second
 # lister, copies a file and a drawer (dates kept), deletes a file and a
-# drawer with Delete All, makes a drawer, extracts a tar archive with the
+# drawer with confirmation, makes a drawer, extracts a tar archive with the
 # xadopus module, opens the type-ahead field of a lister and closes it by
 # activating the other lister, extracts an LHA archive with xadopus.
 # shellcheck source=lib.sh
@@ -31,14 +31,14 @@ r=1; wait_until "$(scaled 20)" copied && r=0
 pause 2.5                                  # listers reread before the next clicks
 step "copy file and drawer with date" $r
 
-# The requesters are dialogs of the desktop: Proceed (p) of the
-# confirmation, then Delete All of the non-empty drawer (e: d is Delete's)
+# Proceed confirms the selection and then the non-empty directory.
+# The separately selected file still has its own Delete button.
 click_row "$ROW2" "$ROW4"
 click "$BUTTON_DELETE"
 deleted() { [[ ! -e $M/src/zdel.txt && ! -e $M/src/zdeldir ]]; }
-r=1; answer_dialog p && answer_dialog e && wait_until "$(scaled 20)" deleted && r=0
+r=1; answer_dialog p && answer_dialog p && answer_dialog d && wait_until "$(scaled 20)" deleted && r=0
 pause 1.5
-step "delete with Delete All" $r
+step "Proceed confirms the non-empty directory in a mixed selection" $r
 
 wait_until "$(scaled 20)" no_dialog
 click "$BUTTON_MAKEDIR"
@@ -53,12 +53,18 @@ D=$M/delete-one
 mkdir -p "$D/list/tree/sub dir/żółć" "$D/outside"
 printf 'nested\n' > "$D/list/tree/sub dir/żółć/item.txt"
 printf 'hidden\n' > "$D/list/tree/.hidden"
+long_prefix=$(printf '%0180d' 0)
+long_child="$D/list/tree/${long_prefix}a/${long_prefix}b/${long_prefix}c"
+mkdir -p "$long_child" "$D/list/tree/${long_prefix}b"
+printf 'deep\n' > "$long_child/item.txt"
+printf 'sibling\n' > "$D/list/tree/${long_prefix}b/item.txt"
 printf 'keep\n' > "$D/outside/keep.txt"
 ln -s ../../outside "$D/list/tree/link"
 delete_one() { click "$BUTTON_NONE"; pause 0.3; click_row "$ROW1"; click "$BUTTON_DELETE"; }
 tree_intact() {
     [[ $(cat "$D/list/tree/sub dir/żółć/item.txt") == nested &&
-       $(cat "$D/list/tree/.hidden") == hidden && -L $D/list/tree/link ]]
+       $(cat "$D/list/tree/.hidden") == hidden && -L $D/list/tree/link &&
+       $(cat "$long_child/item.txt") == deep ]]
 }
 r=1
 if goto_dir left "$D/list"; then
@@ -76,7 +82,35 @@ if goto_dir left "$D/list"; then
     answer_dialog p && wait_until "$(scaled 12)" test ! -e "$D/list/tree" &&
         [[ $(cat "$D/outside/keep.txt") == keep ]] && no_dialog && r=0
 fi
-step "one Proceed removes a non-empty directory and preserves the symlink target" $r
+step "one Proceed removes long nested names and preserves the symlink target" $r
+if ! no_dialog; then
+    xd key Escape
+    wait_until "$(scaled 8)" no_dialog
+fi
+
+# A command argument can name a directory link outside the current lister.
+# Its path and its type must both come from the link in the parent directory.
+ln -s "$D/outside" "$D/list/shortcut"
+r=1
+if execute_command ok "+Delete \"$(aros_path "$D/list/shortcut")\" QUIET"; then
+    wait_until "$(scaled 12)" test ! -L "$D/list/shortcut" &&
+        [[ $(cat "$D/outside/keep.txt") == keep ]] && r=0
+fi
+step "Delete by path removes the directory link and preserves its target" $r
+
+# The file system returns a colon in this Linux name literally. The scan
+# must report the unusable component and leave the next selected file alone.
+mkdir -p "$D/colon/bad"
+printf 'literal\n' > "$D/colon/bad/photo:edited.txt"
+printf 'next\n' > "$D/colon/next.txt"
+r=1
+if goto_dir left "$D/colon"; then
+    click "$BUTTON_ALL"
+    click "$BUTTON_DELETE"
+    answer_dialog p && answer_dialog p && wait_until "$(scaled 8)" no_dialog &&
+        wait_screen "$(scaled 8)" 1 && no_dialog && [[ -f $D/colon/bad/photo:edited.txt && -f $D/colon/next.txt ]] && r=0
+fi
+step "an unrepresentable child name stops the Delete operation" $r
 if ! no_dialog; then
     xd key Escape
     wait_until "$(scaled 8)" no_dialog

@@ -62,6 +62,9 @@ struct ArgArrayEntry
 #define AEF_DIR (1 << 0)
 #define AEF_LINK (1 << 1)
 #define AEF_FAKE_ICON (1 << 2)
+#ifdef DOPUS_AXRT
+	#define AEF_INVALID_NAME (1 << 3)  // Literal Linux name with a DOS path separator
+#endif
 
 #define BuildArgArray(...)                                   \
 	({                                                       \

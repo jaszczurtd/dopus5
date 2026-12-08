@@ -116,6 +116,12 @@ int main(void)
 			if (desktop_font)
 			{
 				SetFont(rp, desktop_font);
+				rp->Flags &= ~RPF_UTF8;
+				Move(rp, x, y + 145 + rp->TxBaseline);
+				Text(rp, (CONST_STRPTR) "_unused", 7);
+				int underscore = cell_has_ink(rp, x, y + 145, TextLength(rp, (CONST_STRPTR) "_", 1));
+				printf("desktop font underscore has ink=%d\n", underscore);
+				status |= !underscore;
 				status |= !same_glyphs(rp, "Szkolenie techniczne", "Szkolenie techniczne - część", 20, x, y + 55);
 				status |= !same_glyphs(rp, "cz\352\266\346", "część", 8, x, y + 110);
 				SetFont(rp, font);

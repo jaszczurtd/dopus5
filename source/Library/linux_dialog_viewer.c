@@ -35,9 +35,9 @@ static void viewer_free(gpointer data)
 	g_free(v);
 }
 
-static void viewer_exit(Viewer *v, gboolean next)
+static void viewer_exit(int result)
 {
-	printf("code %d\n", next && v->next);
+	printf("code %d\n", result);
 	fflush(stdout);
 	gtk_main_quit();
 }
@@ -46,14 +46,16 @@ static gboolean viewer_close(GtkWidget *widget, GdkEvent *event, gpointer data)
 {
 	(void)widget;
 	(void)event;
-	viewer_exit(data, FALSE);
+	(void)data;
+	viewer_exit(LINUX_VIEWER_CLOSE);
 	return TRUE;
 }
 
 static void viewer_next(GtkButton *button, gpointer data)
 {
 	(void)button;
-	viewer_exit(data, TRUE);
+	(void)data;
+	viewer_exit(LINUX_VIEWER_NEXT);
 }
 
 static void viewer_find(Viewer *v, gboolean backward, gboolean restart)
@@ -264,13 +266,22 @@ static void viewer_text_mode(Viewer *v, gboolean hex)
 	v->idle = g_idle_add(viewer_fill, v);
 }
 
+static double viewer_image_scale(Viewer *v)
+{
+	if (!v->fit)
+		return v->scale;
+	double x = (double)gtk_widget_get_allocated_width(v->view) / gdk_pixbuf_animation_get_width(v->animation);
+	double y = (double)gtk_widget_get_allocated_height(v->view) / gdk_pixbuf_animation_get_height(v->animation);
+	return MIN(1., MIN(x, y));
+}
+
 static gboolean viewer_image_draw(GtkWidget *widget, cairo_t *cr, gpointer data)
 {
 	Viewer *v = data;
 	GdkPixbuf *pixbuf = gdk_pixbuf_animation_iter_get_pixbuf(v->frame);
 	int width = gdk_pixbuf_get_width(pixbuf), height = gdk_pixbuf_get_height(pixbuf);
 	int w = gtk_widget_get_allocated_width(widget), h = gtk_widget_get_allocated_height(widget);
-	double scale = v->fit ? MIN(1., MIN((double)w / width, (double)h / height)) : v->scale;
+	double scale = viewer_image_scale(v);
 
 	cairo_translate(cr, MAX(0., (w - width * scale) / 2), MAX(0., (h - height * scale) / 2));
 	cairo_scale(cr, scale, scale);
@@ -293,11 +304,11 @@ static gboolean viewer_image_tick(gpointer data)
 
 static void viewer_scale(Viewer *v, double scale)
 {
+	int width = gdk_pixbuf_animation_get_width(v->animation), height = gdk_pixbuf_animation_get_height(v->animation);
 	v->fit = scale == 0.;
-	v->scale = v->fit ? 1. : CLAMP(scale, 0.125, 8.);
-	gtk_widget_set_size_request(v->view,
-								v->fit ? -1 : gdk_pixbuf_animation_get_width(v->animation) * v->scale,
-								v->fit ? -1 : gdk_pixbuf_animation_get_height(v->animation) * v->scale);
+	v->scale = v->fit ? 1. : CLAMP(scale, 1. / MAX(width, height), 8.);
+	gtk_widget_set_size_request(
+		v->view, v->fit ? -1 : MAX(1., width * v->scale), v->fit ? -1 : MAX(1., height * v->scale));
 	gtk_widget_queue_draw(v->view);
 }
 
@@ -305,14 +316,14 @@ static void viewer_zoom_in(GtkButton *button, gpointer data)
 {
 	(void)button;
 	Viewer *v = data;
-	viewer_scale(v, v->scale * 1.25);
+	viewer_scale(v, viewer_image_scale(v) * 1.25);
 }
 
 static void viewer_zoom_out(GtkButton *button, gpointer data)
 {
 	(void)button;
 	Viewer *v = data;
-	viewer_scale(v, v->scale / 1.25);
+	viewer_scale(v, viewer_image_scale(v) / 1.25);
 }
 
 static void viewer_fit(GtkButton *button, gpointer data)
@@ -453,7 +464,7 @@ static gboolean viewer_key(GtkWidget *widget, GdkEventKey *key, gpointer data)
 	if (v->search_bar && key->keyval == GDK_KEY_q && !(key->state & GDK_CONTROL_MASK) &&
 		gtk_window_get_focus(GTK_WINDOW(v->window)) != v->entry)
 	{
-		viewer_exit(v, FALSE);
+		viewer_exit(LINUX_VIEWER_CLOSE);
 		return TRUE;
 	}
 	if (key->keyval == GDK_KEY_Escape)
@@ -461,7 +472,7 @@ static gboolean viewer_key(GtkWidget *widget, GdkEventKey *key, gpointer data)
 		if (v->search_bar && gtk_search_bar_get_search_mode(GTK_SEARCH_BAR(v->search_bar)))
 			gtk_search_bar_set_search_mode(GTK_SEARCH_BAR(v->search_bar), FALSE);
 		else
-			viewer_exit(v, FALSE);
+			viewer_exit(LINUX_VIEWER_CLOSE);
 		return TRUE;
 	}
 	if (v->search_bar && key->keyval == GDK_KEY_f && (key->state & GDK_CONTROL_MASK))
@@ -474,9 +485,14 @@ static gboolean viewer_key(GtkWidget *widget, GdkEventKey *key, gpointer data)
 		viewer_find(v, key->state & GDK_SHIFT_MASK, FALSE);
 		return TRUE;
 	}
-	if (v->next && key->keyval == GDK_KEY_Page_Down && (v->animation || (key->state & GDK_CONTROL_MASK)))
+	if (v->animation && (key->keyval == GDK_KEY_q || key->keyval == GDK_KEY_Delete))
 	{
-		viewer_exit(v, TRUE);
+		viewer_exit(key->keyval == GDK_KEY_q ? LINUX_VIEWER_SELECT : LINUX_VIEWER_DELETE);
+		return TRUE;
+	}
+	if (key->keyval == GDK_KEY_Page_Down && (v->animation || (v->next && (key->state & GDK_CONTROL_MASK))))
+	{
+		viewer_exit(LINUX_VIEWER_NEXT);
 		return TRUE;
 	}
 	return FALSE;
@@ -489,10 +505,37 @@ static void viewer_add_button(GtkWidget *box, const char *label, GCallback callb
 	g_signal_connect(button, "clicked", callback, v);
 }
 
+static int viewer_smart_mode(const char *text)
+{
+	int sampled = 0, consecutive = 0, triples = 0;
+	if (!text)
+		return DIALOG_VIEW_HEX;
+	/* Read's Smart mode looks for consecutive nonprinting characters in
+	   the first 64 characters. Work on decoded text so UTF-8 bytes that
+	   form a printable character do not trigger hex mode. */
+	for (const char *p = text; *p && sampled < 64; p = g_utf8_next_char(p), ++sampled)
+	{
+		gunichar ch = g_utf8_get_char(p);
+		if (g_unichar_iscntrl(ch) && !(ch >= 8 && ch <= 13) && ch != 27 && ch != 0x9b)
+		{
+			if (++consecutive == 3)
+			{
+				++triples;
+				consecutive = 0;
+			}
+		}
+		else
+			consecutive = 0;
+	}
+	if (triples >= 2 || (triples && sampled < 32))
+		return DIALOG_VIEW_HEX;
+	return strchr(text, 27) || strstr(text, "\xc2\x9b") ? DIALOG_VIEW_ANSI : DIALOG_VIEW_TEXT;
+}
+
 GtkWidget *dialog_viewer_build(const struct DialogViewer *request, const char *charset)
 {
 	Viewer *v = g_new0(Viewer, 1);
-	gboolean hex = request->mode == DIALOG_VIEW_HEX;
+	int mode = request->mode;
 
 	if (request->mode == DIALOG_VIEW_IMAGE)
 	{
@@ -510,8 +553,6 @@ GtkWidget *dialog_viewer_build(const struct DialogViewer *request, const char *c
 		gsize size = g_mapped_file_get_length(v->file);
 		if (size > 16 * 1024 * 1024)
 			goto unavailable;
-		v->ansi =
-			request->mode == DIALOG_VIEW_ANSI || (request->mode == DIALOG_VIEW_AUTO && size && memchr(bytes, 27, size));
 		gboolean binary = size && memchr(bytes, 0, size);
 		if (size && !binary && !g_utf8_validate(bytes, size, NULL))
 			v->text = g_convert(bytes, size, "UTF-8", charset, NULL, &v->text_size, NULL);
@@ -520,7 +561,9 @@ GtkWidget *dialog_viewer_build(const struct DialogViewer *request, const char *c
 			v->text = size ? g_strndup(bytes, size) : g_strdup("");
 			v->text_size = size;
 		}
-		hex |= !v->text;
+		if (!v->text || mode == DIALOG_VIEW_AUTO)
+			mode = viewer_smart_mode(v->text);
+		v->ansi = mode == DIALOG_VIEW_ANSI;
 	}
 
 	v->next = request->next;
@@ -540,8 +583,8 @@ GtkWidget *dialog_viewer_build(const struct DialogViewer *request, const char *c
 	GtkWidget *scroll = gtk_scrolled_window_new(NULL, NULL);
 	gtk_container_add(GTK_CONTAINER(v->window), box);
 	gtk_box_pack_start(GTK_BOX(box), toolbar, FALSE, FALSE, 4);
-	if (v->next)
-		viewer_add_button(toolbar, "_Next file", G_CALLBACK(viewer_next), v);
+	if (v->next || v->animation)
+		viewer_add_button(toolbar, v->next ? "_Next file" : "_Done", G_CALLBACK(viewer_next), v);
 	if (v->animation)
 	{
 		viewer_add_button(toolbar, "Zoom _in", G_CALLBACK(viewer_zoom_in), v);
@@ -583,11 +626,11 @@ GtkWidget *dialog_viewer_build(const struct DialogViewer *request, const char *c
 			v->underline = gtk_text_buffer_create_tag(buffer, NULL, "underline", PANGO_UNDERLINE_SINGLE, NULL);
 		}
 		GtkWidget *toggle = gtk_check_button_new_with_mnemonic("_Hex");
-		gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(toggle), hex);
+		gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(toggle), mode == DIALOG_VIEW_HEX);
 		gtk_widget_set_sensitive(toggle, v->text != NULL);
 		gtk_box_pack_start(GTK_BOX(toolbar), toggle, FALSE, FALSE, 0);
 		g_signal_connect(toggle, "toggled", G_CALLBACK(viewer_hex), v);
-		viewer_text_mode(v, hex);
+		viewer_text_mode(v, mode == DIALOG_VIEW_HEX);
 	}
 	gtk_container_add(GTK_CONTAINER(scroll), v->view);
 	gtk_box_pack_start(GTK_BOX(box), scroll, TRUE, TRUE, 0);

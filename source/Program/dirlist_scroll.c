@@ -592,9 +592,14 @@ BOOL lister_fix_horiz_len(Lister *lister)
 
 #ifdef DOPUS_AXRT
 	lister->folder_icon = NULL;
-	if (!(lister->flags & LISTERF_VIEW_ICONS) && buffer->buf_TotalDirs[0] > 0 &&
-		!(environment->env->env_lister_flags & ENVLF_NO_FOLDER_ICONS))
-		lister->folder_icon = mime_list_folder_icon(lister->row_height);
+	lister->drive_icon = NULL;
+	if (!(lister->flags & LISTERF_VIEW_ICONS) && !(environment->env->env_lister_flags & ENVLF_NO_FOLDER_ICONS))
+	{
+		if (buffer->more_flags & DWF_DEVICE_LIST)
+			lister->drive_icon = mime_list_icon(lister->row_height, TRUE);
+		else if (buffer->buf_TotalDirs[0] > 0)
+			lister->folder_icon = mime_list_icon(lister->row_height, FALSE);
+	}
 #endif
 
 	// Store old length
@@ -646,6 +651,10 @@ BOOL lister_fix_horiz_len(Lister *lister)
 				lister_check_max_length_tabs(lister, ptr, &len, DISPLAY_NAME);
 		}
 
+		// Keep the device list's tab columns aligned across all rows.
+#ifdef DOPUS_AXRT
+		buffer->buf_FieldWidth[DISPLAY_NAME] += lister_drive_icon_space(lister);
+#endif
 		// Get size from name field
 		width = buffer->buf_FieldWidth[DISPLAY_NAME];
 	}

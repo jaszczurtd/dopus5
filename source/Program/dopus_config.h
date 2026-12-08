@@ -528,7 +528,9 @@ typedef struct
 	#define ENVLF_NO_FOLDER_ICONS (1 << 1)
 #endif
 
-	ULONG pad[12];	// Save recompilation
+	UBYTE env_icon_spacing;	 // Pixels after a lister name icon + 1, zero for default
+	UBYTE env_lister_pad[3];
+	ULONG pad[11];	// Save recompilation
 
 	char env_BackgroundPic[4][256];	 // Background pictures
 	UWORD env_BackgroundFlags[4];	 // Background flags

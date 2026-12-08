@@ -62,8 +62,9 @@ OT_SpecCount = _L1 | 0x100
 OT_Spec1_FontFile = _L1 | _IND | 0x101
 OT_Spec2_CodePage = _L1 | _IND | 0x102
 OT_Spec4_Metric = _L1 | 0x104
+OT_Spec5_BBox = _L1 | 0x105
 OT_Spec6_FaceNum = _L1 | 0x106
-METRIC_ASCEND = 2
+METRIC_CUSTOM_BBOX = 5
 
 # font.prefs: fp_Type of the FONT chunks (prefs/font.h)
 FP_WBFONT, FP_SYSFONT, FP_SCREENFONT = 0, 1, 2
@@ -233,12 +234,10 @@ class FontFile:
         return struct.unpack(">H", self.table("hmtx")[4 * glyph:4 * glyph + 2])[0]
 
 
-def engine_em(font, ysize):
-    """The pixel em freetype2 renders a YSize with (ascender metric):
-    glyph.c fits ascender to descender into YSize, rounds both parts down
-    and takes off what the rounding lost."""
+def engine_em(font, ysize, bounds=None):
+    """The pixel em freetype2 renders at YSize using the vertical bounds."""
     upem = font.upem()
-    asc, desc = font.ascender_descender()
+    asc, desc = bounds or font.ascender_descender()
     height = asc - desc
     alt = upem * ysize // height
     a = alt * asc // height
@@ -252,6 +251,28 @@ def ysize_for(font, em):
         if engine_em(font, ysize) >= em:
             return ysize
     return em
+
+
+def padded_bounds(font, ysize):
+    """Leave a pixel for low glyphs in the AxRT bitmap at the same em."""
+    asc, desc = font.ascender_descender()
+    padded = ysize + 1
+    bounds = round(asc * padded / ysize), round(desc * padded / ysize)
+    target = engine_em(font, ysize)
+    if engine_em(font, padded, bounds) != target:
+        # glyph.c rounds the ascent and descent down independently. A raw
+        # em of target + 1 gives target when the split is fractional.
+        units = font.upem() * padded
+        low, high = units // (target + 2) + 1, units // (target + 1)
+        if low <= high:
+            height = min(high, max(low, bounds[0] - bounds[1]))
+            top = round(asc * height / (asc - desc))
+            if top * (target + 1) % height == 0:
+                top += 1 if top < height else -1
+            bounds = top, top - height
+    if all(-32768 <= n <= 32767 for n in bounds) and engine_em(font, padded, bounds) == target:
+        return padded, bounds
+    return ysize, (asc, desc)
 
 
 def nominal_width(font, em):
@@ -276,9 +297,10 @@ def space_width(xsize, ysize):
     return width
 
 
-def otag_bytes(font, path, index, family, ysize, em, codepage=CODEPAGE):
+def otag_bytes(font, path, index, family, ysize, em, bounds, codepage=CODEPAGE):
     """The .otag file of a font file for AxRT."""
     xsize = nominal_width(font, em)
+    asc, desc = bounds
     tags = [
         (OT_Engine, b"freetype2\0"),
         (OT_Family, family.encode("latin-1") + b"\0"),
@@ -291,11 +313,12 @@ def otag_bytes(font, path, index, family, ysize, em, codepage=CODEPAGE):
         (OT_HorizStyle, 0x90),
         (OT_SpaceFactor, 0x10000),
         (OT_InhibitAlgoStyle, 3),
-        (OT_SpecCount, 4),
+        (OT_SpecCount, 5),
         # before the file: OT_Spec1_FontFile opens it with the face set so far
         (OT_Spec6_FaceNum, index),
         (OT_Spec1_FontFile, ("ROOT:" + path.lstrip("/")).encode("latin-1") + b"\0"),
-        (OT_Spec4_Metric, METRIC_ASCEND),
+        (OT_Spec4_Metric, METRIC_CUSTOM_BBOX),
+        (OT_Spec5_BBox, (asc << 16) | (desc & 0xFFFF)),
     ]
     if codepage:
         table = [ord(bytes([i]).decode(codepage, "replace")) for i in range(256)]
@@ -327,8 +350,8 @@ def write_font(fonts_dir, name, desc, dpi, run=run_command):
     path, index, fixed = match
     font = FontFile(path, index, fixed)
     em = max(4, round(points * dpi / 72))
-    ysize = ysize_for(font, em)
-    otag = otag_bytes(font, path, index, name, ysize, em)
+    ysize, bounds = padded_bounds(font, ysize_for(font, em))
+    otag = otag_bytes(font, path, index, name, ysize, em, bounds)
     os.makedirs(fonts_dir, exist_ok=True)
     with open(os.path.join(fonts_dir, name + ".otag"), "wb") as f:
         f.write(otag)

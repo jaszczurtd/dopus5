@@ -259,14 +259,15 @@ DialogHost *dialoghost_panel(const char *program, const struct DialogPanel *pane
 	common_request(&req, panel->title, 0, 0, panel->latin2);
 	snprintf(options,
 			 sizeof(options),
-			 "%d %d %d %d %d %d %d",
+			 "%d %d %d %d %d %d %d %d",
 			 panel->kind,
 			 panel->columns,
 			 panel->left,
 			 panel->top,
 			 panel->width,
 			 panel->height,
-			 panel->borderless);
+			 panel->borderless,
+			 panel->font_pixels);
 	text_item(&req, "panel", options);
 	text_add(&req, "show\n", 5);
 	dialog = start(program, &req);
@@ -287,6 +288,12 @@ int dialoghost_panel_items(DialogHost *dialog, const struct DialogPanelItem *ite
 	{
 		const struct DialogPanelItem *item = &items[i];
 		text_item(&req, "panel-icon", item->icon);
+		if (item->button_colours)
+		{
+			char colours[24];
+			snprintf(colours, sizeof(colours), "%06x %06x", item->foreground, item->background);
+			text_item(&req, "panel-colours", colours);
+		}
 		if (item->file && strlen(item->file) < CHOOSER_PATH_BYTES)
 		{
 			chooser_encode(encoded, item->file);

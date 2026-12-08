@@ -472,6 +472,10 @@ BOOL backdrop_popup(BackdropInfo *info, short x, short y, UWORD qual, long bpfla
 						if ((entry = NewArgArrayEntry(
 								 array, (devptr) ? devptr : ((filename) ? (char *)FilePart(filename) : object->name))))
 						{
+#ifdef DOPUS_AXRT
+							if (object && !devptr && strchr(object->name, ':'))
+								entry->ae_Flags |= AEF_INVALID_NAME;
+#endif
 							// Directory?
 							if (flags & BPF_DIRECTORY)
 								entry->ae_Flags |= AEF_DIR;

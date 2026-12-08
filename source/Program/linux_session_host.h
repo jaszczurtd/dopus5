@@ -13,6 +13,10 @@ modify it under the terms of the AROS Public License version 1.1.
 
 #include <stddef.h>
 
+/* Holds the per-user start lock until process exit. Returns 1 on success,
+   0 when another instance is starting or running, and -1 on error. */
+int session_host_claim_instance(void);
+
 /* Catches SIGTERM, SIGINT and SIGHUP and opens the mount table; returns 0
    when the signals are caught */
 int session_host_init(void);

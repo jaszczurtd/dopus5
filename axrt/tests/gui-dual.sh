@@ -11,7 +11,7 @@
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 M=$TEST_WORK/dual-panel
 
-rm -rf "$M"; mkdir -p "$M"; echo x > "$M/a.txt"
+rm -rf "$M"; mkdir -p "$M/files-only"; echo x > "$M/files-only/a.txt"
 
 # Lister/Close All, then Lister/Dual Lister
 screen_menu 70 80 116
@@ -35,5 +35,27 @@ if wait_until "$(scaled 20)" opened; then
     fi
 fi
 step "a path typed into the right panel of a new dual lister on the device list" $r
+
+# Repaint one folder by selecting it after a panel with only files was active.
+folder_centre() {
+    xwd -id "$dual" -silent > "$TEST_WORK/dual.xwd" &&
+        python3 "$THEME_PY" count "$TEST_WORK/dual.xwd" |
+        awk '$1 == "folder" && $2 > 0 { print $3, $4 }'
+}
+files_shown() { [[ $(xd getwindowname "$dual" 2>/dev/null) == *files-only ]]; }
+if (( r == 0 )); then
+    r=1
+    xd mousemove $((X + WIDTH / 4)) $((Y + HEIGHT - 35)) click 1; pause 0.5
+    if guard; then
+        xd key ctrl+x; xd type --delay 40 "$(aros_path "$M/files-only")"; xd key Return
+        if wait_until "$(scaled 10)" files_shown && wait_screen "$(scaled 10)" 1 &&
+            read -r fx fy < <(folder_centre); then
+            xd mousemove --window "$dual" "$fx" "$fy" click 1
+            wait_until "$(scaled 10)" shows && wait_screen "$(scaled 10)" 1 &&
+                [[ $(folder_centre) == "$fx $fy" ]] && r=0
+        fi
+    fi
+fi
+step "selecting a folder in the other panel keeps its name icon" $r
 
 finish gui-dual

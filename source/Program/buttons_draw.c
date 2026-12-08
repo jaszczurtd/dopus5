@@ -272,6 +272,11 @@ void buttons_show_button(Buttons *buttons, Cfg_Button *button, short x, short y,
 	buttons_draw_border(buttons, button, x, y, 0, 1, rp);
 }
 
+UWORD buttons_screen_pen(UBYTE pen)
+{
+	return pen >= 4 && pen < 4 + sizeof(GUI->pens) / sizeof(*GUI->pens) ? GUI->pens[pen - 4] : pen;
+}
+
 // Draw a button
 short buttons_draw_button(Buttons *buttons,
 						  Cfg_Button *button,
@@ -299,12 +304,8 @@ short buttons_draw_button(Buttons *buttons,
 	// Get pens we need
 	if (valid)
 	{
-		fg = button->button.fpen;
-		bg = button->button.bpen;
-		if (fg >= 4 && fg < 252)
-			fg = GUI->pens[fg - 4];
-		if (bg >= 4 && bg < 252)
-			bg = GUI->pens[bg - 4];
+		fg = buttons_screen_pen(button->button.fpen);
+		bg = buttons_screen_pen(button->button.bpen);
 	}
 	else
 	{
@@ -571,9 +572,7 @@ void buttons_show_highlight(Buttons *buttons)
 				short bg;
 
 				// Get button background colour
-				bg = button->button.bpen;
-				if (bg >= 4 && bg < 252)
-					bg = GUI->pens[bg - 4];
+				bg = buttons_screen_pen(button->button.bpen);
 
 				// Is it black?
 				if (GetRGB4(buttons->window->WScreen->ViewPort.ColorMap, bg) == 0)

@@ -29,7 +29,7 @@ struct MimeIconPixels
 };
 
 /* The themed folder image at lister row size, owned by the shared image cache. */
-const struct MimeIconPixels *mime_list_folder_icon(short size);
+const struct MimeIconPixels *mime_list_icon(short size, BOOL drive);
 void lister_update_thumbnails(Lister *lister, BOOL scan);
 BOOL backdrop_sidecar_changed(BackdropObject *object);
 BOOL backdrop_thumbnail_update(BackdropInfo *info, BackdropObject *object, BOOL show);

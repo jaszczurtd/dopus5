@@ -1023,6 +1023,14 @@ Cfg_FiletypeList *LIBFUNC L_ReadFiletypes(REG(a0, char *name), REG(a1, APTR memo
 	Cfg_Filetype *type = 0;
 	short count = 0;
 
+	if (!name)
+		return 0;
+	if (strlen(name) >= sizeof(list->path))
+	{
+		SetIoErr(ERROR_LINE_TOO_LONG);
+		return 0;
+	}
+
 	// Try to open file to read
 	if ((iff = L_IFFOpen(name, IFF_READ, ID_OPUS)))
 	{

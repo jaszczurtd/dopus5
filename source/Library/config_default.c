@@ -375,6 +375,7 @@ void LIBFUNC L_DefaultEnvironment(REG(a0, CFG_ENVR *env))
 	// Most rows of a long name in a lister
 	env->env_name_rows = 3;
 	env->env_icon_label_rows = 3;
+	env->env_icon_spacing = 0;
 #endif
 
 	// Title bar clock format

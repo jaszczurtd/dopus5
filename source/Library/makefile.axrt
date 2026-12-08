@@ -25,7 +25,7 @@ $(HELPER) : linux_dialog_helper.c linux_dialog_viewer.c linux_dialog_viewer.h li
             $(RAW_KEYS)/abstractkeycodes.h
 	@mkdir -p $(DESTDIR)
 	@echo ">>>>>Compiling $<"
-	@gcc -O2 -g -Wall -Wextra -I$(X11_KEYMAP) -I$(RAW_KEYS) -o $@ $< linux_dialog_key.c linux_dialog_viewer.c linux_dialog_panel.c $$(pkg-config --cflags --libs gtk+-3.0 x11)
+	@gcc -O2 -g -Wall -Wextra -I$(X11_KEYMAP) -I$(RAW_KEYS) -o $@ $< linux_dialog_key.c linux_dialog_viewer.c linux_dialog_panel.c $$(pkg-config --cflags --libs gtk+-3.0 x11 xext)
 
 $(DESTDIR)/dopus-thumbnail : linux_thumbnail.c
 	@mkdir -p $(DESTDIR)

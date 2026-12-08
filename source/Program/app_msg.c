@@ -217,6 +217,10 @@ struct ArgArray *WBArgArray(struct WBArg *arglist, short count, short flags)
 			// Allocate this argument
 			if ((entry = NewArgArrayEntry(array, buf)))
 			{
+#ifdef DOPUS_AXRT
+				if (arglist->wa_Name && strchr(arglist->wa_Name, ':') && arglist->wa_Lock)
+					entry->ae_Flags |= AEF_INVALID_NAME;
+#endif
 				// Directory?
 				if (!arglist->wa_Name || !*arglist->wa_Name)
 					entry->ae_Flags |= AEF_DIR;

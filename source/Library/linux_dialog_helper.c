@@ -298,14 +298,15 @@ static gboolean read_request(void)
 		else if (!strcmp(line, "panel"))
 		{
 			if (sscanf(value,
-					   "%d %d %d %d %d %d %d",
+					   "%d %d %d %d %d %d %d %d",
 					   &req.panel.kind,
 					   &req.panel.columns,
 					   &req.panel.left,
 					   &req.panel.top,
 					   &req.panel.width,
 					   &req.panel.height,
-					   &req.panel.borderless) != 7)
+					   &req.panel.borderless,
+					   &req.panel.font_pixels) != 8)
 				return FALSE;
 		}
 		else if (!strcmp(line, "keyfinder"))
@@ -1753,7 +1754,7 @@ static void accept_changed_form_path(GtkEntry *entry, gpointer data)
 		gtk_dialog_response(GTK_DIALOG(dialog), req.okay);
 }
 
-static gboolean request_form_path(GtkWidget *entry, GdkDragContext *drag, gint x, gint y, guint time, gpointer unused)
+gboolean dialog_request_drop(GtkWidget *entry, GdkDragContext *drag, gint x, gint y, guint time, gpointer unused)
 {
 	(void)x;
 	(void)y;
@@ -2732,7 +2733,7 @@ static GtkWidget *build_form(const char *title)
 					gtk_drag_dest_set(
 						field->input, GTK_DEST_DEFAULT_MOTION | GTK_DEST_DEFAULT_HIGHLIGHT, NULL, 0, GDK_ACTION_COPY);
 					gtk_drag_dest_add_uri_targets(field->input);
-					g_signal_connect(field->input, "drag-drop", G_CALLBACK(request_form_path), NULL);
+					g_signal_connect(field->input, "drag-drop", G_CALLBACK(dialog_request_drop), NULL);
 					g_signal_connect(field->input, "drag-data-received", G_CALLBACK(drop_form_path), field);
 				}
 				if (field->text_options & DIALOG_TEXT_ACCEPT_PATH)

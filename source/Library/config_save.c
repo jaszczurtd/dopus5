@@ -346,7 +346,8 @@ int LIBFUNC L_SaveFiletypeList(REG(a0, Cfg_FiletypeList *list), REG(a1, char *na
 {
 	struct _IFFHandle *iff;
 	Cfg_Filetype *type;
-	int success = 0;
+	LONG error = 0, close_error;
+	char buf[40];
 #ifdef __AROS__
 	CFG_TYPE type_be;
 #endif
@@ -362,75 +363,60 @@ int LIBFUNC L_SaveFiletypeList(REG(a0, Cfg_FiletypeList *list), REG(a1, char *na
 	// Try to open file to write; if the drawer is missing, create it and try again
 	if (!(iff = L_IFFOpen(name, MODE_NEWFILE, ID_OPUS)))
 	{
-		LONG error = IoErr();
+		LONG open_error = IoErr();
 
 		if (!create_parent_drawers(name))
-			return error;
-		iff = L_IFFOpen(name, MODE_NEWFILE, ID_OPUS);
+			return open_error ? open_error : ERROR_OBJECT_IN_USE;
+		if (!(iff = L_IFFOpen(name, MODE_NEWFILE, ID_OPUS)))
+			return IoErr() ? IoErr() : ERROR_OBJECT_IN_USE;
 	}
 
-	while (iff)
+	// Go through filetypes in list
+	for (type = (Cfg_Filetype *)list->filetype_list.lh_Head; type->node.ln_Succ;
+		 type = (Cfg_Filetype *)type->node.ln_Succ)
 	{
-		char buf[40];
+		short a;
 
-		// Go through filetypes in list
-		for (type = (Cfg_Filetype *)list->filetype_list.lh_Head; type->node.ln_Succ;
-			 type = (Cfg_Filetype *)type->node.ln_Succ)
-		{
-			short a;
-
-			// Write filetype data
+		// Write filetype data
 #ifdef __AROS__
-			CopyMem(&type->type, &type_be, sizeof(CFG_TYPE));
+		CopyMem(&type->type, &type_be, sizeof(CFG_TYPE));
 
-			type_be.flags = AROS_WORD2BE(type_be.flags);
-			type_be.count = AROS_WORD2BE(type_be.count);
+		type_be.flags = AROS_WORD2BE(type_be.flags);
+		type_be.count = AROS_WORD2BE(type_be.count);
 
-			if (!(L_IFFPushChunk(iff, ID_TYPE)) || !(L_IFFWriteChunkBytes(iff, (char *)&type_be, sizeof(CFG_TYPE))))
+		if (!(L_IFFPushChunk(iff, ID_TYPE)) || !(L_IFFWriteChunkBytes(iff, (char *)&type_be, sizeof(CFG_TYPE))))
 #else
-			if (!(L_IFFPushChunk(iff, ID_TYPE)) || !(L_IFFWriteChunkBytes(iff, (char *)&type->type, sizeof(CFG_TYPE))))
+		if (!(L_IFFPushChunk(iff, ID_TYPE)) || !(L_IFFWriteChunkBytes(iff, (char *)&type->type, sizeof(CFG_TYPE))))
 #endif
-				break;
-
-			// Write recognition and icon path
-			if (!(write_string(iff, (char *)type->recognition)) || !(write_string(iff, type->icon_path)))
-				break;
-
-			// Write actions
-			for (a = 0; a < 16; a++)
-			{
-				if (!(write_string(iff, (type->actions) ? type->actions[a] : 0)))
-					break;
-			}
-			if (a < type->type.count || !(L_IFFPopChunk(iff)))
-				break;
-
-			// Write function list
-			if (!(write_function_list(iff, &type->function_list)))
-				break;
-		}
-
-		// Failure?
-		if (type->node.ln_Succ)
 			break;
 
-		// Succeeded
-		success = 1;
+		// Write recognition and icon path
+		if (!(write_string(iff, (char *)type->recognition)) || !(write_string(iff, type->icon_path)))
+			break;
 
-		// Write icons?
-		if ((GetVar("dopus/dopus", buf, sizeof(buf), GVF_GLOBAL_ONLY) > 0) && strstr(buf, "-icons-"))
+		// Write actions
+		for (a = 0; a < 16; a++)
 		{
-			// Write icon file
-			L_WriteFileIcon("DOpus5:Icons/Filetype", name, libbase);
+			if (!(write_string(iff, (type->actions) ? type->actions[a] : 0)))
+				break;
 		}
-		break;
+		if (a < 16 || !(L_IFFPopChunk(iff)))
+			break;
+
+		// Write function list
+		if (!(write_function_list(iff, &type->function_list)))
+			break;
 	}
 
-	L_IFFClose(iff);
-
-	if (success)
-		return 0;
-	return IoErr();
+	// Capture the DOS error before closing the stream or loading an icon.
+	if (type->node.ln_Succ)
+		error = IoErr() ? IoErr() : ERROR_DISK_FULL;
+	close_error = iff_close_file_status(iff);
+	if (!error)
+		error = close_error;
+	if (!error && GetVar("dopus/dopus", buf, sizeof(buf), GVF_GLOBAL_ONLY) > 0 && strstr(buf, "-icons-"))
+		L_WriteFileIcon("DOpus5:Icons/Filetype", name, libbase);
+	return error;
 }
 
 short LIBFUNC L_SaveButton(REG(a0, struct _IFFHandle *iff), REG(a1, Cfg_Button *button))

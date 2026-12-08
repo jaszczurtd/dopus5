@@ -1801,6 +1801,17 @@ BOOL lister_edit_key_press(Lister *lister, unsigned char key, UWORD qual)
 		}
 
 		// Need to recalculate lister width?
+#ifdef DOPUS_AXRT
+		if (!longest && lister->edit_type == DISPLAY_NAME &&
+			!(lister->cur_buffer->buf_CustomWidthFlags & (1 << DISPLAY_NAME)))
+		{
+			// A folder can outgrow the column before it has the longest name.
+			short padding = lister_folder_icon_space(lister, lister->edit_entry);
+			if (padding && padding + lister_get_length(lister, lister->edit_ptr) + lister->text_area.rast.TxWidth >
+							   lister->cur_buffer->buf_FieldWidth[DISPLAY_NAME])
+				longest = TRUE;
+		}
+#endif
 		if (longest)
 			lister->edit_flags |= EDITF_RECALC;
 	}

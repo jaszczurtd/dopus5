@@ -391,7 +391,7 @@ close_label || step "close the Icon Action lister" 1
 # The fixture gives folder icons a unique colour. Files start at the edge,
 # and on a folder row there are six clear pixels after the themed image.
 F=$TEST_WORK/folder-icons
-mkdir -p "$F/HHHH-1" "$F/HHHH-2-ż"
+mkdir -p "$F/HHHH-1" "$F/HHHH-ż"
 touch "$F/HHHH-file"
 folder_marks() {
     local x
@@ -415,7 +415,11 @@ folder_icon_option() {
     editor=$(env_editor)
     xprop -id "$editor" WM_CLASS | grep -q '"dopus-dialog"' || return 1
     focus_gtk_window "$editor" || return 1
-    xd key alt+e
+    if [[ $# -ge 2 ]]; then
+        xd key alt+g ctrl+a "$2"
+    else
+        xd key alt+e
+    fi
     xd key "$1"
     wait_until "$(scaled 20)" no_env_editor &&
         wait_until "$(scaled 20)" showing left folder-icons &&
@@ -426,6 +430,31 @@ if goto_dir left "$F" && wait_screen "$(scaled 10)" 1 && folder_marks &&
     ((gap_ink == 0 && file_ink > 0)) && folder_icons_visible; then r=0; fi
 gutter="(themed pixels $(folder_pixels folder), ink in gap ${gap_ink:-?}, ink at file edge ${file_ink:-?})"
 step "themed folder icons have a six-pixel gap and files start at the edge" $r "$gutter"
+
+# HHHH-1 with three appended letters is as long as HHHH-file. The icon
+# makes the edited name wider than both that file and the other folder.
+column_titles_sum() (
+    set -o pipefail
+    screen_part "$1" $((ROW1 - 21)) 220 13 | md5sum
+)
+r=1
+if read -r lw lx _ <<< "$(lister_window left)" && [[ -n $lw ]]; then
+    xd mousemove $((lx + 35)) "$ROW1" click 2; pause 1
+    xd key shift+Right
+    if before=$(column_titles_sum "$lx"); then
+        xd type XXX
+        wait_screen "$(scaled 10)" 1 && after=$(column_titles_sum "$lx") && [[ $after != "$before" ]] && r=0
+    fi
+    xd key Escape
+fi
+step "the Name column grows while editing a folder whose text fits without the icon" $r
+
+r=1
+if folder_icon_option alt+s 0 && folder_marks && ((gap_ink > 0 && file_ink > 0)) && folder_icons_visible; then r=0; fi
+step "the saved icon-to-name spacing changes the name position in the open lister" $r
+r=1
+if folder_icon_option alt+s 6 && folder_marks && ((gap_ink == 0)) && folder_icons_visible; then r=0; fi
+step "restoring six pixels restores the gap after the icon" $r
 
 gtk_settings=$XDG_CONFIG_HOME/gtk-3.0/settings.ini
 printf '[Settings]\ngtk-icon-theme-name=dopus-test-alt\n' > "$gtk_settings"

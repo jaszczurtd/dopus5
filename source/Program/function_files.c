@@ -24,7 +24,195 @@ For more information on Directory Opus for Windows please see:
 #include "dopus.h"
 #ifdef DOPUS_AXRT
 	#include "linux_launch.h"
+
+struct FunctionDeleteDir
+{
+	struct FunctionDeleteDir *parent;
+	BPTR lock;
+	struct FileInfoBlock info;
+};
+
+static void function_pop_delete_dir(FunctionHandle *handle)
+{
+	struct FunctionDeleteDir *dir = handle->delete_dirs;
+	handle->delete_dirs = dir->parent;
+	UnLock(dir->lock);
+	FreeVec(dir);
+}
+
+// Unlike Lock(), ACTION_LOCATE_OBJECT returns ERROR_IS_SOFT_LINK for a
+// link at the requested leaf. AxRT uses C strings for DOS packet BSTRs.
+static BPTR function_lock_delete_path(BPTR parent, char *path)
+{
+	char *leaf = FilePart(path);
+	BPTR own_parent = 0;
+	if (!parent)
+	{
+		char first = *leaf;
+		*leaf = 0;
+		parent = own_parent = Lock(path, ACCESS_READ);
+		*leaf = first;
+		if (!parent)
+			return 0;
+	}
+	struct FileLock *dir = BADDR(parent);
+	BPTR lock =
+		(BPTR)DoPkt(dir->fl_Task, ACTION_LOCATE_OBJECT, (SIPTR)parent, (SIPTR)AROS_CONST_BSTR(leaf), ACCESS_READ, 0, 0);
+	LONG error = IoErr();
+	UnLock(own_parent);
+	SetIoErr(error);
+	return lock;
+}
+
+static LONG function_push_delete_dir(FunctionHandle *handle)
+{
+	struct FunctionDeleteDir *dir = AllocVec(sizeof(*dir), MEMF_CLEAR);
+	if (!dir)
+		return ERROR_NO_FREE_STORE;
+	dir->lock = function_lock_delete_path(handle->delete_dirs ? handle->delete_dirs->lock : 0, handle->anchor_path);
+	if (dir->lock && Examine(dir->lock, &dir->info) && dir->info.fib_DirEntryType > 0)
+	{
+		dir->parent = handle->delete_dirs;
+		handle->delete_dirs = dir;
+		return 0;
+	}
+
+	LONG error = IoErr();
+	UnLock(dir->lock);
+	FreeVec(dir);
+	return error ? error : ERROR_OBJECT_WRONG_TYPE;
+}
+
+// MatchNext locks children by the truncated name in its FileInfoBlock.
+// Keep the full path and a separate enumeration lock for each directory.
+static LONG function_delete_next(FunctionHandle *handle)
+{
+	struct AnchorPath *anchor = handle->anchor;
+	if (!handle->delete_dirs || (anchor->ap_Flags & APF_DODIR))
+	{
+		LONG error = function_push_delete_dir(handle);
+		if (error)
+			return error;
+	}
+	anchor->ap_Flags &= ~(APF_DODIR | APF_DIDDIR);
+
+	struct FunctionDeleteDir *dir = handle->delete_dirs;
+	if (ExNext(dir->lock, &dir->info))
+	{
+		anchor->ap_Info = dir->info;
+		return 0;
+	}
+
+	LONG error = IoErr();
+	if (error == ERROR_NO_MORE_ENTRIES && dir->parent)
+	{
+		function_pop_delete_dir(handle);
+		anchor->ap_Info = handle->delete_dirs->info;
+		anchor->ap_Flags |= APF_DIDDIR;
+		return 0;
+	}
+	return error;
+}
+
+static BOOL function_invalid_dos_path(const char *path)
+{
+	const char *colon = strchr(path, ':');
+	return colon && (strchr(colon + 1, ':') || memchr(path, '/', colon - path));
+}
+
+// Inspect the named child in its parent. Lock(name) follows a soft link,
+// and Examine on that lock would give Delete the target's name and type.
+static LONG function_delete_argument(FunctionHandle *handle, FunctionEntry *entry, PathNode **path)
+{
+	char *parent = handle->work_buffer;
+	char *leaf, *full = parent + FUNC_PATH_LEN;
+	BOOL found = FALSE;
+	BPTR lock;
+	LONG error;
+
+	if (!function_build_source(handle, entry, parent))
+		return ERROR_LINE_TOO_LONG;
+	size_t len = strlen(parent);
+	if (len && parent[len - 1] == '/')
+		parent[--len] = 0;
+	if (!(leaf = FilePart(parent)) || !*leaf)
+		return ERROR_INVALID_COMPONENT_NAME;
+	// Keep the leaf across the parent lookup, including its original spelling.
+	if (strlen(leaf) >= sizeof(handle->temp_buffer))
+		return ERROR_LINE_TOO_LONG;
+	strcpy(handle->temp_buffer, leaf);
+	*leaf = 0;
+	if (!(lock = Lock(parent, ACCESS_READ)))
+		return IoErr();
+	if (!Examine(lock, handle->s_info))
+		error = IoErr();
+	else
+	{
+		error = ERROR_OBJECT_NOT_FOUND;
+		for (;;)
+		{
+			if (!ExNext(lock, handle->s_info))
+			{
+				LONG end = IoErr();
+				if (end != ERROR_NO_MORE_ENTRIES)
+					error = end;
+				break;
+			}
+			char *name = (char *)handle->s_info->fib_FileName;
+			size_t n = strlen(name);
+			if (strnicmp(name, handle->temp_buffer, n))
+				continue;
+			int match = linux_full_name(lock, parent, name, handle->s_info->fib_DiskKey, full, MAX_FILENAME_LEN);
+			if (match < 0)
+			{
+				error = ERROR_OBJECT_NOT_FOUND;
+				break;
+			}
+			if (match)
+				name = full;
+			if (stricmp(name, handle->temp_buffer))
+				continue;
+			// Prefer the exact spelling, otherwise accept one case-insensitive match.
+			BOOL exact = !strcmp(name, handle->temp_buffer);
+			error = !exact && found ? ERROR_OBJECT_NOT_FOUND : 0;
+			found = TRUE;
+			strcpy(entry->name, name);
+			LONG type = handle->s_info->fib_DirEntryType;
+			entry->type = type > 0 ? ENTRY_DIRECTORY : ENTRY_FILE;
+			entry->flags = FUNCENTF_TOP_LEVEL;
+			if (type == ST_SOFTLINK || type == ST_LINKDIR || type == ST_LINKFILE)
+				entry->flags |= FUNCENTF_LINK;
+			if (exact)
+				break;
+		}
+	}
+	UnLock(lock);
+	if (error || !found)
+		return error ? error : ERROR_OBJECT_NOT_FOUND;
+
+	function_replace_paths(handle, &handle->source_paths, parent, 1);
+	strcpy(handle->source_path, parent);
+	handle->saved_source_lister = handle->source_lister;
+	handle->source_lister = 0;
+	*path = function_path_next(&handle->source_paths);
+	return *path ? 0 : ERROR_NO_FREE_STORE;
+}
 #endif
+
+void function_end_recursion(FunctionHandle *handle)
+{
+#ifdef DOPUS_AXRT
+	while (handle->delete_dirs)
+		function_pop_delete_dir(handle);
+#endif
+	MatchEnd(handle->anchor);
+	if (handle->recurse_cd)
+	{
+		BPTR lock = CurrentDir(handle->recurse_cd);
+		UnLock(lock);
+		handle->recurse_cd = 0;
+	}
+}
 
 // The name of the entry the recursion anchor is at, in the directory of
 // anchor_path. The runtime cuts a name in a FileInfoBlock at 107 characters:
@@ -36,8 +224,12 @@ static char *function_anchor_name(FunctionHandle *handle, char *full, BOOL enter
 #ifdef DOPUS_AXRT
 	// MatchNext descends using the truncated FileInfoBlock name. If more
 	// than one directory entry matches, it cannot safely descend.
-	int match = linux_full_name(
-		0, handle->anchor_path, fib->fib_FileName, entering ? 0 : fib->fib_DiskKey, full, MAX_FILENAME_LEN);
+	int match = linux_full_name(0,
+								handle->anchor_path,
+								fib->fib_FileName,
+								entering && !handle->delete_dirs ? 0 : fib->fib_DiskKey,
+								full,
+								MAX_FILENAME_LEN);
 
 	if (match < 0)
 		return NULL;
@@ -226,6 +418,14 @@ int function_build_list(FunctionHandle *handle, PathNode **path, InstructionPars
 		{
 			ExternalEntry *next = (ExternalEntry *)external->node.mln_Succ;
 
+#ifdef DOPUS_AXRT
+			if ((external->flags & FUNCENTF_INVALID_NAME) && instruction && instruction->command &&
+				instruction->command->function == FUNC_DELETE)
+			{
+				function_error_text(handle, ERROR_INVALID_COMPONENT_NAME);
+				return -1;
+			}
+#endif
 			// Correct type?
 			if (!instruction || (instruction->flags & FUNCF_NEED_FILES && external->type <= ENTRY_FILE) ||
 				(instruction->flags & FUNCF_NEED_DIRS && external->type >= ENTRY_DEVICE) ||
@@ -390,40 +590,59 @@ int function_build_list(FunctionHandle *handle, PathNode **path, InstructionPars
 								{
 									BPTR lock, parent;
 
-									// Lock file
-									if ((lock = Lock(funcentry->name, ACCESS_READ)))
+#ifdef DOPUS_AXRT
+									if (instruction->command->function == FUNC_DELETE &&
+										function_invalid_dos_path(funcentry->name))
 									{
-										// Examine file
-										Examine(lock, handle->s_info);
-
-										// Get lock on parent
-										if ((parent = ParentDir(lock)))
-										{
-											// Get name of parent
-											DevNameFromLockDopus(parent, handle->temp_buffer, 256);
-											AddPart(handle->temp_buffer, "", 256);
-											UnLock(parent);
-
-											// Make this the source path
-											function_replace_paths(
-												handle, &handle->source_paths, handle->temp_buffer, 1);
-											strcpy(handle->source_path, handle->temp_buffer);
-
-											// Save old source lister
-											handle->saved_source_lister = handle->source_lister;
-											handle->source_lister = 0;
-
-											// Get new path pointer
-											*path = function_path_next(&handle->source_paths);
-										}
-
-										// Unlock file lock
-										UnLock(lock);
-
-										// Get type and filename
-										funcentry->type = (handle->s_info->fib_DirEntryType < 0) ? -1 : 1;
-										strcpy(funcentry->name, handle->s_info->fib_FileName);
+										function_error_text(handle, ERROR_INVALID_COMPONENT_NAME);
+										return -1;
 									}
+									if (instruction->command->function == FUNC_DELETE && funcentry->name[0] &&
+										funcentry->name[strlen(funcentry->name) - 1] != ':')
+									{
+										LONG error = function_delete_argument(handle, funcentry, path);
+										if (error)
+										{
+											function_error_text(handle, error);
+											return -1;
+										}
+									}
+									else
+#endif
+										// Lock file
+										if ((lock = Lock(funcentry->name, ACCESS_READ)))
+										{
+											// Examine file
+											Examine(lock, handle->s_info);
+
+											// Get lock on parent
+											if ((parent = ParentDir(lock)))
+											{
+												// Get name of parent
+												DevNameFromLockDopus(parent, handle->temp_buffer, 256);
+												AddPart(handle->temp_buffer, "", 256);
+												UnLock(parent);
+
+												// Make this the source path
+												function_replace_paths(
+													handle, &handle->source_paths, handle->temp_buffer, 1);
+												strcpy(handle->source_path, handle->temp_buffer);
+
+												// Save old source lister
+												handle->saved_source_lister = handle->source_lister;
+												handle->source_lister = 0;
+
+												// Get new path pointer
+												*path = function_path_next(&handle->source_paths);
+											}
+
+											// Unlock file lock
+											UnLock(lock);
+
+											// Get type and filename
+											funcentry->type = (handle->s_info->fib_DirEntryType < 0) ? -1 : 1;
+											strcpy(funcentry->name, handle->s_info->fib_FileName);
+										}
 								}
 
 								// Increment counts
@@ -1007,6 +1226,14 @@ FunctionEntry *function_get_entry(FunctionHandle *handle)
 			{
 				char *name = function_anchor_name(handle, full_name, handle->anchor->ap_Info.fib_DirEntryType > 0);
 
+#ifdef DOPUS_AXRT
+				// AddPart treats a colon in a Linux filename as a new volume.
+				if (handle->delete_dirs && name && strchr(name, ':'))
+				{
+					handle->recurse_return = ERROR_INVALID_COMPONENT_NAME;
+					continue;
+				}
+#endif
 				// Fill out path
 				strcpy(handle->recurse_path, handle->anchor_path + strlen(handle->source_path));
 				if (!name || !AddPart(handle->recurse_path, name, FUNC_PATH_LEN) ||
@@ -1091,9 +1318,13 @@ FunctionEntry *function_get_entry(FunctionHandle *handle)
 				}
 
 				// Entering a new directory?
-				if (handle->anchor->ap_Info.fib_DirEntryType > 0)
+				if (handle->anchor->ap_Info.fib_DirEntryType > 0
+#ifdef DOPUS_AXRT
+					&& !(handle->delete_dirs && (handle->recurse_entry_data->flags & FUNCENTF_LINK))
+#endif
+				)
 				{
-					BPTR lock;
+					BPTR lock = 0;
 
 					// Add filename to path
 					if (!AddPart(handle->anchor_path, name, FUNC_PATH_LEN))
@@ -1104,11 +1335,15 @@ FunctionEntry *function_get_entry(FunctionHandle *handle)
 						continue;
 					}
 
-					// Check path exists
-					if ((lock = Lock(handle->anchor_path, ACCESS_READ)))
+					// The delete iterator opens the directory itself and reports errors.
+					if (
+#ifdef DOPUS_AXRT
+						handle->delete_dirs ||
+#endif
+						(lock = Lock(handle->anchor_path, ACCESS_READ)))
 					{
-						// It does
-						UnLock(lock);
+						if (lock)
+							UnLock(lock);
 
 						// Set bit to enter dir, increment depth count
 						handle->anchor->ap_Flags |= APF_DODIR;
@@ -1184,7 +1419,12 @@ FunctionEntry *function_get_entry(FunctionHandle *handle)
 			}
 
 			// Get the next match
-			handle->recurse_return = MatchNext64Plus(handle->anchor, handle->source_block_size);
+#ifdef DOPUS_AXRT
+			if (handle->delete_dirs)
+				handle->recurse_return = function_delete_next(handle);
+			else
+#endif
+				handle->recurse_return = MatchNext64Plus(handle->anchor, handle->source_block_size);
 
 			// Return entry
 			if (handle->recurse_entry)
@@ -1198,6 +1438,14 @@ FunctionEntry *function_get_entry(FunctionHandle *handle)
 		{
 			FunctionEntry *entry;
 
+#ifdef DOPUS_AXRT
+			if ((handle->instruction_flags & INSTF_DELETE_SCAN) && handle->recurse_return > 0 &&
+				handle->recurse_return != ERROR_NO_MORE_ENTRIES)
+			{
+				function_error_text(handle, handle->recurse_return);
+				handle->instruction_flags |= INSTF_ABORT_DIR;
+			}
+#endif
 			// Get current entry
 			if ((entry = function_current_entry(handle)))
 			{
@@ -1243,21 +1491,18 @@ FunctionEntry *function_get_entry(FunctionHandle *handle)
 			}
 
 			// End recurse
-			MatchEnd(handle->anchor);
+			function_end_recursion(handle);
 			handle->recurse_return = -1;
 			handle->recurse_count = 0;
 			handle->recurse_bytes = 0;
 			handle->recurse_depth = 0;
 			handle->dest_recurse_blocks = 0;
 
-			// Fix CD
-			if (handle->recurse_cd)
-			{
-				BPTR lock = CurrentDir(handle->recurse_cd);
-				UnLock(lock);
-				handle->recurse_cd = 0;
-			}
-
+#ifdef DOPUS_AXRT
+			// A partial scan must fail Delete and stop subsequent instructions.
+			if ((handle->instruction_flags & INSTF_DELETE_SCAN) && (handle->instruction_flags & INSTF_ABORT_DIR))
+				return NULL;
+#endif
 			// Want this directory?
 			if (handle->instruction_flags & INSTF_WANT_DIRS_END && !(handle->instruction_flags & INSTF_ABORT_DIR))
 			{
@@ -1291,7 +1536,11 @@ FunctionEntry *function_get_entry(FunctionHandle *handle)
 		if (entry->type >= ENTRY_DIRECTORY && !(entry->flags & FUNCENTF_EXITED))
 		{
 			// Recursing directories?
-			if (handle->instruction_flags & INSTF_RECURSE_DIRS)
+			if ((handle->instruction_flags & INSTF_RECURSE_DIRS)
+#ifdef DOPUS_AXRT
+				&& !((handle->instruction_flags & INSTF_DELETE_SCAN) && (entry->flags & FUNCENTF_LINK))
+#endif
+			)
 			{
 				// Set flag to enter this entry
 				entry->flags |= FUNCENTF_ENTERED;
@@ -1355,6 +1604,14 @@ int function_end_entry(FunctionHandle *handle, FunctionEntry *entry, int deselec
 				return function_end_entry(handle, entry, 0);
 			strcpy(handle->anchor_path, handle->work_buffer);
 
+#ifdef DOPUS_AXRT
+			if (handle->instruction_flags & INSTF_DELETE_SCAN)
+			{
+				handle->recurse_return = function_delete_next(handle);
+				handle->recurse_depth = 1;
+				return count;
+			}
+#endif
 			// Lock directory
 			if ((lock = Lock(handle->work_buffer, ACCESS_READ)))
 			{
@@ -1503,6 +1760,10 @@ void function_files_from_args(FunctionHandle *handle)
 		// Create a new external entry
 		if ((entry = new_external_entry(handle, arg->ae_String)))
 		{
+#ifdef DOPUS_AXRT
+			if (arg->ae_Flags & AEF_INVALID_NAME)
+				entry->flags |= FUNCENTF_INVALID_NAME;
+#endif
 			// Directory?
 			if (arg->ae_Flags & AEF_DIR)
 				entry->type = 1;
@@ -1590,6 +1851,10 @@ ExternalEntry *new_external_entry(FunctionHandle *handle, char *path)
 	strcpy(entry->path, path);
 	entry->name = entry->path;
 	entry->type = -1;
+#ifdef DOPUS_AXRT
+	if (function_invalid_dos_path(path))
+		entry->flags |= FUNCENTF_INVALID_NAME;
+#endif
 
 	// Get pointer to end of path
 	ptr = entry->path + len - 1;

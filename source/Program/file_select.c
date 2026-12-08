@@ -77,7 +77,7 @@ short select_select_files(Lister *lister, UWORD qual, short mouse_x, short mouse
 	select_show_info(lister, 1);
 
 	// If window is empty, return
-	if (buffer->buf_TotalEntries[0] == 0)
+	if (buffer->buf_TotalEntries[0] == 0 || mouse_y < lister->text_area.rect.MinY)
 		return 0;
 
 	// Lock buffer
@@ -1226,7 +1226,8 @@ void select_rmb_scroll(Lister *lister, short x, short y)
 	struct IntuiMessage *msg;
 	char break_flag = 0;
 	ULONG wait;
-	short line, show_line = 0;
+	long line;
+	short show_line = 0;
 	long total_timer = 1000;
 	DirEntry *entry = 0;
 	long popup_flags = BPOPF_ICONS;
@@ -1237,16 +1238,13 @@ void select_rmb_scroll(Lister *lister, short x, short y)
 	// Allowed to do popup?
 	if (environment->env->lister_options & LISTEROPTF_POPUP && !(lister->flags & LISTERF_BUSY))
 	{
-		// Get line clicked on
-		show_line = UDivMod32(y - lister->text_area.rect.MinY, lister->row_height);
-
-		// Not out of display?
-		if (show_line < 0 || y > lister->text_area.rect.MaxY)
+		if (y < lister->text_area.rect.MinY || y > lister->text_area.rect.MaxY)
 			line = -1;
-
-		// Add top offset
 		else
+		{
+			show_line = (y - lister->text_area.rect.MinY) / lister->row_height;
 			line = show_line + lister->cur_buffer->buf_VertOffset;
+		}
 
 		// Valid line?
 		if (line >= 0 && line < lister_total_lines(lister->cur_buffer))
@@ -2684,13 +2682,22 @@ void file_run_function(Lister *lister, DirEntry *entry, Cfg_Function *func, char
 {
 	lister = lister_dual_active_side(lister);
 
+#ifdef DOPUS_AXRT
+	if (entry->de_Node.dn_Type != ENTRY_DEVICE && strchr(entry->de_Node.dn_Name, ':'))
+	{
+		status_display_error(lister, ERROR_INVALID_COMPONENT_NAME);
+		return;
+	}
+#endif
 	// Build filename
 	strcpy(lister->work_buffer, lister->cur_buffer->buf_Path);
-	AddPart(lister->work_buffer, entry->de_Node.dn_Name, 512);
-
-	// Add a / if a directory
-	if (entry->de_Node.dn_Type >= 0)
-		AddPart(lister->work_buffer, "", 512);
+	// The second half of work_buffer may hold the destination.
+	if (!AddPart(lister->work_buffer, entry->de_Node.dn_Name, 512) ||
+		(entry->de_Node.dn_Type >= 0 && !AddPart(lister->work_buffer, "", 512)))
+	{
+		status_display_error(lister, ERROR_LINE_TOO_LONG);
+		return;
+	}
 
 	// Launch function
 	function_launch(FUNCTION_RUN_FUNCTION_EXTERNAL,

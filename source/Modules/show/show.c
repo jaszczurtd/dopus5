@@ -86,12 +86,18 @@ int LIBFUNC L_Module_Entry(REG(a0, struct List *files),
 									  .width = 760,
 									  .height = 560};
 		int result = linux_viewer(ipc, node->ln_Name, &viewer);
-		if (result == LINUX_VIEWER_NEXT)
-			continue;
 		if (result == LINUX_VIEWER_CLOSE)
 		{
 			quit_flag = -1;
 			break;
+		}
+		if (result != LINUX_VIEWER_UNAVAILABLE)
+		{
+			if (result == LINUX_VIEWER_SELECT)
+				node->lve_Flags |= SHOWF_SELECTED;
+			else if (result == LINUX_VIEWER_DELETE)
+				node->lve_Flags |= SHOWF_DELETE;
+			continue;
 		}
 #endif
 		// Reset quit flag

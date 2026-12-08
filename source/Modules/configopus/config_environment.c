@@ -1447,8 +1447,10 @@ apply:
 		if ((data->config->env_flags ^ env->env->env_flags) & ENVF_LINUX_FRAMES)
 			change_flags[1] |= CONFIG_CHANGE_LINUX_FRAMES;
 
-		// Name rows and folder icons change the layout of the Name column.
+		// Name rows, icons and spacing affect the layout of the Name column.
 		if (data->config->env_name_rows != env->env->env_name_rows ||
+			lister_icon_spacing_pixels(data->config->env_icon_spacing) !=
+				lister_icon_spacing_pixels(env->env->env_icon_spacing) ||
 			((data->config->env_lister_flags ^ env->env->env_lister_flags) & ENVLF_NO_FOLDER_ICONS))
 			change_flags[0] |= CONFIG_CHANGE_LIST_DISPLAY | CONFIG_CHANGE_LIST_FONT;
 
@@ -2181,6 +2183,9 @@ void _config_env_set(config_env_data *data, short option)
 			data->option_list, GAD_ENVIRONMENT_SIZE_UNITS, data->config->env_lister_flags & ENVLF_SIZE_UNITS);
 		SetGadgetValue(
 			data->option_list, GAD_ENVIRONMENT_FOLDER_ICONS, !(data->config->env_lister_flags & ENVLF_NO_FOLDER_ICONS));
+		SetGadgetValue(data->option_list,
+					   GAD_ENVIRONMENT_ICON_SPACING,
+					   lister_icon_spacing_pixels(data->config->env_icon_spacing));
 #endif
 
 		// Live folder updates / DOS patches (dopus/DOSPatch ENVARC: var)
@@ -2759,6 +2764,16 @@ void _config_env_store(config_env_data *data, short option)
 			data->config->env_lister_flags &= ~ENVLF_NO_FOLDER_ICONS;
 		else
 			data->config->env_lister_flags |= ENVLF_NO_FOLDER_ICONS;
+		{
+			LONG spacing;
+			UpdateGadgetValue(data->option_list, NULL, GAD_ENVIRONMENT_ICON_SPACING);
+			spacing = (LONG)GetGadgetValue(data->option_list, GAD_ENVIRONMENT_ICON_SPACING);
+			if (spacing < 0)
+				spacing = 0;
+			if (spacing > LISTER_ICON_SPACING_MAX)
+				spacing = LISTER_ICON_SPACING_MAX;
+			data->config->env_icon_spacing = spacing + 1;
+		}
 #endif
 
 		// Live folder updates / DOS patches: track current state and only

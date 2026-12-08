@@ -463,20 +463,6 @@ static BOOL replace_type(config_filetypes_data *data,
 	return TRUE;
 }
 
-static Cfg_Filetype *native_find_type(config_filetypes_data *data, const char *name)
-{
-	if (!data->filetype_list)
-		return NULL;
-	for (Att_Node *node = (Att_Node *)data->filetype_list->list.lh_Head; node->node.ln_Succ;
-		 node = (Att_Node *)node->node.ln_Succ)
-	{
-		Cfg_Filetype *type = ((FiletypeNode *)node->data)->type;
-		if (!stricmp(type->type.name, name) || !stricmp(type->list->path, name))
-			return type;
-	}
-	return NULL;
-}
-
 BOOL config_filetypes_native(config_filetypes_data *data, char *name, short *result)
 {
 	const char *const buttons[] = {"_Cancel", "_Save", "_Edit", "_Add", "_Duplicate", "S_tore", "_Remove"};
@@ -486,44 +472,20 @@ BOOL config_filetypes_native(config_filetypes_data *data, char *name, short *res
 	filetype_build_list(data);
 	if (name && *name)
 	{
-		BOOL path = strpbrk(name, ":/") != NULL;
-		Cfg_Filetype *type = native_find_type(data, name);
-		Cfg_FiletypeList *import = NULL;
-		if (!type && path)
+		Cfg_FiletypeList *import;
+		Att_Node *node = filetype_resolve_name(data, name, &import);
+		Cfg_Filetype *type = node ? ((FiletypeNode *)node->data)->type : NULL;
+		if (import)
 		{
-			import = ReadFiletypes(name, data->memory);
-			if (import && !IsListEmpty(&import->filetype_list))
-			{
-				int size = snprintf(import->path, sizeof(import->path), "DOpus5:Filetypes/%s", FilePart(name));
-				BPTR existing = size >= 0 && (size_t)size < sizeof(import->path) ? Lock(import->path, ACCESS_READ) : 0;
-				if (existing)
-				{
-					BPTR requested = Lock(name, ACCESS_READ);
-					if (requested && SameLock(existing, requested) == LOCK_SAME)
-						type = native_find_type(data, import->path);
-					UnLock(requested);
-					UnLock(existing);
-				}
-				else if (size >= 0 && (size_t)size < sizeof(import->path))
-				{
-					AddTail(&data->list_list, &import->node);
-					type = (Cfg_Filetype *)import->filetype_list.lh_Head;
-				}
-			}
-			if (import && !import->node.ln_Succ)
-			{
-				FreeFiletypeList(import);
-				import = NULL;
-			}
-			if (!type && !import)
-				type = native_find_type(data, FilePart(name));
+			AddTail(&data->list_list, &import->node);
+			type = (Cfg_Filetype *)import->filetype_list.lh_Head;
 		}
 		if (type)
 		{
 			data->change = replace_type(data, type, FALSE, &interrupted, &shown);
 			if (import && shown && !interrupted)
 			{
-				import->flags = FTLISTF_CHANGED;
+				import->flags = FTLISTF_CHANGED | FTLISTF_IMPORTED;
 				data->change = TRUE;
 			}
 			if (data->change)

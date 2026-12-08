@@ -126,4 +126,56 @@ then
     fi
 fi
 step "A numeric requester rejects text and accepts a signed integer" $r
+stop_helper
+
+ppmmake '#ff00ff' 1600 900 > "$work/zoom.ppm"
+viewer_request() {
+    printf 'title Viewer check\nviewer %d 0 -1 -1 480 320\nviewer-path %s\nshow\n' \
+        "$1" "$(printf %s "$2" | od -An -v -tx1 | tr -d ' \n')"
+}
+colour_pixels() {
+    xwd -id "$window" -silent 2>/dev/null | xwdtopnm 2>/dev/null | pamdepth 255 2>/dev/null |
+        LC_ALL=C RGB="$1" perl -0777 -ne 'BEGIN { $rgb = pack("H*", $ENV{RGB}) } print scalar(() = /\Q$rgb\E/g)'
+}
+r=1 selected=1
+if open_helper 'Viewer check' < <(viewer_request 5 "$work/zoom.ppm"); then
+    drawn() { before=$(colour_pixels ff00ff); (( before > 10000 )); }
+    if wait_until 5 drawn; then
+        xd key alt+o
+        shrunk() { local n; n=$(colour_pixels ff00ff); (( n > before / 2 && n < before * 4 / 5 )); }
+        wait_until 5 shrunk && r=0
+    fi
+    xd key q
+    wait_until 5 reply_is 'code 2' && selected=0
+fi
+step "Zoom out shrinks an image that was fitted to a smaller window" $r
+step "Q keeps the current Show entry selected" $selected
+stop_helper
+r=1
+if open_helper 'Viewer check' < <(viewer_request 5 "$work/zoom.ppm"); then
+    xd key Delete
+    wait_until 5 reply_is 'code 3' && r=0
+fi
+step "Delete marks the current Show entry for the caller" $r
+stop_helper
+
+printf '\23331mMMMMMMMM\2330m\n' > "$work/ansi"
+r=1
+if open_helper 'Viewer check' < <(viewer_request 4 "$work/ansi"); then
+    red_text() { (( $(colour_pixels cf2a27) > 5 )); }
+    wait_until 5 red_text && r=0
+fi
+step "SmartRead recognises single-byte Amiga CSI colour sequences" $r
+stop_helper
+
+printf '\001\002\003\004\005\006' > "$work/binary"
+r=1
+if open_helper 'Viewer check' < <(viewer_request 4 "$work/binary"); then
+    copied_hex() {
+        xd key ctrl+a ctrl+c
+        [[ $(timeout 1 "$CLIPBOARD_PEER" read) == *'01 02 03 04 05 06'* ]]
+    }
+    wait_until 5 copied_hex && r=0
+fi
+step "SmartRead opens a binary file with no NUL bytes in hex" $r
 finish gui-dialog-input

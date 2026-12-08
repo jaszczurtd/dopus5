@@ -14,6 +14,7 @@ enum { ENV_SAVE, ENV_USE, ENV_CANCEL, ENV_OTHER };
 enum {
 	VALUE_DIRECT,
 	VALUE_ROW_SPACING,
+	VALUE_ICON_SPACING,
 	VALUE_NAME_ROWS,
 	VALUE_INVERTED,
 	VALUE_EDIT_BUTTONS,
@@ -169,6 +170,15 @@ static const struct EnvField env_fields[] = {
 	TEXT(MSG_ENVIRONMENT_SUB_LISTER_DISPLAY, MSG_ENVIRONMENT_LISTER_STATUS, status_text),
 	CHECK(MSG_ENVIRONMENT_SUB_LISTER_DISPLAY, MSG_ENVIRONMENT_FIELD_TITLES, lister_options, LISTEROPTF_TITLES),
 	INVERTED(MSG_ENVIRONMENT_SUB_LISTER_DISPLAY, MSG_LINUX_FOLDER_ICONS, env_lister_flags, ENVLF_NO_FOLDER_ICONS),
+	{MSG_ENVIRONMENT_SUB_LISTER_DISPLAY,
+	 MSG_LINUX_ICON_SPACING,
+	 MEMBER(env_icon_spacing),
+	 DIALOG_FIELD_NUMBER,
+	 0,
+	 LISTER_ICON_SPACING_MAX,
+	 VALUE_ICON_SPACING,
+	 0,
+	 NULL},
 	CHECK(MSG_ENVIRONMENT_SUB_LISTER_DISPLAY, MSG_ENVIRONMENT_HIDE_PADLOCK, lister_options, LISTEROPTF_NO_PADLOCK),
 	CHECK(MSG_ENVIRONMENT_SUB_LISTER_DISPLAY, MSG_LINUX_DESKTOP_FRAMES, env_flags, ENVF_LINUX_FRAMES),
 	CHECK(MSG_ENVIRONMENT_SUB_LISTER_DISPLAY, MSG_ENVIRONMENT_DUAL_DEFAULT, lister_options, LISTEROPTF_DUAL_DEFAULT),
@@ -665,7 +675,7 @@ static BOOL read_field(CFG_ENVR *config, const struct EnvField *field, char *val
 		if ((number != 0) != (field->encoding == VALUE_INVERTED))
 			encoded |= field->bit;
 	}
-	else if (field->encoding == VALUE_ROW_SPACING)
+	else if (field->encoding == VALUE_ROW_SPACING || field->encoding == VALUE_ICON_SPACING)
 		++encoded;
 	else if ((field->encoding == VALUE_COLOUR_PEN || field->encoding == VALUE_ICON_PEN) && number >= 4)
 		encoded = number < 8 ? number + 248 : number - 4;
@@ -932,6 +942,8 @@ static DialogHost *open_form(const char *program,
 				number = (number & field->bit) / LISTEROPTF_EDIT_LEFT;
 			else if (field->encoding == VALUE_ROW_SPACING)
 				number = lister_spacing_pixels(number);
+			else if (field->encoding == VALUE_ICON_SPACING)
+				number = lister_icon_spacing_pixels(number);
 			else if ((field->encoding == VALUE_COLOUR_PEN || field->encoding == VALUE_ICON_PEN) && number >= 4)
 				number = number >= 252 ? number - 248 : number <= LAST_PEN - 4 ? number + 4 : 0;
 			else if (field->encoding == VALUE_NAME_ROWS && !number)

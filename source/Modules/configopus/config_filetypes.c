@@ -40,7 +40,11 @@ short LIBFUNC L_Config_Filetypes(REG(a0, struct Screen *screen),
 	// Allocate data and memory handle
 	if (!(data = AllocVec(sizeof(config_filetypes_data), MEMF_CLEAR)) ||
 		!(data->memory = NewMemHandle(4096, 256, MEMF_CLEAR)))
+	{
+		FreeVec(name);
+		FreeVec(data);
 		return 0;
+	}
 
 	// Save pointers
 	data->ipc = ipc;
@@ -90,6 +94,8 @@ short LIBFUNC L_Config_Filetypes(REG(a0, struct Screen *screen),
 		!(data->objlist = AddObjectList(data->window, _config_filetypes_objects)))
 	{
 		CloseConfigWindow(data->window);
+		FreeVec(name);
+		Att_RemList(data->filetype_list, REMLIST_FREEDATA);
 		FreeMemHandle(data->memory);
 		FreeVec(data);
 		return 0;
@@ -762,20 +768,157 @@ short filetype_remove(config_filetypes_data *data, Att_Node *node, short store)
 	return change;
 }
 
-// Lock or create a drawer
-static void filetype_make_drawer(char *path)
+static LONG filetype_io_error(void)
+{
+	LONG err = IoErr();
+	return err ? err : ERROR_OBJECT_IN_USE;
+}
+
+static BOOL filetype_make_drawer(char *path)
 {
 	BPTR lock;
+	if (!(lock = Lock(path, ACCESS_READ)) && !(lock = CreateDir(path)))
+		return FALSE;
+	UnLock(lock);
+	return TRUE;
+}
 
-	if ((lock = Lock(path, ACCESS_READ)) || (lock = CreateDir(path)))
-		UnLock(lock);
+typedef struct
+{
+	char *from, *to;
+	BOOL optional, moved;
+} FiletypeMove;
+
+// Only regular files can be replaced. A drawer of the same name must stay put.
+static LONG filetype_move(FiletypeMove *move)
+{
+	D_S(struct FileInfoBlock, fib);
+	BPTR lock = Lock(move->from, ACCESS_READ);
+	LONG err = 0;
+	if (!lock)
+	{
+		err = filetype_io_error();
+		return move->optional && err == ERROR_OBJECT_NOT_FOUND ? 0 : err;
+	}
+	if (!Examine(lock, fib))
+		err = filetype_io_error();
+	else if (fib->fib_DirEntryType >= 0)
+		err = ERROR_OBJECT_WRONG_TYPE;
+	else if (fib->fib_Protection & FIBF_DELETE)
+		err = ERROR_DELETE_PROTECTED;
+	UnLock(lock);
+	if (!err && !(move->moved = Rename(move->from, move->to)))
+		err = filetype_io_error();
+	return err;
+}
+
+static LONG filetype_store(Cfg_FiletypeList *list, char *dest)
+{
+	char temp[64], old_icon[sizeof(list->path) + 5], dest_icon[sizeof(list->path) + 5];
+	BPTR dir, old_dir;
+	BOOL installed = list->path[0] && !(list->flags & FTLISTF_IMPORTED);
+	FiletypeMove moves[] = {{dest, "previous", TRUE, FALSE},
+							{dest_icon, "previous.info", TRUE, FALSE},
+							{installed ? list->path : NULL, "active", FALSE, FALSE},
+							{"new", dest, FALSE, FALSE},
+							{installed ? old_icon : "new.info", dest_icon, TRUE, FALSE}};
+	int i, count = sizeof(moves) / sizeof(*moves);
+	LONG err;
+
+	if (!filetype_make_drawer("DOpus5:Storage") || !filetype_make_drawer("DOpus5:Storage/Filetypes"))
+		return filetype_io_error();
+	lsprintf(temp, "DOpus5:Storage/store%lx", (ULONG)(IPTR)FindTask(NULL));
+	if (!(dir = CreateDir(temp)))
+		return filetype_io_error();
+	old_dir = CurrentDir(dir);
+	lsprintf(old_icon, "%s.info", list->path);
+	lsprintf(dest_icon, "%s.info", dest);
+
+	// Serialize before moving any of the user's files. Keep both versions
+	// until the data and the chosen icon have reached their destinations.
+	err = SaveFiletypeList(list, "new");
+	for (i = 0; !err && i < count; ++i)
+	{
+		FiletypeMove *move = &moves[i];
+		if (!move->from)
+			continue;
+		err = filetype_move(move);
+		if (!err && move->from == old_icon && !move->moved)
+		{
+			move->from = "new.info";
+			err = filetype_move(move);
+		}
+	}
+	if (err)
+	{
+		while (--i >= 0)
+			if (moves[i].moved)
+				Rename(moves[i].to, moves[i].from);
+	}
+	else
+	{
+		DeleteFile("previous");
+		DeleteFile("previous.info");
+		DeleteFile("active");
+	}
+	DeleteFile("new");
+	DeleteFile("new.info");
+	UnLock(CurrentDir(old_dir));
+	DeleteFile(temp);
+	return err;
+}
+
+static LONG filetype_save_list(Cfg_FiletypeList *list)
+{
+	char dest[sizeof(list->path)], *leaf;
+	LONG err;
+	if (IsListEmpty(&list->filetype_list))
+	{
+		if (list->path[0] && !(list->flags & FTLISTF_IMPORTED) && !DeleteFile(list->path))
+			return filetype_io_error();
+		return 0;
+	}
+
+	if (list->path[0])
+		leaf = FilePart(list->path);
+	else
+	{
+		Cfg_Filetype *type = (Cfg_Filetype *)list->filetype_list.lh_Head;
+		char *ptr;
+		leaf = type->type.name;
+		for (ptr = leaf; *ptr; ++ptr)
+			if (*ptr == '/')
+				*ptr = '\\';
+	}
+
+	if (list->flags & FTLISTF_STORE)
+	{
+		strcpy(dest, "DOpus5:Storage/Filetypes/");
+		if (!AddPart(dest, leaf, sizeof(dest)))
+			return ERROR_LINE_TOO_LONG;
+		err = filetype_store(list, dest);
+	}
+	else
+	{
+		if (list->path[0])
+			strcpy(dest, list->path);
+		else
+		{
+			strcpy(dest, "DOpus5:Filetypes/");
+			if (!AddPart(dest, leaf, sizeof(dest)))
+				return ERROR_LINE_TOO_LONG;
+		}
+		err = SaveFiletypeList(list, dest);
+	}
+	if (!err)
+		strcpy(list->path, dest);
+	return err;
 }
 
 // Save filetypes
 short filetype_save(config_filetypes_data *data)
 {
 	Cfg_FiletypeList *list;
-	Cfg_Filetype *type;
 	short ret = 1;
 	struct MsgPort *port;
 
@@ -786,194 +929,129 @@ short filetype_save(config_filetypes_data *data)
 		AddPort(port);
 	}
 
-	// Go through filetype lists
 	for (list = (Cfg_FiletypeList *)data->list_list.lh_Head; list->node.ln_Succ;
 		 list = (Cfg_FiletypeList *)list->node.ln_Succ)
 	{
-		// Has this list been modified?
-		if (list->flags & FTLISTF_CHANGED)
+		LONG err;
+		if (!(list->flags & FTLISTF_CHANGED))
+			continue;
+		while ((err = filetype_save_list(list)) != 0)
 		{
-			// Clear flag
-			list->flags &= ~FTLISTF_CHANGED;
-
-			// Is the list empty?
-			if (IsListEmpty(&list->filetype_list))
+			if (error_saving(err > 0 ? err : ERROR_OBJECT_WRONG_TYPE, data->window) <= 0)
 			{
-				// Valid list path?
-				if (list->path[0])
-				{
-					// Try to delete list
-					if (!DeleteFile(list->path))
-						ret = 0;
-				}
-			}
-
-			// Otherwise
-			else
-			{
-				short err;
-
-				// Valid list path?
-				if (!list->path[0])
-				{
-					char *ptr;
-
-					// Build path from name of first filetype
-					type = (Cfg_Filetype *)list->filetype_list.lh_Head;
-
-					// Storage or normal?
-					if (list->flags & FTLISTF_STORE)
-						strcpy(list->path, "DOpus5:Storage/Filetypes/");
-					else
-						strcpy(list->path, "DOpus5:Filetypes/");
-
-					// Check name for / characters
-					for (ptr = type->type.name; *ptr; ptr++)
-						if (*ptr == '/')
-							*ptr = '\\';
-
-					// Add name
-					strcat(list->path, type->type.name);
-
-					// Clear flag
-					list->flags &= ~FTLISTF_STORE;
-				}
-
-				// Store?
-				else if (list->flags & FTLISTF_STORE)
-				{
-					char buf[256];
-
-					// Make sure the storage drawer exists
-					filetype_make_drawer("DOpus5:Storage");
-					filetype_make_drawer("DOpus5:Storage/Filetypes");
-
-					// Build storage filename
-					lsprintf(buf, "DOpus5:Storage/Filetypes/%s", FilePart(list->path));
-
-					// Delete existing stored filetype
-					DeleteFile(buf);
-
-					// Move file to storage
-					if (Rename(list->path, buf))
-					{
-						// Get names for icon
-						strcat(list->path, ".info");
-						strcat(buf, ".info");
-
-						// Delete existing stored filetype
-						DeleteFile(buf);
-
-						// Move icon
-						Rename(list->path, buf);
-
-						// Clear .info suffix
-						buf[strlen(buf) - 5] = 0;
-
-						// Use path to save
-						strcpy(list->path, buf);
-					}
-
-					// Clear flag
-					list->flags &= ~FTLISTF_STORE;
-				}
-
-				// Success by default
-				ret = 1;
-
-				// Save filetype list
-				while ((err = SaveFiletypeList(list, list->path)) > 0)
-				{
-					// Show error
-					if (!(ret = error_saving(err, data->window)))
-						break;
-				}
-
-				// Failed?
-				if (!ret)
-				{
-					// Set change flag again
-					list->flags |= FTLISTF_CHANGED;
-					break;
-				}
+				ret = 0;
+				break;
 			}
 		}
+		if (!ret)
+			break;
+		list->flags &= ~(FTLISTF_CHANGED | FTLISTF_STORE | FTLISTF_IMPORTED);
 	}
 
-	// Remove lock port
 	if (port)
 	{
 		RemPort(port);
 		DeleteMsgPort(port);
 	}
-
 	return ret;
+}
+
+// A display row includes the ID after a tab. Match the actual type or its file.
+static Att_Node *filetype_named_node(config_filetypes_data *data, const char *name)
+{
+	Att_Node *node;
+	if (!data->filetype_list)
+		return 0;
+	for (node = (Att_Node *)data->filetype_list->list.lh_Head; node->node.ln_Succ;
+		 node = (Att_Node *)node->node.ln_Succ)
+	{
+		Cfg_Filetype *type = ((FiletypeNode *)node->data)->type;
+		if (!stricmp(type->type.name, name) || !stricmp(type->list->path, name))
+			return node;
+	}
+	return 0;
+}
+
+// Resolve a named edit for both editors. A new list belongs to the caller
+// until it is attached. Never import over a different installed file.
+Att_Node *filetype_resolve_name(config_filetypes_data *data, char *name, Cfg_FiletypeList **import)
+{
+	char destination[sizeof((*import)->path)] = "DOpus5:Filetypes/";
+	char *base = FilePart(name);
+	Att_Node *node = filetype_named_node(data, name);
+	BPTR requested, installed;
+	*import = 0;
+	if (node || !*base)
+		return node;
+	if (!(requested = Lock(name, ACCESS_READ)))
+	{
+		// The command qualifies a bare type name with the source directory.
+		LONG error = IoErr();
+		return (error == ERROR_OBJECT_NOT_FOUND || error == ERROR_DIR_NOT_FOUND) ? filetype_named_node(data, base) : 0;
+	}
+	if (strlen(base) < sizeof(destination) - strlen(destination))
+	{
+		strcat(destination, base);
+		if ((installed = Lock(destination, ACCESS_READ)))
+		{
+			if (SameLock(installed, requested) == LOCK_SAME)
+				node = filetype_named_node(data, destination);
+			UnLock(installed);
+		}
+		else if (IoErr() == ERROR_OBJECT_NOT_FOUND || IoErr() == ERROR_DIR_NOT_FOUND)
+		{
+			// Only the installed path needs to fit the saved list. Open an
+			// import relative to its drawer even when its source path is longer.
+			char first = *base;
+			BPTR drawer;
+			*base = 0;
+			drawer = Lock(name, ACCESS_READ);
+			*base = first;
+			if (drawer)
+			{
+				BPTR old = CurrentDir(drawer);
+				*import = ReadFiletypes(base, data->memory);
+				UnLock(CurrentDir(old));
+			}
+			if (*import)
+			{
+				if (IsListEmpty(&(*import)->filetype_list))
+				{
+					FreeFiletypeList(*import);
+					*import = 0;
+				}
+				else
+					strcpy((*import)->path, destination);
+			}
+		}
+	}
+	UnLock(requested);
+	return node;
 }
 
 // Edit a specific filetype
 void filetype_edit_name(config_filetypes_data *data, char *name)
 {
-	Att_Node *node;
-	char *path;
-
-	// Store path pointer
-	path = name;
-
-	// Full path specified?
-	if (strchr(name, ':') || strchr(name, '/'))
+	Cfg_FiletypeList *list;
+	Att_Node *node = filetype_resolve_name(data, name, &list);
+	if (node)
 	{
-		// Get pointer to filename only
-		name = FilePart(name);
-	}
-
-	// Find node
-	if ((node = (Att_Node *)FindNameI((struct List *)data->filetype_list, name)))
-	{
-		// Select the new entry
 		data->sel_filetype = node;
 		SetGadgetValue(data->objlist, GAD_FILETYPES_LIST, Att_FindNodeNumber(data->filetype_list, node));
-
-		// Launch editor
 		filetype_edit(data, (FiletypeNode *)node->data, 0);
 	}
-
-	// Load from disk?
-	else
+	else if (list)
 	{
-		Cfg_FiletypeList *list;
-
-		// Try to load filetype from disk
-		if ((list = ReadFiletypes(path, data->memory)))
-		{
-			Cfg_Filetype *type;
-			Att_Node *node = 0;
-
-			// Add filetype list to main list
-			AddTail(&data->list_list, &list->node);
-
-			// Fix list path and flags
-			strcpy(list->path, "DOpus5:Filetypes/");
-			strcat(list->path, name);
-			list->flags = FTLISTF_CHANGED;
-
-			// Remove list from gadget
-			SetGadgetChoices(data->objlist, GAD_FILETYPES_LIST, (APTR)~0);
-
-			// Go through filetypes in list
-			for (type = (Cfg_Filetype *)list->filetype_list.lh_Head; type->node.ln_Succ;
-				 type = (Cfg_Filetype *)type->node.ln_Succ)
-			{
-				// Add entry for this filetype
-				node = filetype_add_entry(data, type);
-			}
-
-			// Handle new node
-			filetype_new_node(data, node);
-		}
+		Cfg_Filetype *type;
+		AddTail(&data->list_list, &list->node);
+		list->flags = FTLISTF_CHANGED | FTLISTF_IMPORTED;
+		SetGadgetChoices(data->objlist, GAD_FILETYPES_LIST, (APTR)~0);
+		for (type = (Cfg_Filetype *)list->filetype_list.lh_Head; type->node.ln_Succ;
+			 type = (Cfg_Filetype *)type->node.ln_Succ)
+			node = filetype_add_entry(data, type);
+		filetype_new_node(data, node);
 	}
-
-	// Free name
-	FreeVec(path);
+	FreeVec(name);
 }
 
 // Handle new nodes

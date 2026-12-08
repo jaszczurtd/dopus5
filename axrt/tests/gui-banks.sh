@@ -144,6 +144,61 @@ if [[ -n $name ]] && dopus_cmd "+EditFiletype DOpus5:Filetypes/$name" &&
 fi
 step "EditFiletype opens the GTK editor directly for the supplied path" $r
 wait_until "$(scaled 10)" no_types
+r=1
+if [[ -n $name ]] && cp -- "$FT_DIR/$name" "$B/$name" &&
+    dopus_cmd "+EditFiletype $(aros_path "$B/$name")" && focused "File Types" &&
+    [[ -z $(find_title "Edit File Type") ]]; then
+    r=0
+fi
+step "an import with an occupied filename leaves the installed type alone" $r
+if focus_title "Edit File Type"; then xd key Escape; fi
+named_key "File Types" Escape
+wait_until "$(scaled 10)" no_types
+r=1
+part=$(printf '%070d' 0)
+deep=$B/$part/$part/import
+import=ReviewImport$(printf '%090d' 0)
+# The Execute requester takes 255 bytes. Resolve the filename from the
+# source lister, as when running the command on a selected file.
+if [[ -n $name ]] && mkdir -p "$deep" && cp -- "$FT_DIR/$name" "$deep/$import" &&
+    goto_dir left "$deep" && dopus_cmd "+EditFiletype $import" && focused "Edit File Type"; then
+    named_key "Edit File Type" alt+a && named_key "File Types" alt+s &&
+        wait_until "$(scaled 10)" test -s "$FT_DIR/$import" && r=0
+fi
+step "a file type from a deep source directory saves under its installation name" $r
+if focus_title "Edit File Type"; then xd key Escape; fi
+if focus_title "File Types"; then xd key Escape; fi
+wait_until "$(scaled 10)" no_types
+rm -f -- "$FT_DIR/$import"
+
+# Store the imported definition before its first Save. A directory in the
+# icon's place forces an error after the previous stored file was set aside.
+storage=$FT_DIR/../Storage/Filetypes
+store_name=ReviewStore
+store=$storage/$store_name
+failed_store=1 retried_store=1
+if [[ -n $name ]] && cp -- "$FT_DIR/$name" "$B/$store_name" &&
+    printf 'previous version\n' > "$store" && mkdir "$store.info" &&
+    dopus_cmd "+EditFiletype $(aros_path "$B/$store_name")" &&
+    field_text "Edit File Type" 1 "000 Review Store" && named_key "Edit File Type" alt+a &&
+    named_key "File Types" Home alt+t && pause 1 && named_key "File Types" alt+s; then
+    store_error() { no_types && has_dialog; }
+    if wait_until "$(scaled 10)" store_error && grep -Fxq 'previous version' "$store" &&
+        [[ ! -e $FT_DIR/$store_name && -d $store.info ]] && rmdir "$store.info"; then
+        failed_store=0
+        answer_dialog r
+        stored_type() { [[ $(head -c 4 "$store") == FORM ]] && grep -aq '000 Review Store' "$store"; }
+        wait_until "$(scaled 10)" stored_type && [[ ! -e $FT_DIR/$store_name ]] && retried_store=0
+    fi
+fi
+step "a failed Store preserves the previous file and leaves the import pending" $failed_store
+step "Retry stores the imported type without installing an active copy" $retried_store
+if ((failed_store || retried_store)); then
+    if has_dialog; then xd key Escape; pause 1; fi
+    if focus_title "File Types"; then xd key Escape; fi
+fi
+rmdir -- "$store.info" 2>/dev/null || true
+rm -f -- "$store" "$store.info"
 [[ -n $name ]] && rm -f "$FT_DIR/$name"
 
 # A list the helper does not show in time (a slow start) gets two more tries
@@ -194,6 +249,83 @@ destination=$B/native-bank-destination
 mkdir -p "$destination"
 frames_value=$(cat "$RUN_DIR/USERSYS/Prefs/Env-Archive/dopus/LinuxFrames" 2>/dev/null || echo 0)
 linux_frames 1
+r=1 stage="create a two-column bank with one empty cell"
+swatches=$B/swatches
+right_click=$B/right-click
+rm -f "$right_click"
+if gcc -O2 -Wall -o "$B/root-pixel" "$(dirname "${BASH_SOURCE[0]}")/root-pixel.c" -lX11 &&
+    python3 "$(dirname "${BASH_SOURCE[0]}")/bank.py" "$RUN_DIR/DOpus5/Buttons/Vertical" "$swatches" \
+    "Bank colours" 1000 60 140 'A|0|0|All' 'B|0|0|All' "C|0|1|printf C > '$right_click'" &&
+    python3 - "$swatches" <<'PY'
+import struct
+import sys
+from pathlib import Path
+
+path = Path(sys.argv[1])
+data = bytearray(path.read_bytes())
+pos = 12
+pens = iter((6, 8, 10))
+while pos + 8 < len(data):
+    kind, length = struct.unpack_from(">4sI", data, pos)
+    if kind == b"BTNW":
+        struct.pack_into(">HH", data, pos + 8 + 124, 2, 2)
+    elif kind == b"BUTN":
+        pen = next(pens)
+        data[pos + 8 + 1] = pen
+    elif kind == b"FUNC" and pen == 10:
+        struct.pack_into(">H", data, pos + 8 + 16, 1)  # right-button function only
+    pos += 8 + length + (length & 1)
+path.write_bytes(data)
+PY
+then
+    stage="GTK bank"
+    backdrop=$("$B/root-pixel" 1131 94)
+    dopus_cmd "+LoadButtons $(aros_path "$swatches")"
+    if wait_until "$(scaled 12)" test_bank_window "Bank colours" > /dev/null; then
+        eval "$(test_bank_window "Bank colours")"
+        xd mousemove 1250 120
+        pause 0.5
+        top_left=$("$B/root-pixel" "$((X + WIDTH / 8))" "$((Y + HEIGHT / 4))")
+        top_right=$("$B/root-pixel" "$((X + WIDTH * 5 / 8))" "$((Y + HEIGHT / 4))")
+        bottom_left=$("$B/root-pixel" "$((X + WIDTH / 8))" "$((Y + HEIGHT * 3 / 4))")
+        empty=$("$B/root-pixel" "$((X + WIDTH * 7 / 8))" "$((Y + HEIGHT * 3 / 4))")
+        stage="pens $top_left $top_right $bottom_left, empty $empty, desktop $backdrop"
+        if [[ $top_left && $top_right && $bottom_left && $backdrop &&
+              $top_left != "$top_right" && $top_left != "$bottom_left" &&
+              $top_right != "$bottom_left" && $empty == "$backdrop" ]] &&
+            xprop -id "$WINDOW" WM_WINDOW_ROLE | grep -q 'dopus-button-bank'; then
+            r=0
+        fi
+    fi
+fi
+step "the GTK bank keeps three button colours and the empty cell shows the desktop" $r "($stage)"
+r=1
+if test_bank_window "Bank colours" > /dev/null; then
+    eval "$(test_bank_window "Bank colours")"
+    xd mousemove "$((X + WIDTH / 4))" "$((Y + HEIGHT * 3 / 4))" click 3
+    wait_until "$(scaled 10)" grep -qx C "$right_click" && r=0
+fi
+step "a bank cell with only a right-button function receives a right click" $r
+close_bank "$swatches" "Bank colours"
+
+tall_bank=$B/tall-bank
+last_button=$B/last-button
+tall_buttons=()
+for i in $(seq 1 26); do tall_buttons+=("Button $i|0|0|All"); done
+tall_buttons+=("Last button|0|1|touch '$last_button'")
+r=1
+if load_bank "$tall_bank" "Tall GTK bank" "${tall_buttons[@]}"; then
+    panel=$(gtk_window_named "Tall GTK bank")
+    eval "$(window_shell "$panel")"
+    if xprop -id "$panel" _NET_WM_STATE | grep -q '_NET_WM_STATE_SKIP_TASKBAR' &&
+        (( HEIGHT <= 420 )); then
+        xd mousemove --window "$panel" "$((WIDTH / 2))" "$((HEIGHT - HEIGHT / 54))" click 1
+        wait_until "$(scaled 12)" test -e "$last_button" && r=0
+    fi
+fi
+step "all 27 compact bank buttons are reachable without scrolling and the bank skips the taskbar" $r "${HEIGHT:-?} px"
+close_bank "$tall_bank" "Tall GTK bank"
+
 r=1
 if load_bank "$native_bank" "Native bank" "Scan|0|0|ScanDir $(aros_path "$destination")/ NEW"; then
     panel=$(find_title 'Native bank')
@@ -206,10 +338,11 @@ fi
 step "the GTK button bank runs its saved DOpus action" $r
 close_bank "$native_bank" "Native bank"
 
-r=1
+r=1 mixed=1 link=1
 bank_drop=$B/native-bank-drop
 bank_note=$B/native-bank-note.txt
 printf 'file dropped on a button\n' > "$bank_note"
+ln -sf "$bank_note" "$destination/drop-link"
 if load_bank "$native_bank" "Native drop bank" "Receive|0|1|printf '%s' {f} > '$bank_drop'"; then
     panel=$(find_title 'Native drop bank')
     eval "$(window_shell "$panel")"
@@ -217,9 +350,18 @@ if load_bank "$native_bank" "Native drop bank" "Receive|0|1|printf '%s' {f} > '$
         "$XDND_PEER" source $((X + WIDTH / 2)) $((Y + HEIGHT - 12)) "$bank_note" &&
         wait_until "$(scaled 12)" test -s "$bank_drop" && [[ $(cat "$bank_drop") == "$bank_note" ]]; then
         r=0
+        rm -f "$bank_drop"
+        "$XDND_PEER" source $((X + WIDTH / 2)) $((Y + HEIGHT - 12)) "$bank_note" "$destination/drop-link"
+        [[ $? == 3 && ! -e $bank_drop ]] && mixed=0
+        if "$XDND_PEER" source $((X + WIDTH / 2)) $((Y + HEIGHT - 12)) "$destination/drop-link" &&
+            wait_until "$(scaled 12)" grep -Fxq "$destination/drop-link" "$bank_drop"; then
+            link=0
+        fi
     fi
 fi
 step "a file dropped on a GTK button reaches the saved function" $r
+step "a GTK bank rejects a drop from different source directories" $mixed
+step "a GTK bank passes the dropped link in its own directory" $link
 close_bank "$native_bank" "Native drop bank"
 
 r=1

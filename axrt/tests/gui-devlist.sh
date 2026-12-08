@@ -14,10 +14,11 @@ dopus_cmd "+DeviceList"
 read -r -a g <<< "$(lister_window left)" || true
 shot=$TEST_WORK/devlist.xwd
 want=$(places_count)
-# the list starts below the toolbar and ends above the path field
+# Count text below the toolbar, beyond the icon gutter. Two solid drive
+# icons on consecutive rows would otherwise be counted as one line.
 devlist_rows() {
     xwd -root -silent > "$shot" &&
-        rows=$("$XWDLINES" "$shot" $((g[1] + 6)) $((g[2] + 75)) 100 $((g[4] - 140)) 2>&1) &&
+        rows=$("$XWDLINES" "$shot" $((g[1] + ROW_STEP + 13)) $((g[2] + 75)) 100 $((g[4] - 140)) 2>&1) &&
         [[ $rows == "$want" ]]
 }
 # DOpus may show the list only after the lister finished a reread; extra
@@ -26,6 +27,13 @@ rows='?'
 [[ ${#g[@]} == 5 ]] && wait_until "$(scaled 30)" devlist_rows
 step "device list: only the Linux file system and places ($rows rows, expected $want)" \
     "$([[ ${#g[@]} == 5 && $rows == "$want" ]] && echo 0 || echo 1)"
+
+r=1
+if [[ ${#g[@]} == 5 ]] && xwd -id "${g[0]}" -silent > "$shot"; then
+    drive_pixels=$(python3 "$THEME_PY" count "$shot" | awk '$1 == "drive-harddisk" {print $2}')
+    (( drive_pixels >= 2 * ROW_STEP * ROW_STEP )) && r=0
+fi
+step "the text device list shows system icons for the drives" $r "${drive_pixels:-0} themed pixels"
 
 # DeviceList FULL: each place shows its directory of the Linux file system,
 # the type of the file system and the device on its own row

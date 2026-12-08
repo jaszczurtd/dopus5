@@ -45,18 +45,7 @@ void function_run_function(FunctionHandle *handle)
 
 		// Clean up recurse data
 		if (handle->recurse_return != -1)
-		{
-			// End recurse stuff
-			MatchEnd(handle->anchor);
-
-			// Fix CD
-			if (handle->recurse_cd)
-			{
-				BPTR lock = CurrentDir(handle->recurse_cd);
-				UnLock(lock);
-				handle->recurse_cd = 0;
-			}
-		}
+			function_end_recursion(handle);
 
 		// Do final changes to lists
 		function_do_lister_changes(handle, &handle->source_paths);

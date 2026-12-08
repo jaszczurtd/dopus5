@@ -98,13 +98,15 @@ void icon_function(BackdropInfo *info, BackdropObject *only_one, char *data, Cfg
 			// Is object selected?
 			if ((only_one || object->state) && object->icon)
 			{
-				char name[80];
+				char name[MAX_FILENAME_LEN + sizeof(".info/")];
 				BOOL dir = 0, link = 0, icon = 0;
 				DirEntry *entry = 0;
 				struct ArgArrayEntry *aae;
 
 				// Build name
-				stccpy(name, object->name, sizeof(name));
+				if (strlen(object->name) > MAX_FILENAME_LEN)
+					continue;
+				strcpy(name, object->name);
 
 				// Got a buffer?
 				if (buffer)
@@ -164,6 +166,10 @@ void icon_function(BackdropInfo *info, BackdropObject *only_one, char *data, Cfg
 				// Allocate array entry
 				if ((aae = NewArgArrayEntry(array, name)))
 				{
+#ifdef DOPUS_AXRT
+					if (strchr(object->name, ':'))
+						aae->ae_Flags |= AEF_INVALID_NAME;
+#endif
 					// Dir?
 					if (dir)
 						aae->ae_Flags |= AEF_DIR;
@@ -245,7 +251,7 @@ struct ArgArray *desktop_selection_argarray(BackdropInfo *info)
 	for (object = (BackdropObject *)info->objects.list.lh_Head; object->node.ln_Succ;
 		 object = (BackdropObject *)object->node.ln_Succ)
 	{
-		char name[80];
+		char name[MAX_FILENAME_LEN + sizeof("/")];
 		BOOL dir = 0, link = 0;
 		struct ArgArrayEntry *aae;
 
@@ -266,7 +272,9 @@ struct ArgArray *desktop_selection_argarray(BackdropInfo *info)
 		// Left-out icon: supply the object name
 		else
 		{
-			stccpy(name, object->name, sizeof(name));
+			if (strlen(object->name) > MAX_FILENAME_LEN)
+				continue;
+			strcpy(name, object->name);
 
 			// Directory or link?
 			if (object->icon->do_Type == WBDRAWER || object->icon->do_Type == WBGARBAGE)
@@ -282,6 +290,10 @@ struct ArgArray *desktop_selection_argarray(BackdropInfo *info)
 		// Allocate array entry
 		if ((aae = NewArgArrayEntry(array, name)))
 		{
+#ifdef DOPUS_AXRT
+			if (object->type == BDO_LEFT_OUT && strchr(object->name, ':'))
+				aae->ae_Flags |= AEF_INVALID_NAME;
+#endif
 			// Dir?
 			if (dir)
 				aae->ae_Flags |= AEF_DIR;

@@ -280,8 +280,14 @@ IFFHandle *LIBFUNC L_IFFOpen(REG(a0, char *name), REG(d0, unsigned short mode), 
 	return handle;
 }
 
-// Close an IFF file
-void LIBFUNC L_IFFClose(REG(a0, IFFHandle *handle))
+// Checked saves use synchronous buffered files. Check the physical position
+// after flushing so a short write cannot masquerade as a completed FORM.
+static BOOL iff_flushed_to(IFFHandle *handle, LONG position)
+{
+	return L_FlushBuf(handle->iff_File) >= 0 && L_SeekBuf(handle->iff_File, 0, OFFSET_CURRENT) == position;
+}
+
+static void iff_close(IFFHandle *handle, LONG *error)
 {
 	// Valid handle?
 	if (handle)
@@ -295,15 +301,19 @@ void LIBFUNC L_IFFClose(REG(a0, IFFHandle *handle))
 				// Written any data?
 				if (handle->iff_Size)
 				{
-					// Seek back to start of file
-					iff_Seek(handle, sizeof(ULONG), OFFSET_BEGINNING);
-
-					// Write out size
+					ULONG size = handle->iff_Size;
 #ifdef __AROS__
-					handle->iff_Size = AROS_LONG2BE(handle->iff_Size);
+					size = AROS_LONG2BE(size);
 #endif
-					if (iff_Write(handle, &handle->iff_Size, sizeof(ULONG)) != sizeof(ULONG))
+					if ((error && !iff_flushed_to(handle, handle->iff_Size + 2 * sizeof(ULONG))) ||
+						iff_Seek(handle, sizeof(ULONG), OFFSET_BEGINNING) < 0 ||
+						iff_Write(handle, &size, sizeof(size)) != sizeof(size) ||
+						(error && !iff_flushed_to(handle, 2 * sizeof(ULONG))))
+					{
 						handle->iff_Success = 0;
+						if (error)
+							*error = IoErr() ? IoErr() : ERROR_DISK_FULL;
+					}
 				}
 			}
 
@@ -348,8 +358,14 @@ void LIBFUNC L_IFFClose(REG(a0, IFFHandle *handle))
 				}
 				else
 #endif
+				{
 					if (L_CloseBuf(handle->iff_File) < 0)
-					handle->iff_Success = 0;
+					{
+						handle->iff_Success = 0;
+						if (error && !*error)
+							*error = IoErr() ? IoErr() : ERROR_DISK_FULL;
+					}
+				}
 
 				// Were we writing?
 				if (handle->iff_Mode == IFF_WRITE)
@@ -386,6 +402,19 @@ void LIBFUNC L_IFFClose(REG(a0, IFFHandle *handle))
 		// Free handle
 		FreeVec(handle);
 	}
+}
+
+// Filetype saves must report errors from the final seek, flush and close.
+LONG iff_close_file_status(IFFHandle *handle)
+{
+	LONG error = 0;
+	iff_close(handle, &error);
+	return error;
+}
+
+void LIBFUNC L_IFFClose(REG(a0, IFFHandle *handle))
+{
+	iff_close(handle, NULL);
 }
 
 // Start writing a chunk

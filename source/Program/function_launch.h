@@ -99,6 +99,9 @@ typedef struct _InstructionParsed
 #define FUNCENTF_LINK (1 << 11)	 // Link
 #define FUNCENTF_FAKE_ICON (1 << 12)
 #define FUNCENTF_NO_UNSELECT (1 << 13)
+#ifdef DOPUS_AXRT
+	#define FUNCENTF_INVALID_NAME (1 << 14)
+#endif
 
 #define LISTNF_INVALID (1 << 0)		  // List is invalid
 #define LISTNF_NO_TITLE (1 << 1)	  // Don't update title at finish
@@ -273,6 +276,9 @@ typedef struct _FunctionHandle
 	FunctionEntry *recurse_entry_data;
 
 	BPTR recurse_cd;  // Current dir for recursing
+#ifdef DOPUS_AXRT
+	struct FunctionDeleteDir *delete_dirs;
+#endif
 
 	IPTR temp_key;	// Key for temp files
 
@@ -449,6 +455,9 @@ typedef struct _FunctionReturn
 #define INSTF_DIR_CLEAR_SIZES (1 << 5)	 // Clear directory sizes
 #define INSTF_REPEAT (1 << 6)			 // Repeating this instruction
 #define INSTF_ABORT_DIR (1 << 7)		 // Abort this directory
+#ifdef DOPUS_AXRT
+	#define INSTF_DELETE_SCAN (1 << 8)	// Delete traverses with locks on whole names
+#endif
 
 // Other flags
 #define INSTF_UNPROTECT_ALL (1 << 0)  // Unprotect all
@@ -567,6 +576,7 @@ void function_text(FunctionHandle *handle, char *text);
 	})
 int function_request_args(FunctionHandle *, char *, IPTR *);
 BOOL function_build_source(FunctionHandle *handle, FunctionEntry *entry, char *buffer);
+void function_end_recursion(FunctionHandle *handle);
 PathNode *function_path_current(PathList *);
 Lister *function_lister_current(PathList *);
 PathNode *function_path_next(PathList *);

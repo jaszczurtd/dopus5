@@ -45,12 +45,24 @@ def register(bus, startup_id):
 
 def main():
     startup_id = os.environ.pop("DESKTOP_AUTOSTART_ID", "")
+    lock_fd = os.environ.get("DOPUS_INSTANCE_LOCK_FD")
+    if lock_fd:
+        fd = int(lock_fd)
+        os.set_inheritable(fd, False)
     try:
         bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
     except GLib.Error:
+        if lock_fd:
+            os.set_inheritable(fd, True)
         os.execvp(sys.argv[1], sys.argv[1:])
     client = register(bus, startup_id)
-    child = subprocess.Popen(sys.argv[1:])
+    if lock_fd:
+        try:
+            child = subprocess.Popen(sys.argv[1:], pass_fds=(fd,))
+        finally:
+            os.close(fd)
+    else:
+        child = subprocess.Popen(sys.argv[1:])
     loop = GLib.MainLoop()
     state = {"status": 0, "ending": False}
 

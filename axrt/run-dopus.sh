@@ -2,6 +2,34 @@
 # Run the matching runtime and application from a prepared directory.
 set -euo pipefail
 bundle=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
+
+# Hold the same lock as DirectoryOpus before touching the run directory.
+# Pass its open file description through exec; DirectoryOpus takes ownership
+# and marks it close-on-exec for the programs it launches.
+if [[ ${DOPUS_WRITE_AUTOSTART_ENTRY:-} != 1 ]]; then
+    lock_dir=/tmp/.linux-opus-$EUID
+    mkdir -m 700 -- "$lock_dir" 2>/dev/null || true
+    if [[ ! -d $lock_dir || -L $lock_dir || ! -O $lock_dir ||
+        $(stat -c '%a' -- "$lock_dir") != 700 || -L $lock_dir/instance.lock ||
+        ( -e $lock_dir/instance.lock && ( ! -f $lock_dir/instance.lock || ! -O $lock_dir/instance.lock ) ) ]]; then
+        echo "Linux Opus cannot lock its instance." >&2
+        exit 1
+    fi
+    (umask 077; : >> "$lock_dir/instance.lock")
+    exec {DOPUS_INSTANCE_LOCK_FD}<>"$lock_dir/instance.lock"
+    if flock -n -E 75 "$DOPUS_INSTANCE_LOCK_FD"; then
+        export DOPUS_INSTANCE_LOCK_FD
+    elif [[ $? == 75 ]]; then
+        echo "Linux Opus is already running." >&2
+        # A caller preparing an installed profile needs to know it was skipped.
+        [[ ${DOPUS_INSTANCE_ONLY:-0} != 1 ]] || exit 75
+        exit 0
+    else
+        echo "Linux Opus cannot lock its instance." >&2
+        exit 1
+    fi
+fi
+
 # The desktop entry that start at login copies into the user's autostart
 # directory (Environment, Startup page; Library/linux_autostart_host.c): the
 # menu entry of a system installation, else that of the run directory

@@ -104,7 +104,9 @@ static int form_ipc_poll(DialogHost *dialog, void *data)
 	IPCMessage *message;
 	int result = LINUX_DIALOG_CONTINUE;
 
-	while ((message = (IPCMessage *)GetMsg(ipc->command_port)))
+	if (SetSignal(0, IPCSIG_QUIT) & IPCSIG_QUIT)
+		result = LINUX_DIALOG_INTERRUPTED;
+	while (ipc && (message = (IPCMessage *)GetMsg(ipc->command_port)))
 	{
 		switch (message->command)
 		{

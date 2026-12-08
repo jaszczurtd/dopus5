@@ -216,10 +216,11 @@ static int native_lister_format(IPCData *ipc,
 			memcpy(default_copy.dirs_sel, old_defaults.dirs_sel, sizeof(default_copy.dirs_sel));
 			continue;
 		}
+		ULONG changes = CompareListFormat(&pending, format);
 		*format = pending;
 		if (defaults)
 			*defaults = default_copy;
-		return 1 | (action == SAVE ? CONFIG_SAVE : 0);
+		return 1 | changes | (action == SAVE ? CONFIG_SAVE : 0);
 	}
 }
 #endif

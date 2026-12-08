@@ -110,6 +110,24 @@ for font, label in ((sans, "Vera Sans"), (mono, "Vera Sans Mono")):
     y = lf.ysize_for(font, 13)
     check("%s: YSize %d renders em 13, YSize %d less" % (label, y, y - 1),
           lf.engine_em(font, y) >= 13 and lf.engine_em(font, y - 1) < 13)
+    padded, bounds = lf.padded_bounds(font, y)
+    check("%s: one extra bitmap row without scaling the glyphs" % label,
+          padded == y + 1 and lf.engine_em(font, padded, bounds) == lf.engine_em(font, y))
+
+# FreeMono's exact 12:3 baseline split at 15 pixels becomes fractional if
+# its bounds are simply rounded to the new bitmap height.
+class FreeMonoMetrics:
+    def upem(self):
+        return 1000
+
+    def ascender_descender(self):
+        return 800, -200
+
+
+font = FreeMonoMetrics()
+padded, bounds = lf.padded_bounds(font, 15)
+check("padding a 15-pixel FreeMono keeps its 15-pixel em",
+      padded == 16 and lf.engine_em(font, padded, bounds) == 15)
 
 # nominal width: the cell of the fixed font, wider than the space of the
 # proportional one (its space would shrink every layout of DOpus)
@@ -123,7 +141,7 @@ bad = [(x, y) for x in range(2, 20) for y in range(8, 40)
 check("OT_SpaceWidth gives tf_XSize exactly through bullet.c's integers", not bad, bad[:3])
 
 # the .otag file
-otag = lf.otag_bytes(sans, SANS, 0x40000, "Linux Desktop", 16, 13)
+otag = lf.otag_bytes(sans, SANS, 0x40000, "Linux Desktop", 16, 13, sans.ascender_descender())
 t = tags(otag)
 d = dict(t)
 check(".otag: OT_FileIdent first, the file length", t[0] == (lf.OT_FileIdent, len(otag)))
@@ -142,7 +160,8 @@ cp = struct.unpack("<256H", otag[off:off + 512]) if off else [0] * 256
 check(".otag: ISO-8859-2 codepage in native byte order (0xA1 is U+0104, 0xB3 U+0142)",
       cp[0xA1] == 0x0104 and cp[0xB3] == 0x0142 and cp[0x41] == 0x41, (hex(cp[0xA1]), hex(cp[0xB3])))
 check(".otag: proportional font not fixed", d.get(lf.OT_IsFixed) == 0)
-check(".otag: fixed font fixed", dict(tags(lf.otag_bytes(mono, MONO, 0, "M", 17, 13))).get(lf.OT_IsFixed) == 1)
+check(".otag: fixed font fixed",
+      dict(tags(lf.otag_bytes(mono, MONO, 0, "M", 17, 13, mono.ascender_descender()))).get(lf.OT_IsFixed) == 1)
 ends = [v for k, v in t if k & lf._IND]
 check(".otag: indirect data inside the file", all(len(t) * 8 <= v < len(otag) for v in ends))
 

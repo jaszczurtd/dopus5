@@ -60,12 +60,23 @@ static struct RastPort *lister_row_bitmap(Lister *, short, short);
 static BOOL builddisplaystring_prop(DirEntry *, Lister *, short, short, BOOL, short, char *);
 
 #ifdef DOPUS_AXRT
+	#include <dopus/lister_spacing.h>
+
+static short lister_icon_space(const struct MimeIconPixels *icon)
+{
+	return icon ? icon->width + 1 + lister_icon_spacing_pixels(environment->env->env_icon_spacing) : 0;
+}
+
 short lister_folder_icon_space(const Lister *lister, const DirEntry *entry)
 {
-	if (!lister->folder_icon || !entry->de_Node.dn_Succ || entry->de_Node.dn_Type < ENTRY_DIRECTORY)
+	if (!entry->de_Node.dn_Succ || entry->de_Node.dn_Type < ENTRY_DIRECTORY)
 		return 0;
-	// One pixel on the left, six after the icon before the name starts.
-	return lister->folder_icon->width + 7;
+	return lister_icon_space(lister->folder_icon);
+}
+
+short lister_drive_icon_space(const Lister *lister)
+{
+	return lister_icon_space(lister->drive_icon);
 }
 
 short lister_name_icon_padding(const Lister *lister, const DirEntry *entry)
@@ -457,7 +468,7 @@ static void lister_draw_entry(Lister *lister,
 	// Draw UTF-8 a column at a time so byte offsets cannot split a glyph.
 	if (prop
 #ifdef DOPUS_AXRT
-		|| lister_name_icon_padding(lister, entry) ||
+		|| lister->drive_icon || lister_name_icon_padding(lister, entry) ||
 		(entry->de_Node.dn_Succ && (lister_entry_uses_utf8(entry) || lister_utf8_string(display_date)))
 #endif
 	)
@@ -1660,6 +1671,26 @@ static struct RastPort *lister_row_bitmap(Lister *lister, short width, short mar
 	return rp;
 }
 
+#ifdef DOPUS_AXRT
+static void lister_draw_name_icon(struct RastPort *rp, const struct MimeIconPixels *icon, short x, short y, short row)
+{
+	short height = icon->height < row ? icon->height : row;
+
+	SetDrMd(rp, JAM1);
+	WritePixelArrayAlpha(icon->argb,
+						 0,
+						 0,
+						 icon->width * sizeof(ULONG),
+						 rp,
+						 x + 1,
+						 y + (row - height) / 2,
+						 icon->width,
+						 height,
+						 0xffffffff);
+	SetDrMd(rp, JAM2);
+}
+#endif
+
 // Build a row using a proportional font. Attributes may share two rows.
 static BOOL builddisplaystring_prop(DirEntry *entry,
 									Lister *lister,
@@ -1692,9 +1723,13 @@ static BOOL builddisplaystring_prop(DirEntry *entry,
 		if (sub > 0)
 			return TRUE;
 		// Draw display string
-		Move(rp, PEXTRA, margin + rp->TxBaseline);
 #ifdef DOPUS_AXRT
+		if (lister->drive_icon && entry->de_Node.dn_Type == ENTRY_DEVICE && entry->de_Size == DLT_DEVICE)
+			lister_draw_name_icon(rp, lister->drive_icon, PEXTRA, margin, lister->row_height);
+		Move(rp, PEXTRA + lister_drive_icon_space(lister), margin + rp->TxBaseline);
 		lister_text_encoding(rp, src_ptr);
+#else
+		Move(rp, PEXTRA, margin + rp->TxBaseline);
 #endif
 		TabbedTextOut(rp, src_ptr, strlen(src_ptr), LISTER_TABSIZE);
 #ifdef DOPUS_AXRT
@@ -1747,24 +1782,7 @@ static BOOL builddisplaystring_prop(DirEntry *entry,
 				short padding = lister_name_icon_padding(lister, entry);
 
 				if (padding && sub == 0)
-				{
-					const struct MimeIconPixels *icon = lister->folder_icon;
-					short height = icon->height < lister->row_height ? icon->height : lister->row_height;
-
-					// The cached PNG has ARGB pixels but no screen layout.
-					SetDrMd(rp, JAM1);
-					WritePixelArrayAlpha(icon->argb,
-										 0,
-										 0,
-										 icon->width * sizeof(ULONG),
-										 rp,
-										 pos + 1,
-										 margin + (lister->row_height - height) / 2,
-										 icon->width,
-										 height,
-										 0xffffffff);
-					SetDrMd(rp, JAM2);
-				}
+					lister_draw_name_icon(rp, lister->folder_icon, pos, margin, lister->row_height);
 				text_x += padding;
 				field_width -= padding;
 			}
