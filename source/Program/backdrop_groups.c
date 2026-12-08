@@ -22,6 +22,10 @@ For more information on Directory Opus for Windows please see:
 */
 
 #include "dopus.h"
+#ifdef DOPUS_AXRT
+	#include "linux_panels.h"
+	#include "../Library/linux_dialog_host.h"
+#endif
 #include <dopus/linux_frames.h>
 
 IPC_EntryProto(backdrop_group_handler, static);
@@ -138,7 +142,7 @@ void backdrop_open_group(BackdropInfo *info, BackdropObject *object, BOOL activa
 		return;
 
 	// Fill in group packet
-	group->screen = info->window->WScreen;
+	group->screen = info->window ? info->window->WScreen : GUI->screen_pointer;
 	if (object->icon->do_DrawerData)
 		group->dimensions = *((struct IBox *)&object->icon->do_DrawerData->dd_NewWindow.LeftEdge);
 	else
@@ -236,6 +240,9 @@ IPC_EntryCode(backdrop_group_handler, static)
 		SetBusyPointer(group->window);
 		backdrop_read_group_objects(group);
 		ClearPointer(group->window);
+#ifdef DOPUS_AXRT
+		linux_group_changed(group);
+#endif
 
 		// Event loop
 		FOREVER
@@ -358,6 +365,10 @@ IPC_EntryCode(backdrop_group_handler, static)
 					// Bring window to front
 					if (group->window)
 						backdrop_show_group(group);
+#ifdef DOPUS_AXRT
+					else if (group->native_window)
+						dialoghost_activate(group->native_window);
+#endif
 					break;
 
 				// Quit
@@ -414,6 +425,10 @@ IPC_EntryCode(backdrop_group_handler, static)
 					// Update window title
 					if (group->window)
 						SetWindowTitles(group->window, group->name, (char *)-1);
+#ifdef DOPUS_AXRT
+					if (group->native_window)
+						dialoghost_panel_title(group->native_window, group->name);
+#endif
 					break;
 
 				// Add a new icon
@@ -435,6 +450,9 @@ IPC_EntryCode(backdrop_group_handler, static)
 
 					// Unlock backdrop list
 					unlock_listlock(&group->info->objects);
+#ifdef DOPUS_AXRT
+					linux_group_changed(group);
+#endif
 					break;
 
 				// New backfill pattern
@@ -459,6 +477,9 @@ IPC_EntryCode(backdrop_group_handler, static)
 					SetBusyPointer(group->window);
 					backdrop_remove_group_objects(group, (BackdropObject *)msg->data);
 					ClearPointer(group->window);
+#ifdef DOPUS_AXRT
+					linux_group_changed(group);
+#endif
 					break;
 
 				// Help
@@ -652,6 +673,10 @@ IPC_EntryCode(backdrop_group_handler, static)
 				}
 			}
 
+#ifdef DOPUS_AXRT
+			if (!quit_flag && linux_group_poll(group))
+				quit_flag = TRUE;
+#endif
 			// Check quit flag
 			if (quit_flag)
 				break;
@@ -683,6 +708,13 @@ IPC_EntryCode(backdrop_group_handler, static)
 // Show group display
 BOOL backdrop_show_group(GroupData *group)
 {
+#ifdef DOPUS_AXRT
+	if (group->native_window)
+	{
+		dialoghost_activate(group->native_window);
+		return TRUE;
+	}
+#endif
 	// Already open?
 	if (group->window)
 	{
@@ -701,6 +733,10 @@ BOOL backdrop_show_group(GroupData *group)
 		group->dimensions.Width = 260;
 	if (group->dimensions.Height < 20)
 		group->dimensions.Height = 80;
+#ifdef DOPUS_AXRT
+	if (linux_group_open(group))
+		return TRUE;
+#endif
 
 // Initialise backfill pattern
 #if defined(__AROS__) || defined(__MORPHOS__)
@@ -803,6 +839,9 @@ BOOL backdrop_show_group(GroupData *group)
 // Hide group display
 void backdrop_hide_group(GroupData *group)
 {
+#ifdef DOPUS_AXRT
+	linux_group_close(group);
+#endif
 	// Window open?
 	if (group->window)
 	{
@@ -840,7 +879,12 @@ void backdrop_free_group(GroupData *group)
 	if (group)
 	{
 		// If window is open, run script
-		if (group->window && !group->got_quit)
+		if ((group->window
+#ifdef DOPUS_AXRT
+			 || group->native_window
+#endif
+			 ) &&
+			!group->got_quit)
 			RunScript(SCRIPT_CLOSE_GROUP, group->name);
 
 		// Close display

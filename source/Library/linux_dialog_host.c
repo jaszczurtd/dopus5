@@ -217,6 +217,98 @@ static void common_request(Text *req, const char *title, unsigned long parent, i
 	text_item(req, "title", title);
 }
 
+DialogHost *dialoghost_viewer(const char *program, const struct DialogViewer *viewer)
+{
+	char encoded[CHOOSER_PATH_HEX], options[128];
+	Text req = {0};
+	DialogHost *dialog;
+	struct stat st;
+
+	if (!dialoghost_usable(program) || strlen(viewer->path) >= CHOOSER_PATH_BYTES || stat(viewer->path, &st) ||
+		!S_ISREG(st.st_mode))
+		return NULL;
+	common_request(&req, viewer->title, 0, 0, viewer->latin2);
+	snprintf(options,
+			 sizeof(options),
+			 "%d %d %d %d %d %d",
+			 viewer->mode,
+			 viewer->next,
+			 viewer->left,
+			 viewer->top,
+			 viewer->width,
+			 viewer->height);
+	text_item(&req, "viewer", options);
+	chooser_encode(encoded, viewer->path);
+	text_item(&req, "viewer-path", encoded);
+	if (viewer->search)
+		text_item(&req, "viewer-search", viewer->search);
+	text_add(&req, "show\n", 5);
+	dialog = start(program, &req);
+	free(req.data);
+	return dialog;
+}
+
+DialogHost *dialoghost_panel(const char *program, const struct DialogPanel *panel)
+{
+	char options[128];
+	Text req = {0};
+	DialogHost *dialog;
+
+	if (!dialoghost_usable(program))
+		return NULL;
+	common_request(&req, panel->title, 0, 0, panel->latin2);
+	snprintf(options,
+			 sizeof(options),
+			 "%d %d %d %d %d %d %d",
+			 panel->kind,
+			 panel->columns,
+			 panel->left,
+			 panel->top,
+			 panel->width,
+			 panel->height,
+			 panel->borderless);
+	text_item(&req, "panel", options);
+	text_add(&req, "show\n", 5);
+	dialog = start(program, &req);
+	free(req.data);
+	return dialog;
+}
+
+int dialoghost_panel_items(DialogHost *dialog, const struct DialogPanelItem *items, int count, unsigned int revision)
+{
+	char encoded[CHOOSER_PATH_HEX];
+	Text req = {0};
+	int ok;
+
+	if (count < 0 || count >= (int)DIALOG_PANEL_ITEM_LIMIT || revision >= DIALOG_PANEL_REVISION_LIMIT)
+		return 0;
+	text_number(&req, "panel-clear", revision, 0);
+	for (int i = 0; i < count; ++i)
+	{
+		const struct DialogPanelItem *item = &items[i];
+		text_item(&req, "panel-icon", item->icon);
+		if (item->file && strlen(item->file) < CHOOSER_PATH_BYTES)
+		{
+			chooser_encode(encoded, item->file);
+			text_item(&req, "panel-file", encoded);
+		}
+		text_item(&req, "panel-item", item->label);
+	}
+	text_add(&req, "panel-ready\n", 12);
+	ok = !req.failed && send_all(dialog->fd, req.data, req.len);
+	free(req.data);
+	return ok;
+}
+
+int dialoghost_panel_title(DialogHost *dialog, const char *title)
+{
+	Text req = {0};
+	text_item(&req, "panel-title", title);
+	int ok = !req.failed && send_all(dialog->fd, req.data, req.len);
+	free(req.data);
+	return ok;
+}
+
 DialogHost *dialoghost_start(const char *program,
 							 const char *title,
 							 const char *message,
@@ -428,6 +520,34 @@ DialogHost *dialoghost_progress(const char *program, const char *title, unsigned
 	return d;
 }
 
+DialogHost *dialoghost_clock(const char *program, int left, int top, int latin2)
+{
+	Text request = {0};
+	char position[48];
+	if (!dialoghost_usable(program))
+		return NULL;
+	common_request(&request, "Clock", 0, 0, latin2);
+	snprintf(position, sizeof(position), "%d %d", left, top);
+	text_item(&request, "clock", position);
+	text_add(&request, "show\n", 5);
+	DialogHost *dialog = start(program, &request);
+	free(request.data);
+	return dialog;
+}
+
+void dialoghost_clock_update(DialogHost *dialog, const char *text)
+{
+	char message[540];
+	size_t length = strlen(text);
+	const char prefix[] = "clock-text ";
+	if (sizeof(prefix) + 2 * length >= sizeof(message))
+		return;
+	memcpy(message, prefix, sizeof(prefix) - 1);
+	chooser_encode(message + sizeof(prefix) - 1, text);
+	message[sizeof(prefix) - 1 + 2 * length] = '\n';
+	send(dialog->fd, message, sizeof(prefix) + 2 * length, MSG_NOSIGNAL | MSG_DONTWAIT);
+}
+
 int dialoghost_list_append(DialogHost *dialog, const char *row, int first)
 {
 	Text request = {0};
@@ -520,6 +640,16 @@ static int take_line(DialogHost *d, int *value, char *path, unsigned long capaci
 	{
 		*value = atoi(d->buf + 7);
 		event = DIALOGHOST_RAWKEY;
+	}
+	else if (!strncmp(d->buf, "position ", 9))
+	{
+		*value = strtol(d->buf + 9, NULL, 10);
+		event = DIALOGHOST_POSITION;
+	}
+	else if (path && !strncmp(d->buf, "geometry ", 9) && strlen(d->buf + 9) < capacity)
+	{
+		strcpy(path, d->buf + 9);
+		event = DIALOGHOST_GEOMETRY;
 	}
 	else if (path && !strncmp(d->buf, "lookup ", 7))
 		event = chooser_decode(path, d->buf + 7, capacity) ? DIALOGHOST_LOOKUP : DIALOGHOST_GONE;

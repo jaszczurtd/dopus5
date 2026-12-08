@@ -44,8 +44,7 @@ static BOOL dialog_suits(struct DOpusSimpleRequest *simple)
 {
 	// A requester placed at the pointer shows as a dialog over its parent
 	// window, as the button-only requesters always did
-	const ULONG extra = SRF_LONGINT | SRF_HISTORY | SRF_FILEREQ;
-	return simple->gadgets && simple->gadgets[0] && simple->return_values && !(simple->flags & extra) &&
+	return simple->gadgets && simple->gadgets[0] && simple->return_values &&
 		   (!simple->string_buffer || (simple->string_len > 0 && simple->string_len <= CHOOSER_PATH_BYTES)) &&
 		   (!(simple->flags & SRF_BUFFER2) ||
 			(simple->string_buffer && simple->string_buffer_2 && simple->string_len_2 > 0 &&
@@ -69,6 +68,7 @@ BOOL linux_dialog_request(struct Window *parent, struct DOpusSimpleRequest *simp
 	int field_count = 0, received = 0, text_count = 0;
 	int check_index = -1;
 	char *incoming = NULL, *destinations[2], *responses[2];
+	const char **history = NULL;
 	int checked = 0;
 
 	if (!dialog_suits(simple) || !linux_dialog_program(program, sizeof(program)))
@@ -119,6 +119,8 @@ BOOL linux_dialog_request(struct Window *parent, struct DOpusSimpleRequest *simp
 			options |= DIALOG_TEXT_PASSWORD;
 		if (simple->flags & SRF_PATH_FILTER)
 			options |= DIALOG_TEXT_BASENAME;
+		if (simple->flags & SRF_LONGINT)
+			options |= DIALOG_TEXT_INTEGER;
 		if (simple->flags & SRF_CENTJUST)
 			options |= DIALOG_TEXT_CENTER;
 		else if (simple->flags & SRF_RIGHTJUST)
@@ -136,12 +138,32 @@ BOOL linux_dialog_request(struct Window *parent, struct DOpusSimpleRequest *simp
 		}
 		destinations[text_count] = simple->string_buffer;
 		responses[text_count++] = incoming + (two_texts ? simple->string_len_2 : 0);
-		fields[field_count++] = (struct DialogField){.page = "",
-													 .label = two_texts ? "_New name" : "",
-													 .text = simple->string_buffer,
-													 .kind = DIALOG_FIELD_TEXT,
-													 .maximum = simple->string_len - 1,
-													 .text_options = options};
+		fields[field_count++] = (struct DialogField){
+			.page = "",
+			.label = two_texts ? "_New name" : "",
+			.text = simple->string_buffer,
+			.kind = (simple->flags & SRF_FILEREQ) && simple->filereq ? DIALOG_FIELD_FILE : DIALOG_FIELD_TEXT,
+			.maximum = simple->string_len - 1,
+			.text_options = options};
+		if ((simple->flags & SRF_HISTORY) && simple->history)
+		{
+			Att_List *list = simple->history;
+			struct DialogField *field = &fields[field_count - 1];
+			long count = L_Att_NodeCount(list);
+			if (count > 0 && (history = AllocVec(count * sizeof(*history), MEMF_ANY)))
+			{
+				field->text_options |= DIALOG_TEXT_HISTORY;
+				field->number = -1;
+				field->choices = history;
+				for (Att_Node *node = (Att_Node *)list->list.lh_Head; node->node.ln_Succ && field->choice_count < count;
+					 node = (Att_Node *)node->node.ln_Succ)
+				{
+					if (node == list->current)
+						field->number = field->choice_count;
+					history[field->choice_count++] = node->node.ln_Name;
+				}
+			}
+		}
 	}
 	if (simple->flags & SRF_CHECKMARK)
 	{
@@ -169,6 +191,7 @@ BOOL linux_dialog_request(struct Window *parent, struct DOpusSimpleRequest *simp
 				 : dialoghost_start(program, form.title, form.message, labels, count, okay, form.parent, modal, latin2);
 	if (!dialog)
 	{
+		FreeVec(history);
 		FreeVec(incoming);
 		return FALSE;
 	}
@@ -219,7 +242,13 @@ BOOL linux_dialog_request(struct Window *parent, struct DOpusSimpleRequest *simp
 				break;
 
 			case DIALOGHOST_GONE:
-				fallback = TRUE;
+				if (shown)
+				{
+					*answer = 0;
+					done = TRUE;
+				}
+				else
+					fallback = TRUE;
 				break;
 
 			default:
@@ -295,6 +324,7 @@ BOOL linux_dialog_request(struct Window *parent, struct DOpusSimpleRequest *simp
 	}
 
 	dialoghost_stop(dialog);
+	FreeVec(history);
 	FreeVec(incoming);
 	return done;
 }

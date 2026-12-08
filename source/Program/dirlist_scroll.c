@@ -23,6 +23,12 @@ For more information on Directory Opus for Windows please see:
 
 #include "dopus.h"
 
+#ifdef DOPUS_AXRT
+	#include "linux_mime.h"
+
+static void lister_check_column_length(Lister *lister, char *string, short *storage, short field, short padding);
+#endif
+
 // Update the lister sliders
 // Called from the LISTER PROCESS
 void lister_update_slider(Lister *lister, int which)
@@ -521,7 +527,6 @@ static void lister_count_name_lines(Lister *lister, DirBuffer *buffer)
 	short item;
 	BOOL prop = (lister->more_flags & LISTERF_PROP_FONT) ? TRUE : FALSE, dots, changed = FALSE;
 	struct RastPort measure = lister->text_area.rast;
-	short name_width = buffer->buf_FieldWidth[DISPLAY_NAME] - lister_name_icon_padding(lister);
 
 	if (max > LISTER_NAME_ROWS_MAX)
 		max = LISTER_NAME_ROWS_MAX;
@@ -544,8 +549,11 @@ static void lister_count_name_lines(Lister *lister, DirBuffer *buffer)
 
 		if (max > 1 && entry->de_Node.dn_Type != ENTRY_DEVICE && !GetTagData(DE_DisplayString, 0, entry->de_Tags))
 		{
+			short padding = lister_name_icon_padding(lister, entry);
+			short name_width = buffer->buf_FieldWidth[DISPLAY_NAME] - padding;
+
 			SetSoftStyle(&measure, (entry->de_Flags & ENTF_LINK) ? FSF_BOLD : 0, FSF_BOLD);
-			lines = lister_name_rows(&measure, prop, name_width, entry->de_Node.dn_Name, max, 0, 0, &dots);
+			lines = lister_name_rows(&measure, prop || padding, name_width, entry->de_Node.dn_Name, max, 0, 0, &dots);
 		}
 		if (lines != lister_entry_lines(entry))
 		{
@@ -581,6 +589,13 @@ BOOL lister_fix_horiz_len(Lister *lister)
 
 	// Lock buffer
 	buffer_lock(buffer, FALSE);
+
+#ifdef DOPUS_AXRT
+	lister->folder_icon = NULL;
+	if (!(lister->flags & LISTERF_VIEW_ICONS) && buffer->buf_TotalDirs[0] > 0 &&
+		!(environment->env->env_lister_flags & ENVLF_NO_FOLDER_ICONS))
+		lister->folder_icon = mime_list_folder_icon(lister->row_height);
+#endif
 
 	// Store old length
 	old_len = buffer->buf_HorizLength;
@@ -678,7 +693,15 @@ BOOL lister_fix_horiz_len(Lister *lister)
 					network = (NetworkInfo *)GetTagData(DE_NetworkInfo, 0, entry->de_Tags);
 
 				// Check name size
+#ifdef DOPUS_AXRT
+				lister_check_column_length(lister,
+										   entry->de_Node.dn_Name,
+										   &buffer->name_length,
+										   DISPLAY_NAME,
+										   lister_folder_icon_space(lister, entry));
+#else
 				lister_check_max_length(lister, entry->de_Node.dn_Name, &buffer->name_length, DISPLAY_NAME);
+#endif
 
 				// Check protection size
 				lister_check_max_length(lister, entry->de_ProtBuf, &length, DISPLAY_PROTECT);
@@ -799,6 +822,13 @@ BOOL lister_fix_horiz_len(Lister *lister)
 
 // See if a length is the longest for a field
 void lister_check_max_length(Lister *lister, char *string, short *storage, short field)
+#ifdef DOPUS_AXRT
+{
+	lister_check_column_length(lister, string, storage, field, 0);
+}
+
+static void lister_check_column_length(Lister *lister, char *string, short *storage, short field, short padding)
+#endif
 {
 	short len;
 
@@ -844,8 +874,12 @@ void lister_check_max_length(Lister *lister, char *string, short *storage, short
 		{
 			len += lister->text_area.rast.TxWidth;
 #ifdef DOPUS_AXRT
-			if (field == DISPLAY_NAME)
-				len += lister_folder_icon_space(lister);
+			if (padding && !(lister->more_flags & LISTERF_PROP_FONT))
+			{
+				short cell = lister->text_area.rast.TxWidth;
+				padding = (padding + cell - 1) / cell * cell;
+			}
+			len += padding;
 #endif
 		}
 

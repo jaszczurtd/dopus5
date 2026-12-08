@@ -135,44 +135,81 @@ static BOOL native_selection_list(Att_List *list,
 								  struct Window *parent,
 								  const char *title,
 								  short initial,
+								  ULONG flags,
+								  char *buffer,
 								  const char *okay,
 								  const char *cancel,
+								  char **switch_labels,
+								  ULONG *switch_flags,
 								  short *selection)
 {
+	enum { PATH_CAPACITY = 256, SWITCH_LIMIT = sizeof(ULONG) * 8 };
 	char program[512], fonts[4];
 	Att_Node *node;
-	int count = 0;
-	BOOL shown = FALSE, chosen = FALSE;
+	int count = 0, field_count = 0, switches = 0, received = 0, path_field = -1;
+	ULONG checked = 0;
+	BOOL shown = FALSE;
 	short row = -1;
+	char path[PATH_CAPACITY] = "";
+	struct DialogField fields[2 + SWITCH_LIMIT];
 
 	if (!linux_dialog_program(program, sizeof(program)))
 		return FALSE;
 	for (node = (Att_Node *)list->list.lh_Head; node->node.ln_Succ; node = (Att_Node *)node->node.ln_Succ)
 		if (++count == 32767)
 			return FALSE;
-	if (count == 0)
+	const char **choices = NULL;
+	if (count)
+	{
+		choices = AllocVec(count * sizeof(*choices), MEMF_ANY);
+		if (!choices)
+			return FALSE;
+		int i = 0;
+		for (node = (Att_Node *)list->list.lh_Head; node->node.ln_Succ; node = (Att_Node *)node->node.ln_Succ)
+			choices[i++] = node->node.ln_Name;
+		fields[field_count++] = (struct DialogField){.page = "",
+													 .label = "",
+													 .kind = DIALOG_FIELD_LIST,
+													 .maximum = count - 1,
+													 .number = initial,
+													 .choices = choices};
+	}
+	if ((flags & SLF_DIR_FIELD) && buffer)
+	{
+		path_field = field_count;
+		fields[field_count++] = (struct DialogField){
+			.page = "",
+			.label = (flags & SLF_FILE_FIELD) ? "_File" : "_Directory",
+			.kind = (flags & SLF_FILE_FIELD) ? DIALOG_FIELD_FILE : DIALOG_FIELD_DIRECTORY,
+			.maximum = PATH_CAPACITY - 1,
+			.text = (flags & SLF_USE_INITIAL) ? buffer : "",
+			.text_options = DIALOG_TEXT_DROP_PATH | ((flags & SLF_RETURN_PATH) ? DIALOG_TEXT_ACCEPT_PATH : 0),
+		};
+	}
+	if ((flags & SLF_SWITCHES) && switch_labels)
+	{
+		while (switches < SWITCH_LIMIT && switch_labels[switches])
+		{
+			fields[field_count++] = (struct DialogField){
+				.page = "",
+				.label = switch_labels[switches],
+				.kind = DIALOG_FIELD_CHECK,
+				.maximum = 1,
+				.number = switch_flags && ((*switch_flags >> switches) & 1),
+			};
+			++switches;
+		}
+	}
+	if (!field_count)
 		return FALSE;
-	const char **choices = AllocVec(count * sizeof(*choices), MEMF_ANY);
-	if (!choices)
-		return FALSE;
-	int i = 0;
-	for (node = (Att_Node *)list->list.lh_Head; node->node.ln_Succ; node = (Att_Node *)node->node.ln_Succ)
-		choices[i++] = node->node.ln_Name;
-
-	const char *buttons[] = {okay, cancel};
-	const struct DialogField field = {.page = "",
-									  .label = "",
-									  .kind = DIALOG_FIELD_LIST,
-									  .maximum = count - 1,
-									  .number = initial,
-									  .choices = choices};
+	const char *buttons[] = {okay ? okay : "_OK", cancel ? cancel : "_Cancel"};
 	const struct DialogForm form = {
 		.title = title,
 		.buttons = buttons,
-		.fields = &field,
+		.fields = fields,
 		.parent = (IPTR)parent,
 		.button_count = 2,
-		.field_count = 1,
+		.field_count = field_count,
 		.default_button = 0,
 		.cancel_button = 1,
 		.modal = parent && DOPUS_ATOMIC_LOAD(parent->FirstRequest),
@@ -188,7 +225,7 @@ static BOOL native_selection_list(Att_List *list,
 	for (unsigned int idle = 0; shown || idle < 100;)
 	{
 		int value;
-		char text[16];
+		char text[PATH_CAPACITY];
 		if (SetSignal(0, 0) & IPCSIG_QUIT)
 		{
 			SetSignal(0, IPCSIG_QUIT);
@@ -200,24 +237,42 @@ static BOOL native_selection_list(Att_List *list,
 			break;
 		if (event == DIALOGHOST_SHOWN)
 			shown = TRUE;
-		else if (event == DIALOGHOST_FIELD && value == 0)
+		else if (event == DIALOGHOST_FIELD && value == received && value < field_count)
 		{
-			char *end;
-			long index = strtol(text, &end, 10);
-			if (!*end && index >= -1 && index < count)
+			if (value == path_field)
+				strcpy(path, text);
+			else if (count && value == 0)
 			{
+				char *end;
+				long index = strtol(text, &end, 10);
+				if (*end || end == text || index < -1 || index >= count)
+					break;
 				row = index;
-				chosen = TRUE;
 			}
+			else if (!strcmp(text, "1"))
+				checked |= (ULONG)1 << (value - (field_count - switches));
+			++received;
 		}
 		else if (event == DIALOGHOST_BUTTON)
 		{
-			if (value == 0)
-				*selection = chosen ? row : -1;
+			if (value == 0 && received == field_count)
+			{
+				if (path_field >= 0)
+				{
+					if ((flags & SLF_RETURN_PATH) && stricmp(fields[path_field].text, path))
+						row = -1;
+					strcpy(buffer, path);
+				}
+				if (switches > 0 && switch_flags)
+					*switch_flags = checked;
+				*selection = row;
+			}
 			break;
 		}
 		else if (event == DIALOGHOST_NONE)
 			++idle;
+		else
+			break;
 	}
 	dialoghost_stop(dialog);
 	return shown;
@@ -258,8 +313,17 @@ short LIBFUNC L_SelectionList(REG(a0, Att_List *list),
 
 #ifdef DOPUS_AXRT
 	short native_selection;
-	if (!flags && list &&
-		native_selection_list(list, parent, title, selection, okay_txt, cancel_txt, &native_selection))
+	if (list && native_selection_list(list,
+									  parent,
+									  title,
+									  selection,
+									  flags,
+									  buffer,
+									  okay_txt,
+									  cancel_txt,
+									  switch_txt,
+									  switch_flags,
+									  &native_selection))
 		return native_selection;
 #endif
 

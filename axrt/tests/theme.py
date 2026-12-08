@@ -45,6 +45,7 @@ SVG_ONLY = ('dopus-test-svg',)
 ALT_THEME = 'dopus-test-alt'
 ALT_ICONS = {
     'drive-harddisk': (250, 250, 120),
+    'folder': (240, 160, 40),
 }
 PREVIEWS = {'preview': (22, 185, 184), 'preview-alt': (235, 32, 201)}
 
@@ -89,10 +90,12 @@ def make(data):
         f.write(png((128, 128, 128)))
     alt = os.path.join(data, 'icons', ALT_THEME)
     os.makedirs(os.path.join(alt, '48x48', 'devices'), exist_ok=True)
+    os.makedirs(os.path.join(alt, '48x48', 'places'), exist_ok=True)
     with open(os.path.join(alt, 'index.theme'), 'w') as f:
         f.write('[Icon Theme]\nName=%s\nComment=Test fixture\nInherits=hicolor\n'
-                'Directories=48x48/devices\n\n'
-                '[48x48/devices]\nSize=48\nContext=Devices\nType=Threshold\n' % ALT_THEME)
+                'Directories=48x48/devices,48x48/places\n\n'
+                '[48x48/devices]\nSize=48\nContext=Devices\nType=Threshold\n\n'
+                '[48x48/places]\nSize=48\nContext=Places\nType=Threshold\n' % ALT_THEME)
     for name, rgb in ALT_ICONS.items():
         # A parent's PNG competes with the active theme's SVG for this name.
         with open(os.path.join(alt, '48x48', dirs[name], name + '.svg'), 'w') as f:

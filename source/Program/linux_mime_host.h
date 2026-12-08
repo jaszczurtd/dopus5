@@ -29,6 +29,7 @@ int mimehost_icon_file(const char *mime, char *out, int outlen);
    theme by theme as GTK looks), e.g. "drive-removable-media-usb",
    "drive-removable-media"; at most 8 names */
 int mimehost_named_icon_file(const char *const names[], int count, char *out, int outlen);
+int mimehost_named_icon_file_at_size(const char *const names[], int count, int size, char *out, int outlen);
 /* The same for the icon of a desktop file (host path of a *.desktop): its
    Icon= key, an icon name of the theme or an image file; 0 when it has none */
 int mimehost_desktop_icon(const char *desktop, char *out, int outlen);

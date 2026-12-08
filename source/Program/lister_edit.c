@@ -923,7 +923,7 @@ BOOL lister_start_edit(Lister *lister, short x, short y, short item)
 	lister->edit_field_pos = lister->title_boxes[item].tb_Position;
 #ifdef DOPUS_AXRT
 	if (lister->edit_type == DISPLAY_NAME)
-		lister->edit_field_pos += lister_name_icon_padding(lister);
+		lister->edit_field_pos += lister_name_icon_padding(lister, lister->edit_entry);
 #endif
 
 	// Item supplied?

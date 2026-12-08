@@ -134,7 +134,17 @@ for _ in 1 2 3; do
     xd key Escape; pause 1
 done
 wait_until "$(scaled 10)" no_types
-[[ -n $(new_type) ]] && rm -f "$FT_DIR/$(new_type)"
+name=$(new_type)
+r=1
+if [[ -n $name ]] && dopus_cmd "+EditFiletype DOpus5:Filetypes/$name" &&
+    focused "Edit File Type"; then
+    r=0
+    xd key Escape
+    named_key "File Types" Escape
+fi
+step "EditFiletype opens the GTK editor directly for the supplied path" $r
+wait_until "$(scaled 10)" no_types
+[[ -n $name ]] && rm -f "$FT_DIR/$name"
 
 # A list the helper does not show in time (a slow start) gets two more tries
 # before the editor gives up its edits. Here the list after a cancelled entry
@@ -179,4 +189,91 @@ for list in "User Menus|New Entry|130" "File Types|Edit File Type|114"; do
     wait_until "$(scaled 10)" no_list "$title"
 done
 
+native_bank=$B/native-bank
+destination=$B/native-bank-destination
+mkdir -p "$destination"
+frames_value=$(cat "$RUN_DIR/USERSYS/Prefs/Env-Archive/dopus/LinuxFrames" 2>/dev/null || echo 0)
+linux_frames 1
+r=1
+if load_bank "$native_bank" "Native bank" "Scan|0|0|ScanDir $(aros_path "$destination")/ NEW"; then
+    panel=$(find_title 'Native bank')
+    if xprop -id "$panel" WM_WINDOW_ROLE | grep -q 'dopus-button-bank'; then
+        eval "$(window_shell "$panel")"
+        xd mousemove --window "$panel" "$((WIDTH / 2))" "$((HEIGHT - 12))" click 1
+        wait_until "$(scaled 15)" xd search --onlyvisible --name 'native-bank-destination' && r=0
+    fi
+fi
+step "the GTK button bank runs its saved DOpus action" $r
+close_bank "$native_bank" "Native bank"
+
+r=1
+bank_drop=$B/native-bank-drop
+bank_note=$B/native-bank-note.txt
+printf 'file dropped on a button\n' > "$bank_note"
+if load_bank "$native_bank" "Native drop bank" "Receive|0|1|printf '%s' {f} > '$bank_drop'"; then
+    panel=$(find_title 'Native drop bank')
+    eval "$(window_shell "$panel")"
+    if xprop -id "$panel" WM_WINDOW_ROLE | grep -q 'dopus-button-bank' &&
+        "$XDND_PEER" source $((X + WIDTH / 2)) $((Y + HEIGHT - 12)) "$bank_note" &&
+        wait_until "$(scaled 12)" test -s "$bank_drop" && [[ $(cat "$bank_drop") == "$bank_note" ]]; then
+        r=0
+    fi
+fi
+step "a file dropped on a GTK button reaches the saved function" $r
+close_bank "$native_bank" "Native drop bank"
+
+r=1
+if dopus_cmd "+Configure" && focused "List Format" &&
+    xprop -id "$(find_title "List Format")" WM_CLASS | grep -q '"dopus-dialog"'; then
+    xd key alt+u
+    wait_until "$(scaled 10)" no_list "List Format" && r=0
+fi
+step "Configure opens the GTK lister format editor and accepts Use" $r
+
+new_group_menu() (
+    local before parent child WINDOW X Y WIDTH HEIGHT
+    before=$(windows_now)
+    screen_menu 111
+    trap 'xd mouseup 3' EXIT
+    for parent in $(new_windows "$before"); do
+        eval "$(window_shell "$parent")"
+        ((HEIGHT > 200)) && break
+    done
+    [[ -n $parent ]] && ((HEIGHT > 200)) || return 1
+    before=$(windows_now)
+    xd mousemove $((X + WIDTH / 2)) $((Y + 10))
+    child_menu() { [[ -n $(new_windows "$before") ]]; }
+    wait_until "$(scaled 8)" child_menu || return 1
+    child=$(new_windows "$before" | head -n 1)
+    eval "$(window_shell "$child")"
+    xd mousemove $((X + WIDTH / 2)) $((Y + 10 + 2 * 18)); pause 0.4
+)
+
+r=1 stage="new group requester"
+group_name="Native icon group"
+if new_group_menu && focused "Directory Opus Request"; then
+    xd type "$group_name"
+    xd key Return
+    stage="GTK icon group"
+    if focused "$group_name"; then
+        panel=$(find_title "$group_name")
+        if xprop -id "$panel" WM_WINDOW_ROLE | grep -q 'dopus-icon-group'; then
+            stage="drop a file"
+            note=$B/native-group-note
+            printf 'group fixture\n' > "$note"
+            eval "$(window_shell "$panel")"
+            if "$XDND_PEER" source $((X + WIDTH / 2)) $((Y + HEIGHT - 12)) "$note" &&
+                wait_until "$(scaled 10)" test -s "$RUN_DIR/DOpus5/Groups/$group_name/${note##*/}"; then
+                r=0
+            fi
+        fi
+    fi
+fi
+step "the GTK icon group saves a dropped shortcut" $r "(stopped at: $stage)"
+if focused "$group_name"; then
+    xd key Escape
+    wait_until "$(scaled 10)" no_list "$group_name"
+fi
+
+linux_frames "$frames_value"
 finish gui-banks

@@ -151,6 +151,14 @@ typedef struct ButtonWindow
 	PatternData pattern_data;
 
 	ULONG old_flags;
+#ifdef DOPUS_AXRT
+	struct DialogHost *native_window;
+	struct TimerHandle *native_timer;
+	BOOL native_edit;
+	struct ArgArray *native_drop;
+	int native_drop_at;
+	char native_drop_dir[256];
+#endif
 } Buttons;
 
 typedef struct

@@ -22,6 +22,9 @@ For more information on Directory Opus for Windows please see:
 */
 
 #include "show.h"
+#ifdef DOPUS_AXRT
+	#include "../../Library/linux_viewer.h"
+#endif
 
 static unsigned short pens[1] = {(unsigned short)~0};
 
@@ -72,6 +75,25 @@ int LIBFUNC L_Module_Entry(REG(a0, struct List *files),
 	// Go through files
 	for (node = files->lh_Head; node->ln_Succ; node = node->ln_Succ)
 	{
+#ifdef DOPUS_AXRT
+		char title[256];
+		snprintf(title, sizeof(title), "%s - Image Viewer", FilePart(node->ln_Name));
+		struct DialogViewer viewer = {.title = title,
+									  .mode = DIALOG_VIEW_IMAGE,
+									  .next = node->ln_Succ->ln_Succ != NULL,
+									  .left = -1,
+									  .top = -1,
+									  .width = 760,
+									  .height = 560};
+		int result = linux_viewer(ipc, node->ln_Name, &viewer);
+		if (result == LINUX_VIEWER_NEXT)
+			continue;
+		if (result == LINUX_VIEWER_CLOSE)
+		{
+			quit_flag = -1;
+			break;
+		}
+#endif
 		// Reset quit flag
 		quit_flag = 0;
 
@@ -1407,7 +1429,13 @@ void decode_riff7_long(ULONG *delta,
 // Print picture
 short show_print(show_data *data, struct Window *help_window, ObjectList *list)
 {
+#ifdef DOPUS_AXRT
+	APTR status;
+	BYTE abort_signal = AllocSignal(-1);
+	ULONG abort_mask = abort_signal >= 0 ? 1UL << abort_signal : 0;
+#else
 	struct Window *status;
+#endif
 	struct MsgPort *printer_port;
 	union printerIO *printer_io = 0;
 	struct PrinterData *printer_data;
@@ -1418,7 +1446,23 @@ short show_print(show_data *data, struct Window *help_window, ObjectList *list)
 	SetWindowBusy(help_window);
 
 	// Open status window
+#ifdef DOPUS_AXRT
+	status = OpenProgressWindowTags(PW_Window,
+									(IPTR)help_window,
+									PW_Title,
+									(IPTR)GetString(locale, MSG_OPENING_PRINTER),
+									PW_Info,
+									(IPTR)GetString(locale, MSG_OPENING_PRINTER),
+									PW_Flags,
+									PWF_INFO | (abort_mask ? PWF_ABORT : PWF_NOABORT),
+									PW_SigTask,
+									abort_mask ? (IPTR)FindTask(NULL) : 0,
+									PW_SigBit,
+									(IPTR)(abort_mask ? abort_signal : 0),
+									TAG_END);
+#else
 	status = OpenStatusWindow(0, GetString(locale, MSG_OPENING_PRINTER), help_window->WScreen, 0, 0);
+#endif
 
 	// Create printer request
 	if ((printer_port = CreateMsgPort()) &&
@@ -1438,7 +1482,11 @@ short show_print(show_data *data, struct Window *help_window, ObjectList *list)
 		prefs->PrintXOffset = 0;
 
 		// Update status text
+#ifdef DOPUS_AXRT
+		SetProgressWindowTags(status, PW_Info, (IPTR)GetString(locale, MSG_INITIALISING_PRINTER), TAG_END);
+#else
 		SetStatusText(status, GetString(locale, MSG_INITIALISING_PRINTER));
+#endif
 
 		// Initialise printer
 		printer_io->ios.io_Command = CMD_WRITE;
@@ -1499,13 +1547,16 @@ short show_print(show_data *data, struct Window *help_window, ObjectList *list)
 			SendIO((struct IORequest *)printer_io);
 
 			// Update status text
+#ifdef DOPUS_AXRT
+			SetProgressWindowTags(status, PW_Info, (IPTR)GetString(locale, MSG_PRINTING_PICTURE), TAG_END);
+#else
 			ClearWindowBusy(status);
 			SetStatusText(status, GetString(locale, MSG_PRINTING_PICTURE));
+#endif
 
 			// Wait until done or aborted
 			FOREVER
 			{
-				struct IntuiMessage *msg;
 				IPCMessage *imsg;
 				short quit_flag = 0;
 
@@ -1531,9 +1582,14 @@ short show_print(show_data *data, struct Window *help_window, ObjectList *list)
 					}
 				}
 
+#ifdef DOPUS_AXRT
+				if (CheckProgressAbort(status))
+					quit_flag = 1;
+#else
 				// Intuition messages?
 				if (status)
 				{
+					struct IntuiMessage *msg;
 					while ((msg = GetWindowMsg(status->UserPort)))
 					{
 						// Close window?
@@ -1542,6 +1598,7 @@ short show_print(show_data *data, struct Window *help_window, ObjectList *list)
 						ReplyWindowMsg(msg);
 					}
 				}
+#endif
 
 				// Check quit flag
 				if (quit_flag)
@@ -1549,14 +1606,23 @@ short show_print(show_data *data, struct Window *help_window, ObjectList *list)
 
 				// Wait for a message
 				Wait(1 << printer_port->mp_SigBit | ((data->ipc) ? (1 << data->ipc->command_port->mp_SigBit) : 0) |
-					 ((status) ? (1 << status->UserPort->mp_SigBit) : 0));
+#ifdef DOPUS_AXRT
+					 abort_mask
+#else
+					 ((status) ? (1 << status->UserPort->mp_SigBit) : 0)
+#endif
+				);
 			}
 
 			// If printer hasn't finished, abort it
 			if (!(CheckIO((struct IORequest *)printer_io)))
 			{
+#ifdef DOPUS_AXRT
+				SetProgressWindowTags(status, PW_Info, (IPTR)GetString(locale, MSG_ABORTING_PRINT), TAG_END);
+#else
 				SetStatusText(status, GetString(locale, MSG_ABORTING_PRINT));
 				SetWindowBusy(status);
+#endif
 				AbortIO((struct IORequest *)printer_io);
 			}
 			WaitIO((struct IORequest *)printer_io);
@@ -1574,7 +1640,13 @@ short show_print(show_data *data, struct Window *help_window, ObjectList *list)
 		DeleteMsgPort(printer_port);
 
 	// Close status window
+#ifdef DOPUS_AXRT
+	CloseProgressWindow(status);
+	if (abort_mask)
+		FreeSignal(abort_signal);
+#else
 	CloseConfigWindow(status);
+#endif
 
 	// Make window unbusy
 	ClearWindowBusy(help_window);

@@ -142,8 +142,10 @@ fi
 step "Sniff! opens the Filetype Finder" $r
 viewer() { named '^f-data\.bin '; }
 r=1; ask r && wait_until "$(scaled 10)" viewer && r=0
+f=$(viewer)
+[[ -n $f ]] && xprop -id "$f" WM_CLASS | grep -q '"dopus-dialog"' || r=1
 close_reader '^f-data\.bin ' || r=1
-step "Read shows the file in DOpus" $r
+step "Read shows the binary file in the GTK reader" $r
 r=1; ask o && wait_until "$(scaled 10)" openwith_list && r=0
 step "Open With... lists the applications" $r
 # OK with nothing chosen closes the list

@@ -297,13 +297,23 @@ struct DiskObject *GetProperIcon(char *name, short *fake, ULONG flags)
 {
 	struct DiskObject *icon;
 	Cfg_Filetype *ftype;
+#ifdef DOPUS_AXRT
+	BOOL skip_icon = (flags & PROPER_ICON_SKIP_FILE) != 0;
+	BOOL drawer = (flags & PROPER_ICON_KNOWN_DRAWER) != 0;
+	flags &= ~(PROPER_ICON_SKIP_FILE | PROPER_ICON_KNOWN_DRAWER);
+#endif
 
 	// Clear fake icon
 	if (fake)
 		*fake = 0;
 
 	// Try to get real icon
-	if ((icon = GetCachedDiskObject(name, flags)))
+	icon = NULL;
+	if (
+#ifdef DOPUS_AXRT
+		!skip_icon &&
+#endif
+		(icon = GetCachedDiskObject(name, flags)))
 		return icon;
 
 	// Set fake icon
@@ -327,12 +337,19 @@ struct DiskObject *GetProperIcon(char *name, short *fake, ULONG flags)
 
 	// Get default icon
 	if (!icon)
-		icon = GetCachedDiskObjectNew(name, flags);
+	{
+#ifdef DOPUS_AXRT
+		if (drawer)
+			icon = GetCachedDefDiskObject(WBDRAWER);
+		else
+#endif
+			icon = GetCachedDiskObjectNew(name, flags);
+	}
 
 #ifdef DOPUS_AXRT
 	// Without an icon of its own the file shows the Linux icon theme's image
 	// for its MIME type; the icon keeps its type and tool
-	icon = mime_icon_apply(name, icon);
+	icon = drawer ? directory_icon_apply(name, icon) : mime_icon_apply(name, icon);
 #endif
 	return icon;
 }

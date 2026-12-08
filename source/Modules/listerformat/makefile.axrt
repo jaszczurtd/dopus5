@@ -1,6 +1,12 @@
 # AxRT build of this component; shared rules and variables in axrt.mk.
 include makefile.objs
 
+COMMON_OBJS += linux_dialog_host.o linux_dialog_program.o linux_dialog_ipc.o linux_host_env.o
+vpath linux_dialog_host.c ../../Library
+vpath linux_dialog_program.c ../../Library
+vpath linux_dialog_ipc.c ../../Library
+vpath linux_host_env.c ../../Library
+
 AXRT_TOP      := ../..
 AXRT_KIND     := module
 AXRT_INCLUDES := -I../../Include -Iinit -Iinit/../ -I../../

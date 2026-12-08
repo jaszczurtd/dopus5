@@ -108,6 +108,9 @@ BackdropObject *backdrop_leftout_new(BackdropInfo *info, char *name, char *paren
 			strcpy(newob->path, parent_dir);
 
 		// Add to backdrop list
+#ifdef DOPUS_AXRT
+		lister_note_icon_name(info, newob->name);
+#endif
 		AddTail(&info->objects.list, &newob->node);
 	}
 

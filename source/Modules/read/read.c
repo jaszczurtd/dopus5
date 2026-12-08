@@ -29,6 +29,9 @@ For more information on Directory Opus for Windows please see:
 #include <dopus/common.h>
 #include <dopus/lib_macros.h>
 #include <dopus/linux_frames.h>
+#ifdef DOPUS_AXRT
+	#include "../../Library/linux_viewer.h"
+#endif
 
 #if defined(__amigaos3__) || defined(__AROS__) || defined(__amigaos4__)
 struct Device *InputBase = NULL;
@@ -72,7 +75,49 @@ int LIBFUNC L_Module_Entry(REG(a0, struct List *files),
 						   REG(d1, IPTR mod_data))
 {
 	read_data *data;
-	struct Node *node, *next;
+	struct Node *node, *next, *first = files->lh_Head;
+
+#ifdef DOPUS_AXRT
+	struct read_startup *startup = (struct read_startup *)mod_id;
+	if (mod_data <= 3)
+	{
+		struct DialogViewer viewer = {
+			.mode = DIALOG_VIEW_TEXT + mod_data, .left = -1, .top = -1, .width = 740, .height = 500};
+		if (startup)
+		{
+			viewer.search = startup->initial_search;
+			if (startup->got_pos)
+			{
+				viewer.left = startup->dims.Left;
+				viewer.top = startup->dims.Top;
+				viewer.width = startup->dims.Width;
+				viewer.height = startup->dims.Height;
+			}
+		}
+		for (; first->ln_Succ; first = first->ln_Succ)
+		{
+			char title[256];
+			snprintf(title, sizeof(title), "%s - Text Viewer", FilePart(first->ln_Name));
+			viewer.title = title;
+			viewer.next = first->ln_Succ->ln_Succ != NULL;
+			int result = linux_viewer(ipc, first->ln_Name, &viewer);
+			if (result == LINUX_VIEWER_UNAVAILABLE)
+				break;
+			if (first->ln_Pri)
+				DeleteFile(first->ln_Name);
+			if (result == LINUX_VIEWER_CLOSE)
+			{
+				first = files->lh_TailPred->ln_Succ;
+				break;
+			}
+		}
+		if (!first->ln_Succ)
+		{
+			read_free(NULL, startup, ipc);
+			return 1;
+		}
+	}
+#endif
 
 	// Allocate data and memory pool
 	if (!(data = AllocVec(sizeof(read_data), MEMF_CLEAR)) || !(data->memory = NewMemHandle(0, 0, 0)) ||
@@ -223,7 +268,7 @@ int LIBFUNC L_Module_Entry(REG(a0, struct List *files),
 	if (read_open_window(data))
 	{
 		// Go through files
-		for (node = files->lh_Head; node->ln_Succ; node = node->ln_Succ)
+		for (node = first; node->ln_Succ; node = node->ln_Succ)
 		{
 			short ret;
 

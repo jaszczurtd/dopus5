@@ -24,6 +24,9 @@ For more information on Directory Opus for Windows please see:
 #include "dopus.h"
 
 #include <proto/configopus.h>
+#ifdef DOPUS_AXRT
+	#include "linux_panels.h"
+#endif
 
 // Handles key press in edit mode
 void buttons_edit_key(Buttons *buttons, UWORD code, UWORD qual)
@@ -581,6 +584,17 @@ BOOL buttons_edit_bank(Buttons *buttons,
 					   short can_start)
 {
 	buttons_edit_packet *packet;
+#ifdef DOPUS_AXRT
+	BOOL native = buttons->native_window != NULL;
+	if (native)
+	{
+		// Editing selects and drags cells on the bank's Intuition surface.
+		buttons_close(buttons, 0);
+		buttons->native_edit = TRUE;
+		if (!buttons_open(buttons, GUI->screen_pointer, BUTOPENF_REMAP))
+			return FALSE;
+	}
+#endif
 
 	// Allocate packet
 	if ((packet = AllocVec(sizeof(buttons_edit_packet), MEMF_CLEAR)))
@@ -604,6 +618,14 @@ BOOL buttons_edit_bank(Buttons *buttons,
 		// Failed
 		FreeVec(packet);
 	}
+#ifdef DOPUS_AXRT
+	if (native)
+	{
+		buttons_close(buttons, 0);
+		buttons->native_edit = FALSE;
+		buttons_open(buttons, GUI->screen_pointer, BUTOPENF_REMAP);
+	}
+#endif
 
 	return 0;
 }

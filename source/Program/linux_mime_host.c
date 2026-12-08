@@ -583,18 +583,18 @@ static int theme_file(const Theme *t, const ThemeDir *d, const char *icon, char 
 }
 
 /* PNG fallback when the native lookup is unavailable */
-static int theme_lookup(const Theme *t, const char *icon, char *out, size_t outlen)
+static int theme_lookup(const Theme *t, const char *icon, int size, char *out, size_t outlen)
 {
 	char best[PATH_MAX];
 	int i, dist = INT_MAX;
 
 	for (i = 0; i < t->ndirs; i++)
-		if (t->dirs[i].scale == 1 && dir_matches(&t->dirs[i], ICON_SIZE) && theme_file(t, &t->dirs[i], icon, out, outlen))
+		if (t->dirs[i].scale == 1 && dir_matches(&t->dirs[i], size) && theme_file(t, &t->dirs[i], icon, out, outlen))
 			return 1;
 	for (i = 0; i < t->ndirs; i++)
 	{
 		int d;
-		if (t->dirs[i].scale != 1 || (d = dir_distance(&t->dirs[i], ICON_SIZE)) >= dist)
+		if (t->dirs[i].scale != 1 || (d = dir_distance(&t->dirs[i], size)) >= dist)
 			continue;
 		if (theme_file(t, &t->dirs[i], icon, out, outlen))
 		{
@@ -901,7 +901,7 @@ static int icon_names(const char *mime, char names[3][256])
 }
 
 /* One native lookup per distinct set of names, cached by the caller. */
-static int theme_find_names(char names[][256], int n, char *out, size_t outlen)
+static int theme_find_names(char names[][256], int n, int pixels, char *out, size_t outlen)
 {
 	int i, t;
 
@@ -909,7 +909,7 @@ static int theme_find_names(char names[][256], int n, char *out, size_t outlen)
 	{
 		char size[8], *argv[12] = {renderer, "--icon-file", size};
 
-		snprintf(size, sizeof(size), "%d", ICON_SIZE);
+		snprintf(size, sizeof(size), "%d", pixels);
 		for (i = 0; i < n; i++)
 			argv[i + 3] = names[i];
 		setting_output(argv, out, outlen);
@@ -918,7 +918,7 @@ static int theme_find_names(char names[][256], int n, char *out, size_t outlen)
 	}
 	for (t = 0; t < nthemes; t++)
 		for (i = 0; i < n; i++)
-			if (theme_lookup(&themes[t], names[i], out, outlen))
+			if (theme_lookup(&themes[t], names[i], pixels, out, outlen))
 				return 1;
 	return 0;
 }
@@ -928,7 +928,7 @@ static int theme_find(const char *mime, char *out, size_t outlen)
 	char names[3][256];
 	int n = icon_names(mime, names);
 
-	return theme_find_names(names, n, out, outlen);
+	return theme_find_names(names, n, ICON_SIZE, out, outlen);
 }
 
 /* Remembers the answer for key, also when there is none (empty value) */
@@ -1001,7 +1001,7 @@ void mimehost_set_thumbnail_helper(const char *program)
 }
 
 /* icon.library reads this temporary PNG on the first use of its name. */
-static int render_icon(const char *const names[], int n, char *out, int outlen)
+static int render_icon(const char *const names[], int n, int pixels, char *out, int outlen)
 {
 	char size[8], *argv[16], **env, *file;
 	int status, k = 0, ok = 0;
@@ -1012,7 +1012,7 @@ static int render_icon(const char *const names[], int n, char *out, int outlen)
 	icon_cache_mkdirs(cachedir);
 	if (!(file = icon_temp_create(cachedir, "render")))
 		return 0;
-	snprintf(size, sizeof(size), "%d", ICON_SIZE);
+	snprintf(size, sizeof(size), "%d", pixels);
 	argv[k++] = renderer;
 	argv[k++] = "--icon";
 	argv[k++] = size;
@@ -1071,7 +1071,7 @@ static int cached_answer(const char *key, char *out, int outlen)
 
 /* icon.library reads PNGs directly. Rasterize the actual theme file that
    won the lookup, even when a parent theme has a PNG of the same name. */
-static int theme_file_icon(const char *key, const char *file, char *out, int outlen)
+static int theme_file_icon(const char *key, const char *file, int size, char *out, int outlen)
 {
 	const char *extension = strrchr(file, '.');
 	int png = extension && !strcasecmp(extension, ".png");
@@ -1082,13 +1082,13 @@ static int theme_file_icon(const char *key, const char *file, char *out, int out
 		FILE *in = fopen(file, "rb");
 		unsigned char header[24];
 		int fits = in && fread(header, 1, sizeof(header), in) == sizeof(header) &&
-				   !memcmp(header + 16, (unsigned char[]){0, 0, 0, ICON_SIZE, 0, 0, 0, ICON_SIZE}, 8);
+				   !memcmp(header + 16, (unsigned char[]){0, 0, 0, size, 0, 0, 0, size}, 8);
 		if (in)
 			fclose(in);
 		if (fits)
 			return cached_icon(key, file, out, outlen);
 	}
-	if (!render_icon(&file, 1, out, outlen))
+	if (!render_icon(&file, 1, size, out, outlen))
 		return png && cached_icon(key, file, out, outlen);
 	remember(key, out);
 	return 1;
@@ -1106,14 +1106,14 @@ int mimehost_icon_file(const char *mime, char *out, int outlen)
 	if (cached_answer(mime, out, outlen))
 		ok = out[0] != 0;
 	else if (theme_find(mime, file, sizeof(file)))
-		ok = theme_file_icon(mime, file, out, outlen);
+		ok = theme_file_icon(mime, file, ICON_SIZE, out, outlen);
 	else
 	{
 		char names[3][256];
 		int n = icon_names(mime, names);
 		const char *args[] = {names[0], names[1], names[2]};
 
-		ok = render_icon(args, n, out, outlen);
+		ok = render_icon(args, n, ICON_SIZE, out, outlen);
 		remember(mime, ok ? out : "");
 	}
 	pthread_mutex_unlock(&theme_lock);
@@ -1122,12 +1122,22 @@ int mimehost_icon_file(const char *mime, char *out, int outlen)
 
 int mimehost_named_icon_file(const char *const names[], int count, char *out, int outlen)
 {
+	return mimehost_named_icon_file_at_size(names, count, ICON_SIZE, out, outlen);
+}
+
+int mimehost_named_icon_file_at_size(const char *const names[], int count, int size, char *out, int outlen)
+{
 	char list[8][256], key[1024], file[PATH_MAX];
 	int n, ok;
 
+	out[0] = 0;
+	if (size < 8)
+		return 0;
+	if (size > ICON_SIZE)
+		size = ICON_SIZE;
 	if (count > 8)
 		count = 8;
-	snprintf(key, sizeof(key), "name:");
+	snprintf(key, sizeof(key), "name:%d:", size);
 	for (n = 0; n < count; n++)
 	{
 		snprintf(list[n], sizeof(list[n]), "%s", names[n]);
@@ -1138,16 +1148,15 @@ int mimehost_named_icon_file(const char *const names[], int count, char *out, in
 		}
 	}
 	pthread_once(&once, mime_init);
-	out[0] = 0;
 	pthread_mutex_lock(&theme_lock);
 	check_theme(0);
 	if (cached_answer(key, out, outlen))
 		ok = out[0] != 0;
-	else if (theme_find_names(list, count, file, sizeof(file)))
-		ok = theme_file_icon(key, file, out, outlen);
+	else if (theme_find_names(list, count, size, file, sizeof(file)))
+		ok = theme_file_icon(key, file, size, out, outlen);
 	else
 	{
-		ok = render_icon(names, count, out, outlen);
+		ok = render_icon(names, count, size, out, outlen);
 		remember(key, ok ? out : "");
 	}
 	pthread_mutex_unlock(&theme_lock);
@@ -1192,7 +1201,7 @@ int mimehost_desktop_icon(const char *desktop, char *out, int outlen)
 		if (cached_answer(key, out, outlen))
 			ok = out[0] != 0;
 		else
-			ok = theme_file_icon(key, value, out, outlen);
+			ok = theme_file_icon(key, value, ICON_SIZE, out, outlen);
 		pthread_mutex_unlock(&theme_lock);
 		return ok;
 	}

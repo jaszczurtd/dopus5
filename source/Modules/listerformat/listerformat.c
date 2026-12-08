@@ -31,6 +31,11 @@ For more information on Directory Opus for Windows please see:
  *		3 ftp type with reset to ftp defaults button
  */
 #include "listerformat.h"
+#ifdef DOPUS_AXRT
+	#include "../../Library/linux_dialog.h"
+	#include "../../Library/linux_dialog_host.h"
+	#include <stdio.h>
+#endif
 
 #define CONFIG_SAVE (1 << 30)  // Save it
 
@@ -42,6 +47,182 @@ struct formats
 
 #define FlagIsSet(v, f) (((v) & (f)) != 0)
 #define ClearFlag(v, f) ((v) &= ~(f))
+
+#ifdef DOPUS_AXRT
+static int native_lister_format(IPCData *ipc,
+								struct Window *parent,
+								ListFormat *format,
+								ListFormat *defaults,
+								BOOL save)
+{
+	enum { SORT = DISPLAY_LAST, SEPARATION, REVERSE, ICONS, HIDDEN, GAUGE, INHERIT, SHOW, HIDE, FIELDS };
+	enum { CANCEL, USE, SAVE, DEFAULTS, SET_DEFAULTS };
+	static const short column_names[DISPLAY_LAST] = {
+		[DISPLAY_NAME] = MSG_LISTER_LIST_FILENAME,
+		[DISPLAY_SIZE] = MSG_LISTER_LIST_FILESIZE,
+		[DISPLAY_PROTECT] = MSG_LISTER_LIST_PROTECTION,
+		[DISPLAY_DATE] = MSG_LISTER_LIST_DATE,
+		[DISPLAY_COMMENT] = MSG_LISTER_LIST_COMMENT,
+		[DISPLAY_FILETYPE] = MSG_LISTER_LIST_FILETYPE,
+		[DISPLAY_OWNER] = MSG_LISTER_LIST_OWNER,
+		[DISPLAY_GROUP] = MSG_LISTER_LIST_GROUP,
+		[DISPLAY_NETPROT] = MSG_LISTER_LIST_NETPROTECTION,
+		[DISPLAY_VERSION] = MSG_LISTER_LIST_VERSION,
+	};
+	static const ULONG flags[] = {LFORMATF_REJECT_ICONS, LFORMATF_HIDDEN_BIT, LFORMATF_GAUGE, LFORMATF_INHERIT};
+	static const char *const checks[] = {
+		"Hide .info files", "Respect the hidden bit", "Free space gauge", "Inherit format"};
+	const char *const buttons[] = {"_Cancel", "_Use", "_Save", "_Defaults", "Set as De_fault"};
+	const char *const small_buttons[] = {"_Cancel", "_Use", "_Defaults", "Set as De_fault"};
+	const char *sort_choices[DISPLAY_LAST];
+	const char *column_choices[DISPLAY_LAST + 1] = {"None"};
+	const char *const separation[] = {
+		GetString(locale, MSG_LISTER_SEPARATION_MIX),
+		GetString(locale, MSG_LISTER_SEPARATION_DIRS),
+		GetString(locale, MSG_LISTER_SEPARATION_FILES),
+	};
+	char labels[DISPLAY_LAST][20], numbers[SHOW][12];
+	char show[sizeof(format->show_pattern)], hide[sizeof(format->hide_pattern)];
+	char *values[FIELDS];
+	size_t capacities[FIELDS];
+	struct DialogField fields[FIELDS];
+	struct DialogForm form = {
+		.title = GetString(locale, MSG_LISTER_FORMAT_TITLE),
+		.fields = fields,
+		.field_count = FIELDS,
+		.parent = (IPTR)parent,
+		.modal = parent != NULL,
+		.default_button = USE,
+		.cancel_button = CANCEL,
+		.buttons = save ? buttons : small_buttons,
+		.button_count = (defaults ? 4 : 2) + save,
+	};
+	for (int i = 0; i < DISPLAY_LAST; ++i)
+	{
+		sort_choices[i] = GetString(locale, column_names[i]);
+		column_choices[i + 1] = sort_choices[i];
+		snprintf(labels[i], sizeof(labels[i]), "Column %d", i + 1);
+	}
+	for (int i = 0; i < SHOW; ++i)
+	{
+		values[i] = numbers[i];
+		capacities[i] = sizeof(numbers[i]);
+	}
+	values[SHOW] = show;
+	values[HIDE] = hide;
+	capacities[SHOW] = sizeof(show);
+	capacities[HIDE] = sizeof(hide);
+
+	ListFormat pending = *format, default_copy;
+	if (defaults)
+		default_copy = *defaults;
+	BOOL shown = FALSE;
+	for (;;)
+	{
+		BOOL last = FALSE;
+		for (int i = 0; i < DISPLAY_LAST; ++i)
+		{
+			int column = pending.display_pos[i];
+			last |= column < 0;
+			fields[i] = (struct DialogField){.page = "Columns",
+											 .label = labels[i],
+											 .kind = DIALOG_FIELD_COMBO,
+											 .maximum = DISPLAY_LAST,
+											 .choices = column_choices,
+											 .number = last || column >= DISPLAY_LAST ? 0 : column + 1};
+		}
+		fields[SORT] =
+			(struct DialogField){.page = "Sorting",
+								 .label = "Sort by",
+								 .kind = DIALOG_FIELD_COMBO,
+								 .maximum = DISPLAY_LAST - 1,
+								 .choices = sort_choices,
+								 .number = pending.sort.sort < DISPLAY_LAST ? pending.sort.sort : DISPLAY_NAME};
+		fields[SEPARATION] = (struct DialogField){
+			.page = "Sorting",
+			.label = "Group entries",
+			.kind = DIALOG_FIELD_COMBO,
+			.maximum = SEPARATE_FILESFIRST,
+			.choices = separation,
+			.number = pending.sort.separation <= SEPARATE_FILESFIRST ? pending.sort.separation : 0};
+		fields[REVERSE] = (struct DialogField){.page = "Sorting",
+											   .label = "Reverse sort",
+											   .kind = DIALOG_FIELD_CHECK,
+											   .number = !!(pending.sort.sort_flags & SORT_REVERSE)};
+		for (int i = ICONS; i <= INHERIT; ++i)
+			fields[i] = (struct DialogField){.page = "Display",
+											 .label = checks[i - ICONS],
+											 .kind = DIALOG_FIELD_CHECK,
+											 .number = !!(pending.flags & flags[i - ICONS])};
+		fields[SHOW] = (struct DialogField){.page = "Display",
+											.label = "Show pattern",
+											.kind = DIALOG_FIELD_TEXT,
+											.maximum = sizeof(show) - 1,
+											.text = pending.show_pattern};
+		fields[HIDE] = (struct DialogField){.page = "Display",
+											.label = "Hide pattern",
+											.kind = DIALOG_FIELD_TEXT,
+											.maximum = sizeof(hide) - 1,
+											.text = pending.hide_pattern};
+
+		int action = linux_dialog_ipc_form(ipc, &form, values, capacities);
+		if (action <= CANCEL)
+			return action == -1 && !shown ? -1 : 0;
+		shown = TRUE;
+		if (!save && action >= SAVE)
+			++action;
+		if (action == DEFAULTS)
+		{
+			pending = default_copy;
+			continue;
+		}
+
+		unsigned int seen = 0;
+		int count = 0;
+		memset(pending.display_pos, -1, sizeof(pending.display_pos));
+		for (int i = 0; i < DISPLAY_LAST; ++i)
+		{
+			int column = atoi(numbers[i]) - 1;
+			if (column >= 0 && column < DISPLAY_LAST && !(seen & (1U << column)))
+			{
+				pending.display_pos[count++] = column;
+				seen |= 1U << column;
+			}
+		}
+		if (!count)
+			pending.display_pos[0] = DISPLAY_NAME;
+		pending.sort.sort = atoi(numbers[SORT]);
+		pending.sort.separation = atoi(numbers[SEPARATION]);
+		pending.sort.sort_flags &= ~SORT_REVERSE;
+		if (atoi(numbers[REVERSE]))
+			pending.sort.sort_flags |= SORT_REVERSE;
+		for (int i = ICONS; i <= INHERIT; ++i)
+		{
+			pending.flags &= ~flags[i - ICONS];
+			if (atoi(numbers[i]))
+				pending.flags |= flags[i - ICONS];
+		}
+		strcpy(pending.show_pattern, show);
+		strcpy(pending.hide_pattern, hide);
+		ParsePatternNoCase(show, pending.show_pattern_p, sizeof(pending.show_pattern_p));
+		ParsePatternNoCase(hide, pending.hide_pattern_p, sizeof(pending.hide_pattern_p));
+		if (action == SET_DEFAULTS)
+		{
+			ListFormat old_defaults = default_copy;
+			default_copy = pending;
+			memcpy(default_copy.files_unsel, old_defaults.files_unsel, sizeof(default_copy.files_unsel));
+			memcpy(default_copy.files_sel, old_defaults.files_sel, sizeof(default_copy.files_sel));
+			memcpy(default_copy.dirs_unsel, old_defaults.dirs_unsel, sizeof(default_copy.dirs_unsel));
+			memcpy(default_copy.dirs_sel, old_defaults.dirs_sel, sizeof(default_copy.dirs_sel));
+			continue;
+		}
+		*format = pending;
+		if (defaults)
+			*defaults = default_copy;
+		return 1 | (action == SAVE ? CONFIG_SAVE : 0);
+	}
+}
+#endif
 
 ULONG LIBFUNC L_Module_Entry(REG(a0, struct List *files),
 							 REG(a1, struct Screen *screen),
@@ -69,6 +250,15 @@ ULONG LIBFUNC L_Module_Entry(REG(a0, struct List *files),
 	// Valid config?
 	if (!format)
 		return 0;
+
+#ifdef DOPUS_AXRT
+	if (mod_id < 2)
+	{
+		int result = native_lister_format(ipc, window, format, (ListFormat *)mod_data, mod_id == 1);
+		if (result >= 0)
+			return result;
+	}
+#endif
 
 	// Allocate data
 	if (!(data = AllocVec(sizeof(config_lister_data), MEMF_CLEAR)))

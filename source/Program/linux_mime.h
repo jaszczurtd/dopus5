@@ -22,6 +22,14 @@ struct DiskObject *mime_icon_apply(char *name, struct DiskObject *icon);
 /* The system folder image for this drawer, assign or cached directory. */
 struct DiskObject *directory_icon_apply(const char *name, struct DiskObject *icon);
 #ifdef DOPUS_AXRT
+struct MimeIconPixels
+{
+	ULONG *argb;
+	ULONG width, height;
+};
+
+/* The themed folder image at lister row size, owned by the shared image cache. */
+const struct MimeIconPixels *mime_list_folder_icon(short size);
 void lister_update_thumbnails(Lister *lister, BOOL scan);
 BOOL backdrop_sidecar_changed(BackdropObject *object);
 BOOL backdrop_thumbnail_update(BackdropInfo *info, BackdropObject *object, BOOL show);

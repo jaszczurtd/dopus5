@@ -1533,6 +1533,12 @@ BOOL menu_process_event(IPTR id, struct MenuItem *item, struct Window *window)
 		// Read object lists
 		backdrop_get_objects(GUI->backdrop, BGOF_ALL | BGOF_SHOW);
 
+#ifdef DOPUS_AXRT
+		// The Linux icon theme can also supply the folder icon in the Name column.
+		if (!(environment->env->env_lister_flags & ENVLF_NO_FOLDER_ICONS))
+			IPC_ListCommand(&GUI->lister_list, LISTER_REFRESH_WINDOW, REFRESHF_SLIDERS | REFRESHF_NO_ICONS, 0, 0);
+#endif
+
 		// Clear busy pointer
 		ClearPointer(GUI->window);
 		break;

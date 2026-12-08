@@ -388,8 +388,8 @@ if open_label label-drawer ACTION && label_picture && [[ $label_count == 1 ]] &&
 step "the limit also applies to a drawer in Icon Action" $r "(${label_count:-?} lines)"
 close_label || step "close the Icon Action lister" 1
 
-# The first two character cells contain the icons on the directory rows.
-# On the file row they are blank until the user hides folder icons.
+# The fixture gives folder icons a unique colour. Files start at the edge,
+# and on a folder row there are six clear pixels after the themed image.
 F=$TEST_WORK/folder-icons
 mkdir -p "$F/HHHH-1" "$F/HHHH-2-ż"
 touch "$F/HHHH-file"
@@ -397,10 +397,17 @@ folder_marks() {
     local x
     read -r _ x _ <<< "$(lister_window left)" || return 1
     xwd -root -silent > "$shot" || return 1
-    folder_ink=$("$XWDLINES" "$shot" $((x + 6)) $((ROW1 - 4)) 10 8 all) || return 1
-    utf8_ink=$("$XWDLINES" "$shot" $((x + 6)) $((ROW1 + ROW_STEP - 4)) 10 8 all) || return 1
-    file_ink=$("$XWDLINES" "$shot" $((x + 6)) $((ROW1 + 2 * ROW_STEP - 4)) 10 8 all)
+    gap_ink=$("$XWDLINES" "$shot" $((x + 7 + ROW_STEP)) $((ROW1 - 4)) 6 8 all) || return 1
+    file_ink=$("$XWDLINES" "$shot" $((x + 5)) $((ROW1 + 2 * ROW_STEP - 4)) 10 8 all)
 }
+folder_pixels() {
+    local window
+    read -r window _ <<< "$(lister_window left)" || return 1
+    [[ -n $window ]] && xwd -id "$window" -silent > "$shot" || return 1
+    python3 "$THEME_PY" count "$shot" | awk -v icon="$1" '$1 == icon { print $2 }'
+}
+folder_icons_visible() { [[ $(folder_pixels "${1:-folder}") -eq $((2 * ROW_STEP * ROW_STEP)) ]]; }
+folder_icons_hidden() { [[ $(folder_pixels folder) == 0 ]]; }
 folder_icon_option() {
     local editor
     screen_menu 158 186 96
@@ -416,24 +423,32 @@ folder_icon_option() {
 }
 r=1
 if goto_dir left "$F" && wait_screen "$(scaled 10)" 1 && folder_marks &&
-    ((folder_ink > 0 && utf8_ink > 0 && file_ink == 0)); then r=0; fi
-gutter="(ink in the ASCII folder, UTF-8 folder and file gutters: ${folder_ink:-?}, ${utf8_ink:-?}, ${file_ink:-?})"
-step "the lister shows folder icons and aligns the file name without an icon" $r "$gutter"
+    ((gap_ink == 0 && file_ink > 0)) && folder_icons_visible; then r=0; fi
+gutter="(themed pixels $(folder_pixels folder), ink in gap ${gap_ink:-?}, ink at file edge ${file_ink:-?})"
+step "themed folder icons have a six-pixel gap and files start at the edge" $r "$gutter"
+
+gtk_settings=$XDG_CONFIG_HOME/gtk-3.0/settings.ini
+printf '[Settings]\ngtk-icon-theme-name=dopus-test-alt\n' > "$gtk_settings"
+r=1; wait_until "$(scaled 30)" folder_icons_visible folder@alt && folder_icons_hidden && r=0
+step "the open name lister takes the folder icon of the new icon theme" $r
+printf '[Settings]\ngtk-icon-theme-name=hicolor\n' > "$gtk_settings"
+r=1; wait_until "$(scaled 30)" folder_icons_visible && r=0
+step "restoring the theme restores the folder icon" $r
+
 r=1
-if folder_icon_option alt+s && folder_marks && ((folder_ink > 0 && utf8_ink > 0 && file_ink > 0)); then r=0; fi
-gutter="(ink in the name column: ${folder_ink:-?}, ${utf8_ink:-?}, ${file_ink:-?})"
-step "Show folder icons off removes the icon gutter from the open lister" $r "$gutter"
+if folder_icon_option alt+s && folder_marks && ((file_ink > 0)) && folder_icons_hidden; then r=0; fi
+step "Show folder icons off removes the icons and leaves files at the edge" $r
 r=1
-if folder_icon_option alt+u && folder_marks && ((folder_ink > 0 && file_ink == 0)); then r=0; fi
+if folder_icon_option alt+u && folder_icons_visible; then r=0; fi
 step "Use restores the folder icon immediately" $r
 env_file=$(realpath -m "$TEST_WORK/../run/DOpus5/Environment/default")
 dopus_cmd "+LoadEnvironment $(aros_path "$env_file")"
 r=1
 if goto_dir left "$F" && wait_screen "$(scaled 10)" 1 &&
-    folder_marks && ((folder_ink > 0 && file_ink > 0)); then r=0; fi
+    folder_icons_hidden; then r=0; fi
 step "LoadEnvironment remembers the saved icon setting" $r
 r=1
-folder_icon_option alt+s && folder_marks && ((folder_ink > 0 && file_ink == 0)) && r=0
+folder_icon_option alt+s && folder_icons_visible && r=0
 step "restore folder icons for the next tests" $r
 goto_dir left "$W" || step "return the left lister to the wrap fixture" 1
 

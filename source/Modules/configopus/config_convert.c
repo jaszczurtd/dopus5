@@ -1,4 +1,5 @@
 #include "config_lib.h"
+#include <dopus/status_window.h>
 #include "old_config.h"
 
 // Function types
@@ -128,10 +129,10 @@ BOOL LIBFUNC L_ConvertConfig(REG(a0, char *name), REG(a1, struct Screen *parent)
 		// Convert to new configuration
 		if (break_flag == 1)
 		{
-			struct Window *status;
+			OpusStatusWindow status;
 
 			// Show status text
-			status = OpenStatusWindow(0, GetString(locale, MSG_CONVERTING_CONFIGURATION), parent, 0, WINDOW_NO_CLOSE);
+			status = opus_status_open(0, GetString(locale, MSG_CONVERTING_CONFIGURATION), parent, WINDOW_NO_CLOSE);
 
 			// Default basename?
 			if (!basename[0])
@@ -149,7 +150,7 @@ BOOL LIBFUNC L_ConvertConfig(REG(a0, char *name), REG(a1, struct Screen *parent)
 
 			// Close status
 			if (status)
-				CloseConfigWindow(status);
+				opus_status_close(status);
 		}
 	}
 

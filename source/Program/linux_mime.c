@@ -31,10 +31,9 @@ typedef struct
 {
 	struct MinNode node;
 	struct DiskObject *source; // the theme PNG loaded as an icon
-	ULONG *argb;			   // its image, owned by source
+	struct MimeIconPixels pixels;  // owned by source
 	ULONG *argb2;			   // its selected image (icon.library lightens a
 							   // PNG without one), owned by source; 0: none
-	ULONG width, height;
 	char path[1]; // host path of the PNG copy (*.info)
 } MimeIcon;
 
@@ -118,10 +117,10 @@ static MimeIcon *load_image(const char *hostpath)
 	if (source && argb && width && height)
 	{
 		mi->source = source;
-		mi->argb = argb;
+		mi->pixels.argb = argb;
 		mi->argb2 = argb2;
-		mi->width = width;
-		mi->height = height;
+		mi->pixels.width = width;
+		mi->pixels.height = height;
 	}
 	else if (source)
 		FreeDiskObject(source);
@@ -210,7 +209,7 @@ struct DiskObject *named_icon_apply(struct DiskObject *icon, const char *const n
 static struct DiskObject *apply_image(struct DiskObject *icon, const MimeIcon *mi)
 {
 	struct DiskObject *themed;
-	if (!mi || !mi->argb)
+	if (!mi || !mi->pixels.argb)
 		return icon;
 
 	// The icon is already laid out for the screen; a duplicate is not, so it
@@ -228,23 +227,23 @@ static struct DiskObject *apply_image(struct DiskObject *icon, const MimeIcon *m
 				ICONCTRLA_SetImageData2,
 				(IPTR)NULL,
 				ICONCTRLA_SetWidth,
-				mi->width,
+				mi->pixels.width,
 				ICONCTRLA_SetHeight,
-				mi->height,
+				mi->pixels.height,
 				ICONCTRLA_SetARGBImageData1,
-				(IPTR)mi->argb,
+				(IPTR)mi->pixels.argb,
 				ICONCTRLA_SetARGBImageData2,
-				(IPTR)(mi->argb2 ? mi->argb2 : mi->argb),
+				(IPTR)(mi->argb2 ? mi->argb2 : mi->pixels.argb),
 				TAG_END);
-	themed->do_Gadget.Width = mi->width;
-	themed->do_Gadget.Height = mi->height;
+	themed->do_Gadget.Width = mi->pixels.width;
+	themed->do_Gadget.Height = mi->pixels.height;
 	if (GUI->screen_pointer)
 		LayoutIconA(themed, GUI->screen_pointer, 0);
 	FreeCachedDiskObject(icon);
 	return themed;
 }
 
-static struct DiskObject *theme_image_apply(struct DiskObject *icon, const char *hostpath)
+static const MimeIcon *cached_theme_image(const char *hostpath)
 {
 	MimeIcon *mi;
 	ObtainSemaphore(&mime_lock);
@@ -257,7 +256,26 @@ static struct DiskObject *theme_image_apply(struct DiskObject *icon, const char 
 		mimehost_render_loaded(hostpath);
 	}
 	ReleaseSemaphore(&mime_lock);
-	return apply_image(icon, mi);
+	return mi;
+}
+
+static struct DiskObject *theme_image_apply(struct DiskObject *icon, const char *hostpath)
+{
+	return apply_image(icon, cached_theme_image(hostpath));
+}
+
+const struct MimeIconPixels *mime_list_folder_icon(short size)
+{
+	const char *const names[] = {"folder"};
+	char hostpath[600];
+	const MimeIcon *image;
+
+	if (!CyberGfxBase || !mime_ready || !mimehost_named_icon_file_at_size(names, 1, size, hostpath, sizeof(hostpath)))
+		return NULL;
+	image = cached_theme_image(hostpath);
+	if (!image || !image->pixels.argb || image->pixels.width > (ULONG)size || image->pixels.height > (ULONG)size)
+		return NULL;
+	return &image->pixels;
 }
 
 // Keep the full AmigaDOS path: AxRT can truncate a long component when

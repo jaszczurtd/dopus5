@@ -142,6 +142,7 @@ typedef struct _BackdropInfo
 	struct Region *temp_region;
 #ifdef DOPUS_AXRT
 	short lister_sort;	// Arrange By order for unpinned directory icons
+	UBYTE *lister_icon_names;  // Name filter while scanning, protected by objects.lock
 #endif
 } BackdropInfo;
 
@@ -242,6 +243,12 @@ typedef struct
 	PatternInstance pattern;  // Backdrop pattern
 
 	PopUpHandle *popup;
+#ifdef DOPUS_AXRT
+	struct DialogHost *native_window;
+	BOOL native_edit;
+	BOOL native_dirty;
+	unsigned int native_revision;
+#endif
 } GroupData;
 
 #ifndef __amigaos3__
@@ -257,6 +264,10 @@ typedef struct
 #define GETICON_DEFDIR (1 << 6)
 #define GETICON_DEFAULT (1 << 7)
 #define GETICON_REMAP (1 << 8)
+#ifdef DOPUS_AXRT
+	#define GETICON_SKIP_SIDECAR (1 << 9)
+	#define GETICON_KNOWN_DRAWER (1 << 10)
+#endif
 
 #define BIDCMPF_DOUBLECLICK (1 << 0)
 #define BIDCMPF_LISTER (1 << 1)
@@ -286,6 +297,9 @@ void backdrop_free_remap(BackdropInfo *, struct Window *);
 void backdrop_free_info(BackdropInfo *);
 void backdrop_free_list(BackdropInfo *);
 void backdrop_remove_object(BackdropInfo *, BackdropObject *);
+#ifdef DOPUS_AXRT
+void lister_note_icon_name(BackdropInfo *info, const char *name);
+#endif
 void backdrop_scroll_objects(BackdropInfo *, short, short);
 void backdrop_show_objects(BackdropInfo *, UWORD);
 void backdrop_render_object(BackdropInfo *, BackdropObject *, UWORD);

@@ -21,11 +21,62 @@ For more information on Directory Opus for Windows please see:
 
 */
 
+#include <ctype.h>
+
 #include "dopus.h"
 
 void lister_get_device_icons(Lister *, BOOL);
 
 #ifdef DOPUS_AXRT
+	#define LISTER_NAME_FILTER_BYTES 8192
+
+// FindNameI also accepts a match followed by tab or bell in the stored name.
+// Hash only the prefix before those delimiters so such a match is never skipped.
+static unsigned int lister_icon_name_hash(const char *name, const char *end)
+{
+	unsigned int hash = 2166136261u;
+	for (const char *p = name; p != end && *p && *p != '\t' && *p != '\a'; ++p)
+		hash = (hash ^ tolower((unsigned char)*p)) * 16777619u;
+	return hash % (LISTER_NAME_FILTER_BYTES * 8);
+}
+
+void lister_note_icon_name(BackdropInfo *info, const char *name)
+{
+	if (info->lister && info->lister_icon_names)
+	{
+		unsigned int hash = lister_icon_name_hash(name, NULL);
+		info->lister_icon_names[hash / 8] |= 1u << (hash % 8);
+	}
+}
+
+// Avoid a walk of the icon list for names we have never seen in this scan.
+// Removals can leave set bits, so retain FindNameI for possible matches.
+static BackdropObject *lister_find_icon(BackdropInfo *info, char *name)
+{
+	if (info->lister_icon_names)
+	{
+		unsigned int hash = lister_icon_name_hash(name, NULL);
+		if (!(info->lister_icon_names[hash / 8] & (1u << (hash % 8))))
+			return NULL;
+	}
+	return (BackdropObject *)FindNameI(&info->objects.list, name);
+}
+
+static void lister_note_sidecars(UBYTE *names, struct MinList *entries)
+{
+	for (DirEntry *entry = (DirEntry *)entries->mlh_Head; entry->de_Node.dn_Succ;
+		 entry = (DirEntry *)entry->de_Node.dn_Succ)
+	{
+		const char *name = entry->de_Node.dn_Name;
+		char *suffix = isicon(entry->de_Node.dn_Name);
+		if (suffix)
+		{
+			unsigned int hash = lister_icon_name_hash(name, suffix);
+			names[hash / 8] |= 1u << (hash % 8);
+		}
+	}
+}
+
 // Reinsert new icons in the directory's displayed order. Keep saved or dragged
 // icons in place and preserve their stacking order if several overlap.
 BOOL lister_arrange_icons(BackdropInfo *info)
@@ -83,6 +134,8 @@ void lister_get_icons(FunctionHandle *handle, Lister *lister, char *add_name, sh
 	long icons_pending = 0;
 #ifdef DOPUS_AXRT
 	BOOL place_visible = FALSE;
+	UBYTE *name_filter = NULL;
+	UBYTE *sidecar_names = NULL;
 #endif
 
 	// Initialise positions
@@ -125,9 +178,27 @@ void lister_get_icons(FunctionHandle *handle, Lister *lister, char *add_name, sh
 #ifdef DOPUS_AXRT
 	// Give the first screen of a new directory positions as icons arrive.
 	// A reread keeps the current layout until the replacement is ready.
-	lock_listlock(&info->objects, 0);
+	lock_listlock(&info->objects, 1);
 	place_visible = !add_name && IsListEmpty(&info->objects.list);
+	if (!add_name && !info->lister_icon_names && (name_filter = AllocVec(LISTER_NAME_FILTER_BYTES * 2, MEMF_CLEAR)))
+	{
+		info->lister_icon_names = name_filter;
+		for (object = (BackdropObject *)info->objects.list.lh_Head; object->node.ln_Succ;
+			 object = (BackdropObject *)object->node.ln_Succ)
+			lister_note_icon_name(info, object->name);
+	}
 	unlock_listlock(&info->objects);
+
+	// A complete read already includes the .info files, even those hidden
+	// by the list format. Avoid the DOS case-insensitive search for each
+	// missing sidecar in that directory.
+	if (name_filter && (flags & GETICONSF_SHOW) && buffer->buf_HostSigned && buffer->buf_Path[0] != '/' &&
+		!buffer->buf_CustomHandler[0])
+	{
+		sidecar_names = name_filter + LISTER_NAME_FILTER_BYTES;
+		lister_note_sidecars(sidecar_names, &buffer->entry_list);
+		lister_note_sidecars(sidecar_names, &buffer->reject_list);
+	}
 #endif
 
 	// If not adding a specific file, get first entry
@@ -211,7 +282,12 @@ void lister_get_icons(FunctionHandle *handle, Lister *lister, char *add_name, sh
 				lock_listlock(&info->objects, 0);
 
 				// Look for object
-				if ((object = (BackdropObject *)FindNameI(&info->objects.list, name)))
+#ifdef DOPUS_AXRT
+				object = lister_find_icon(info, name);
+#else
+				object = (BackdropObject *)FindNameI(&info->objects.list, name);
+#endif
+				if (object)
 				{
 					// If found, mark as ok
 					object->flags |= BDOF_OK;
@@ -283,8 +359,25 @@ void lister_get_icons(FunctionHandle *handle, Lister *lister, char *add_name, sh
 						// Set appropriate flag
 						object->flags |= BDOF_ICON_VIEW | BDOF_OK;
 
-						// Get object icon
-						backdrop_get_icon(info, object, 0);
+						short icon_flags = 0;
+#ifdef DOPUS_AXRT
+						if (sidecar_names)
+						{
+							unsigned int hash = lister_icon_name_hash(name, NULL);
+							const unsigned char *p = (const unsigned char *)name;
+							// The DOS case-insensitive lookup also folds Latin-1.
+							while (*p && *p < 128)
+								++p;
+							if (!*p && !(sidecar_names[hash / 8] & (1u << (hash % 8))))
+							{
+								icon_flags |= GETICON_SKIP_SIDECAR;
+								if (fent && fent->de_Node.dn_Type == ST_USERDIR && !(fent->de_Flags & ENTF_LINK) &&
+									!(buffer->flags & DWF_ROOT))
+									icon_flags |= GETICON_KNOWN_DRAWER;
+							}
+						}
+#endif
+						backdrop_get_icon(info, object, icon_flags);
 
 						// If no icon, or it's a disk, remove it again
 						if (!object->icon || object->icon->do_Type == WBDISK)
@@ -446,6 +539,16 @@ void lister_get_icons(FunctionHandle *handle, Lister *lister, char *add_name, sh
 		DeleteMsgPort(icon_reply_port);
 		icon_reply_port = 0;
 	}
+
+#ifdef DOPUS_AXRT
+	if (name_filter)
+	{
+		lock_listlock(&info->objects, 1);
+		info->lister_icon_names = NULL;
+		unlock_listlock(&info->objects);
+		FreeVec(name_filter);
+	}
+#endif
 
 	// Free temporary icon list
 	Att_RemList(icon_list, 0);

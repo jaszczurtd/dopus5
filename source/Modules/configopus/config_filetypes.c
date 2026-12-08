@@ -1,7 +1,7 @@
 #include "config_lib.h"
 #include "config_filetypes.h"
 #ifdef DOPUS_AXRT
-BOOL config_filetypes_native(config_filetypes_data *data, short *result);
+BOOL config_filetypes_native(config_filetypes_data *data, char *name, short *result);
 #endif
 
 static BOOL filetypes_saved_size_matches_font(struct Screen *screen, short fontsize)
@@ -52,11 +52,11 @@ short LIBFUNC L_Config_Filetypes(REG(a0, struct Screen *screen),
 	InitListLock(&data->proc_list, 0);
 
 #ifdef DOPUS_AXRT
-	if (!name)
 	{
 		filetype_read_list(data->memory, &data->list_list);
-		if (config_filetypes_native(data, &ret))
+		if (config_filetypes_native(data, name, &ret))
 		{
+			FreeVec(name);
 			Att_RemList(data->filetype_list, REMLIST_FREEDATA);
 			FreeMemHandle(data->memory);
 			FreeVec(data);

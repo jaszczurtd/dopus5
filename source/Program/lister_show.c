@@ -23,6 +23,9 @@ For more information on Directory Opus for Windows please see:
 
 #include "dopus.h"
 #include "misc.h"
+#ifdef DOPUS_AXRT
+	#include "linux_mime.h"
+#endif
 
 #define PEXTRA 8
 
@@ -57,47 +60,18 @@ static struct RastPort *lister_row_bitmap(Lister *, short, short);
 static BOOL builddisplaystring_prop(DirEntry *, Lister *, short, short, BOOL, short, char *);
 
 #ifdef DOPUS_AXRT
-short lister_folder_icon_space(const Lister *lister)
+short lister_folder_icon_space(const Lister *lister, const DirEntry *entry)
 {
-	const struct RastPort *rp = &lister->text_area.rast;
-
-	if ((environment->env->env_lister_flags & ENVLF_NO_FOLDER_ICONS) || rp->TxWidth < 4 || rp->TxHeight < 4)
+	if (!lister->folder_icon || !entry->de_Node.dn_Succ || entry->de_Node.dn_Type < ENTRY_DIRECTORY)
 		return 0;
-	return 2 * rp->TxWidth;
+	// One pixel on the left, six after the icon before the name starts.
+	return lister->folder_icon->width + 7;
 }
 
-short lister_name_icon_padding(const Lister *lister)
+short lister_name_icon_padding(const Lister *lister, const DirEntry *entry)
 {
-	short space = lister_folder_icon_space(lister);
+	short space = lister_folder_icon_space(lister, entry);
 	return lister->cur_buffer->buf_FieldWidth[DISPLAY_NAME] >= space + lister->text_area.rast.TxWidth ? space : 0;
-}
-
-// Draw a folder in the row bitmap using the same foreground pen as the name.
-static void lister_draw_folder_icon(struct RastPort *rp, short x, short y, short space, short right)
-{
-	short width = space - 2;
-	short height = rp->TxHeight;
-	short left, tab, edge, top;
-
-	if (width > height + 3)
-		width = height + 3;
-	if (height > width)
-		height = width;
-
-	left = x + 1;
-	edge = left + width - 1;
-	tab = left + width / 2 - 1;
-	top = y + (rp->TxHeight - height) / 2;
-	if (left < PEXTRA)
-		left = PEXTRA;
-	if (edge > right)
-		edge = right;
-	if (tab > edge)
-		tab = edge;
-	if (left <= edge)
-		RectFill(rp, left, top + 2, edge, top + height - 1);
-	if (left <= tab)
-		RectFill(rp, left, top, tab, top + 1);
 }
 
 static BOOL lister_entry_uses_utf8(DirEntry *entry)
@@ -451,16 +425,12 @@ static void lister_draw_entry(Lister *lister,
 	short row_height = lister->text_area.rect.MaxY - row_top + 1;
 	short row_bottom;
 	BOOL partial = row_height < lister->row_height;
-	BOOL folder_icon = FALSE;
 	short shift = 0, margin = 0;
 	BOOL attributes = sub == 0;
 	BOOL prop = (lister->more_flags & LISTERF_PROP_FONT) != 0;
 	char *display_date = entry->de_Node.dn_Succ ? entry->de_DateBuf : NULL;
 #ifdef DOPUS_AXRT
 	char date[LISTER_DATE_SIZE];
-	short icon_padding = lister_name_icon_padding(lister);
-
-	folder_icon = icon_padding && sub == 0 && entry->de_Node.dn_Succ && entry->de_Node.dn_Type >= ENTRY_DIRECTORY;
 #endif
 
 	if (!partial)
@@ -487,7 +457,8 @@ static void lister_draw_entry(Lister *lister,
 	// Draw UTF-8 a column at a time so byte offsets cannot split a glyph.
 	if (prop
 #ifdef DOPUS_AXRT
-		|| (entry->de_Node.dn_Succ && (lister_entry_uses_utf8(entry) || lister_utf8_string(display_date)))
+		|| lister_name_icon_padding(lister, entry) ||
+		(entry->de_Node.dn_Succ && (lister_entry_uses_utf8(entry) || lister_utf8_string(display_date)))
 #endif
 	)
 	{
@@ -515,7 +486,7 @@ static void lister_draw_entry(Lister *lister,
 		short span[2] = {0, 0};
 		struct RastPort *row = 0;
 
-		if (width > 0 && (margin || partial || folder_icon))
+		if (width > 0 && (margin || partial))
 			row = lister_row_bitmap(lister, width * rp->TxWidth, margin);
 
 		builddisplayrow(entry,
@@ -547,14 +518,6 @@ static void lister_draw_entry(Lister *lister,
 					start = stop;
 				}
 			}
-#ifdef DOPUS_AXRT
-			if (folder_icon && span[1] > span[0])
-				lister_draw_folder_icon(row,
-										PEXTRA + (span[0] - offset) * row->TxWidth,
-										margin,
-										icon_padding,
-										PEXTRA + width * row->TxWidth - 1);
-#endif
 			ClipBlit(row, PEXTRA, margin, rp, x, row_top, width * rp->TxWidth, row_height, 0xc0);
 		}
 		else if (!partial)
@@ -1058,17 +1021,6 @@ static void builddisplayrow(DirEntry *entry,
 			short name_width = buffer->buf_FieldWidth[DISPLAY_NAME];
 
 			// Get length and pointer to name
-#ifdef DOPUS_AXRT
-			if (sub >= 0)
-			{
-				short padding = lister_name_icon_padding(lister);
-				short cells = padding / lister->text_area.rast.TxWidth;
-
-				for (; cells > 0; --cells)
-					DISPLAY_PUT(' ');
-				name_width -= padding;
-			}
-#endif
 			len = name_width / lister->text_area.rast.TxWidth;
 			if ((src_ptr = entry->de_Node.dn_Name))
 			{
@@ -1792,10 +1744,27 @@ static BOOL builddisplaystring_prop(DirEntry *entry,
 			src_ptr = entry->de_Node.dn_Name;
 #ifdef DOPUS_AXRT
 			{
-				short padding = lister_name_icon_padding(lister);
+				short padding = lister_name_icon_padding(lister, entry);
 
-				if (padding && sub == 0 && entry->de_Node.dn_Type >= ENTRY_DIRECTORY)
-					lister_draw_folder_icon(rp, pos, margin, padding, PEXTRA + width - 1);
+				if (padding && sub == 0)
+				{
+					const struct MimeIconPixels *icon = lister->folder_icon;
+					short height = icon->height < lister->row_height ? icon->height : lister->row_height;
+
+					// The cached PNG has ARGB pixels but no screen layout.
+					SetDrMd(rp, JAM1);
+					WritePixelArrayAlpha(icon->argb,
+										 0,
+										 0,
+										 icon->width * sizeof(ULONG),
+										 rp,
+										 pos + 1,
+										 margin + (lister->row_height - height) / 2,
+										 icon->width,
+										 height,
+										 0xffffffff);
+					SetDrMd(rp, JAM2);
+				}
 				text_x += padding;
 				field_width -= padding;
 			}

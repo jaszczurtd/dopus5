@@ -25,31 +25,29 @@ for pic in "alpha.png 0 PNG with an alpha channel" "photo-decoded.ppm 3 JPEG" "i
         "(at ${x:-?},${y:-?}: opaque $opaque worst $worst, clear $clear in $colours colours, part $part worst $worst_part)"
 done
 
-# show_window: the window of Show (smaller than the screen, at its top left)
 show_window() {
-    local w X Y WIDTH HEIGHT SCREEN WINDOW
-    for w in $(xd search --onlyvisible --class '^AxRT_Window$' 2>/dev/null); do
-        eval "$(window_shell "$w")"
-        [[ $X == 0 && $Y == 0 && ${WIDTH:-0} -lt 1280 && ${HEIGHT:-0} -lt 800 ]] && echo "$w" && return 0
+    local w
+    for w in $(xd search --onlyvisible --name 'Image Viewer$' 2>/dev/null); do
+        xprop -id "$w" WM_CLASS | grep -q '"dopus-dialog"' && echo "$w" && return 0
     done
     return 1
 }
 no_show() { ! show_window > /dev/null; }
-# Show draws the colours of a picture without its alpha channel, as on a
-# screen of its own
+# Show draws the picture in a GTK window with its alpha channel.
 for pic in "alpha.png alpha.png 0 PNG" "photo.jpg photo-decoded.ppm 3 JPEG"; do
     read -r file expect tol what <<< "$pic"
     dopus_cmd "+Show $(aros_path "$PICTURES/$file")"
     r=1 found=""
     if wait_until "$(scaled 20)" show_window; then
         pause 1
-        xwd -root -silent 2>/dev/null | xwdtopnm > "$S" 2>/dev/null
-        found=$(python3 "$T/pictures.py" find "$S" "$PICTURES/$expect" 0 0 4 4 "$tol")
-        read -r x y opaque worst _ <<< "$found"
-        [[ $x == 0 && $y == 0 && $worst -le $tol ]] && r=0
-        # a click in the window ends Show
-        xd mousemove 5 5 click 1
-        wait_until "$(scaled 10)" no_show
+        viewer=$(show_window)
+        eval "$(window_shell "$viewer")"
+        xwd -id "$viewer" -silent 2>/dev/null | xwdtopnm > "$S" 2>/dev/null
+        found=$(python3 "$T/pictures.py" find "$S" "$PICTURES/$expect" 0 0 "$WIDTH" "$HEIGHT" "$tol")
+        read -r x y opaque worst clear colours part worst_part <<< "$found"
+        [[ $x != not && -n $worst && $worst -le $tol && ($clear == 0 || $colours == 1) && $worst_part -le 1 ]] && r=0
+        focus_gtk_window "$viewer" && xd key Escape
+        wait_until "$(scaled 10)" no_show || r=1
         pause 1
     fi
     step "Show opens a window with the $what" $r "(${found:-no window})"

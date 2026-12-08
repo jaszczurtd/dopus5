@@ -258,6 +258,10 @@ BackdropObject *backdrop_new_object(BackdropInfo *info, char *name, char *extra,
 	// Set type
 	object->type = type;
 
+#ifdef DOPUS_AXRT
+	lister_note_icon_name(info, object->name);
+#endif
+
 	// Any extra?
 	if (extra)
 	{
@@ -581,7 +585,18 @@ void backdrop_get_icon(BackdropInfo *info, BackdropObject *object, short flags)
 
 					// Get default icon if fails
 					else
-						object->icon = GetProperIcon(object->name, &fake, 0);
+					{
+						ULONG icon_flags = 0;
+#ifdef DOPUS_AXRT
+						if ((flags & GETICON_SKIP_SIDECAR) && !object->sidecar)
+						{
+							icon_flags |= PROPER_ICON_SKIP_FILE;
+							if (flags & GETICON_KNOWN_DRAWER)
+								icon_flags |= PROPER_ICON_KNOWN_DRAWER;
+						}
+#endif
+						object->icon = GetProperIcon(object->name, &fake, icon_flags);
+					}
 
 					// Ended up fake?
 					if (fake)

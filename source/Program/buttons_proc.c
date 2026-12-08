@@ -22,6 +22,10 @@ For more information on Directory Opus for Windows please see:
 */
 
 #include "dopus.h"
+#ifdef DOPUS_AXRT
+	#include "linux_panels.h"
+	#include "../Library/linux_dialog_host.h"
+#endif
 
 #define BUTTONS_FLASH_RATE 500000
 
@@ -312,6 +316,10 @@ IPC_EntryCode(buttons_code)
 					// Activate?
 					if (lmsg->flags && buttons->window)
 						ActivateWindow(buttons->window);
+#ifdef DOPUS_AXRT
+					if (lmsg->flags && buttons->native_window)
+						dialoghost_activate(buttons->native_window);
+#endif
 				}
 				break;
 
@@ -361,6 +369,13 @@ IPC_EntryCode(buttons_code)
 				buttons->editor = 0;
 				if (lmsg->flags)
 					buttons->flags |= BUTTONF_CHANGED;
+#ifdef DOPUS_AXRT
+				if (buttons->native_edit && buttons->window && !(buttons->flags & BUTTONF_TOOLBAR))
+				{
+					buttons->native_edit = FALSE;
+					goto reopen_bank;
+				}
+#endif
 
 				// Break if no window
 				if (!buttons->window)
@@ -403,6 +418,9 @@ IPC_EntryCode(buttons_code)
 
 			// Re-open window
 			case BUTTONEDIT_REOPEN: {
+#ifdef DOPUS_AXRT
+			reopen_bank:;
+#endif
 				BOOL edit = 0;
 
 				// Were we being edited?
@@ -465,6 +483,13 @@ IPC_EntryCode(buttons_code)
 					((Point *)lmsg->data)->x = buttons->window->LeftEdge;
 					((Point *)lmsg->data)->y = buttons->window->TopEdge;
 				}
+#ifdef DOPUS_AXRT
+				else if (lmsg->data && buttons->native_window)
+				{
+					((Point *)lmsg->data)->x = buttons->pos.Left;
+					((Point *)lmsg->data)->y = buttons->pos.Top;
+				}
+#endif
 				break;
 
 			// Refresh window
@@ -684,6 +709,10 @@ IPC_EntryCode(buttons_code)
 			}
 		}
 
+#ifdef DOPUS_AXRT
+		if (!quit_flag && linux_bank_poll(buttons))
+			quit_flag = 1;
+#endif
 		// Check quit flag
 		if (quit_flag)
 		{
@@ -697,6 +726,9 @@ IPC_EntryCode(buttons_code)
 		if (wait_flag)
 			Wait(1 << buttons->ipc->command_port->mp_SigBit | 1 << buttons->app_port->mp_SigBit |
 				 1 << buttons->timer->port->mp_SigBit |
+#ifdef DOPUS_AXRT
+				 (buttons->native_timer ? 1 << buttons->native_timer->port->mp_SigBit : 0) |
+#endif
 				 ((buttons->window) ? 1 << buttons->window->UserPort->mp_SigBit : 0));
 	}
 

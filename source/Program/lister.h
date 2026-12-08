@@ -537,6 +537,7 @@ typedef struct ListerWindow
 	BOOL host_resize_pending;				  // The resize timer has a batched redraw to run
 	BOOL session_panel_reading;
 	struct SessionPanel *session_panel;	 // Present until both panels have finished restoring
+	const struct MimeIconPixels *folder_icon;  // Owned by the Linux icon theme cache
 #endif
 } Lister;
 
@@ -786,8 +787,8 @@ void lister_size_string(struct DirectoryEntry *entry, char *buf, size_t size, ch
 #ifdef DOPUS_AXRT
 	// Most rows of one name in the text view of a lister
 	#define LISTER_NAME_ROWS_MAX 9
-short lister_folder_icon_space(const Lister *);
-short lister_name_icon_padding(const Lister *);
+short lister_folder_icon_space(const Lister *, const struct DirectoryEntry *);
+short lister_name_icon_padding(const Lister *, const struct DirectoryEntry *);
 short lister_name_rows(struct RastPort *rp,
 					   BOOL prop,
 					   short width,

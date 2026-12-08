@@ -297,14 +297,29 @@ column in KB, MB, GB and TB of 1024 bytes (2.6MB, 1.5GB) instead of bytes.
 Many windows open as dialogs of the desktop, drawn by `dopus-dialog`, a GTK
 3 helper in the run directory: the Environment editor (**Other pages...**
 opens the classic editor for the settings it does not show yet), the File
-Types, User Menus, Hotkeys and Scripts lists, Function Editor, Key Finder, About, Disk Info,
-Protect, Select, Search, Execute Command, the progress bar, simple
-requesters (questions, names, confirmations; not those that ask for a
-number, keep a history or browse for a file) and selection lists. Without
-the helper, or when it does not show its window within five seconds, DOpus
-opens its own windows instead. Alt and the underlined letter press a
-button; when two buttons of a dialog mark the same letter, the first keeps
-it.
+Types, User Menus, Hotkeys and Scripts lists, Function Editor, Key Finder,
+About, Disk Info, Protect, Select, Search, Execute Command, the Settings
+clock, progress and status windows, simple requesters and selection lists.
+Requesters can ask for text or an integer, recall previous entries or include
+a file chooser. A selection list can include a directory field and switches.
+Without the helper, DOpus can use its own windows. Alt and the underlined
+letter press a button. When two buttons of a dialog mark the same letter,
+the first keeps it.
+
+Read, ANSIRead, HexRead and SmartRead use a GTK text viewer for local
+files up to 16 MiB. Ctrl+F searches the displayed text, F3 repeats the
+search and Shift+F3 searches backwards. The Hex switch changes the display
+to byte offsets, hexadecimal values and printable characters. Show opens
+PNG, JPEG and other formats that GdkPixbuf can decode and provides zoom
+and fit controls. The original viewer can open IFF pictures and ANIM
+animations. Configure opens the List Format editor in GTK.
+
+With **Linux desktop frames** on, standalone button banks and icon groups
+open in GTK. The bank's Actions menu opens, saves, iconifies or edits the
+bank. Its editor opens the classic bank layout while editing. An icon group
+accepts local files as shortcuts and opens them with a double-click.
+Its Actions menu can snapshot the window or remove selected shortcuts.
+**Arrange Icons** brings up the classic group layout for manual placement.
 
 The Environment editor opens at 900 by 700 pixels, or smaller to fit within
 90% of the monitor's work area. The page list and the settings each show a

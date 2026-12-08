@@ -51,7 +51,7 @@ void backdrop_object_open(BackdropInfo *info,
 	if (object->type == BDO_BAD_DISK)
 	{
 		// Error
-		DisplayBeep(info->window->WScreen);
+		DisplayBeep(info->window ? info->window->WScreen : GUI->screen_pointer);
 		return;
 	}
 
@@ -64,7 +64,7 @@ void backdrop_object_open(BackdropInfo *info,
 		// Is icon busy?
 		if (object->flags & BDOF_BUSY)
 		{
-			DisplayBeep(info->window->WScreen);
+			DisplayBeep(info->window ? info->window->WScreen : GUI->screen_pointer);
 			return;
 		}
 
@@ -156,7 +156,7 @@ void backdrop_object_open(BackdropInfo *info,
 			if (!(lock = Lock(path, ACCESS_READ)))
 			{
 				// Can't open
-				DisplayBeep(info->window->WScreen);
+				DisplayBeep(info->window ? info->window->WScreen : GUI->screen_pointer);
 			}
 
 			// Ok to open

@@ -23,6 +23,9 @@ For more information on Directory Opus for Windows please see:
 
 #include "dopus.h"
 #include <dopus/linux_frames.h>
+#ifdef DOPUS_AXRT
+	#include "linux_panels.h"
+#endif
 
 static void buttons_store_internal(Buttons *buttons, const struct IBox *box);
 
@@ -47,6 +50,10 @@ BOOL buttons_open(Buttons *buttons, struct Screen *screen, short flags)
 	// If button bank is already open, return
 	if (!buttons || buttons->window)
 		return 1;
+#ifdef DOPUS_AXRT
+	if (buttons->native_window)
+		return 1;
+#endif
 
 	// Iconify initially?
 	if (buttons->flags & BUTTONF_ICONIFIED)
@@ -96,6 +103,18 @@ BOOL buttons_open(Buttons *buttons, struct Screen *screen, short flags)
 		buttons->bank->window.columns = 1;
 	if (buttons->bank->window.rows == 0)
 		buttons->bank->window.rows = 1;
+
+#ifdef DOPUS_AXRT
+	if (linux_bank_open(buttons, screen))
+	{
+		if (buttons->flags & BUTTONF_FIRST_TIME)
+		{
+			RunScript(SCRIPT_OPEN_BUTTONS, buttons->bank->window.name);
+			buttons->flags &= ~BUTTONF_FIRST_TIME;
+		}
+		return 1;
+	}
+#endif
 
 	// Borderless or toolbar?
 	if (buttons->bank->window.flags & BTNWF_NO_BORDER || buttons->flags & BUTTONF_TOOLBAR)
@@ -445,6 +464,14 @@ BOOL buttons_open(Buttons *buttons, struct Screen *screen, short flags)
 // Close a button bank
 void buttons_close(Buttons *buttons, short flags)
 {
+#ifdef DOPUS_AXRT
+	if (buttons->native_window)
+	{
+		if (flags & BUTCLOSEF_SCRIPT)
+			RunScript(SCRIPT_CLOSE_BUTTONS, buttons->bank->window.name);
+		linux_bank_close(buttons);
+	}
+#endif
 	// If editor is open, tell it to edit something else
 	if (buttons->editor)
 	{

@@ -23,28 +23,27 @@ rm -f "$LP_LOG" "$DISKS_LOG"
 opened() { [[ -n $(new_windows "$1") ]]; }
 gone() { ! windows_now | grep -qx "$1"; }
 
-# Settings/Clock (first item): its own window, which goes again
-before=$(windows_now)
+# Settings/Clock (first item) opens a desktop dialog.
+clock_window() { gtk_window_named Clock; }
 screen_menu 158 186 52
 r=1; clock=
-if wait_until "$(scaled 10)" opened "$before"; then
-    clock=$(new_windows "$before" | head -n 1)
+if wait_until "$(scaled 10)" clock_window; then
+    clock=$(clock_window)
     pause 1
     screen_menu 158 186 52
     wait_until "$(scaled 10)" gone "$clock" && r=0
 fi
 step "Settings/Clock shows the clock in a window of its own and hides it" $r
 
-# its close button turns it off
-before=$(windows_now)
+# Its Close button turns it off.
 screen_menu 158 186 52
 r=1
-if wait_until "$(scaled 10)" opened "$before"; then
-    clock=$(new_windows "$before" | head -n 1)
-    pause 1
-    eval "$(window_shell "$clock")"
-    xd mousemove $((X + 14)) $((Y + 12)) click 1   # the middle of the close gadget
-    wait_until "$(scaled 10)" gone "$clock" && r=0
+if wait_until "$(scaled 10)" clock_window; then
+    clock=$(clock_window)
+    if focus_gtk_window "$clock"; then
+        xd key alt+c
+        wait_until "$(scaled 10)" gone "$clock" && r=0
+    fi
 fi
 step "the close button of the clock window turns the clock off" $r
 pause 1
@@ -85,7 +84,8 @@ view_pixels() {
     count=$(python3 "$(dirname "${BASH_SOURCE[0]}")/theme.py" count "$TEST_WORK/menus-view.xwd" |
         awk '$1 == "folder" {print $2}')
     [[ -n $count ]] || return 1
-    if [[ $1 == icon ]]; then ((count >= 600)); else ((count == 0)); fi
+    # Name can show a row-sized folder icon; the Icon view has a 48px image.
+    if [[ $1 == icon ]]; then ((count >= 600)); else ((count < 600)); fi
 }
 screen_view_as() (
     local row=$1 before menu sub WINDOW X Y WIDTH HEIGHT

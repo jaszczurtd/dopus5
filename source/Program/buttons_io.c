@@ -22,6 +22,10 @@ For more information on Directory Opus for Windows please see:
 */
 
 #include "dopus.h"
+#include <dopus/status_window.h>
+#ifdef DOPUS_AXRT
+	#include "linux_panels.h"
+#endif
 
 // Save a button bank
 int buttons_save(Buttons *buttons, char *name)
@@ -30,6 +34,9 @@ int buttons_save(Buttons *buttons, char *name)
 
 	// Make window busy
 	buttons_busy(buttons);
+#ifdef DOPUS_AXRT
+	linux_bank_geometry(buttons);
+#endif
 
 	// Update window size
 	if (buttons->window)
@@ -64,6 +71,9 @@ void buttons_saveas(Buttons *buttons)
 
 	// Get current path
 	strcpy(path, buttons->bank->path);
+#ifdef DOPUS_AXRT
+	linux_bank_geometry(buttons);
+#endif
 
 	// Make window busy
 	buttons_busy(buttons);
@@ -107,7 +117,7 @@ int buttons_load(Buttons *buttons, struct Screen *screen, char *name)
 {
 	char path[256];
 	Cfg_ButtonBank *bank = 0;
-	struct Window *status = 0;
+	OpusStatusWindow status = 0;
 
 	// Name supplied?
 	if (name)
@@ -127,10 +137,9 @@ int buttons_load(Buttons *buttons, struct Screen *screen, char *name)
 					   buttons, GetString(&locale, MSG_BUTTONS_SELECT_FILE), path, "DOpus5:Buttons/", FRF_PRIVATEIDCMP))
 	{
 		// Open status window
-		status = OpenStatusWindow(GetString(&locale, MSG_BUTTONS_STATUS_TITLE),
+		status = opus_status_open(GetString(&locale, MSG_BUTTONS_STATUS_TITLE),
 								  GetString(&locale, MSG_BUTTONS_LOADING),
 								  screen,
-								  0,
 								  WINDOW_NO_CLOSE);
 
 		// Load bank
@@ -142,7 +151,7 @@ int buttons_load(Buttons *buttons, struct Screen *screen, char *name)
 		}
 
 		// Close status window
-		CloseConfigWindow(status);
+		opus_status_close(status);
 		status = 0;
 
 		// Display requester
@@ -166,7 +175,7 @@ int buttons_load(Buttons *buttons, struct Screen *screen, char *name)
 	}
 
 	// Close status window
-	CloseConfigWindow(status);
+	opus_status_close(status);
 
 	// Make window unbusy
 	buttons_unbusy(buttons);

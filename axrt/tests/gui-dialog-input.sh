@@ -100,4 +100,30 @@ then
     wait_until 5 reply_is 'button 1' && reply_is 'field 0 4f70656e20b32e747874' && r=0
 fi
 step "Applying an unchanged instruction preserves the original Linux filename bytes" $r
+stop_helper
+
+r=1
+if open_helper 'Enter an integer' <<'FORM'
+title Enter an integer
+okay 1
+cancel-response 0
+button Cancel
+button Apply
+page
+label Number
+value 30
+field 3 0 11 0 256
+show
+FORM
+then
+    xd key ctrl+a BackSpace
+    xd type text
+    xd key Return
+    pause 0.4
+    if ! reply_is 'button 1'; then
+        xd key ctrl+a BackSpace minus 2 3 Return
+        wait_until 5 reply_is 'button 1' && reply_is 'field 0 2d3233' && r=0
+    fi
+fi
+step "A numeric requester rejects text and accepts a signed integer" $r
 finish gui-dialog-input

@@ -40,6 +40,8 @@ modify it under the terms of the AROS Public License version 1.1.
 #include "linux_dialog_host.h"
 #include "linux_dialog_key.h"
 #include "linux_filechooser_protocol.h"
+#include "linux_dialog_viewer.h"
+#include "linux_dialog_panel.h"
 
 #define MAX_BUTTONS 16
 #define MAX_LINE (CHOOSER_PATH_HEX + 16)
@@ -74,6 +76,12 @@ static struct
 	int okay;
 	int progress;
 	int about;
+	gboolean clock;
+	int clock_left, clock_top;
+	struct DialogViewer viewer;
+	struct DialogPanel panel;
+	char viewer_path[CHOOSER_PATH_BYTES];
+	char *viewer_search;
 	unsigned int logo_width, logo_height, logo_frames;
 	GPtrArray *logo;
 	struct FormField fields[DIALOG_FORM_FIELDS_MAX];
@@ -109,6 +117,7 @@ static GQueue pending_matches = G_QUEUE_INIT;
 static guint filter_work;
 static gboolean filter_disconnected;
 static GtkWidget *progress_labels[4], *progress_bars[2];
+static GtkWidget *clock_label;
 static GtkWidget *form_stack;
 static GtkWidget *finder_entry, *finder_status, *finder_typing;
 static GtkTextBuffer *finder_function;
@@ -238,7 +247,8 @@ static gboolean read_request(void)
 		else
 			value = line + strlen(line);
 		if (!strcmp(line, "show"))
-			return req.chooser || req.progress || req.keyfinder || req.count > 0 ||
+			return req.chooser || req.progress || req.keyfinder || req.clock || req.panel.kind ||
+				   (req.viewer.mode && req.viewer_path[0]) || req.count > 0 ||
 				   (req.about && req.logo && req.logo->len == req.logo_frames);
 		if (!strcmp(line, "pid"))
 			req.pid = strtol(value, 0, 10);
@@ -264,6 +274,40 @@ static gboolean read_request(void)
 			req.form_focus = strtoul(value, NULL, 10);
 		else if (!strcmp(line, "progress"))
 			req.progress = atoi(value);
+		else if (!strcmp(line, "clock"))
+			req.clock = sscanf(value, "%d %d", &req.clock_left, &req.clock_top) == 2;
+		else if (!strcmp(line, "viewer"))
+		{
+			if (sscanf(value,
+					   "%d %d %d %d %d %d",
+					   &req.viewer.mode,
+					   &req.viewer.next,
+					   &req.viewer.left,
+					   &req.viewer.top,
+					   &req.viewer.width,
+					   &req.viewer.height) != 6)
+				return FALSE;
+		}
+		else if (!strcmp(line, "viewer-path"))
+		{
+			if (!chooser_decode(req.viewer_path, value, sizeof(req.viewer_path)))
+				return FALSE;
+		}
+		else if (!strcmp(line, "viewer-search"))
+			req.viewer_search = g_strdup(value);
+		else if (!strcmp(line, "panel"))
+		{
+			if (sscanf(value,
+					   "%d %d %d %d %d %d %d",
+					   &req.panel.kind,
+					   &req.panel.columns,
+					   &req.panel.left,
+					   &req.panel.top,
+					   &req.panel.width,
+					   &req.panel.height,
+					   &req.panel.borderless) != 7)
+				return FALSE;
+		}
 		else if (!strcmp(line, "keyfinder"))
 			req.keyfinder = g_strdup(value);
 		else if (!strcmp(line, "about"))
@@ -866,6 +910,16 @@ static gboolean on_input(GIOChannel *ch, GIOCondition cond, gpointer data)
 			append_list_row(line + strlen("list-append "), FALSE);
 		else if (req.progress && g_str_has_prefix(line, "progress-state "))
 			show_progress_state(line + strlen("progress-state "));
+		else if (req.clock && g_str_has_prefix(line, "clock-text "))
+		{
+			char decoded[256];
+			if (chooser_decode(decoded, line + strlen("clock-text "), sizeof(decoded)))
+			{
+				char *text = to_utf8(decoded);
+				gtk_label_set_text(GTK_LABEL(clock_label), text);
+				g_free(text);
+			}
+		}
 		else if (!strcmp(line, "quit"))
 		{
 			g_free(line);
@@ -874,6 +928,8 @@ static gboolean on_input(GIOChannel *ch, GIOCondition cond, gpointer data)
 		}
 		else if (req.keyfinder)
 			finder_update(line);
+		else if (req.panel.kind && g_str_has_prefix(line, "panel-"))
+			dialog_panel_update(dialog, line, to_utf8);
 		g_free(line);
 		return TRUE;
 	}
@@ -1029,6 +1085,8 @@ static void place(GtkWidget *label)
 				GTK_WINDOW(dialog), area.x + MAX(0, area.width - width - 12), area.y + MAX(0, area.height - 226));
 		}
 	}
+	else if (req.clock)
+		gtk_window_move(GTK_WINDOW(dialog), req.clock_left, req.clock_top);
 	else if (!xid)
 		gtk_window_set_position(GTK_WINDOW(dialog), GTK_WIN_POS_CENTER);
 }
@@ -1634,6 +1692,13 @@ static void on_form_response(GtkDialog *widget, int response, gpointer unused)
 		const char *entry_error = NULL;
 		if (dialog_field_is_text(field->kind) && strlen(value) > (size_t)field->maximum)
 			entry_error = "The text is too long.";
+		else if (field->text_options & DIALOG_TEXT_INTEGER)
+		{
+			char *end;
+			long long numeric = g_ascii_strtoll(value, &end, 10);
+			if (end == value || *end || numeric < G_MININT32 || numeric > G_MAXINT32)
+				entry_error = "Enter a whole number between -2147483648 and 2147483647.";
+		}
 		else if ((field->text_options & DIALOG_TEXT_BASENAME) && changed && strpbrk(value, "/:"))
 			entry_error = "Enter a name without '/' or ':'.";
 		else if (host_path && strchr(host_path + 5, ':'))
@@ -1666,6 +1731,70 @@ static void on_form_response(GtkDialog *widget, int response, gpointer unused)
 	fputs(reply->str, stdout);
 	g_string_free(reply, TRUE);
 	answer("button", response);
+}
+
+static gboolean set_form_path(struct FormField *field, GtkEntry *entry, const char *path, gboolean folder)
+{
+	if (!path || !chooser_path_fits(path, field->maximum + 1, folder) || !g_utf8_validate(path, -1, NULL))
+		return FALSE;
+	char *location = g_strdup_printf("ROOT:%s%s", path + 1, folder && !g_str_has_suffix(path, "/") ? "/" : "");
+	gtk_entry_set_text(entry, location);
+	g_free(location);
+	return TRUE;
+}
+
+static void accept_changed_form_path(GtkEntry *entry, gpointer data)
+{
+	struct FormField *field = data;
+	char *initial = to_utf8(field->text);
+	gboolean changed = g_ascii_strcasecmp(gtk_entry_get_text(entry), initial) != 0;
+	g_free(initial);
+	if (changed && req.okay >= 0)
+		gtk_dialog_response(GTK_DIALOG(dialog), req.okay);
+}
+
+static gboolean request_form_path(GtkWidget *entry, GdkDragContext *drag, gint x, gint y, guint time, gpointer unused)
+{
+	(void)x;
+	(void)y;
+	(void)unused;
+	GdkAtom target = gtk_drag_dest_find_target(entry, drag, NULL);
+	if (target == GDK_NONE)
+		return FALSE;
+	gtk_drag_get_data(entry, drag, target, time);
+	return TRUE;
+}
+
+static void drop_form_path(GtkWidget *entry,
+						   GdkDragContext *drag,
+						   gint x,
+						   gint y,
+						   GtkSelectionData *selection,
+						   guint info,
+						   guint time,
+						   gpointer data)
+{
+	(void)x;
+	(void)y;
+	(void)info;
+	struct FormField *field = data;
+	gboolean folder = field->kind == DIALOG_FIELD_DIRECTORY;
+	gchar **uris = gtk_selection_data_get_uris(selection);
+	char *host = NULL;
+	char *path = uris && uris[0] ? g_filename_from_uri(uris[0], &host, NULL) : NULL;
+	if (host && g_ascii_strcasecmp(host, "localhost"))
+		g_clear_pointer(&path, g_free);
+	if (folder && path && !g_file_test(path, G_FILE_TEST_IS_DIR))
+	{
+		char *parent = g_path_get_dirname(path);
+		g_free(path);
+		path = parent;
+	}
+	gboolean accepted = set_form_path(field, GTK_ENTRY(entry), path, folder);
+	gtk_drag_finish(drag, accepted, FALSE, time);
+	g_free(path);
+	g_free(host);
+	g_strfreev(uris);
 }
 
 static void browse_form_path(GtkButton *button, gpointer user_data)
@@ -1712,16 +1841,12 @@ static void browse_form_path(GtkButton *button, gpointer user_data)
 			gtk_file_chooser_set_filename(chooser, path);
 		g_free(path);
 	}
+	gboolean selected = FALSE;
 	if (run_nested(GTK_DIALOG(picker)) == GTK_RESPONSE_ACCEPT)
 	{
 		char *path = gtk_file_chooser_get_filename(GTK_FILE_CHOOSER(picker));
-		if (path && chooser_path_fits(path, field->maximum + 1, folder) && g_utf8_validate(path, -1, NULL))
-		{
-			char *location = g_strdup_printf("ROOT:%s%s", path + 1, folder && !g_str_has_suffix(path, "/") ? "/" : "");
-			gtk_entry_set_text(entry, location);
-			g_free(location);
-		}
-		else
+		selected = set_form_path(field, entry, path, folder);
+		if (!selected)
 		{
 			GtkWidget *error = gtk_message_dialog_new(GTK_WINDOW(picker),
 													  GTK_DIALOG_MODAL,
@@ -1734,6 +1859,8 @@ static void browse_form_path(GtkButton *button, gpointer user_data)
 		g_free(path);
 	}
 	gtk_widget_destroy(picker);
+	if (selected && (field->text_options & DIALOG_TEXT_ACCEPT_PATH))
+		accept_changed_form_path(entry, field);
 }
 
 static void on_list_row_activated(GtkTreeView *view, GtkTreePath *path, GtkTreeViewColumn *column, gpointer unused)
@@ -2585,6 +2712,8 @@ static GtkWidget *build_form(const char *title)
 				else if (field->text_options & DIALOG_TEXT_RIGHT)
 					gtk_entry_set_alignment(GTK_ENTRY(field->input), 1.0);
 				gtk_entry_set_text(GTK_ENTRY(field->input), text);
+				if (field->text_options & DIALOG_TEXT_INTEGER)
+					gtk_entry_set_input_purpose(GTK_ENTRY(field->input), GTK_INPUT_PURPOSE_NUMBER);
 				if (field->text_options & DIALOG_TEXT_HISTORY)
 					g_signal_connect(field->input, "key-press-event", G_CALLBACK(recall_history), field);
 				if (field->text_options & DIALOG_TEXT_READ_ONLY)
@@ -2598,6 +2727,19 @@ static GtkWidget *build_form(const char *title)
 			gtk_grid_attach(GTK_GRID(grid), field->input, column + 1, row, 1, 1);
 			if (field->kind == DIALOG_FIELD_FILE || field->kind == DIALOG_FIELD_DIRECTORY)
 			{
+				if (field->text_options & DIALOG_TEXT_DROP_PATH)
+				{
+					gtk_drag_dest_set(
+						field->input, GTK_DEST_DEFAULT_MOTION | GTK_DEST_DEFAULT_HIGHLIGHT, NULL, 0, GDK_ACTION_COPY);
+					gtk_drag_dest_add_uri_targets(field->input);
+					g_signal_connect(field->input, "drag-drop", G_CALLBACK(request_form_path), NULL);
+					g_signal_connect(field->input, "drag-data-received", G_CALLBACK(drop_form_path), field);
+				}
+				if (field->text_options & DIALOG_TEXT_ACCEPT_PATH)
+				{
+					gtk_entry_set_activates_default(GTK_ENTRY(field->input), FALSE);
+					g_signal_connect(field->input, "activate", G_CALLBACK(accept_changed_form_path), field);
+				}
 				field->browse = gtk_button_new_with_label("Browse...");
 				char *name = g_strdup_printf("Browse %s", gtk_label_get_text(GTK_LABEL(label)));
 				atk_object_set_name(gtk_widget_get_accessible(field->browse), name);
@@ -2883,6 +3025,39 @@ static void build_about(const char *title)
 	g_free(people);
 }
 
+static gboolean clock_position(GtkWidget *window, GdkEventConfigure *event, gpointer unused)
+{
+	(void)event;
+	(void)unused;
+	int left, top;
+	gtk_window_get_position(GTK_WINDOW(window), &left, &top);
+	left = CLAMP(left, 0, 32767);
+	top = CLAMP(top, 0, 32767);
+	if (left != req.clock_left || top != req.clock_top)
+	{
+		req.clock_left = left;
+		req.clock_top = top;
+		printf("position %d\n", left * 65536 + top);
+		fflush(stdout);
+	}
+	return FALSE;
+}
+
+static void build_clock(const char *title)
+{
+	dialog = gtk_dialog_new_with_buttons(title, NULL, 0, "_Close", GTK_RESPONSE_CLOSE, NULL);
+	clock_label = gtk_label_new("");
+	gtk_widget_set_margin_start(clock_label, 12);
+	gtk_widget_set_margin_end(clock_label, 12);
+	gtk_widget_set_margin_top(clock_label, 8);
+	gtk_widget_set_margin_bottom(clock_label, 8);
+	gtk_box_pack_start(GTK_BOX(gtk_dialog_get_content_area(GTK_DIALOG(dialog))), clock_label, TRUE, TRUE, 0);
+	gtk_window_set_resizable(GTK_WINDOW(dialog), FALSE);
+	gtk_dialog_set_default_response(GTK_DIALOG(dialog), GTK_RESPONSE_CLOSE);
+	g_signal_connect(dialog, "response", G_CALLBACK(on_response), NULL);
+	g_signal_connect(dialog, "configure-event", G_CALLBACK(clock_position), NULL);
+}
+
 int main(int argc, char **argv)
 {
 	GIOChannel *input;
@@ -2927,6 +3102,28 @@ int main(int argc, char **argv)
 	else if (req.progress)
 	{
 		build_progress(title);
+		text = NULL;
+	}
+	else if (req.clock)
+	{
+		build_clock(title);
+		text = NULL;
+	}
+	else if (req.viewer.mode)
+	{
+		req.viewer.title = title;
+		req.viewer.path = req.viewer_path;
+		req.viewer.search = req.viewer_search ? to_utf8(req.viewer_search) : NULL;
+		dialog = dialog_viewer_build(&req.viewer, req.charset);
+		g_free((char *)req.viewer.search);
+		if (!dialog)
+			return 1;
+		text = NULL;
+	}
+	else if (req.panel.kind)
+	{
+		req.panel.title = title;
+		dialog = dialog_panel_build(&req.panel);
 		text = NULL;
 	}
 	else if (req.about)
@@ -2995,10 +3192,14 @@ int main(int argc, char **argv)
 	// Size the message and buttons before placing the still hidden window.
 	if (label)
 		gtk_widget_show_all(gtk_bin_get_child(GTK_BIN(dialog)));
-	place(label);
-	gtk_widget_show_all(dialog);
+	if (!req.viewer.mode && !req.panel.kind)
+		place(label);
+	if (!req.panel.kind)
+		gtk_widget_show_all(dialog);
 	gtk_main();
 
+	if (req.panel.kind || req.viewer.mode)
+		gtk_widget_destroy(dialog);
 	g_free(title);
 	g_free(text);
 	g_string_free(req.text, TRUE);
@@ -3019,6 +3220,7 @@ int main(int argc, char **argv)
 			g_ptr_array_unref(req.fields[i].reserved);
 	}
 	g_free(req.keyfinder);
+	g_free(req.viewer_search);
 	g_free(req.form_page);
 	if (req.form_tabs)
 		g_ptr_array_unref(req.form_tabs);

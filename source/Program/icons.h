@@ -44,5 +44,9 @@ struct ArgArray *desktop_selection_argarray(BackdropInfo *info);
 void icon_rename(IPCData *, BackdropInfo *, BackdropObject *);
 
 struct DiskObject *GetProperIcon(char *, short *, ULONG);
+#ifdef DOPUS_AXRT
+	#define PROPER_ICON_SKIP_FILE (1UL << 29)
+	#define PROPER_ICON_KNOWN_DRAWER (1UL << 30)
+#endif
 
 #endif

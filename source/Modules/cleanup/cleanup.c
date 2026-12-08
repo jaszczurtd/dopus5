@@ -22,6 +22,7 @@ For more information on Directory Opus for Windows please see:
 */
 
 #include "cleanup.h"
+#include <dopus/status_window.h>
 
 #include <Program/position.h>
 #include <Program/main_commands.h>
@@ -35,15 +36,14 @@ int LIBFUNC L_Module_Entry(REG(a0, struct List *files),
 						   REG(d0, IPTR mod_id),
 						   REG(d1, EXT_FUNC(func_callback)))
 {
-	struct Window *window;
+	OpusStatusWindow window;
 	APTR memory;
 	BOOL change = 0;
 
 	// Open status window
-	window = OpenStatusWindow(GetString(locale, MSG_CLEANUP_TITLE),
+	window = opus_status_open(GetString(locale, MSG_CLEANUP_TITLE),
 							  GetString(locale, MSG_PLEASE_WAIT),
 							  screen,
-							  0,
 							  WINDOW_NO_CLOSE | WINDOW_NO_ACTIVATE);
 
 	// Tell Opus to save positions out
@@ -206,6 +206,6 @@ int LIBFUNC L_Module_Entry(REG(a0, struct List *files),
 
 	// Close status window
 	if (window)
-		CloseConfigWindow(window);
+		opus_status_close(window);
 	return 1;
 }

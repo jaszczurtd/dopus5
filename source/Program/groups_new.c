@@ -111,6 +111,10 @@ BOOL backdrop_new_group_object(BackdropInfo *info, BackdropObject *object, unsig
 	// If it's a disk, fail
 	if (!object->icon || (flags & BDNF_NO_DISKS && object->icon->do_Type == WBDISK))
 		return 0;
+#ifdef DOPUS_AXRT
+	if (!info->window)
+		return 1;
+#endif
 
 	// Arrange new icon if necessary
 	if (object->flags & BDOF_NO_POSITION)

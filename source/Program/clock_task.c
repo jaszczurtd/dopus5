@@ -28,6 +28,10 @@ For more information on Directory Opus for Windows please see:
 #include <proto/input.h>
 #include <proto/SysInfo.h>
 #include <libraries/SysInfo.h>
+#ifdef DOPUS_AXRT
+	#include "../Library/linux_dialog.h"
+	#include "../Library/linux_dialog_host.h"
+#endif
 
 #define TITLE_ERROR 1
 #define ERROR_TIMEOUT 4
@@ -531,6 +535,7 @@ IPC_EntryCode(clock_proc)
 	BOOL titlebar = FALSE;
 #ifdef DOPUS_AXRT
 	BOOL hidden_mode = FALSE;
+	DialogHost *clock_dialog = NULL;
 #endif
 #if defined(__amigaos3__) && defined(CLOCK_USE_SCREENTITLE)
 	char last_screen_title[TITLE_SIZE] = {0};
@@ -581,6 +586,24 @@ IPC_EntryCode(clock_proc)
 #ifdef DOPUS_AXRT
 						if (!imsg->flags && !(DOPUS_ATOMIC_LOAD(GUI->flags) & GUIF_CLOCK))
 							break;
+						if (clock_dialog)
+							break;
+						if (!imsg->flags && !window)
+						{
+							char program[512], fonts[4];
+							if (linux_dialog_program(program, sizeof(program)))
+							{
+								BOOL latin2 = GetVar("dopus/LinuxFonts", fonts, sizeof(fonts), GVF_GLOBAL_ONLY) > 0 &&
+											  fonts[0] == '1';
+								clock_dialog = dialoghost_clock(
+									program, environment->env->clock_left, environment->env->clock_top, latin2);
+								if (clock_dialog)
+								{
+									update = TRUE;
+									break;
+								}
+							}
+						}
 #endif
 
 						// Not already open?
@@ -780,6 +803,11 @@ IPC_EntryCode(clock_proc)
 					case IPC_HIDE:
 						// D(bug("IPC_HIDE received\n"));
 
+#ifdef DOPUS_AXRT
+						dialoghost_stop(clock_dialog);
+						clock_dialog = NULL;
+#endif
+
 						// Close window if it's open
 						if (window)
 						{
@@ -897,6 +925,28 @@ IPC_EntryCode(clock_proc)
 					update = 1;
 				}
 
+#ifdef DOPUS_AXRT
+				while (clock_dialog)
+				{
+					int value;
+					int event = dialoghost_poll(clock_dialog, 0, &value);
+					if (event == DIALOGHOST_NONE)
+						break;
+					if (event == DIALOGHOST_POSITION)
+					{
+						environment->env->clock_left = (unsigned int)value >> 16;
+						environment->env->clock_top = (unsigned short)value;
+					}
+					else if (event == DIALOGHOST_CODE || event == DIALOGHOST_GONE)
+					{
+						dialoghost_stop(clock_dialog);
+						clock_dialog = NULL;
+						if (DOPUS_ATOMIC_LOAD(GUI->flags) & GUIF_CLOCK)
+							IPC_Command(&main_ipc, MAINCMD_COMMAND, MENU_CLOCK, 0, 0, 0);
+					}
+				}
+#endif
+
 				//// Update clock?
 				if (update)
 				{
@@ -920,7 +970,11 @@ IPC_EntryCode(clock_proc)
 					}
 
 					// Valid window?
-					if (window || titlebar)
+					if (window || titlebar
+#ifdef DOPUS_AXRT
+						|| clock_dialog
+#endif
+					)
 					{
 						BOOL show_seconds = TRUE;
 
@@ -945,6 +999,11 @@ IPC_EntryCode(clock_proc)
 							show_seconds = FALSE;
 #endif
 						clock_build_title_text(&date, datebuf, titlebuf, show_seconds);
+
+#ifdef DOPUS_AXRT
+						if (clock_dialog)
+							dialoghost_clock_update(clock_dialog, titlebuf);
+#endif
 
 #if defined(__amigaos3__) && defined(CLOCK_USE_SCREENTITLE)
 						if (titlebar && GUI->screen_pointer)
@@ -1115,6 +1174,9 @@ IPC_EntryCode(clock_proc)
 			}
 
 			// Close window if it's open
+#ifdef DOPUS_AXRT
+			dialoghost_stop(clock_dialog);
+#endif
 			if (window)
 			{
 				// Remove AppWindow

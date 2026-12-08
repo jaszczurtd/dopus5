@@ -24,6 +24,7 @@ For more information on Directory Opus for Windows please see:
 */
 
 #include "dopus.h"
+#include <dopus/status_window.h>
 #include "scripts.h"
 
 #include <libraries/multiuser.h>
@@ -1682,7 +1683,7 @@ IPC_EntryCode(environment_proc)
 	IPCData *ipc;
 	env_packet *packet = 0;
 	char *path;
-	struct Window *status = 0;
+	OpusStatusWindow status = 0;
 	ULONG change, change_flags[2] = {0, 0};
 	BOOL reopen = 0, old = 0, need_reset = 0, locked = 0;
 	struct SemaphoreMessage load_request;
@@ -1861,13 +1862,13 @@ IPC_EntryCode(environment_proc)
 				short err;
 
 				// Open status
-				status = OpenStatusWindow(
-					0, GetString(&locale, MSG_ENVIRONMENT_SAVING), GUI->screen_pointer, 0, WINDOW_NO_CLOSE);
+				status = opus_status_open(
+					0, GetString(&locale, MSG_ENVIRONMENT_SAVING), GUI->screen_pointer, WINDOW_NO_CLOSE);
 
 				// Save file
 				if ((err = environment_save(environment, path, save_layout, 0)))
 				{
-					error_saving(err, status, MSG_ERROR_SAVING_ENV, 0);
+					error_saving(err, opus_status_parent(status, GUI->window), MSG_ERROR_SAVING_ENV, 0);
 				}
 				break;
 			}
@@ -1893,8 +1894,8 @@ IPC_EntryCode(environment_proc)
 
 				// Open status
 				if (!status)
-					status = OpenStatusWindow(
-						0, GetString(&locale, MSG_ENVIRONMENT_SAVING), GUI->screen_pointer, 0, WINDOW_NO_CLOSE);
+					status = opus_status_open(
+						0, GetString(&locale, MSG_ENVIRONMENT_SAVING), GUI->screen_pointer, WINDOW_NO_CLOSE);
 
 				// Try to save with new name
 				if ((err = environment_save(environment, path, save_layout, 0)) == 0)
@@ -1904,7 +1905,7 @@ IPC_EntryCode(environment_proc)
 				}
 
 				// Show error
-				if (!(error_saving(err, status, MSG_ERROR_SAVING_ENV, 1)))
+				if (!(error_saving(err, opus_status_parent(status, GUI->window), MSG_ERROR_SAVING_ENV, 1)))
 					break;
 			}
 			break;
@@ -1915,7 +1916,7 @@ IPC_EntryCode(environment_proc)
 	}
 
 	// Close status window
-	CloseConfigWindow(status);
+	opus_status_close(status);
 
 	// Close progress indicator
 	if (progress)

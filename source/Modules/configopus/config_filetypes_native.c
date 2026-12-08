@@ -311,7 +311,7 @@ static void edit_icon_menu(config_filetypes_data *data, Cfg_Filetype *type, BOOL
 	}
 }
 
-static BOOL edit_type(config_filetypes_data *data, Cfg_Filetype *copy, BOOL *interrupted)
+static BOOL edit_type(config_filetypes_data *data, Cfg_Filetype *copy, BOOL *interrupted, BOOL *shown)
 {
 	const char *const buttons[] = {"_Cancel", "_Apply", "Ac_tions...", "_Recognition...", "Icon _Menu..."};
 	char name[sizeof(copy->type.name)], id[sizeof(copy->type.id)], priority[32], icon[1024];
@@ -343,6 +343,7 @@ static BOOL edit_type(config_filetypes_data *data, Cfg_Filetype *copy, BOOL *int
 	while (!*interrupted)
 	{
 		int answer = linux_dialog_ipc_form(data->ipc, &form, values, capacities);
+		*shown |= answer >= 0 || answer == LINUX_DIALOG_INTERRUPTED;
 		if (answer == LINUX_DIALOG_INTERRUPTED)
 			*interrupted = TRUE;
 		if (answer <= 0)
@@ -399,7 +400,11 @@ static const char *filetype_name_problem(config_filetypes_data *data, const char
 	return NULL;
 }
 
-static BOOL replace_type(config_filetypes_data *data, Cfg_Filetype *original, BOOL duplicate, BOOL *interrupted)
+static BOOL replace_type(config_filetypes_data *data,
+						 Cfg_Filetype *original,
+						 BOOL duplicate,
+						 BOOL *interrupted,
+						 BOOL *shown)
 {
 	Cfg_Filetype *copy = original ? CopyFiletype(original, data->memory) : NewFiletype(data->memory);
 	if (!copy)
@@ -412,7 +417,7 @@ static BOOL replace_type(config_filetypes_data *data, Cfg_Filetype *original, BO
 	{
 		const char *problem;
 
-		if (!edit_type(data, copy, interrupted))
+		if (!edit_type(data, copy, interrupted, shown))
 		{
 			FreeFiletype(copy);
 			return FALSE;
@@ -458,13 +463,80 @@ static BOOL replace_type(config_filetypes_data *data, Cfg_Filetype *original, BO
 	return TRUE;
 }
 
-BOOL config_filetypes_native(config_filetypes_data *data, short *result)
+static Cfg_Filetype *native_find_type(config_filetypes_data *data, const char *name)
+{
+	if (!data->filetype_list)
+		return NULL;
+	for (Att_Node *node = (Att_Node *)data->filetype_list->list.lh_Head; node->node.ln_Succ;
+		 node = (Att_Node *)node->node.ln_Succ)
+	{
+		Cfg_Filetype *type = ((FiletypeNode *)node->data)->type;
+		if (!stricmp(type->type.name, name) || !stricmp(type->list->path, name))
+			return type;
+	}
+	return NULL;
+}
+
+BOOL config_filetypes_native(config_filetypes_data *data, char *name, short *result)
 {
 	const char *const buttons[] = {"_Cancel", "_Save", "_Edit", "_Add", "_Duplicate", "S_tore", "_Remove"};
 	BOOL shown = FALSE, interrupted = FALSE;
 	int selected = 0, retries = 0;
 
 	filetype_build_list(data);
+	if (name && *name)
+	{
+		BOOL path = strpbrk(name, ":/") != NULL;
+		Cfg_Filetype *type = native_find_type(data, name);
+		Cfg_FiletypeList *import = NULL;
+		if (!type && path)
+		{
+			import = ReadFiletypes(name, data->memory);
+			if (import && !IsListEmpty(&import->filetype_list))
+			{
+				int size = snprintf(import->path, sizeof(import->path), "DOpus5:Filetypes/%s", FilePart(name));
+				BPTR existing = size >= 0 && (size_t)size < sizeof(import->path) ? Lock(import->path, ACCESS_READ) : 0;
+				if (existing)
+				{
+					BPTR requested = Lock(name, ACCESS_READ);
+					if (requested && SameLock(existing, requested) == LOCK_SAME)
+						type = native_find_type(data, import->path);
+					UnLock(requested);
+					UnLock(existing);
+				}
+				else if (size >= 0 && (size_t)size < sizeof(import->path))
+				{
+					AddTail(&data->list_list, &import->node);
+					type = (Cfg_Filetype *)import->filetype_list.lh_Head;
+				}
+			}
+			if (import && !import->node.ln_Succ)
+			{
+				FreeFiletypeList(import);
+				import = NULL;
+			}
+			if (!type && !import)
+				type = native_find_type(data, FilePart(name));
+		}
+		if (type)
+		{
+			data->change = replace_type(data, type, FALSE, &interrupted, &shown);
+			if (import && shown && !interrupted)
+			{
+				import->flags = FTLISTF_CHANGED;
+				data->change = TRUE;
+			}
+			if (data->change)
+				filetype_build_list(data);
+			if (!shown && import)
+			{
+				Remove(&import->node);
+				FreeFiletypeList(import);
+			}
+			if (!shown)
+				return FALSE;
+		}
+	}
 	while (!interrupted && data->filetype_list)
 	{
 		int count = Att_NodeCount(data->filetype_list), index = 0;
@@ -504,7 +576,8 @@ BOOL config_filetypes_native(config_filetypes_data *data, short *result)
 		Cfg_Filetype *type = row ? ((FiletypeNode *)row->data)->type : NULL;
 		BOOL changed = FALSE;
 		if (answer == TYPES_ADD || (type && (answer == TYPES_EDIT || answer == TYPES_DUPLICATE)))
-			changed = replace_type(data, answer == TYPES_ADD ? NULL : type, answer == TYPES_DUPLICATE, &interrupted);
+			changed =
+				replace_type(data, answer == TYPES_ADD ? NULL : type, answer == TYPES_DUPLICATE, &interrupted, &shown);
 		else if (type && (answer == TYPES_STORE || answer == TYPES_REMOVE))
 		{
 			if (answer == TYPES_STORE)

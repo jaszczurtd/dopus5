@@ -35,6 +35,8 @@ typedef struct DialogHost DialogHost;
 #define DIALOGHOST_ITEM 10	 /* one item of a list field */
 #define DIALOGHOST_LOOKUP 11 /* a key description for Key Finder */
 #define DIALOGHOST_RAWKEY 12 /* captured raw code (high word) and qualifiers (low word) */
+#define DIALOGHOST_POSITION 13 /* window coordinates in *value (left and top) */
+#define DIALOGHOST_GEOMETRY 14 /* left, top, width, height in path */
 #define DIALOGHOST_GONE 4	 /* the helper ended without an answer */
 
 /* Is program (a host path) a file DOpus may run? */
@@ -69,6 +71,57 @@ struct DialogChooser
 };
 
 DialogHost *dialoghost_choose(const char *program, const struct DialogChooser *choice);
+enum DialogViewerMode {
+	DIALOG_VIEW_TEXT = 1,
+	DIALOG_VIEW_ANSI,
+	DIALOG_VIEW_HEX,
+	DIALOG_VIEW_AUTO,
+	DIALOG_VIEW_IMAGE,
+};
+
+struct DialogViewer
+{
+	const char *title, *path, *search;
+	int mode, next, latin2;
+	int left, top, width, height;
+};
+
+DialogHost *dialoghost_viewer(const char *program, const struct DialogViewer *viewer);
+
+enum DialogPanelKind { DIALOG_PANEL_BANK = 1, DIALOG_PANEL_GROUP };
+enum DialogPanelAction {
+	DIALOG_PANEL_CLOSE = 1,
+	DIALOG_PANEL_EDIT,
+	DIALOG_PANEL_SAVE,
+	DIALOG_PANEL_SAVE_AS,
+	DIALOG_PANEL_OPEN,
+	DIALOG_PANEL_ICONIFY,
+	DIALOG_PANEL_SNAPSHOT,
+	DIALOG_PANEL_REMOVE,
+	DIALOG_PANEL_SELECT_ALL,
+	DIALOG_PANEL_RESET_SELECTION,
+	DIALOG_PANEL_REFRESH,
+	DIALOG_PANEL_DROP,
+};
+enum DialogPanelButton { DIALOG_PANEL_PRIMARY, DIALOG_PANEL_SECONDARY, DIALOG_PANEL_MIDDLE, DIALOG_PANEL_SELECT };
+#define DIALOG_PANEL_ITEM_BITS 18
+#define DIALOG_PANEL_ITEM_LIMIT (1U << DIALOG_PANEL_ITEM_BITS)
+#define DIALOG_PANEL_REVISION_LIMIT (1U << (31 - DIALOG_PANEL_ITEM_BITS - 2))
+
+struct DialogPanel
+{
+	const char *title;
+	int kind, columns, left, top, width, height, borderless, latin2;
+};
+
+struct DialogPanelItem
+{
+	const char *label, *icon, *file;
+};
+
+DialogHost *dialoghost_panel(const char *program, const struct DialogPanel *panel);
+int dialoghost_panel_items(DialogHost *dialog, const struct DialogPanelItem *items, int count, unsigned int revision);
+int dialoghost_panel_title(DialogHost *dialog, const char *title);
 int dialoghost_read(DialogHost *d, int timeout_ms, int *value, char *path, unsigned long capacity);
 void dialoghost_filter_reply(DialogHost *d, int success);
 
@@ -133,6 +186,9 @@ enum DialogTextOption {
 	DIALOG_TEXT_HISTORY = 32,
 	DIALOG_TEXT_SAVE_FILE = 64,			 /* Browse for an output path in a file field */
 	DIALOG_TEXT_CONFIRM_IN_CALLER = 128, /* Confirm the final path when the form is accepted. */
+	DIALOG_TEXT_INTEGER = 256,
+	DIALOG_TEXT_DROP_PATH = 512,
+	DIALOG_TEXT_ACCEPT_PATH = 1024,
 };
 
 struct DialogForm
@@ -175,6 +231,10 @@ struct DialogProgress
 
 DialogHost *dialoghost_progress(const char *program, const char *title, unsigned long parent, int cancel, int latin2);
 int dialoghost_progress_update(DialogHost *dialog, const struct DialogProgress *progress);
+
+DialogHost *dialoghost_clock(const char *program, int left, int top, int latin2);
+void dialoghost_clock_update(DialogHost *dialog, const char *text);
+
 struct DialogAbout
 {
 	const char *title, *info, *credits;

@@ -318,9 +318,14 @@ load_bank() {
     wait_until "$(scaled 20)" test_bank_window "$name"
 }
 test_bank_window() {
-    local g
+    local g panel
     read -r -a g <<< "$(named_window "^$1\$")"
-    [[ ${#g[@]} == 5 ]] && printf 'WINDOW=%s\nX=%s\nY=%s\nWIDTH=%s\nHEIGHT=%s\n' "${g[@]}"
+    if [[ ${#g[@]} == 5 ]]; then
+        printf 'WINDOW=%s\nX=%s\nY=%s\nWIDTH=%s\nHEIGHT=%s\n' "${g[@]}"
+        return
+    fi
+    panel=$(gtk_window_named "$1")
+    [[ -n $panel ]] && xprop -id "$panel" WM_WINDOW_ROLE | grep -q 'dopus-button-bank' && window_shell "$panel"
 }
 no_test_bank_window() { ! test_bank_window "$1" > /dev/null; }
 close_bank() {
@@ -398,6 +403,11 @@ close_reader() {
         wait_screen "$(scaled 10)" 1
         f=$(xd search --onlyvisible --name "$1" 2>/dev/null | head -n 1)
         [[ -n $f ]] || continue
+        if xprop -id "$f" WM_CLASS | grep -q '"dopus-dialog"'; then
+            focus_gtk_window "$f" && xd key Escape
+            wait_until "$(scaled 5)" window_closed "$f"
+            continue
+        fi
         eval "$(window_shell "$f")"
         xd mousemove $((X + WIDTH / 2)) $((Y + HEIGHT / 2)) click 1; pause 0.8
         guard && xd key q

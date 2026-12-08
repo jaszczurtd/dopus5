@@ -25,6 +25,7 @@ For more information on Directory Opus for Windows please see:
 #include <stdlib.h>
 
 #include "dopus.h"
+#include <dopus/status_window.h>
 #include "scripts.h"
 #ifdef DOPUS_AXRT
 	#include "linux_launch.h"
@@ -808,15 +809,13 @@ IPC_EntryCode(misc_proc)
 
 		// Cookie#1
 		case LISTER_COOKIE: {
-			struct Window *window;
-
-			// Show cookie
-			if ((window = OpenStatusWindow(
-					 0, "Meaningful number of windows reached.", GUI->screen_pointer, 0, WINDOW_NO_CLOSE)))
+			OpusStatusWindow status =
+				opus_status_open(0, "Meaningful number of windows reached.", GUI->screen_pointer, WINDOW_NO_CLOSE);
+			if (status)
 			{
 				// Wait for a few seconds and close window
 				Delay(5 * 50);
-				CloseConfigWindow(window);
+				opus_status_close(status);
 			}
 		}
 		break;
@@ -905,15 +904,13 @@ IPC_EntryCode(misc_proc)
 
 		// A cookie
 		case COOKIE_2: {
-			struct Window *window;
-
-			// Open wanky status window
-			if ((window =
-					 OpenStatusWindow(0, "Good! :-)", GUI->screen_pointer, 0, WINDOW_NO_CLOSE | WINDOW_NO_ACTIVATE)))
+			OpusStatusWindow status =
+				opus_status_open(0, "Good! :-)", GUI->screen_pointer, WINDOW_NO_CLOSE | WINDOW_NO_ACTIVATE);
+			if (status)
 			{
 				// Wait a bit and then close it
 				Delay(100);
-				CloseWindow(window);
+				opus_status_close(status);
 			}
 		}
 		break;

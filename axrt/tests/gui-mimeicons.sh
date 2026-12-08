@@ -26,6 +26,7 @@ binary_file "$M/blob.bin" 3000
 # a new lister in icon mode with default settings; the two listers of the other
 # tests stay as they are
 before=$(xd search --onlyvisible --name "" 2>/dev/null | sort)
+theme_counts > "$TEST_WORK/mime-before.counts"
 # new_lister: a window larger than 200x200 that was not there before the
 # command; sets win and its geometry
 new_lister() {
@@ -87,18 +88,20 @@ if [[ -n $win ]]; then
     # close gadget in the top left corner
     xd mousemove $((wx + 16)) $((wy + 16)) click 1; pause 2
 fi
-xwd -root -silent > "$shot"
-left=$(python3 "$T/theme.py" count "$shot" |
-    awk -v want="$MIME_ICONS" 'index(want, " " $1 " ") && $2 > 0 { printf " %s:%s", $1, $2 }')
-step "icon lister closed" "$([[ -z $left ]] && alive && echo 0 || echo 1)" "(theme icons still shown:$left)"
+left=$(theme_counts | awk -v want="$MIME_ICONS" '
+    FILENAME != "-" { before[$1] = $2; next }
+    index(want, " " $1 " ") && $2 > before[$1] { printf " %s:%s", $1, $2 - before[$1] }
+' "$TEST_WORK/mime-before.counts" -)
+step "icon lister closed" "$([[ -z $left ]] && ! xwininfo -id "$win" >/dev/null 2>&1 && alive && echo 0 || echo 1)" +    "(new theme pixels still shown:$left)"
 
 # Two differently coloured icons mark the ends of a directory taller than
 # the viewport. The scrollbar and the window chrome cannot satisfy the test.
 W=$TEST_WORK/icon-wheel
 rm -rf "$W"; mkdir -p "$W"
 for n in $(seq -w 1 96); do mkdir "$W/middle-$n"; done
-touch "$W/a-first" "$W/z-last"
-cp "$THEME/48x48/mimetypes/image-x-generic.png" "$W/a-first.info"
+mkdir "$W/a-first"
+touch "$W/z-last"
+cp "$THEME/48x48/mimetypes/image-x-generic.png" "$W/a-first.INFO"
 cp "$THEME/48x48/mimetypes/application-x-executable.png" "$W/z-last.info"
 wheel_end_visible() {
     xwd -silent -id "$win" > "$shot" &&
