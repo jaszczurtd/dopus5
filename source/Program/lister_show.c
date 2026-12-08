@@ -57,6 +57,49 @@ static struct RastPort *lister_row_bitmap(Lister *, short, short);
 static BOOL builddisplaystring_prop(DirEntry *, Lister *, short, short, BOOL, short, char *);
 
 #ifdef DOPUS_AXRT
+short lister_folder_icon_space(const Lister *lister)
+{
+	const struct RastPort *rp = &lister->text_area.rast;
+
+	if ((environment->env->env_lister_flags & ENVLF_NO_FOLDER_ICONS) || rp->TxWidth < 4 || rp->TxHeight < 4)
+		return 0;
+	return 2 * rp->TxWidth;
+}
+
+short lister_name_icon_padding(const Lister *lister)
+{
+	short space = lister_folder_icon_space(lister);
+	return lister->cur_buffer->buf_FieldWidth[DISPLAY_NAME] >= space + lister->text_area.rast.TxWidth ? space : 0;
+}
+
+// Draw a folder in the row bitmap using the same foreground pen as the name.
+static void lister_draw_folder_icon(struct RastPort *rp, short x, short y, short space, short right)
+{
+	short width = space - 2;
+	short height = rp->TxHeight;
+	short left, tab, edge, top;
+
+	if (width > height + 3)
+		width = height + 3;
+	if (height > width)
+		height = width;
+
+	left = x + 1;
+	edge = left + width - 1;
+	tab = left + width / 2 - 1;
+	top = y + (rp->TxHeight - height) / 2;
+	if (left < PEXTRA)
+		left = PEXTRA;
+	if (edge > right)
+		edge = right;
+	if (tab > edge)
+		tab = edge;
+	if (left <= edge)
+		RectFill(rp, left, top + 2, edge, top + height - 1);
+	if (left <= tab)
+		RectFill(rp, left, top, tab, top + 1);
+}
+
 static BOOL lister_entry_uses_utf8(DirEntry *entry)
 {
 	NetworkInfo *network = NULL;
@@ -76,7 +119,7 @@ void lister_display_dir(Lister *lister)
 {
 	short delta = 0, top_line, bottom_line;
 	short count;
-	short y_pos = 0;
+	short y_pos, visible_rows;
 	short draw_width, draw_x_pos, draw_offset;
 	short line, sub = 0;
 	long index;
@@ -95,6 +138,7 @@ void lister_display_dir(Lister *lister)
 
 	// Get current buffer
 	buffer = lister->cur_buffer;
+	visible_rows = lister_visible_rows(lister);
 
 	// Lock current buffer
 	buffer_lock(buffer, FALSE);
@@ -103,7 +147,7 @@ void lister_display_dir(Lister *lister)
 	if (buffer->buf_OldVertOffset == -1)
 	{
 		top_line = 0;
-		bottom_line = lister->text_height;
+		bottom_line = visible_rows;
 
 		// Update title
 		if (lister->more_flags & LISTERF_TITLE)
@@ -130,15 +174,16 @@ void lister_display_dir(Lister *lister)
 		// Scroll down; new lines appear at the bottom
 		else
 		{
+			// The old partial row must also be drawn at its new height.
 			top_line = lister->text_height - delta;
-			bottom_line = lister->text_height;
+			bottom_line = visible_rows;
 		}
 
 		// Scroll more than full page or not at all?
 		if (ABS(delta) >= lister->text_height)
 		{
 			top_line = 0;
-			bottom_line = lister->text_height;
+			bottom_line = visible_rows;
 			delta = 0;
 		}
 	}
@@ -284,7 +329,7 @@ void lister_display_dir(Lister *lister)
 
 				// Redraw the whole display
 				top_line = 0;
-				bottom_line = lister->text_height;
+				bottom_line = visible_rows;
 				delta = 0;
 				draw_width = lister->text_width;
 				draw_x_pos = lister->text_area.rect.MinX;
@@ -296,15 +341,11 @@ void lister_display_dir(Lister *lister)
 	// If we're scrolling down, move to the first entry we actually have to draw
 	if (delta > 0)
 	{
-		for (count = 0; count < lister->text_height - delta && entry->de_Node.dn_Succ; count++)
+		for (count = 0; count < top_line && entry->de_Node.dn_Succ; count++)
 			lister_next_line(&entry, &sub, &index);
-
-		// Start printing at the bottom
-		y_pos = lister->text_area.box.Height - (lister->row_height * delta);
 	}
 
-	// Add window top offset on
-	y_pos += lister->text_area.rect.MinY + lister->text_area.font->tf_Baseline;
+	y_pos = lister->text_area.rect.MinY + lister->text_area.font->tf_Baseline + top_line * lister->row_height;
 
 	// Non-proportional font?
 	if (!(lister->more_flags & LISTERF_PROP_FONT))
@@ -348,13 +389,14 @@ void lister_display_dir(Lister *lister)
 // Called from LISTER PROCESS
 void display_entry(DirEntry *entry, Lister *lister, int position)
 {
-	short width = lister->text_width, offset = 0, sub, lines;
+	short width = lister->text_width, offset = 0, sub, lines, visible_rows;
 	DirBuffer *buffer = lister->cur_buffer;
 	long index = buffer->buf_VertOffset + position;
 
 	// If iconified or in icon view, return
 	if (!lister_valid_window(lister) || (lister->flags & LISTERF_VIEW_ICONS))
 		return;
+	visible_rows = lister_visible_rows(lister);
 
 	// Non-proportional font?
 	if (!(lister->more_flags & LISTERF_PROP_FONT))
@@ -372,7 +414,7 @@ void display_entry(DirEntry *entry, Lister *lister, int position)
 	{
 		int row = position + sub;
 
-		if (row < 0 || row >= lister->text_height)
+		if (row < 0 || row >= visible_rows)
 			continue;
 
 		// Display entry
@@ -406,14 +448,24 @@ static void lister_draw_entry(Lister *lister,
 {
 	struct RastPort *rp = &lister->text_area.rast;
 	short row_top = y - rp->TxBaseline;
-	short row_bottom = row_top + lister->row_height - 1;
+	short row_height = lister->text_area.rect.MaxY - row_top + 1;
+	short row_bottom;
+	BOOL partial = row_height < lister->row_height;
+	BOOL folder_icon = FALSE;
 	short shift = 0, margin = 0;
 	BOOL attributes = sub == 0;
 	BOOL prop = (lister->more_flags & LISTERF_PROP_FONT) != 0;
 	char *display_date = entry->de_Node.dn_Succ ? entry->de_DateBuf : NULL;
 #ifdef DOPUS_AXRT
 	char date[LISTER_DATE_SIZE];
+	short icon_padding = lister_name_icon_padding(lister);
+
+	folder_icon = icon_padding && sub == 0 && entry->de_Node.dn_Succ && entry->de_Node.dn_Type >= ENTRY_DIRECTORY;
 #endif
+
+	if (!partial)
+		row_height = lister->row_height;
+	row_bottom = row_top + row_height - 1;
 
 	// Set pen colours
 	setdispcol(entry, lister, index);
@@ -452,7 +504,7 @@ static void lister_draw_entry(Lister *lister,
 					 x,
 					 row_top,
 					 pixel_width,
-					 lister->row_height,
+					 row_height,
 					 0xc0);
 		}
 	}
@@ -461,7 +513,10 @@ static void lister_draw_entry(Lister *lister,
 	else
 	{
 		short span[2] = {0, 0};
-		struct RastPort *row = (margin && width > 0) ? lister_row_bitmap(lister, width * rp->TxWidth, margin) : 0;
+		struct RastPort *row = 0;
+
+		if (width > 0 && (margin || partial || folder_icon))
+			row = lister_row_bitmap(lister, width * rp->TxWidth, margin);
 
 		builddisplayrow(entry,
 						lister->display_buf,
@@ -492,9 +547,17 @@ static void lister_draw_entry(Lister *lister,
 					start = stop;
 				}
 			}
-			ClipBlit(row, PEXTRA, margin, rp, x, row_top, width * rp->TxWidth, lister->row_height, 0xc0);
+#ifdef DOPUS_AXRT
+			if (folder_icon && span[1] > span[0])
+				lister_draw_folder_icon(row,
+										PEXTRA + (span[0] - offset) * row->TxWidth,
+										margin,
+										icon_padding,
+										PEXTRA + width * row->TxWidth - 1);
+#endif
+			ClipBlit(row, PEXTRA, margin, rp, x, row_top, width * rp->TxWidth, row_height, 0xc0);
 		}
-		else
+		else if (!partial)
 		{
 			Move(rp, x, y);
 			Text(rp, lister->display_buf + offset, width);
@@ -503,6 +566,11 @@ static void lister_draw_entry(Lister *lister,
 				SetAPen(rp, rp->BgPen);
 				RectFill(rp, x, row_top + rp->TxHeight, x + width * rp->TxWidth - 1, row_bottom);
 			}
+		}
+		else if (width > 0)
+		{
+			SetAPen(rp, rp->BgPen);
+			RectFill(rp, x, row_top, x + width * rp->TxWidth - 1, row_bottom);
 		}
 	}
 
@@ -526,6 +594,7 @@ static void lister_draw_entry(Lister *lister,
 		if (line == lister->cursor_line && sub == 0)
 		{
 			short w;
+			short cursor_height = (row_height < rp->TxHeight) ? row_height : rp->TxHeight;
 
 			// Get position of cursor
 			x = lister->text_area.rect.MinX + lister->cursor_pos - lister->cur_buffer->buf_HorizOffset;
@@ -541,23 +610,15 @@ static void lister_draw_entry(Lister *lister,
 				struct RastPort rp;
 
 				// Blitting overlapping regions doesn't always work, so we use a dummy RastPort
-				if ((bm = AllocBitMap(w, lister->text_area.rast.TxHeight, 1, 0, lister->text_area.rast.BitMap)))
+				if ((bm = AllocBitMap(w, cursor_height, 1, 0, lister->text_area.rast.BitMap)))
 				{
 					InitRastPort(&rp);
 					rp.BitMap = bm;
-					ClipBlit(&rp, 0, 0, &lister->text_area.rast, x, y, w, lister->text_area.rast.TxHeight, 0x50);
+					ClipBlit(&rp, 0, 0, &lister->text_area.rast, x, y, w, cursor_height, 0x50);
 					FreeBitMap(bm);
 				}
 #else
-				ClipBlit(&lister->text_area.rast,
-						 x,
-						 y,
-						 &lister->text_area.rast,
-						 x,
-						 y,
-						 w,
-						 lister->text_area.rast.TxHeight,
-						 0x50);
+				ClipBlit(&lister->text_area.rast, x, y, &lister->text_area.rast, x, y, w, cursor_height, 0x50);
 #endif
 			}
 		}
@@ -993,10 +1054,22 @@ static void builddisplayrow(DirEntry *entry,
 		switch (display_item)
 		{
 		// Name
-		case DISPLAY_NAME:
+		case DISPLAY_NAME: {
+			short name_width = buffer->buf_FieldWidth[DISPLAY_NAME];
 
 			// Get length and pointer to name
-			len = buffer->buf_FieldWidth[DISPLAY_NAME] / lister->text_area.rast.TxWidth;
+#ifdef DOPUS_AXRT
+			if (sub >= 0)
+			{
+				short padding = lister_name_icon_padding(lister);
+				short cells = padding / lister->text_area.rast.TxWidth;
+
+				for (; cells > 0; --cells)
+					DISPLAY_PUT(' ');
+				name_width -= padding;
+			}
+#endif
+			len = name_width / lister->text_area.rast.TxWidth;
 			if ((src_ptr = entry->de_Node.dn_Name))
 			{
 #ifdef DOPUS_AXRT
@@ -1006,10 +1079,10 @@ static void builddisplayrow(DirEntry *entry,
 				// the next column stays
 				if (sub < 0)
 				{
-					short name_width = strlen(src_ptr) + 1;
+					short listing_width = strlen(src_ptr) + 1;
 
-					if (len < name_width)
-						len = name_width;
+					if (len < listing_width)
+						len = listing_width;
 				}
 				else if ((short)strlen(src_ptr) > len - 1 || sub > 0)
 				{
@@ -1019,7 +1092,7 @@ static void builddisplayrow(DirEntry *entry,
 					row = (sub < 0) ? 0 : sub;
 					rows = lister_name_rows(&lister->text_area.rast,
 											FALSE,
-											buffer->buf_FieldWidth[DISPLAY_NAME],
+											name_width,
 											src_ptr,
 											lister_entry_lines(entry),
 											start,
@@ -1054,6 +1127,7 @@ static void builddisplayrow(DirEntry *entry,
 			while (len-- > 0)
 				DISPLAY_PUT(' ');
 			break;
+		}
 
 		// Size
 		case DISPLAY_SIZE:
@@ -1302,6 +1376,8 @@ void entry_highlight(Lister *lister, short y)
 	y -= lister->text_area.font->tf_Baseline;
 	x1 = lister->text_area.rect.MaxX;
 	y1 = y + lister->row_height - 1;
+	if (y1 > lister->text_area.rect.MaxY)
+		y1 = lister->text_area.rect.MaxY;
 
 	// Do sides?
 	if (lister->cur_buffer->buf_HorizOffset == 0)
@@ -1697,6 +1773,7 @@ static BOOL builddisplaystring_prop(DirEntry *entry,
 	for (item = 0; item < DISPLAY_LAST; item++)
 	{
 		short right = 0, split = 0, num, baseline;
+		short field_width, text_x = pos;
 
 		// Clear pointer
 		src_ptr = 0;
@@ -1705,6 +1782,7 @@ static BOOL builddisplaystring_prop(DirEntry *entry,
 		num = buffer->buf_ListFormat.display_pos[item];
 		if (num < 0 || num >= DISPLAY_LAST)
 			break;
+		field_width = buffer->buf_FieldWidth[num];
 
 		// Look at item type
 		switch (num)
@@ -1712,6 +1790,16 @@ static BOOL builddisplaystring_prop(DirEntry *entry,
 		// Name
 		case DISPLAY_NAME:
 			src_ptr = entry->de_Node.dn_Name;
+#ifdef DOPUS_AXRT
+			{
+				short padding = lister_name_icon_padding(lister);
+
+				if (padding && sub == 0 && entry->de_Node.dn_Type >= ENTRY_DIRECTORY)
+					lister_draw_folder_icon(rp, pos, margin, padding, PEXTRA + width - 1);
+				text_x += padding;
+				field_width -= padding;
+			}
+#endif
 			break;
 
 		// Size
@@ -1834,16 +1922,15 @@ static BOOL builddisplaystring_prop(DirEntry *entry,
 			// does not fit in the rows of the entry; the gap to the next
 			// column stays. Not while the name is being edited
 			if (num == DISPLAY_NAME && !(line == lister->cursor_line && lister->edit_type == DISPLAY_NAME) &&
-				(sub > 0 || TextLength(rp, src_ptr, tlen) > buffer->buf_FieldWidth[num] - rp->TxWidth))
+				(sub > 0 || TextLength(rp, src_ptr, tlen) > field_width - rp->TxWidth))
 			{
 				short start[LISTER_NAME_ROWS_MAX], part[LISTER_NAME_ROWS_MAX], rows;
 				BOOL dots;
 
-				rows = lister_name_rows(
-					rp, TRUE, buffer->buf_FieldWidth[num], src_ptr, lister_entry_lines(entry), start, part, &dots);
+				rows = lister_name_rows(rp, TRUE, field_width, src_ptr, lister_entry_lines(entry), start, part, &dots);
 				if (sub < rows && (rows > 1 || dots))
 				{
-					Move(rp, pos, baseline);
+					Move(rp, text_x, baseline);
 					if (part[sub] > 0)
 						Text(rp, src_ptr + start[sub], part[sub]);
 					if (sub == rows - 1 && dots)
@@ -1853,7 +1940,7 @@ static BOOL builddisplaystring_prop(DirEntry *entry,
 				else if (sub > 0)
 					tlen = 0;
 				else
-					tlen = TextFit(rp, src_ptr, tlen, &ex, 0, 1, buffer->buf_FieldWidth[num], rp->TxHeight);
+					tlen = TextFit(rp, src_ptr, tlen, &ex, 0, 1, field_width, rp->TxHeight);
 			}
 			else if (sub > 0 && num == DISPLAY_NAME)
 				tlen = 0;
@@ -1863,7 +1950,7 @@ static BOOL builddisplaystring_prop(DirEntry *entry,
 			{
 				if (right)
 					used += rp->TxWidth;
-				tlen = TextFit(rp, src_ptr, tlen, &ex, 0, 1, buffer->buf_FieldWidth[num] - used, rp->TxHeight);
+				tlen = TextFit(rp, src_ptr, tlen, &ex, 0, 1, field_width - used, rp->TxHeight);
 			}
 
 			// Text to display?
@@ -1883,7 +1970,7 @@ static BOOL builddisplaystring_prop(DirEntry *entry,
 				else
 				{
 					// Set position
-					Move(rp, pos, baseline);
+					Move(rp, text_x, baseline);
 				}
 
 				// Draw text

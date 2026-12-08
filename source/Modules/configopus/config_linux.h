@@ -50,6 +50,8 @@ modify it under the terms of the AROS Public License version 1.1.
 	#define MSG_LINUX_DEVICE_LIST 29025
 	#define MSG_LINUX_PLACES 29026
 	#define MSG_LINUX_SHOW_MEDIA 29027
+	#define MSG_LINUX_ICON_LABEL_ROWS 29028
+	#define MSG_LINUX_FOLDER_ICONS 29029
 #endif
 
 #endif

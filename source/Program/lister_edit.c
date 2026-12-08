@@ -921,6 +921,10 @@ BOOL lister_start_edit(Lister *lister, short x, short y, short item)
 	// Set edit type and offset
 	lister->edit_type = lister->title_boxes[item].tb_Item;
 	lister->edit_field_pos = lister->title_boxes[item].tb_Position;
+#ifdef DOPUS_AXRT
+	if (lister->edit_type == DISPLAY_NAME)
+		lister->edit_field_pos += lister_name_icon_padding(lister);
+#endif
 
 	// Item supplied?
 	if (supplied)
@@ -2232,6 +2236,10 @@ void lister_edit_calc_position(Lister *lister, short type)
 
 		// Get position within field
 		pos = lister->cursor_pos - lister->edit_field_pos;
+#ifdef DOPUS_AXRT
+		if (pos < 0)
+			pos = 0;
+#endif
 
 		// Find edit position
 		if (!lister->edit_ptr)

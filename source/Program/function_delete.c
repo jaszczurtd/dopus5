@@ -40,6 +40,21 @@ enum {
 
 static char *delfile = "DeleteFile";
 
+#ifdef DOPUS_AXRT
+static BOOL delete_directory_has_entries(char *name, struct FileInfoBlock *info)
+{
+	BPTR lock = Lock(name, ACCESS_READ);
+	BOOL has_entries = FALSE;
+
+	if (lock)
+	{
+		has_entries = Examine(lock, info) && info->fib_DirEntryType > 0 && ExNext(lock, info);
+		UnLock(lock);
+	}
+	return has_entries;
+}
+#endif
+
 // DELETE internal function
 DOPUS_FUNC(function_delete)
 {
@@ -50,6 +65,7 @@ DOPUS_FUNC(function_delete)
 	PathNode *path;
 	DeleteData *data;
 	BOOL change_info = 0, del_trash = 0;
+	BOOL confirmed_contents = FALSE;
 	CommandList *delete_cmd;
 	TimerHandle *timer = 0;
 	ULONG side;
@@ -104,8 +120,29 @@ DOPUS_FUNC(function_delete)
 		}
 	}
 
+#ifdef DOPUS_AXRT
+	// One confirmation covers the selected directory and its descendants.
+	if (!del_trash && data->confirm_each && handle->dir_count == 1 && !handle->file_count &&
+		(environment->env->settings.delete_flags & (DELETE_ASK | DELETE_DIRS)) &&
+		(entry = function_current_entry(handle)) && entry->type > 0 && !(entry->flags & FUNCENTF_LINK) &&
+		*FilePart(entry->name) && function_build_source(handle, entry, source_file) &&
+		delete_directory_has_entries(source_file, handle->s_info))
+	{
+		lsprintf(handle->work_buffer, GetString(&locale, MSG_DELETE_DIR_NOT_EMPTY), FilePart(source_file));
+		if (function_request(
+				handle, handle->work_buffer, 0, GetString(&locale, MSG_PROCEED), GetString(&locale, MSG_ABORT), 0) != 1)
+		{
+			function_abort(handle);
+			FreeVec(source_file);
+			return 0;
+		}
+		confirmed_contents = TRUE;
+	}
+#endif
+
 	// Ask before commencing?
-	if (del_trash || (environment->env->settings.delete_flags & DELETE_ASK && data->confirm_each))
+	if (!confirmed_contents &&
+		(del_trash || (environment->env->settings.delete_flags & DELETE_ASK && data->confirm_each)))
 	{
 		short ret;
 
@@ -242,7 +279,7 @@ DOPUS_FUNC(function_delete)
 		if (!(entry->flags & FUNCENTF_EXITED))
 		{
 			// Confirm each is on?
-			if (data->confirm_each)
+			if (data->confirm_each && !confirmed_contents)
 			{
 				BOOL ask = 1;
 

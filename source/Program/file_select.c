@@ -91,7 +91,8 @@ short select_select_files(Lister *lister, UWORD qual, short mouse_x, short mouse
 	lister->selected_entry = 0;
 
 	// Get line clicked on
-	line = (mouse_y - lister->text_area.rect.MinY) / lister->row_height;
+	line = (mouse_y > lister->text_area.rect.MaxY) ? lister_visible_rows(lister)
+												   : (mouse_y - lister->text_area.rect.MinY) / lister->row_height;
 	old_line = line;
 	first_line = line;
 
@@ -321,8 +322,8 @@ short select_select_files(Lister *lister, UWORD qual, short mouse_x, short mouse
 
 						// Get line we're over
 						line = (mouse_y - lister->text_area.rect.MinY) / lister->row_height;
-						if (line > lister->text_height - 1)
-							line = lister->text_height - 1;
+						if (line >= lister_visible_rows(lister))
+							line = lister_visible_rows(lister) - 1;
 						if (line < 0)
 							line = 0;
 
@@ -864,7 +865,7 @@ short select_select_files(Lister *lister, UWORD qual, short mouse_x, short mouse
 			}
 
 			// Otherwise, mouse moved below window?
-			else if (mouse_y >= lister->text_area.rect.MaxY)
+			else if (mouse_y > lister->text_area.rect.MaxY)
 			{
 				// Already at bottom of list?
 				if (buffer->buf_VertOffset + lister->text_height >= lister_total_lines(buffer))
@@ -1240,7 +1241,7 @@ void select_rmb_scroll(Lister *lister, short x, short y)
 		show_line = UDivMod32(y - lister->text_area.rect.MinY, lister->row_height);
 
 		// Not out of display?
-		if (show_line < 0 || show_line >= lister->text_height)
+		if (show_line < 0 || y > lister->text_area.rect.MaxY)
 			line = -1;
 
 		// Add top offset
@@ -1662,7 +1663,7 @@ int select_toggle_entry(Lister *lister, int position, UWORD qual, BOOL show)
 	num = position + lister->cur_buffer->buf_VertOffset;
 
 	// Check valid entry
-	if (position >= lister->text_height || num >= lister_total_lines(lister->cur_buffer))
+	if (position >= lister_visible_rows(lister) || num >= lister_total_lines(lister->cur_buffer))
 		return SELECT_OFF;
 
 	// Find entry (position is any of its rows)
@@ -1985,7 +1986,7 @@ int select_off_entry(Lister *lister, DirEntry *entry)
 
 	// If entry is not visible in window, return
 	if (position + lister_entry_lines(entry) <= buffer->buf_VertOffset ||
-		position >= (buffer->buf_VertOffset + lister->text_height))
+		position >= (buffer->buf_VertOffset + lister_visible_rows(lister)))
 		return 0;
 
 	// If not iconified, update display
@@ -2069,7 +2070,7 @@ short select_default_state(Lister *lister, int offset, int sel_state)
 		select_update_info(entry, lister->cur_buffer);
 
 		// If a valid offset, display entry
-		if (offset >= 0 && offset < lister->text_height)
+		if (offset >= 0 && offset < lister_visible_rows(lister))
 			display_entry(entry, lister, offset - sub);
 
 		// Select icon (if necessary)

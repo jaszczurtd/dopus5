@@ -28,6 +28,7 @@ void TextMultiLine(struct RastPort *rp,
 				   char *text,
 				   short text_len,
 				   short max_width,
+				   short max_lines,
 				   short flags,
 				   struct TextExtent *extent);
 

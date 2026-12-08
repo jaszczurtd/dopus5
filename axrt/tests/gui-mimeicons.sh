@@ -84,11 +84,6 @@ if [[ -n $win ]]; then
     python3 "$T/theme.py" preview-alt "$M/picture.png"
     r=1; wait_until "$(scaled 40)" picture_visible preview-alt && r=0
     step "overwriting an image replaces its lister thumbnail" $r
-    xd mousemove $((wx + ww / 2)) $((wy + wh / 2))
-    for _ in $(seq 1 8); do xd click --repeat 10 --delay 20 5; done
-    for _ in $(seq 1 8); do xd click --repeat 10 --delay 20 4; done
-    pause 1
-    alive; step "scroll the icons" $?
     # close gadget in the top left corner
     xd mousemove $((wx + 16)) $((wy + 16)) click 1; pause 2
 fi
@@ -96,6 +91,50 @@ xwd -root -silent > "$shot"
 left=$(python3 "$T/theme.py" count "$shot" |
     awk -v want="$MIME_ICONS" 'index(want, " " $1 " ") && $2 > 0 { printf " %s:%s", $1, $2 }')
 step "icon lister closed" "$([[ -z $left ]] && alive && echo 0 || echo 1)" "(theme icons still shown:$left)"
+
+# Two differently coloured icons mark the ends of a directory taller than
+# the viewport. The scrollbar and the window chrome cannot satisfy the test.
+W=$TEST_WORK/icon-wheel
+rm -rf "$W"; mkdir -p "$W"
+for n in $(seq -w 1 96); do mkdir "$W/middle-$n"; done
+touch "$W/a-first" "$W/z-last"
+cp "$THEME/48x48/mimetypes/image-x-generic.png" "$W/a-first.info"
+cp "$THEME/48x48/mimetypes/application-x-executable.png" "$W/z-last.info"
+wheel_end_visible() {
+    xwd -silent -id "$win" > "$shot" &&
+        python3 "$T/theme.py" count "$shot" |
+        awk -v shown="$1" -v hidden="$2" '
+            $1 == shown { visible = $2 >= 1000 }
+            $1 == hidden { absent = $2 == 0 }
+            END { exit !(visible && absent) }'
+}
+for mode in ICON ACTION; do
+    before=$(xd search --onlyvisible --name "" 2>/dev/null | sort)
+    win=""
+    dopus_cmd "+ScanDir $(aros_path "$W")/ NEW MODE=$mode"
+    r=1
+    detail="lister did not open"
+    if wait_until "$(scaled 30)" new_lister && new_lister; then
+        # Activate it before sending real wheel events, including under Xvfb
+        # without a window manager to move the X input focus.
+        xd mousemove $((wx + ww / 2)) $((wy + 10)) click 1
+        xd windowfocus "$win"
+        wait_screen "$(scaled 20)" 1
+        detail="first icon not visible"
+        if wait_until "$(scaled 10)" wheel_end_visible image-x-generic application-x-executable; then
+            xd mousemove $((wx + ww / 2)) $((wy + wh / 2))
+            detail="last icon not visible after scrolling down"
+            xd click --repeat 80 --delay 12 5
+            if wait_until "$(scaled 12)" wheel_end_visible application-x-executable image-x-generic; then
+                detail="first icon not visible after scrolling up"
+                xd click --repeat 80 --delay 12 4
+                wait_until "$(scaled 12)" wheel_end_visible image-x-generic application-x-executable && r=0
+            fi
+        fi
+        xd mousemove $((wx + 16)) $((wy + 16)) click 1; pause 2
+    fi
+    step "$mode: the wheel shows the last icon and returns to the first" "$r" "($detail)"
+done
 
 
 # Long names break into lines under the icon (on Linux the label splitting of

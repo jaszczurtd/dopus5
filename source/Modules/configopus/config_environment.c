@@ -1447,10 +1447,13 @@ apply:
 		if ((data->config->env_flags ^ env->env->env_flags) & ENVF_LINUX_FRAMES)
 			change_flags[1] |= CONFIG_CHANGE_LINUX_FRAMES;
 
-		// Another number of rows for long names: the listers open again and
-		// lay out their names (Program/dirlist_scroll.c)
-		if (data->config->env_name_rows != env->env->env_name_rows)
+		// Name rows and folder icons change the layout of the Name column.
+		if (data->config->env_name_rows != env->env->env_name_rows ||
+			((data->config->env_lister_flags ^ env->env->env_lister_flags) & ENVLF_NO_FOLDER_ICONS))
 			change_flags[0] |= CONFIG_CHANGE_LIST_DISPLAY | CONFIG_CHANGE_LIST_FONT;
+
+		if (data->config->env_icon_label_rows != env->env->env_icon_label_rows)
+			change_flags[0] |= CONFIG_CHANGE_ICON_FONT_WINDOWS;
 
 		// Sizes in units or in bytes: the Size column is drawn again
 		if ((data->config->env_lister_flags ^ env->env->env_lister_flags) & ENVLF_SIZE_UNITS)
@@ -2176,6 +2179,8 @@ void _config_env_set(config_env_data *data, short option)
 		// Sizes in KB, MB, GB... in the Size column
 		SetGadgetValue(
 			data->option_list, GAD_ENVIRONMENT_SIZE_UNITS, data->config->env_lister_flags & ENVLF_SIZE_UNITS);
+		SetGadgetValue(
+			data->option_list, GAD_ENVIRONMENT_FOLDER_ICONS, !(data->config->env_lister_flags & ENVLF_NO_FOLDER_ICONS));
 #endif
 
 		// Live folder updates / DOS patches (dopus/DOSPatch ENVARC: var)
@@ -2443,6 +2448,9 @@ void _config_env_set(config_env_data *data, short option)
 		SetGadgetValue(data->option_list, GAD_ENVIRONMENT_ICON_GRID_X, data->config->env_icon_grid_x);
 		SetGadgetValue(data->option_list, GAD_ENVIRONMENT_ICON_GRID_Y, data->config->env_icon_grid_y);
 		SetGadgetValue(data->option_list, GAD_ENVIRONMENT_BENIFY, data->config->env_flags & ENVF_BENIFY);
+#ifdef DOPUS_AXRT
+		SetGadgetValue(data->option_list, GAD_ENVIRONMENT_ICON_LABEL_ROWS, data->config->env_icon_label_rows);
+#endif
 		break;
 
 	// Icon colours
@@ -2747,6 +2755,10 @@ void _config_env_store(config_env_data *data, short option)
 			data->config->env_lister_flags |= ENVLF_SIZE_UNITS;
 		else
 			data->config->env_lister_flags &= ~ENVLF_SIZE_UNITS;
+		if (GetGadgetValue(data->option_list, GAD_ENVIRONMENT_FOLDER_ICONS))
+			data->config->env_lister_flags &= ~ENVLF_NO_FOLDER_ICONS;
+		else
+			data->config->env_lister_flags |= ENVLF_NO_FOLDER_ICONS;
 #endif
 
 		// Live folder updates / DOS patches: track current state and only
@@ -3071,6 +3083,12 @@ void _config_env_store(config_env_data *data, short option)
 		if (val < 1)
 			val = 1;
 		data->config->env_icon_grid_y = (UWORD)val;
+
+#ifdef DOPUS_AXRT
+		UpdateGadgetValue(data->option_list, NULL, GAD_ENVIRONMENT_ICON_LABEL_ROWS);
+		val = (LONG)GetGadgetValue(data->option_list, GAD_ENVIRONMENT_ICON_LABEL_ROWS);
+		data->config->env_icon_label_rows = (val < 1) ? 1 : (val > 9) ? 9 : val;
+#endif
 
 		if (GetGadgetValue(data->option_list, GAD_ENVIRONMENT_BENIFY))
 			data->config->env_flags |= ENVF_BENIFY;

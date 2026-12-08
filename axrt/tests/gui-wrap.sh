@@ -259,4 +259,182 @@ step "and off again: bytes" $r "(e-2T: $(size_of e-2T))"
 goto_dir left "$W"
 rm -rf "$Z"
 
+# Resize by less than one row at a time. Find a new band of ink shorter
+# than the preceding name, at the same row pitch. It must also be clickable.
+partial_row() (
+    local win x y w h i bands row py result
+    P=$TEST_WORK/partial-row
+    mkdir -p "$P"
+    for i in $(seq -w 0 79); do echo x > "$P/HHHHHH-$i"; done
+    goto_dir left "$P" && wait_screen "$(scaled 10)" 1 || return 1
+    read -r win x y w h <<< "$(lister_window left)"
+    [[ -n $win ]] || return 1
+    trap 'xd windowsize "$win" "$w" "$h"; pause 1' EXIT
+    for ((i = 1; i <= ROW_STEP; ++i)); do
+        xd windowsize --sync "$win" "$w" "$((h + i))" || return 1
+        pause 0.4
+        xwd -root -silent > "$shot" || return 1
+        bands=$("$XWDLINES" "$shot" $((x + 8)) $((ROW1 - 4)) 53 $((y + h + i - ROW1 - 12)) pos) || return 1
+        read -r row py <<< "$(awk -v pitch="$ROW_STEP" '
+            NR == 1 { top = $1; height = $2 - $1 }
+            $1 == top + (NR - 1) * pitch && $2 - $1 < height && NR > 6 {
+                print NR - 1, $1; exit
+            }' <<< "$bands")"
+        [[ -n $row ]] || continue
+        result=$(printed_entry "$LIST_X" "$py")
+        [[ $result == "$(printf 'HHHHHH-%02d' "$row")" ]] && return 0
+    done
+    return 1
+)
+r=1; partial_row && r=0
+step "an incompletely visible row shows clipped text and selects its file" $r
+
+# Give each fixture the same icon; the only differences in its label are
+# the middle of the name, or the suffix. This compares the visible pixels.
+labels=$TEST_WORK/label-lines
+label_start="Bardzo długa nazwa "
+label_middle=$(printf 'żółć%.0s' {1..18})
+label_name="${label_start}${label_middle}gdzieśtam.jpg"
+theme_dir=${XDG_DATA_DIRS%%:*}/icons/hicolor/48x48/mimetypes
+label_fixture() {
+    local folder=$labels/$1 name=$2
+    mkdir -p "$folder"
+    if [[ $3 == ACTION ]]; then mkdir "$folder/$name"; else touch "$folder/$name"; fi
+    cp "$theme_dir/image-x-generic.png" "$folder/$name.info"
+}
+label_fixture label-file "$label_name" ICON
+label_fixture label-middle "${label_start}${label_middle//ż/ź}gdzieśtam.jpg" ICON
+label_fixture label-suffix "${label_start}${label_middle}gdzieśtam.png" ICON
+label_fixture label-drawer "${label_start}${label_middle}gdzieśtam" ACTION
+
+open_label() {
+    label_win=""
+    dopus_cmd "+ScanDir $(aros_path "$labels/$1")/ NEW MODE=$2 SHOWALL"
+    wait_until "$(scaled 20)" named_window "$1$" >/dev/null || return 1
+    read -r label_win _ <<< "$(named_window "$1$")"
+    [[ -n $label_win ]] || return 1
+    wait_screen "$(scaled 10)" 1
+}
+label_closed() { ! xwininfo -id "$label_win" >/dev/null 2>&1; }
+close_label() {
+    local geometry WINDOW X Y WIDTH HEIGHT
+    [[ -n ${label_win:-} ]] || return 0
+    geometry=$(window_shell "$label_win") || return 1
+    eval "$geometry"
+    xd mousemove $((X + WIDTH / 2)) $((Y + 10)) click 1
+    xd windowfocus "$label_win"
+    xd mousemove $((X + 16)) $((Y + 16)) click 1
+    wait_until "$(scaled 10)" label_closed || return 1
+    label_win=""
+}
+label_picture() {
+    local cy
+    xwd -silent -id "$label_win" > "$shot" || return 1
+    cy=$(python3 "$THEME_PY" count "$shot" | awk '$1 == "image-x-generic" && $2 > 500 { print $4 }')
+    [[ $cy =~ ^[0-9]+$ ]] || return 1
+    label_top=$((cy + 26))
+    label_count=$("$XWDLINES" "$shot" 6 "$label_top" 125 74 all)
+}
+label_sum() (
+    set -o pipefail
+    xwdtopnm "$shot" 2>/dev/null |
+        pnmcut -left 6 -top "$label_top" -width 125 -height 74 2>/dev/null |
+        md5sum
+)
+icon_label_lines() {
+    local editor WINDOW X Y WIDTH HEIGHT
+    screen_menu 158 186 96
+    wait_until "$(scaled 20)" env_editor >/dev/null || return 1
+    editor=$(env_editor)
+    xprop -id "$editor" WM_CLASS | grep -q '"dopus-dialog"' || return 1
+    focus_gtk_window "$editor" || return 1
+    eval "$(window_shell "$editor")"
+    xd mousemove $((X + 50)) $((Y + 24)) click 1
+    xd key Home
+    for _ in {1..8}; do xd key Down; done # Icon Layout
+    pause 0.5
+    xd key alt+l ctrl+a; xd type "$1"
+    xd key "$2"
+    wait_until "$(scaled 20)" no_env_editor && wait_screen "$(scaled 10)" 1
+}
+
+r=1
+if open_label label-file ICON && label_picture && [[ $label_count == 3 ]]; then r=0; fi
+step "a long Unicode file label uses at most three lines by default" $r "(${label_count:-?} lines)"
+r=1
+if [[ -n ${label_win:-} ]] && icon_label_lines 1 alt+s && label_picture && [[ $label_count == 1 ]] &&
+    one_line=$(label_sum); then
+    r=0
+fi
+step "saving one label line redraws the open icon lister" $r "(${label_count:-?} lines)"
+close_label || step "close the file icon lister" 1
+r=1
+if open_label label-middle ICON && label_picture && [[ $label_count == 1 ]] && same_middle=$(label_sum); then
+    [[ $same_middle == "${one_line:-}" ]] && r=0
+fi
+step "changes in the omitted middle leave the label pixels alone" $r
+close_label || step "close the icon lister for the middle-name sample" 1
+r=1
+if open_label label-suffix ICON && label_picture && [[ $label_count == 1 && -n ${one_line:-} ]] &&
+    suffix=$(label_sum); then
+    [[ $suffix != "$one_line" ]] && r=0
+fi
+step "changing the filename extension changes the shortened label" $r
+close_label || step "close the icon lister for the extension sample" 1
+
+r=1
+if open_label label-drawer ACTION && label_picture && [[ $label_count == 1 ]] &&
+    icon_label_lines 3 alt+s && label_picture && [[ $label_count == 3 ]]; then r=0; fi
+step "the limit also applies to a drawer in Icon Action" $r "(${label_count:-?} lines)"
+close_label || step "close the Icon Action lister" 1
+
+# The first two character cells contain the icons on the directory rows.
+# On the file row they are blank until the user hides folder icons.
+F=$TEST_WORK/folder-icons
+mkdir -p "$F/HHHH-1" "$F/HHHH-2-ż"
+touch "$F/HHHH-file"
+folder_marks() {
+    local x
+    read -r _ x _ <<< "$(lister_window left)" || return 1
+    xwd -root -silent > "$shot" || return 1
+    folder_ink=$("$XWDLINES" "$shot" $((x + 6)) $((ROW1 - 4)) 10 8 all) || return 1
+    utf8_ink=$("$XWDLINES" "$shot" $((x + 6)) $((ROW1 + ROW_STEP - 4)) 10 8 all) || return 1
+    file_ink=$("$XWDLINES" "$shot" $((x + 6)) $((ROW1 + 2 * ROW_STEP - 4)) 10 8 all)
+}
+folder_icon_option() {
+    local editor
+    screen_menu 158 186 96
+    wait_until "$(scaled 20)" env_editor >/dev/null || return 1
+    editor=$(env_editor)
+    xprop -id "$editor" WM_CLASS | grep -q '"dopus-dialog"' || return 1
+    focus_gtk_window "$editor" || return 1
+    xd key alt+e
+    xd key "$1"
+    wait_until "$(scaled 20)" no_env_editor &&
+        wait_until "$(scaled 20)" showing left folder-icons &&
+        wait_screen "$(scaled 10)" 1
+}
+r=1
+if goto_dir left "$F" && wait_screen "$(scaled 10)" 1 && folder_marks &&
+    ((folder_ink > 0 && utf8_ink > 0 && file_ink == 0)); then r=0; fi
+gutter="(ink in the ASCII folder, UTF-8 folder and file gutters: ${folder_ink:-?}, ${utf8_ink:-?}, ${file_ink:-?})"
+step "the lister shows folder icons and aligns the file name without an icon" $r "$gutter"
+r=1
+if folder_icon_option alt+s && folder_marks && ((folder_ink > 0 && utf8_ink > 0 && file_ink > 0)); then r=0; fi
+gutter="(ink in the name column: ${folder_ink:-?}, ${utf8_ink:-?}, ${file_ink:-?})"
+step "Show folder icons off removes the icon gutter from the open lister" $r "$gutter"
+r=1
+if folder_icon_option alt+u && folder_marks && ((folder_ink > 0 && file_ink == 0)); then r=0; fi
+step "Use restores the folder icon immediately" $r
+env_file=$(realpath -m "$TEST_WORK/../run/DOpus5/Environment/default")
+dopus_cmd "+LoadEnvironment $(aros_path "$env_file")"
+r=1
+if goto_dir left "$F" && wait_screen "$(scaled 10)" 1 &&
+    folder_marks && ((folder_ink > 0 && file_ink > 0)); then r=0; fi
+step "LoadEnvironment remembers the saved icon setting" $r
+r=1
+folder_icon_option alt+s && folder_marks && ((folder_ink > 0 && file_ink == 0)) && r=0
+step "restore folder icons for the next tests" $r
+goto_dir left "$W" || step "return the left lister to the wrap fixture" 1
+
 finish gui-wrap

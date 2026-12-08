@@ -47,6 +47,41 @@ r=1; answer_dialog_text made && wait_until "$(scaled 20)" made && r=0
 pause 1.2
 step "makedir" $r
 
+# One confirmation covers the entire tree. Include a hidden file and a
+# directory symlink so deletion must remove the link and preserve its target.
+D=$M/delete-one
+mkdir -p "$D/list/tree/sub dir/żółć" "$D/outside"
+printf 'nested\n' > "$D/list/tree/sub dir/żółć/item.txt"
+printf 'hidden\n' > "$D/list/tree/.hidden"
+printf 'keep\n' > "$D/outside/keep.txt"
+ln -s ../../outside "$D/list/tree/link"
+delete_one() { click "$BUTTON_NONE"; pause 0.3; click_row "$ROW1"; click "$BUTTON_DELETE"; }
+tree_intact() {
+    [[ $(cat "$D/list/tree/sub dir/żółć/item.txt") == nested &&
+       $(cat "$D/list/tree/.hidden") == hidden && -L $D/list/tree/link ]]
+}
+r=1
+if goto_dir left "$D/list"; then
+    delete_one
+    answer_dialog a && wait_until "$(scaled 8)" no_dialog && tree_intact && r=0
+fi
+step "Abort leaves the entire non-empty directory intact" $r
+if ! no_dialog; then
+    xd key Escape
+    wait_until "$(scaled 8)" no_dialog
+fi
+r=1
+if goto_dir left "$D/list"; then
+    delete_one
+    answer_dialog p && wait_until "$(scaled 12)" test ! -e "$D/list/tree" &&
+        [[ $(cat "$D/outside/keep.txt") == keep ]] && no_dialog && r=0
+fi
+step "one Proceed removes a non-empty directory and preserves the symlink target" $r
+if ! no_dialog; then
+    xd key Escape
+    wait_until "$(scaled 8)" no_dialog
+fi
+
 setpath right "$(aros_path "$M/xad")/" && setpath left "$(aros_path "$FX")/"
 # rows: source, dot.tar
 click_row "$ROW2"

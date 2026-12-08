@@ -397,6 +397,7 @@ For more information on Directory Opus for Windows please see:
 	#define MSG_UNPROTECT_ALL 3408
 	#define MSG_DELETE_LINK_CONFIRM_SINGLE 3409
 	#define MSG_DELETE_LINK_CONFIRM_MULTI 3410
+	#define MSG_DELETE_DIR_NOT_EMPTY 3411
 	#define MSG_BUTTONS_ENTER_NAME 3500
 	#define MSG_BUTTONS_SELECT_FILE 3501
 	#define MSG_BUTTONS_STATUS_TITLE 3502
@@ -946,6 +947,7 @@ For more information on Directory Opus for Windows please see:
 	#define MSG_UNPROTECT_ALL_STR "Unprotect All"
 	#define MSG_DELETE_LINK_CONFIRM_SINGLE_STR "Really delete this shortcut?"
 	#define MSG_DELETE_LINK_CONFIRM_MULTI_STR "Really delete these shortcuts?"
+	#define MSG_DELETE_DIR_NOT_EMPTY_STR "The directory is not empty.\nProceed with permanent deletion of '%s'?"
 	#define MSG_BUTTONS_ENTER_NAME_STR "Save Buttons"
 	#define MSG_BUTTONS_SELECT_FILE_STR "Load Buttons"
 	#define MSG_BUTTONS_STATUS_TITLE_STR "Buttons Status"
@@ -1502,6 +1504,7 @@ static const struct CatCompArrayType CatCompArray[] = {
 	{MSG_UNPROTECT_ALL, (STRPTR)MSG_UNPROTECT_ALL_STR},
 	{MSG_DELETE_LINK_CONFIRM_SINGLE, (STRPTR)MSG_DELETE_LINK_CONFIRM_SINGLE_STR},
 	{MSG_DELETE_LINK_CONFIRM_MULTI, (STRPTR)MSG_DELETE_LINK_CONFIRM_MULTI_STR},
+	{MSG_DELETE_DIR_NOT_EMPTY, (STRPTR)MSG_DELETE_DIR_NOT_EMPTY_STR},
 	{MSG_BUTTONS_ENTER_NAME, (STRPTR)MSG_BUTTONS_ENTER_NAME_STR},
 	{MSG_BUTTONS_SELECT_FILE, (STRPTR)MSG_BUTTONS_SELECT_FILE_STR},
 	{MSG_BUTTONS_STATUS_TITLE, (STRPTR)MSG_BUTTONS_STATUS_TITLE_STR},
@@ -2391,6 +2394,8 @@ static const char CatCompBlock[] = {"\x00\x00\x00\x00\x00\x0C" MSG_ABORTED_STR
 									"\x00\x00\x0D\x51\x00\x1E" MSG_DELETE_LINK_CONFIRM_SINGLE_STR
 									"\x00\x00"
 									"\x00\x00\x0D\x52\x00\x20" MSG_DELETE_LINK_CONFIRM_MULTI_STR
+									"\x00\x00"
+									"\x00\x00\x0D\x53\x00\x46" MSG_DELETE_DIR_NOT_EMPTY_STR
 									"\x00\x00"
 									"\x00\x00\x0D\xAC\x00\x0E" MSG_BUTTONS_ENTER_NAME_STR
 									"\x00\x00"

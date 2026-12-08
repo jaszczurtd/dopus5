@@ -374,6 +374,7 @@ void LIBFUNC L_DefaultEnvironment(REG(a0, CFG_ENVR *env))
 #ifdef DOPUS_AXRT
 	// Most rows of a long name in a lister
 	env->env_name_rows = 3;
+	env->env_icon_label_rows = 3;
 #endif
 
 	// Title bar clock format
@@ -707,6 +708,12 @@ void LIBFUNC L_UpdateEnvironment(REG(a0, CFG_ENVR *env))
 	// Pre-version 19
 	if (env->version < CONFIG_VERSION_19)
 		set_default_palette2_colours(env);
+
+#ifdef DOPUS_AXRT
+	// Older environments leave this byte of padding at zero.
+	if (env->env_icon_label_rows < 1 || env->env_icon_label_rows > 9)
+		env->env_icon_label_rows = 3;
+#endif
 
 	// Since CONFIG_VERSION_19 the pens past eight are counted separately on
 	// disk; older environments have nothing there

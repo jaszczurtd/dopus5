@@ -642,6 +642,17 @@ const ObjectDef _config_environment_objects[] =
 						 GAD_ENVIRONMENT_FIELD_TITLES,
 						 _environment_relative_taglist},
 
+#ifdef DOPUS_AXRT
+						{OD_GADGET,
+						 CHECKBOX_KIND,
+						 {40, 7 - LISTER_PAGE_UP, 0, 1},
+						 {5, 20 - LISTER_PAGE_FINE, 26, 6},
+						 MSG_LINUX_FOLDER_ICONS,
+						 PLACETEXT_RIGHT,
+						 GAD_ENVIRONMENT_FOLDER_ICONS,
+						 _environment_relative_taglist},
+#endif
+
 						// Hide padlock gadget
 						{OD_GADGET,
 						 CHECKBOX_KIND,
@@ -1366,6 +1377,17 @@ const ObjectDef _config_environment_objects[] =
 			 PLACETEXT_RIGHT,
 			 GAD_ENVIRONMENT_BENIFY,
 			 _environment_relative_taglist},
+
+#ifdef DOPUS_AXRT
+			{OD_GADGET,
+			 INTEGER_KIND,
+			 {1, 11, 6, 1},
+			 {5, 65, 8, 6},
+			 MSG_LINUX_ICON_LABEL_ROWS,
+			 PLACETEXT_RIGHT,
+			 GAD_ENVIRONMENT_ICON_LABEL_ROWS,
+			 _environment_icon_int_tags},
+#endif
 
 			{OD_END}},
 

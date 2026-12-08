@@ -1357,10 +1357,10 @@ static void lister_dual_layout(Lister *lister, ListerDualState *state)
 		// Both panels have the same list height and font.
 		if (panel == LISTER_DUAL_LEFT)
 			lister->row_height = lister_text_row_height(lister, state->list_area[panel].box.Height);
-		state->text_height[panel] = (state->list_area[panel].box.Height - 2) / lister->row_height;
-
 		state->text_area[panel].box.Width = state->text_width[panel];
-		state->text_area[panel].box.Height = state->text_height[panel] * lister->row_height;
+		state->text_area[panel].box.Height =
+			lister_text_pixel_height(state->list_area[panel].box.Height, lister->row_height);
+		state->text_height[panel] = state->text_area[panel].box.Height / lister->row_height;
 		state->text_area[panel].box.Left = state->list_area[panel].box.Left + 1;
 		if (lister->flags & LISTERF_KEY_SELECTION)
 			state->text_area[panel].box.Left += KEY_SEL_OFFSET;

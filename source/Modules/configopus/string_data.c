@@ -31,6 +31,7 @@ static const struct
 	{MSG_LINUX_DESKTOP_FRAMES, "F_rames of the Linux Desktop"},
 	{MSG_LINUX_NAME_ROWS, "_Name rows"},
 	{MSG_LINUX_SIZE_UNITS, "Sizes in _units"},
+	{MSG_LINUX_FOLDER_ICONS, "Show fold_er icons"},
 	{MSG_LINUX_LISTER_FONT_SIZE, "Font si_ze"},
 	{MSG_LINUX_OTHER_SETTINGS, "_Other pages..."},
 	{MSG_LINUX_MAIN_BUSY, "Main priority when busy"},
@@ -61,6 +62,7 @@ static const struct
 	 "The device _list shows these assigns after the disks, in this order. Until you change it, the list follows "
 	 "the home and XDG directories of the system; Defaults brings them back."},
 	{MSG_LINUX_SHOW_MEDIA, "Show mounted _media after them"},
+	{MSG_LINUX_ICON_LABEL_ROWS, "Maximum icon _label lines"},
 	{MSG_ENVIRONMENT_SCREENMODE_WB_USE, "Linux desktop"},
 	{MSG_ENVIRONMENT_OPTIONS_ENABLE_SHORTCUTS, "'Create Shortcut' in desktop _icon menus"},
 	{MSG_ENVIRONMENT_OPTIONS_ICONPOS, "Store icon positions in .info files"},

@@ -288,6 +288,18 @@ BOOL backdrop_idcmp(BackdropInfo *info, struct IntuiMessage *msg, unsigned short
 		// Look at key
 		switch (msg->Code)
 		{
+#ifdef DOPUS_AXRT
+		// AxRuntime delivers mouse wheel notches as raw keys.
+		case RAWKEY_WHEEL_UP:
+		case RAWKEY_WHEEL_DOWN:
+			if (info->lister)
+			{
+				backdrop_scroll(info, 0, (msg->Code == RAWKEY_WHEEL_UP) ? -1 : 1);
+				handled = 1;
+			}
+			break;
+#endif
+
 		// Space toggles icon selection
 		case 0x40:
 

@@ -2048,7 +2048,12 @@ IPC_EntryCode(lister_code)
 						backdrop_get_font(lister->backdrop_info);
 
 						// Redraw icons
+#ifdef DOPUS_AXRT
+						lister_arrange_icons(lister->backdrop_info);
+						backdrop_show_objects(lister->backdrop_info, BDSF_CLEAR | BDSF_RESET | BDSF_RECALC);
+#else
 						backdrop_show_objects(lister->backdrop_info, BDSF_CLEAR | BDSF_RESET);
+#endif
 					}
 					break;
 
@@ -2552,7 +2557,7 @@ short lister_handle_sniff(Lister *lister, SniffData *data)
 				// Is entry visible? (its rows)
 				off = lister_line_of_index(lister->cur_buffer, off);
 				if (off + lister_entry_lines(entry) > lister->cur_buffer->buf_VertOffset &&
-					off < lister->cur_buffer->buf_VertOffset + lister->text_height)
+					off < lister->cur_buffer->buf_VertOffset + lister_visible_rows(lister))
 				{
 					// Show entry
 					display_entry(entry, lister, off - lister->cur_buffer->buf_VertOffset);

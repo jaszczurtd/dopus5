@@ -363,6 +363,17 @@ short lister_text_row_height(const Lister *lister, short list_height)
 	return row_height;
 }
 
+short lister_text_pixel_height(short list_height, short row_height)
+{
+	short height = (list_height > 2) ? list_height - 2 : 0;
+#ifndef DOPUS_AXRT
+	height -= height % row_height;
+#else
+	(void)row_height;
+#endif
+	return height;
+}
+
 // Initialise file list area size
 void lister_init_filelist(Lister *lister)
 {
@@ -400,12 +411,11 @@ void lister_init_filelist(Lister *lister)
 							 ? width
 							 : ((width / lister->window->RPort->TxWidth) * lister->window->RPort->TxWidth);
 	lister->row_height = lister_text_row_height(lister, lister->list_area.box.Height);
-	lister->text_height =
-		(lister->list_area.box.Height > 2) ? (lister->list_area.box.Height - 2) / lister->row_height : 0;
 
 	// Initialise lister text area
 	lister->text_area.box.Width = lister->text_width;
-	lister->text_area.box.Height = lister->text_height * lister->row_height;
+	lister->text_area.box.Height = lister_text_pixel_height(lister->list_area.box.Height, lister->row_height);
+	lister->text_height = lister->text_area.box.Height / lister->row_height;
 	lister->text_area.box.Left = lister->list_area.box.Left + 1;
 	if (lister->flags & LISTERF_KEY_SELECTION)
 		lister->text_area.box.Left += KEY_SEL_OFFSET;

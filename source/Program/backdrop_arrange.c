@@ -1230,6 +1230,29 @@ void backdrop_make_visible(BackdropInfo *info, BackdropObject *object)
 	}
 }
 
+void backdrop_label_layout(BackdropInfo *info,
+						   struct RastPort *rp,
+						   short icon_width,
+						   short *max_width,
+						   short *max_lines)
+{
+	BOOL wrap = (environment->env->desktop_flags & DESKTOPF_SPLIT_LABELS) != 0;
+
+#ifdef DOPUS_AXRT
+	*max_lines = info->lister ? (wrap ? environment->env->env_icon_label_rows : 1) : 0;
+#else
+	(void)info;
+	*max_lines = 0;
+#endif
+	*max_width = 0;
+	if (wrap || *max_lines)
+	{
+		*max_width = icon_width + (icon_width >> 1);
+		if (*max_width < rp->Font->tf_XSize * 6)
+			*max_width = rp->Font->tf_XSize * 6;
+	}
+}
+
 // Get the size of an icon (including text)
 void backdrop_icon_size(BackdropInfo *info, BackdropObject *object, short *width, short *height)
 {
@@ -1264,19 +1287,10 @@ void backdrop_icon_size(BackdropInfo *info, BackdropObject *object, short *width
 	// Need to get text size?
 	if (info->window && (width || height))
 	{
-		short max_width = 0;
+		short max_width, max_lines;
 
-		// Splitting long labels?
-		if (environment->env->desktop_flags & DESKTOPF_SPLIT_LABELS)
-		{
-			// Calculate maximum text width (minimum 6 chars)
-			max_width = w + (w >> 1);
-			if (max_width < info->rp.Font->tf_XSize * 6)
-				max_width = info->rp.Font->tf_XSize * 6;
-		}
-
-		// Get text pixel size
-		TextMultiLine(&info->rp, name, -1, max_width, TMLF_CENTER | TMLF_EXTENT, &extent);
+		backdrop_label_layout(info, &info->rp, w, &max_width, &max_lines);
+		TextMultiLine(&info->rp, name, -1, max_width, max_lines, TMLF_CENTER | TMLF_EXTENT, &extent);
 	}
 
 	// Want height?

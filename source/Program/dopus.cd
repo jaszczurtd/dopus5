@@ -1132,6 +1132,9 @@ Really delete this shortcut?
 MSG_DELETE_LINK_CONFIRM_MULTI (//)
 Really delete these shortcuts?
 ;
+MSG_DELETE_DIR_NOT_EMPTY (//)
+The directory is not empty.\nProceed with permanent deletion of '%s'?
+;
 ;
 ;
 ;

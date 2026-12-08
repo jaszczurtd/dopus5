@@ -1118,16 +1118,9 @@ void backdrop_draw_object(BackdropInfo *info,
 		if ((len = strlen(name)))
 		{
 			struct TextExtent extent;
-			short max_width = 0, loop, textx, texty;
+			short max_width, max_lines, loop, textx, texty;
 
-			// Splitting long labels?
-			if (environment->env->desktop_flags & DESKTOPF_SPLIT_LABELS)
-			{
-				// Calculate maximum text width (minimum 6 chars)
-				max_width = RECTWIDTH(&rect) + (RECTWIDTH(&rect) >> 1);
-				if (max_width < rp->Font->tf_XSize * 6)
-					max_width = rp->Font->tf_XSize * 6;
-			}
+			backdrop_label_layout(info, rp, RECTWIDTH(&rect), &max_width, &max_lines);
 
 			// Position for text
 			textx = rect.MinX + (RECTWIDTH(&rect) >> 1);
@@ -1135,7 +1128,7 @@ void backdrop_draw_object(BackdropInfo *info,
 			Move(rp, textx, texty);
 
 			// Get text pixel size
-			TextMultiLine(rp, name, len, max_width, TMLF_CENTER | TMLF_EXTENT, &extent);
+			TextMultiLine(rp, name, len, max_width, max_lines, TMLF_CENTER | TMLF_EXTENT, &extent);
 
 			// Fix extent for shadow/outline
 			if (opus_drawmode == MODE_SHADOW)
@@ -1195,19 +1188,19 @@ void backdrop_draw_object(BackdropInfo *info,
 				{
 					// Draw shadow text first
 					Move(rp, textx + 1, texty + 1);
-					TextMultiLine(rp, name, len, max_width, TMLF_CENTER, 0);
+					TextMultiLine(rp, name, len, max_width, max_lines, TMLF_CENTER, 0);
 
 					// Draw text
 					SetAPen(rp, bpen);
 					Move(rp, textx, texty);
-					TextMultiLine(rp, name, len, max_width, TMLF_CENTER, 0);
+					TextMultiLine(rp, name, len, max_width, max_lines, TMLF_CENTER, 0);
 				}
 
 				// Normal text
 				else if (opus_drawmode != MODE_OUTLINE)
 				{
 					// Render text
-					TextMultiLine(rp, name, len, max_width, TMLF_CENTER, 0);
+					TextMultiLine(rp, name, len, max_width, max_lines, TMLF_CENTER, 0);
 				}
 
 				// Outline
@@ -1221,13 +1214,13 @@ void backdrop_draw_object(BackdropInfo *info,
 					for (loop = 0; loop < 8; loop++)
 					{
 						Move(rp, textx + outline_offset[loop][0], texty + outline_offset[loop][1]);
-						TextMultiLine(rp, name, len, max_width, TMLF_CENTER, 0);
+						TextMultiLine(rp, name, len, max_width, max_lines, TMLF_CENTER, 0);
 					}
 
 					// Draw text on top
 					SetAPen(rp, bpen);
 					Move(rp, textx, texty);
-					TextMultiLine(rp, name, len, max_width, TMLF_CENTER, 0);
+					TextMultiLine(rp, name, len, max_width, max_lines, TMLF_CENTER, 0);
 				}
 
 				// Reset draw mode if necessary

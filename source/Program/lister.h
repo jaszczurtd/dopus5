@@ -279,7 +279,7 @@ typedef struct ListerWindow
 	GUI_Element list_area;			 // Full lister area
 	GUI_Element text_area;			 // Area for the text
 	UWORD text_width;				 // Displayed columns of text
-	UWORD text_height;				 // Displayed lines of text
+	UWORD text_height;				 // Fully visible rows for paging and scrolling
 	struct Rectangle scroll_border;	 // Scroll border
 
 	struct Gadget *_vert_scroll;   // Vertical scroller
@@ -540,6 +540,11 @@ typedef struct ListerWindow
 #endif
 } Lister;
 
+static inline short lister_visible_rows(const Lister *lister)
+{
+	return lister->text_height + (lister->text_area.box.Height > lister->text_height * lister->row_height);
+}
+
 #ifndef __amigaos3__
 	#pragma pack()
 #endif
@@ -781,6 +786,8 @@ void lister_size_string(struct DirectoryEntry *entry, char *buf, size_t size, ch
 #ifdef DOPUS_AXRT
 	// Most rows of one name in the text view of a lister
 	#define LISTER_NAME_ROWS_MAX 9
+short lister_folder_icon_space(const Lister *);
+short lister_name_icon_padding(const Lister *);
 short lister_name_rows(struct RastPort *rp,
 					   BOOL prop,
 					   short width,
@@ -825,6 +832,7 @@ void lister_init_display(Lister *lister);
 void lister_refresh(Lister *lister, unsigned short mode);
 void lister_init_filelist(Lister *lister);
 short lister_text_row_height(const Lister *lister, short list_height);
+short lister_text_pixel_height(short list_height, short row_height);
 void lister_init_lister_area(Lister *lister);
 void lister_update_slider(Lister *lister, int which);
 BOOL lister_fix_horiz_len(Lister *lister);

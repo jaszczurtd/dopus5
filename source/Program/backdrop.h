@@ -407,6 +407,7 @@ void backdrop_fix_count(BackdropInfo *info, BOOL);
 
 void backdrop_place_object(BackdropInfo *info, BackdropObject *object);
 void backdrop_icon_size(BackdropInfo *, BackdropObject *, short *, short *);
+void backdrop_label_layout(BackdropInfo *, struct RastPort *, short, short *, short *);
 
 BackdropObject *backdrop_next_object(BackdropInfo *info, BackdropObject *object, BackdropObject *only_one);
 

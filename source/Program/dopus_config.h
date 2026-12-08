@@ -522,9 +522,10 @@ typedef struct
 	UBYTE env_name_rows;
 	UBYTE env_lister_spacing;  // Text row spacing in pixels + 1, zero for default
 	UBYTE env_lister_flags;	   // Linux port: ENVLF_* below, 0 in an older environment
-	UBYTE env_pad_19;
+	UBYTE env_icon_label_rows;	// Linux port: maximum lines in a lister icon label
 #ifndef ENVLF_SIZE_UNITS
 	#define ENVLF_SIZE_UNITS (1 << 0)  // Sizes in KB, MB, GB, TB (of 1024) in the lister
+	#define ENVLF_NO_FOLDER_ICONS (1 << 1)
 #endif
 
 	ULONG pad[12];	// Save recompilation

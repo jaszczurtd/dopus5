@@ -521,6 +521,7 @@ static void lister_count_name_lines(Lister *lister, DirBuffer *buffer)
 	short item;
 	BOOL prop = (lister->more_flags & LISTERF_PROP_FONT) ? TRUE : FALSE, dots, changed = FALSE;
 	struct RastPort measure = lister->text_area.rast;
+	short name_width = buffer->buf_FieldWidth[DISPLAY_NAME] - lister_name_icon_padding(lister);
 
 	if (max > LISTER_NAME_ROWS_MAX)
 		max = LISTER_NAME_ROWS_MAX;
@@ -544,8 +545,7 @@ static void lister_count_name_lines(Lister *lister, DirBuffer *buffer)
 		if (max > 1 && entry->de_Node.dn_Type != ENTRY_DEVICE && !GetTagData(DE_DisplayString, 0, entry->de_Tags))
 		{
 			SetSoftStyle(&measure, (entry->de_Flags & ENTF_LINK) ? FSF_BOLD : 0, FSF_BOLD);
-			lines = lister_name_rows(
-				&measure, prop, buffer->buf_FieldWidth[DISPLAY_NAME], entry->de_Node.dn_Name, max, 0, 0, &dots);
+			lines = lister_name_rows(&measure, prop, name_width, entry->de_Node.dn_Name, max, 0, 0, &dots);
 		}
 		if (lines != lister_entry_lines(entry))
 		{
@@ -841,7 +841,13 @@ void lister_check_max_length(Lister *lister, char *string, short *storage, short
 
 		// Add gap?
 		if (len > 0)
+		{
 			len += lister->text_area.rast.TxWidth;
+#ifdef DOPUS_AXRT
+			if (field == DISPLAY_NAME)
+				len += lister_folder_icon_space(lister);
+#endif
+		}
 
 		// Longest pixel length?
 		if (lister->cur_buffer->buf_FieldWidth[field] < len)
