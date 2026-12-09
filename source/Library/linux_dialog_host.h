@@ -107,6 +107,7 @@ enum DialogPanelAction {
 	DIALOG_PANEL_DROP,
 };
 enum DialogPanelButton { DIALOG_PANEL_PRIMARY, DIALOG_PANEL_SECONDARY, DIALOG_PANEL_MIDDLE, DIALOG_PANEL_SELECT };
+enum { DIALOG_PANEL_NO_FRAME = 1, DIALOG_PANEL_FLAT_BUTTONS = 2 };
 enum { DIALOG_DROP_DIR = 1, DIALOG_DROP_LINK = 2, DIALOG_DROP_STRIDE = 4, DIALOG_PANEL_PATH_BYTES = 256 };
 #define DIALOG_PANEL_ITEM_BITS 18
 #define DIALOG_PANEL_ITEM_LIMIT (1U << DIALOG_PANEL_ITEM_BITS)
@@ -115,7 +116,7 @@ enum { DIALOG_DROP_DIR = 1, DIALOG_DROP_LINK = 2, DIALOG_DROP_STRIDE = 4, DIALOG
 struct DialogPanel
 {
 	const char *title;
-	int kind, columns, left, top, width, height, borderless, font_pixels, latin2;
+	int kind, columns, left, top, width, height, flags, font_pixels, latin2;
 };
 
 struct DialogPanelItem

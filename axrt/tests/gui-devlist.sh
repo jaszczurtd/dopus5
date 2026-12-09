@@ -16,34 +16,76 @@ shot=$TEST_WORK/devlist.xwd
 want=$(places_count)
 # Count text below the toolbar, beyond the icon gutter. Two solid drive
 # icons on consecutive rows would otherwise be counted as one line.
-devlist_rows() {
-    xwd -root -silent > "$shot" &&
-        rows=$("$XWDLINES" "$shot" $((g[1] + ROW_STEP + 13)) $((g[2] + 75)) 100 $((g[4] - 140)) 2>&1) &&
-        [[ $rows == "$want" ]]
+devlist_rows() { # <window> <height>
+    xwd -id "$1" -silent > "$shot" || return 1
+    bands=$("$XWDLINES" "$shot" $((ROW_STEP + 13)) 75 100 $(($2 - 140)) pos) || return 1
+    rows=$(awk 'NF { n++ } END { print n+0 }' <<< "$bands")
+    [[ $rows == "$want" ]]
+}
+
+# On the test display ROOT and RAM Disk are the two volumes, followed by
+# HOME and the other assigns. The solid fixture icon locates the left edge.
+# In Topaz 8 a single space within a name is shorter than the three spaces
+# between fields. The first letter of each field may have a small bearing.
+devlist_columns() { # <width> <plain|full>
+    local width=$1 mode=$2 top bottom index=0 icon_x edge start name type fields drive_type
+    read -r drive_pixels icon_x < <(python3 "$THEME_PY" count "$shot" | awk '$1 == "drive-harddisk" {print $2,$3}')
+    (( drive_pixels == 2 * ROW_STEP * ROW_STEP )) || return 1
+    edge=$((icon_x - (ROW_STEP - 1) / 2 - 1))
+    while read -r top bottom; do
+        start=$edge
+        ((index < 2)) && start=$((edge + 1 + ROW_STEP))
+        read -r name type fields < <("$XWDLINES" "$shot" "$start" "$top" "$((width - start - 24))" \
+            "$((bottom - top + 1))" all cols | awk '
+                NR == 1 { name=$1; fields=1 }
+                NR > 1 && $1-last > 16 { if (++fields == 2) type=$1 }
+                { last=$2 }
+                END { if (fields >= 2) print name,type,fields }') || return 1
+        if ((index < 2)); then
+            ((name >= start)) || return 1
+        else
+            ((name >= edge && name < edge + 5)) || return 1
+            [[ $mode == plain && $fields == 2 || $mode == full && $fields -ge 3 ]] || return 1
+        fi
+        if ((index == 0)); then drive_type=$type; fi
+        ((type >= drive_type - 3 && type <= drive_type + 3)) || return 1
+        ((++index))
+    done <<< "$bands"
+    ((index == want && index > 2))
 }
 # DOpus may show the list only after the lister finished a reread; extra
 # rows of the runtime stay, so the count never matches then
 rows='?'
-[[ ${#g[@]} == 5 ]] && wait_until "$(scaled 30)" devlist_rows
+[[ ${#g[@]} == 5 ]] && wait_until "$(scaled 30)" devlist_rows "${g[0]}" "${g[4]}"
 step "device list: only the Linux file system and places ($rows rows, expected $want)" \
     "$([[ ${#g[@]} == 5 && $rows == "$want" ]] && echo 0 || echo 1)"
 
 r=1
-if [[ ${#g[@]} == 5 ]] && xwd -id "${g[0]}" -silent > "$shot"; then
-    drive_pixels=$(python3 "$THEME_PY" count "$shot" | awk '$1 == "drive-harddisk" {print $2}')
-    (( drive_pixels >= 2 * ROW_STEP * ROW_STEP )) && r=0
-fi
-step "the text device list shows system icons for the drives" $r "${drive_pixels:-0} themed pixels"
+[[ $rows == "$want" ]] && devlist_columns "${g[3]}" plain && r=0
+step "drive names follow their icons, assign names start at the edge and the type column aligns" $r \
+    "(${drive_pixels:-0} themed pixels)"
 
 # DeviceList FULL: each place shows its directory of the Linux file system,
 # the type of the file system and the device on its own row
 # (Program/function_devicelist.c): as many rows as the plain list
-dopus_cmd "+DeviceList FULL"
+before_full=$(windows_now)
+dopus_cmd "+DeviceList FULL NEW"
+full_window_ready() {
+    local id WINDOW X Y WIDTH HEIGHT
+    id=$(new_windows "$before_full" | head -n 1)
+    [[ -n $id ]] || return 1
+    eval "$(window_shell "$id")"
+    ((WIDTH > 200 && HEIGHT > 140)) || return 1
+    full_width=$WIDTH
+    devlist_rows "$id" "$HEIGHT"
+}
 rows='?'
-[[ ${#g[@]} == 5 ]] && wait_until "$(scaled 30)" devlist_rows
+wait_until "$(scaled 30)" full_window_ready
 r=1; alive && [[ $rows == "$want" ]] && r=0
 step "device list FULL: one row per place ($rows rows, expected $want)" $r
-dopus_cmd "+DeviceList"
+r=1
+[[ $rows == "$want" ]] && devlist_columns "$full_width" full && r=0
+step "FULL keeps assign names at the edge and shows their paths after the aligned type column" $r
 
 # The device list in icon mode (the popup menu of the lister title: View As,
 # Icon): the places (non-binding assigns, Program/linux_places.c) are

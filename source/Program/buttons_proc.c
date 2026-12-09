@@ -149,8 +149,15 @@ IPC_EntryCode(buttons_code)
 				if (buttons->flags & BUTTONF_EDIT_REQUEST)
 				{
 					// If the editor isn't there any more, cancel request
-					if (!(IPC_FindProc(&GUI->process_list, NAME_BUTTON_EDITOR_RUN, 0, 0)))
+					if (!(IPC_FindProc(&GUI->process_list, NAME_BUTTON_EDITOR_RUN, 0, 0)) &&
+						!(IPC_FindProc(&GUI->process_list, NAME_BUTTON_EDITOR, 0, 0)))
+					{
 						buttons->flags &= ~BUTTONF_EDIT_REQUEST;
+#ifdef DOPUS_AXRT
+						if (buttons->native_edit_pending)
+							linux_bank_restore(buttons, buttons->window != NULL);
+#endif
+					}
 				}
 
 				// Button held down?
@@ -346,8 +353,16 @@ IPC_EntryCode(buttons_code)
 					// Store editor pointer
 					buttons->editor = (IPCData *)lmsg->data;
 
-					// Activate window
-					ActivateWindow(buttons->window);
+					// A direct Edit request from the dock should show the editor.
+#ifdef DOPUS_AXRT
+					if (buttons->native_edit_pending)
+					{
+						buttons->native_edit_pending = FALSE;
+						IPC_Command(buttons->editor, IPC_ACTIVATE, 0, 0, 0, 0);
+					}
+					else
+#endif
+						ActivateWindow(buttons->window);
 
 					// Send quick time request
 					StartTimer(buttons->timer, 0, BUTTONS_FLASH_RATE);
@@ -370,10 +385,10 @@ IPC_EntryCode(buttons_code)
 				if (lmsg->flags)
 					buttons->flags |= BUTTONF_CHANGED;
 #ifdef DOPUS_AXRT
-				if (buttons->native_edit && buttons->window && !(buttons->flags & BUTTONF_TOOLBAR))
+				if (buttons->native_edit && !(buttons->flags & BUTTONF_TOOLBAR))
 				{
-					buttons->native_edit = FALSE;
-					goto reopen_bank;
+					linux_bank_restore(buttons, buttons->window != NULL);
+					break;
 				}
 #endif
 
@@ -418,9 +433,6 @@ IPC_EntryCode(buttons_code)
 
 			// Re-open window
 			case BUTTONEDIT_REOPEN: {
-#ifdef DOPUS_AXRT
-			reopen_bank:;
-#endif
 				BOOL edit = 0;
 
 				// Were we being edited?
@@ -464,7 +476,14 @@ IPC_EntryCode(buttons_code)
 				}
 
 				// Refresh if window is open
-				if (buttons->window)
+#ifdef DOPUS_AXRT
+				// Cancel can restore a previously edited bank after the user
+				// has switched to another bank in the same editor.
+				if (buttons->native_window && buttons->bank)
+					linux_bank_restore(buttons, TRUE);
+				else
+#endif
+					if (buttons->window)
 				{
 					buttons_show_title(buttons);
 					buttons_refresh(buttons, BUTREFRESH_FONT | BUTREFRESH_RESIZE | BUTREFRESH_REFRESH);

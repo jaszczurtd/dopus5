@@ -427,9 +427,6 @@ void buttons_edit(IPCData *my_ipc, buttons_edit_packet *packet)
 	// Change our name
 	my_ipc->proc->pr_Task.tc_Node.ln_Name = NAME_BUTTON_EDITOR_RUN;
 
-	// Set flag
-	DOPUS_ATOMIC_OR(GUI->flags, GUIF_BUTTON_EDITOR);
-
 	// Open configuration library
 	if (!(ConfigOpusBase = OpenModule(config_name))
 #ifdef __amigaos4__
@@ -441,6 +438,8 @@ void buttons_edit(IPCData *my_ipc, buttons_edit_packet *packet)
 			CloseLibrary(ConfigOpusBase);
 		return;
 	}
+
+	DOPUS_ATOMIC_OR(GUI->flags, GUIF_BUTTON_EDITOR);
 
 	// Bank supplied?
 	if (buttons)
@@ -591,8 +590,12 @@ BOOL buttons_edit_bank(Buttons *buttons,
 		// Editing selects and drags cells on the bank's Intuition surface.
 		buttons_close(buttons, 0);
 		buttons->native_edit = TRUE;
+		buttons->native_edit_pending = TRUE;
 		if (!buttons_open(buttons, GUI->screen_pointer, BUTOPENF_REMAP))
+		{
+			linux_bank_restore(buttons, TRUE);
 			return FALSE;
+		}
 	}
 #endif
 
@@ -620,11 +623,7 @@ BOOL buttons_edit_bank(Buttons *buttons,
 	}
 #ifdef DOPUS_AXRT
 	if (native)
-	{
-		buttons_close(buttons, 0);
-		buttons->native_edit = FALSE;
-		buttons_open(buttons, GUI->screen_pointer, BUTOPENF_REMAP);
-	}
+		linux_bank_restore(buttons, TRUE);
 #endif
 
 	return 0;

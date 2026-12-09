@@ -266,7 +266,7 @@ DialogHost *dialoghost_panel(const char *program, const struct DialogPanel *pane
 			 panel->top,
 			 panel->width,
 			 panel->height,
-			 panel->borderless,
+			 panel->flags,
 			 panel->font_pixels);
 	text_item(&req, "panel", options);
 	text_add(&req, "show\n", 5);

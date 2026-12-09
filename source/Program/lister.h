@@ -789,7 +789,7 @@ void lister_size_string(struct DirectoryEntry *entry, char *buf, size_t size, ch
 	// Most rows of one name in the text view of a lister
 	#define LISTER_NAME_ROWS_MAX 9
 short lister_folder_icon_space(const Lister *, const struct DirectoryEntry *);
-short lister_drive_icon_space(const Lister *);
+short lister_drive_name_offset(const Lister *, const struct DirectoryEntry *, short *tab_origin);
 short lister_name_icon_padding(const Lister *, const struct DirectoryEntry *);
 short lister_name_rows(struct RastPort *rp,
 					   BOOL prop,

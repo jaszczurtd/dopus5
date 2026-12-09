@@ -12,10 +12,10 @@ typedef struct
 {
 	GtkWidget *window, *content, *icon_view, *grid, *menu, *scroll, *header;
 	GtkListStore *model;
-	unsigned int count, revision, foreground, background, bank_buttons;
+	unsigned int count, revision, foreground, background;
 	guint shape_idle;
 	int kind, columns, font_pixels;
-	gboolean button_colours;
+	gboolean button_colours, flat_buttons;
 	char *icon, *file;
 } Panel;
 
@@ -99,6 +99,85 @@ static gboolean bank_mouse(GtkWidget *widget, GdkEventButton *event, gpointer da
 	else
 		return FALSE;
 	return TRUE;
+}
+
+static gboolean bank_grip_press(GtkWidget *widget, GdkEventButton *event, gpointer data)
+{
+	Panel *p = data;
+	(void)widget;
+	if (event->button == 1)
+		gtk_window_begin_move_drag(GTK_WINDOW(p->window), event->button, event->x_root, event->y_root, event->time);
+	else if (event->button == 3)
+		gtk_menu_popup_at_pointer(GTK_MENU(p->menu), (GdkEvent *)event);
+	else
+		return FALSE;
+	return TRUE;
+}
+
+static void bank_grip_cursor(GtkWidget *widget, gpointer data)
+{
+	(void)data;
+	GdkCursor *cursor = gdk_cursor_new_for_display(gtk_widget_get_display(widget), GDK_FLEUR);
+	gdk_window_set_cursor(gtk_widget_get_window(widget), cursor);
+	g_object_unref(cursor);
+}
+
+static gboolean bank_grip_draw(GtkWidget *widget, cairo_t *cr, gpointer data)
+{
+	int width = gtk_widget_get_allocated_width(widget), height = gtk_widget_get_allocated_height(widget);
+	int length = MIN(32, width - 4), x = (width - length) / 2, y = (height - 5) / 2;
+	(void)data;
+	gtk_render_background(gtk_widget_get_style_context(widget), cr, 0, 0, width, height);
+	for (int i = 0; i < 2; ++i)
+	{
+		cairo_set_source_rgba(cr, 0, 0, 0, 0.50);
+		cairo_rectangle(cr, x, y + 3 * i, length, 1);
+		cairo_fill(cr);
+		cairo_set_source_rgba(cr, 1, 1, 1, 0.85);
+		cairo_rectangle(cr, x, y + 3 * i + 1, length, 1);
+		cairo_fill(cr);
+	}
+	return FALSE;
+}
+
+static void bank_edit_clicked(GtkButton *widget, gpointer data)
+{
+	(void)widget;
+	panel_code(data, DIALOG_PANEL_EDIT);
+}
+
+static GtkWidget *bank_header(Panel *p)
+{
+	GtkWidget *bar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+	GtkWidget *grip = gtk_drawing_area_new();
+	GtkWidget *edit = gtk_button_new();
+	GtkWidget *image = gtk_image_new_from_icon_name("document-edit-symbolic", GTK_ICON_SIZE_MENU);
+	GtkCssProvider *style = gtk_css_provider_new();
+	gtk_css_provider_load_from_data(
+		style,
+		"* { background-color: @theme_bg_color; }"
+		"button { min-width: 0; min-height: 0; padding: 0 3px; margin: 0; border-radius: 0; }",
+		-1,
+		NULL);
+	gtk_style_context_add_provider(
+		gtk_widget_get_style_context(grip), GTK_STYLE_PROVIDER(style), GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+	gtk_style_context_add_provider(
+		gtk_widget_get_style_context(edit), GTK_STYLE_PROVIDER(style), GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+	g_object_unref(style);
+	gtk_widget_set_size_request(grip, 24, 16);
+	gtk_widget_add_events(grip, GDK_BUTTON_PRESS_MASK);
+	gtk_widget_set_tooltip_text(grip, "Drag to move this bank. Right-click for actions.");
+	g_signal_connect(grip, "draw", G_CALLBACK(bank_grip_draw), NULL);
+	g_signal_connect(grip, "realize", G_CALLBACK(bank_grip_cursor), NULL);
+	g_signal_connect(grip, "button-press-event", G_CALLBACK(bank_grip_press), p);
+	gtk_image_set_pixel_size(GTK_IMAGE(image), 12);
+	gtk_container_add(GTK_CONTAINER(edit), image);
+	gtk_widget_set_tooltip_text(edit, "Edit this button bank");
+	atk_object_set_name(gtk_widget_get_accessible(edit), "Edit this button bank");
+	g_signal_connect(edit, "clicked", G_CALLBACK(bank_edit_clicked), p);
+	gtk_box_pack_start(GTK_BOX(bar), grip, TRUE, TRUE, 0);
+	gtk_box_pack_end(GTK_BOX(bar), edit, FALSE, FALSE, 0);
+	return bar;
 }
 
 static void group_activate(GtkIconView *view, GtkTreePath *path, gpointer data)
@@ -355,22 +434,27 @@ static void bank_scroll(GtkAdjustment *adjustment, gpointer data)
 	bank_queue_shape(data);
 }
 
-static void bank_style(GtkWidget *button, int font_pixels, unsigned int foreground, unsigned int background)
+static void bank_style(GtkWidget *button, Panel *p)
 {
 	GtkCssProvider *provider = gtk_css_provider_new();
-	char css[512];
+	char css[768];
 	snprintf(css,
 			 sizeof(css),
 			 "button { color: #%06x; background-color: #%06x; background-image: none; "
-			 "font-size: %dpx; min-height: 0; padding: 1px 4px; "
-			 "border: none; border-radius: 0; box-shadow: none; text-shadow: none; } "
+			 "font-size: %dpx; min-height: 0; %s "
+			 "border-radius: 0; box-shadow: none; text-shadow: none; transition: none; } "
 			 "button:hover { background-color: shade(#%06x, 1.15); } "
-			 "button:active { background-color: shade(#%06x, 0.85); }",
-			 foreground,
-			 background,
-			 font_pixels,
-			 background,
-			 background);
+			 "button:active { background-color: shade(#%06x, 0.85); "
+			 "border-color: rgba(0,0,0,0.65) rgba(255,255,255,0.75) rgba(255,255,255,0.75) rgba(0,0,0,0.65); }",
+			 p->foreground,
+			 p->background,
+			 p->font_pixels,
+			 p->flat_buttons
+				 ? "border: none; padding: 1px 4px;"
+				 : "padding: 0 3px; border: 1px solid; "
+				   "border-color: rgba(255,255,255,0.75) rgba(0,0,0,0.65) rgba(0,0,0,0.65) rgba(255,255,255,0.75);",
+			 p->background,
+			 p->background);
 	gtk_css_provider_load_from_data(provider, css, -1, NULL);
 	gtk_style_context_add_provider(
 		gtk_widget_get_style_context(button), GTK_STYLE_PROVIDER(provider), GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
@@ -382,7 +466,7 @@ static void bank_fit_initial_height(Panel *p)
 	GtkWindow *window = GTK_WINDOW(p->window);
 	GdkDisplay *display = gtk_widget_get_display(p->window);
 	GdkRectangle workarea;
-	int x, y, width, height, wanted;
+	int x, y, width, height, wanted, header_height;
 
 	gtk_window_get_position(window, &x, &y);
 	GdkMonitor *monitor = gdk_display_get_monitor_at_point(display, x, y);
@@ -391,8 +475,9 @@ static void bank_fit_initial_height(Panel *p)
 	gdk_monitor_get_workarea(monitor, &workarea);
 	gtk_widget_show_all(p->grid);
 	gtk_widget_get_preferred_height(p->grid, NULL, &wanted);
+	gtk_widget_get_preferred_height(p->header, NULL, &header_height);
 	gtk_window_get_default_size(window, &width, &height);
-	gtk_window_set_default_size(window, width, MIN(MAX(height, wanted), workarea.height));
+	gtk_window_set_default_size(window, width, MIN(MAX(height, wanted + header_height), workarea.height));
 }
 
 GtkWidget *dialog_panel_build(const struct DialogPanel *request)
@@ -400,11 +485,9 @@ GtkWidget *dialog_panel_build(const struct DialogPanel *request)
 	Panel *p = g_new0(Panel, 1);
 	GtkWidget *root = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
 	GtkWidget *scroll = gtk_scrolled_window_new(NULL, NULL);
-	GtkWidget *header = gtk_menu_button_new();
-
 	p->kind = request->kind;
 	p->scroll = scroll;
-	p->header = header;
+	p->flat_buttons = (request->flags & DIALOG_PANEL_FLAT_BUTTONS) != 0;
 	p->columns = CLAMP(request->columns, 1, 128);
 	p->font_pixels = CLAMP(request->font_pixels, 8, 96);
 	p->window = gtk_window_new(GTK_WINDOW_TOPLEVEL);
@@ -420,7 +503,8 @@ GtkWidget *dialog_panel_build(const struct DialogPanel *request)
 	}
 	gtk_window_set_title(GTK_WINDOW(p->window), request->title);
 	gtk_window_set_default_size(GTK_WINDOW(p->window), MAX(request->width, 100), MAX(request->height, 36));
-	gtk_window_set_decorated(GTK_WINDOW(p->window), request->kind == DIALOG_PANEL_GROUP && !request->borderless);
+	gtk_window_set_decorated(GTK_WINDOW(p->window),
+							 request->kind == DIALOG_PANEL_GROUP && !(request->flags & DIALOG_PANEL_NO_FRAME));
 	gtk_window_set_role(GTK_WINDOW(p->window),
 						request->kind == DIALOG_PANEL_GROUP ? "dopus-icon-group" : "dopus-button-bank");
 	if (request->left >= 0 && request->top >= 0)
@@ -431,14 +515,13 @@ GtkWidget *dialog_panel_build(const struct DialogPanel *request)
 	g_signal_connect(p->window, "configure-event", G_CALLBACK(panel_configure), p);
 	gtk_container_add(GTK_CONTAINER(p->window), root);
 	p->menu = gtk_menu_new();
-	gtk_menu_button_set_popup(GTK_MENU_BUTTON(header), p->menu);
-	gtk_widget_set_halign(header, GTK_ALIGN_END);
-	gtk_widget_set_tooltip_text(header, "Actions");
-	gtk_box_pack_start(GTK_BOX(root), header, FALSE, FALSE, 0);
-	gtk_box_pack_start(GTK_BOX(root), scroll, TRUE, TRUE, 0);
 
 	if (request->kind == DIALOG_PANEL_GROUP)
 	{
+		p->header = gtk_menu_button_new();
+		gtk_menu_button_set_popup(GTK_MENU_BUTTON(p->header), p->menu);
+		gtk_widget_set_halign(p->header, GTK_ALIGN_END);
+		gtk_widget_set_tooltip_text(p->header, "Actions");
 		p->model = gtk_list_store_new(GROUP_COLUMNS, GDK_TYPE_PIXBUF, G_TYPE_STRING);
 		p->icon_view = gtk_icon_view_new_with_model(GTK_TREE_MODEL(p->model));
 		gtk_icon_view_set_pixbuf_column(GTK_ICON_VIEW(p->icon_view), GROUP_IMAGE);
@@ -457,11 +540,12 @@ GtkWidget *dialog_panel_build(const struct DialogPanel *request)
 	}
 	else
 	{
+		p->header = bank_header(p);
+		gtk_menu_attach_to_widget(GTK_MENU(p->menu), p->window, NULL);
 		p->grid = gtk_grid_new();
 		gtk_grid_set_row_homogeneous(GTK_GRID(p->grid), TRUE);
 		gtk_grid_set_column_homogeneous(GTK_GRID(p->grid), TRUE);
 		p->content = p->grid;
-		gtk_widget_set_no_show_all(header, TRUE);
 		gtk_scrolled_window_set_overlay_scrolling(GTK_SCROLLED_WINDOW(scroll), FALSE);
 		g_signal_connect(scroll, "size-allocate", G_CALLBACK(bank_size_allocate), p);
 		g_signal_connect(gtk_scrolled_window_get_hadjustment(GTK_SCROLLED_WINDOW(scroll)),
@@ -480,6 +564,8 @@ GtkWidget *dialog_panel_build(const struct DialogPanel *request)
 	}
 	panel_menu_item(p, "_Close", DIALOG_PANEL_CLOSE);
 	gtk_widget_show_all(p->menu);
+	gtk_box_pack_start(GTK_BOX(root), p->header, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(root), scroll, TRUE, TRUE, 0);
 	gtk_container_add(GTK_CONTAINER(scroll), p->content);
 	return p->window;
 }
@@ -496,18 +582,13 @@ void dialog_panel_update(GtkWidget *window, const char *line, char *(*utf8)(cons
 		else
 			gtk_container_foreach(GTK_CONTAINER(p->grid), panel_destroy_child, NULL);
 		p->count = 0;
-		p->bank_buttons = 0;
 	}
 	else if (!strcmp(line, "panel-ready"))
 	{
 		if (!p->model)
 		{
-			// A blank bank still has an Actions menu so a button can be added.
-			if (p->bank_buttons == 0)
-				gtk_widget_show(p->header);
-			else
-				gtk_widget_hide(p->header);
-			if (p->bank_buttons && !gtk_widget_get_mapped(window))
+			gtk_widget_show_all(p->header);
+			if (!gtk_widget_get_mapped(window))
 				bank_fit_initial_height(p);
 			bank_queue_shape(p);
 		}
@@ -550,14 +631,13 @@ void dialog_panel_update(GtkWidget *window, const char *line, char *(*utf8)(cons
 			GtkWidget *button = present ? gtk_button_new_with_label(label) : gtk_drawing_area_new();
 			if (present)
 			{
-				++p->bank_buttons;
 				if (pixbuf)
 				{
 					gtk_button_set_image(GTK_BUTTON(button), gtk_image_new_from_pixbuf(pixbuf));
 					gtk_button_set_always_show_image(GTK_BUTTON(button), TRUE);
 				}
 				if (p->button_colours)
-					bank_style(button, p->font_pixels, p->foreground, p->background);
+					bank_style(button, p);
 				g_object_set_data(G_OBJECT(button), "panel", p);
 				g_object_set_data(G_OBJECT(button), "index", GUINT_TO_POINTER(p->count));
 				g_signal_connect(button, "clicked", G_CALLBACK(bank_primary), GINT_TO_POINTER(p->count));

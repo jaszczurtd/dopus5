@@ -11,7 +11,7 @@ static DialogHost *open_panel(const char *title,
 							  const struct IBox *box,
 							  int kind,
 							  int columns,
-							  BOOL borderless,
+							  int flags,
 							  int font_pixels)
 {
 	char program[512], fonts[4];
@@ -19,7 +19,7 @@ static DialogHost *open_panel(const char *title,
 		.title = title,
 		.kind = kind,
 		.columns = columns,
-		.borderless = borderless,
+		.flags = flags,
 		.font_pixels = font_pixels,
 		.left = box->Left,
 		.top = box->Top,
@@ -122,12 +122,13 @@ BOOL linux_bank_open(Buttons *buttons, struct Screen *screen)
 	buttons->native_timer = AllocTimer(UNIT_VBLANK, 0);
 	if (!buttons->native_timer)
 		return FALSE;
-	buttons->native_window = open_panel(buttons->bank->window.name,
-										&position,
-										DIALOG_PANEL_BANK,
-										buttons->bank->window.columns,
-										buttons->bank->window.flags & BTNWF_NO_BORDER,
-										buttons->font ? buttons->font->tf_YSize : buttons->bank->window.font_size);
+	buttons->native_window =
+		open_panel(buttons->bank->window.name,
+				   &position,
+				   DIALOG_PANEL_BANK,
+				   buttons->bank->window.columns,
+				   (buttons->bank->window.flags & BTNWF_BORDERLESS) ? DIALOG_PANEL_FLAT_BUTTONS : 0,
+				   buttons->font ? buttons->font->tf_YSize : buttons->bank->window.font_size);
 	if (!buttons->native_window || !send_bank(buttons, screen ? screen : GUI->screen_pointer))
 	{
 		linux_bank_close(buttons);
@@ -155,6 +156,18 @@ void linux_bank_close(Buttons *buttons)
 	buttons->native_timer = NULL;
 	FreeArgArray(buttons->native_drop);
 	buttons->native_drop = NULL;
+}
+
+void linux_bank_restore(Buttons *buttons, BOOL visible)
+{
+	buttons->native_edit = FALSE;
+	buttons->native_edit_pending = FALSE;
+	if (visible)
+	{
+		// Release the editing window's remapped images before showing GTK.
+		buttons_close(buttons, 0);
+		buttons_open(buttons, GUI->screen_pointer, BUTOPENF_REMAP);
+	}
 }
 
 static BOOL panel_dos_path(const char *host, char path[256])

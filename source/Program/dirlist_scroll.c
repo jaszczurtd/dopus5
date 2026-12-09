@@ -579,6 +579,21 @@ static void lister_count_name_lines(Lister *lister, DirBuffer *buffer)
 }
 #endif
 
+static short lister_display_string_width(Lister *lister, DirEntry *entry, char *string)
+{
+	struct RastPort measure = lister->text_area.rast;
+	short tab_origin = 0, len;
+#ifdef DOPUS_AXRT
+	measure.cp_x = lister_drive_name_offset(lister, entry, &tab_origin);
+	lister_text_encoding(&measure, string);
+#else
+	(void)entry;
+	measure.cp_x = 0;
+#endif
+	len = TabbedTextExtent(&measure, string, strlen(string), LISTER_TABSIZE, tab_origin, 0);
+	return measure.cp_x + len + (len > 0 ? measure.TxWidth : 0);
+}
+
 BOOL lister_fix_horiz_len(Lister *lister)
 {
 	short width = 0, old_len;
@@ -636,7 +651,6 @@ BOOL lister_fix_horiz_len(Lister *lister)
 	else if (((DirEntry *)buffer->entry_list.mlh_Head)->de_Node.dn_Type == ENTRY_DEVICE)
 	{
 		DirEntry *entry;
-		short len = 0;
 		char *ptr;
 
 		// Initialise name width
@@ -647,14 +661,15 @@ BOOL lister_fix_horiz_len(Lister *lister)
 			 entry = (DirEntry *)entry->de_Node.dn_Succ)
 		{
 			// Check longest display string length
-			if ((ptr = (char *)GetTagData(DE_DisplayString, 0, entry->de_Tags)))
-				lister_check_max_length_tabs(lister, ptr, &len, DISPLAY_NAME);
+			if (!(buffer->buf_CustomWidthFlags & (1 << DISPLAY_NAME)) &&
+				(ptr = (char *)GetTagData(DE_DisplayString, 0, entry->de_Tags)))
+			{
+				short len = lister_display_string_width(lister, entry, ptr);
+				if (buffer->buf_FieldWidth[DISPLAY_NAME] < len)
+					buffer->buf_FieldWidth[DISPLAY_NAME] = len;
+			}
 		}
 
-		// Keep the device list's tab columns aligned across all rows.
-#ifdef DOPUS_AXRT
-		buffer->buf_FieldWidth[DISPLAY_NAME] += lister_drive_icon_space(lister);
-#endif
 		// Get size from name field
 		width = buffer->buf_FieldWidth[DISPLAY_NAME];
 	}
@@ -891,35 +906,6 @@ static void lister_check_column_length(Lister *lister, char *string, short *stor
 			len += padding;
 #endif
 		}
-
-		// Longest pixel length?
-		if (lister->cur_buffer->buf_FieldWidth[field] < len)
-			lister->cur_buffer->buf_FieldWidth[field] = len;
-	}
-}
-
-// See if a length is the longest for a field (supports tabs)
-void lister_check_max_length_tabs(Lister *lister, char *string, short *storage, short field)
-{
-	short len;
-
-	// Get length
-	len = strlen(string);
-
-	// Longest string?
-	if (storage && len > *storage)
-		*storage = len;
-
-	// If a custom width is set, don't change the width
-	if (!(lister->cur_buffer->buf_CustomWidthFlags & (1 << field)))
-	{
-		// Get length in pixels
-		struct RastPort measure = lister->text_area.rast;
-#ifdef DOPUS_AXRT
-		lister_text_encoding(&measure, string);
-#endif
-		if ((len = TabbedTextExtent(&measure, string, len, LISTER_TABSIZE, 0)) > 0)
-			len += lister->text_area.rast.TxWidth;
 
 		// Longest pixel length?
 		if (lister->cur_buffer->buf_FieldWidth[field] < len)

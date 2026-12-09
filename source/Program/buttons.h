@@ -157,6 +157,7 @@ typedef struct ButtonWindow
 	struct DialogHost *native_window;
 	struct TimerHandle *native_timer;
 	BOOL native_edit;
+	BOOL native_edit_pending;
 	struct ArgArray *native_drop;
 	int native_drop_at;
 	char native_drop_dir[256];

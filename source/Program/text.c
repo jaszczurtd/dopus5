@@ -328,12 +328,9 @@ void TextMultiLine(struct RastPort *rp,
 #endif
 }
 
-void TabbedTextOut(struct RastPort *rp, char *string, short len, short tabsize)
+void TabbedTextOut(struct RastPort *rp, char *string, short len, short tabsize, short tab_origin)
 {
-	short segment, pos, start;
-
-	// Get starting x-coordinate
-	start = rp->cp_x;
+	short segment, pos;
 
 	// Calculate tabsize in pixels
 	tabsize *= rp->TxWidth;
@@ -365,18 +362,18 @@ void TabbedTextOut(struct RastPort *rp, char *string, short len, short tabsize)
 					;
 
 				// Move to this offset
-				offset = start + col;
+				offset = tab_origin + col;
 			}
 
 			// Normal tab
 			else
 			{
 				// Get next tab offset
-				offset = rp->cp_x - start;
+				offset = rp->cp_x - tab_origin;
 				offset += tabsize;
 				offset /= tabsize;
 				offset *= tabsize;
-				offset += start;
+				offset += tab_origin;
 			}
 
 			// In JAM2 mode, fill background
@@ -397,12 +394,16 @@ void TabbedTextOut(struct RastPort *rp, char *string, short len, short tabsize)
 	}
 }
 
-short TabbedTextExtent(struct RastPort *rp, char *string, short len, short tabsize, struct TextExtent *extent)
+short TabbedTextExtent(struct RastPort *rp,
+					   char *string,
+					   short len,
+					   short tabsize,
+					   short tab_origin,
+					   struct TextExtent *extent)
 {
-	short segment, pos, start, x;
+	short segment, pos, x;
 
 	// Get starting x-coordinate
-	start = rp->cp_x;
 	x = rp->cp_x;
 
 	// Calculate tabsize in pixels
@@ -444,18 +445,18 @@ short TabbedTextExtent(struct RastPort *rp, char *string, short len, short tabsi
 					;
 
 				// Move to this offset
-				offset = start + col;
+				offset = tab_origin + col;
 			}
 
 			// Normal tab
 			else
 			{
 				// Get next tab offset
-				offset = x - start;
+				offset = x - tab_origin;
 				offset += tabsize;
 				offset /= tabsize;
 				offset *= tabsize;
-				offset += start;
+				offset += tab_origin;
 			}
 
 			// Add offset for next tab
@@ -473,5 +474,5 @@ short TabbedTextExtent(struct RastPort *rp, char *string, short len, short tabsi
 		extent->te_Width = x - extent->te_Extent.MinX;
 	}
 
-	return (short)(x - start);
+	return (short)(x - rp->cp_x);
 }

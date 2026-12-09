@@ -389,7 +389,6 @@ long lister_line_of_index(DirBuffer *buffer, long index);
 #endif
 
 void lister_check_max_length(Lister *, char *, short *, short);
-void lister_check_max_length_tabs(Lister *, char *, short *, short);
 short lister_get_length(Lister *lister, char *string);
 
 #endif

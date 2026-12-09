@@ -4,6 +4,7 @@
 
 BOOL linux_bank_open(Buttons *buttons, struct Screen *screen);
 void linux_bank_close(Buttons *buttons);
+void linux_bank_restore(Buttons *buttons, BOOL visible);
 BOOL linux_bank_poll(Buttons *buttons);
 void linux_bank_geometry(Buttons *buttons);
 

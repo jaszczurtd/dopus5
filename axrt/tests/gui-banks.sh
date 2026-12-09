@@ -256,7 +256,7 @@ rm -f "$right_click"
 if gcc -O2 -Wall -o "$B/root-pixel" "$(dirname "${BASH_SOURCE[0]}")/root-pixel.c" -lX11 &&
     python3 "$(dirname "${BASH_SOURCE[0]}")/bank.py" "$RUN_DIR/DOpus5/Buttons/Vertical" "$swatches" \
     "Bank colours" 1000 60 140 'A|0|0|All' 'B|0|0|All' "C|0|1|printf C > '$right_click'" &&
-    python3 - "$swatches" <<'PY'
+    python3 - "$swatches" "$B/flat-bank" <<'PY'
 import struct
 import sys
 from pathlib import Path
@@ -268,6 +268,8 @@ pens = iter((6, 8, 10))
 while pos + 8 < len(data):
     kind, length = struct.unpack_from(">4sI", data, pos)
     if kind == b"BTNW":
+        window = pos + 8
+        struct.pack_into(">h", data, window + 38, 100)
         struct.pack_into(">HH", data, pos + 8 + 124, 2, 2)
     elif kind == b"BUTN":
         pen = next(pens)
@@ -276,17 +278,22 @@ while pos + 8 < len(data):
         struct.pack_into(">H", data, pos + 8 + 16, 1)  # right-button function only
     pos += 8 + length + (length & 1)
 path.write_bytes(data)
+data[window:window + 32] = b"Flat bank".ljust(32, b"\0")
+struct.pack_into(">h", data, window + 34, 245)
+flags = struct.unpack_from(">I", data, window + 128)[0]
+struct.pack_into(">I", data, window + 128, flags | (1 << 4))  # BTNWF_BORDERLESS
+Path(sys.argv[2]).write_bytes(data)
 PY
 then
     stage="GTK bank"
-    backdrop=$("$B/root-pixel" 1131 94)
+    backdrop=$("$B/root-pixel" 1122 135)
     dopus_cmd "+LoadButtons $(aros_path "$swatches")"
     if wait_until "$(scaled 12)" test_bank_window "Bank colours" > /dev/null; then
         eval "$(test_bank_window "Bank colours")"
         xd mousemove 1250 120
         pause 0.5
-        top_left=$("$B/root-pixel" "$((X + WIDTH / 8))" "$((Y + HEIGHT / 4))")
-        top_right=$("$B/root-pixel" "$((X + WIDTH * 5 / 8))" "$((Y + HEIGHT / 4))")
+        top_left=$("$B/root-pixel" "$((X + WIDTH / 8))" "$((Y + HEIGHT * 2 / 5))")
+        top_right=$("$B/root-pixel" "$((X + WIDTH * 5 / 8))" "$((Y + HEIGHT * 2 / 5))")
         bottom_left=$("$B/root-pixel" "$((X + WIDTH / 8))" "$((Y + HEIGHT * 3 / 4))")
         empty=$("$B/root-pixel" "$((X + WIDTH * 7 / 8))" "$((Y + HEIGHT * 3 / 4))")
         stage="pens $top_left $top_right $bottom_left, empty $empty, desktop $backdrop"
@@ -306,7 +313,117 @@ if test_bank_window "Bank colours" > /dev/null; then
     wait_until "$(scaled 10)" grep -qx C "$right_click" && r=0
 fi
 step "a bank cell with only a right-button function receives a right click" $r
+
+gtk_bank() {
+    local id
+    id=$(named_dialog "^$1$") && xprop -id "$id" WM_WINDOW_ROLE | grep -q 'dopus-button-bank' &&
+        echo "$id"
+}
+flat_window= flat_pid=
+if [[ -f $B/flat-bank ]] && dopus_cmd "+LoadButtons $(aros_path "$B/flat-bank")" &&
+    wait_until "$(scaled 10)" gtk_bank "Flat bank"; then
+    flat_window=$(gtk_bank "Flat bank")
+    flat_pid=$(dialog_pid "$flat_window")
+fi
+
+# The lower left button meets the window edges and the empty cell. Find its
+# top in the rendered grid so the test also works with a different GTK font.
+bank_pixel() { "$B/root-pixel" "$((X + $1))" "$((Y + $2))"; }
+cell_edges() {
+    local left right top bottom inside
+    left=$(bank_pixel 0 "$cell_y")
+    right=$(bank_pixel "$cell_right" "$cell_y")
+    top=$(bank_pixel 8 "$cell_top")
+    bottom=$(bank_pixel 8 "$((HEIGHT - 1))")
+    inside=$(bank_pixel 8 "$cell_y")
+    [[ $left && $right && $inside && $left == "$top" && $right == "$bottom" &&
+        $(bank_pixel 1 "$cell_y") == "$inside" && $(bank_pixel "$((cell_right - 1))" "$cell_y") == "$inside" &&
+        $(bank_pixel 8 "$((cell_top + 1))") == "$inside" && $(bank_pixel 8 "$((HEIGHT - 2))") == "$inside" ]] || return 1
+    if [[ $1 == flat ]]; then
+        [[ $left == "$inside" && $right == "$inside" ]]
+    elif [[ $1 == raised ]]; then
+        ((16#$left > 16#$right))
+    else
+        ((16#$left < 16#$right))
+    fi
+}
+raised=1 pressed=1 moved=1 actions=1 edited=1 other_open=1 restored=1
+if test_bank_window "Bank colours" > /dev/null; then
+    eval "$(test_bank_window "Bank colours")"
+    xd mousemove 1250 120
+    pause 0.4
+    cell_y=$((HEIGHT * 3 / 4))
+    cell_right=$(((WIDTH + 1) / 2 - 1))
+    fill=$(bank_pixel 8 "$cell_y")
+    for ((cell_top = cell_y - 1; cell_top >= HEIGHT / 2; --cell_top)); do
+        [[ $(bank_pixel 8 "$cell_top") != "$fill" ]] && break
+    done
+    cell_edges raised && raised=0
+    xd mousemove "$((X + WIDTH / 4))" "$((Y + cell_y))" mousedown 1
+    pause 0.5
+    cell_edges pressed && pressed=0
+    xd mouseup 1
+
+    start_x=$X start_y=$Y
+    xd mousemove "$((X + 30))" "$((Y + 8))" mousedown 1
+    pause 0.3
+    xd mousemove "$((X + 40))" "$((Y + 18))"
+    pause 0.3
+    xd mousemove "$((X + 90))" "$((Y + 48))"
+    pause 0.3
+    xd mouseup 1
+    bank_moved() {
+        eval "$(window_shell "$WINDOW")"
+        ((X == start_x + 60 && Y == start_y + 40))
+    }
+    wait_until "$(scaled 5)" bank_moved && moved=0
+
+    # Save through the Actions menu. Only the chosen bank should write the
+    # fixture, so the timestamp is also evidence that the menu handled the key.
+    touch -t 200001010000 "$swatches"
+    touch "$B/before-menu-save"
+    xd mousemove "$((X + 30))" "$((Y + 8))" click 3
+    pause 0.5
+    xd key s
+    wait_until "$(scaled 8)" test "$swatches" -nt "$B/before-menu-save" && actions=0
+
+    xd mousemove "$((X + WIDTH - 9))" "$((Y + 8))" click 1
+    if wait_until "$(scaled 12)" named_window '^Button Bank Editor$'; then
+        if wait_until "$(scaled 5)" named_window '^Bank colours$' && [[ -z $(gtk_bank "Bank colours") ]]; then
+            edited=0
+            [[ $flat_window && $flat_pid =~ ^[0-9]+$ && $(gtk_bank "Flat bank") == "$flat_window" &&
+                $(dialog_pid "$flat_window") == "$flat_pid" ]] && other_open=0
+        fi
+        editor=$(find_title 'Button Bank Editor')
+        if focus_gtk_window "$editor"; then
+            xd key Escape
+            if wait_until "$(scaled 8)" no_list 'Button Bank Editor' &&
+                wait_until "$(scaled 10)" gtk_bank "Bank colours" && [[ -z $(named_window '^Bank colours$') ]]; then
+                restored=0
+            fi
+        fi
+    fi
+fi
+step "the four button edges form a one-pixel raised border" $raised
+step "holding the primary button reverses the four edges" $pressed
+step "dragging the top grip moves the filled bank without a modifier" $moved "(${start_x:-?},${start_y:-?} to ${X:-?},${Y:-?})"
+step "right-clicking the grip opens the Actions menu and Save writes the bank" $actions
+step "the pencil opens the Button Bank Editor for Bank colours" $edited
+step "the second bank keeps its GTK window while Bank colours is edited" $other_open
+step "Cancel returns Bank colours to its GTK dock" $restored
 close_bank "$swatches" "Bank colours"
+
+r=1
+if gtk_bank "Flat bank" > /dev/null; then
+    eval "$(test_bank_window "Flat bank")"
+    xd mousemove 1250 120
+    pause 0.4
+    cell_y=$((HEIGHT * 3 / 4))
+    cell_right=$(((WIDTH + 1) / 2 - 1))
+    [[ -n ${cell_top:-} ]] && cell_edges flat && r=0
+    close_bank "$B/flat-bank" "Flat bank"
+fi
+step "the Borderless buttons setting keeps the edge pixels flat" $r
 
 tall_bank=$B/tall-bank
 last_button=$B/last-button

@@ -1,10 +1,11 @@
-/* xwdlines <file.xwd> <x> <y> <w> <h> [all] [pos] [bar]: prints the number
+/* xwdlines <file.xwd> <x> <y> <w> <h> [all] [pos|cols|bar]: prints the number
    of text lines in a rectangle of an X window dump with 32 bits per pixel. A
    pixel row holds text when one of its pixels differs from white and from the
    most common colour of the rectangle (the lister background); with "all"
    white is text too (a file requester draws some names in white). A line is
    a run of such rows. With "pos" it prints "<top> <bottom>" (rows of the
-   dump) of each line instead. With "bar" it prints how full a progress bar
+   dump) of each line instead. "cols" scans vertically and prints the left
+   and right coordinates of each run of ink columns. With "bar" it prints how full a progress bar
    of GTK is, in percent: the row with the most pixels of the accent colour
    (blue in the GTK themes) holds the bar, and its trough is the run of
    pixels on that row that differ from the most common colour (the window
@@ -62,7 +63,7 @@ int main(int argc, char **argv)
 	uint32_t *rgb, *sorted, header_size, width, height, order, bpp, bpl, rmask, gmask, bmask, ncolors;
 	uint32_t common = 0;
 	long size, x0, y0, w, h, x, y, best = 0, run = 0, lines = 0, i;
-	int rs, gs, bs, in_line = 0, white_ink = 0, positions = 0, bar = 0;
+	int rs, gs, bs, in_line = 0, white_ink = 0, positions = 0, columns = 0, bar = 0;
 	long top = 0;
 	FILE *file;
 
@@ -72,6 +73,8 @@ int main(int argc, char **argv)
 			white_ink = 1;
 		else if (!strcmp(argv[i], "pos"))
 			positions = 1;
+		else if (!strcmp(argv[i], "cols"))
+			columns = positions = 1;
 		else if (!strcmp(argv[i], "bar"))
 			bar = 1;
 		else
@@ -79,7 +82,7 @@ int main(int argc, char **argv)
 	}
 	if (argc < 6)
 	{
-		fprintf(stderr, "usage: xwdlines <file.xwd> <x> <y> <w> <h> [all] [pos] [bar]\n");
+		fprintf(stderr, "usage: xwdlines <file.xwd> <x> <y> <w> <h> [all] [pos|cols|bar]\n");
 		return 2;
 	}
 	if (!(file = fopen(argv[1], "rb")) || fseek(file, 0, SEEK_END) || (size = ftell(file)) < 100 ||
@@ -184,27 +187,28 @@ int main(int argc, char **argv)
 		return 0;
 	}
 
-	// Runs of rows with text
-	for (y = 0; y < h; y++)
+	// Runs of rows or columns with text
+	long scans = columns ? w : h, samples = columns ? h : w, origin = columns ? x0 : y0;
+	for (y = 0; y < scans; y++)
 	{
 		int ink = 0;
 
-		for (x = 0; x < w && !ink; x++)
+		for (x = 0; x < samples && !ink; x++)
 		{
-			uint32_t v = rgb[y * w + x];
+			uint32_t v = rgb[columns ? x * w + y : y * w + x];
 			ink = (white_ink || channel_diff(v, 0xffffff) > INK_DIFF) && channel_diff(v, common) > INK_DIFF;
 		}
 		if (ink && !in_line)
 		{
 			lines++;
-			top = y0 + y;
+			top = origin + y;
 		}
 		if (!ink && in_line && positions)
-			printf("%ld %ld\n", top, y0 + y - 1);
+			printf("%ld %ld\n", top, origin + y - 1);
 		in_line = ink;
 	}
 	if (in_line && positions)
-		printf("%ld %ld\n", top, y0 + h - 1);
+		printf("%ld %ld\n", top, origin + scans - 1);
 
 	if (!positions)
 		printf("%ld\n", lines);

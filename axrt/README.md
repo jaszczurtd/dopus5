@@ -320,10 +320,12 @@ and fit controls. The original viewer can open IFF pictures and ANIM
 animations. Configure opens the List Format editor in GTK.
 
 With **Linux desktop frames** on, standalone button banks and icon groups
-open in GTK. Banks use the configured button colours and show the desktop
-through empty cells. Shift+right-click or Shift+F10 opens the bank's
-Actions menu. Alt+drag moves the bank. Its editor opens the classic bank
-layout while editing. A button can run its function on several dropped files
+open in GTK. Drag the grip at the top of a bank to move it. Click the pencil
+at the right end to edit that bank in the classic layout. Right-click the
+grip or press Shift+F10 to open the Actions menu. Bank buttons keep their
+configured colours and have raised edges that reverse when pressed.
+**Borderless buttons** removes the edges. Empty cells show the desktop.
+A button can run its function on several dropped files
 from one directory. Drop files from different directories separately.
 An icon group accepts local files as shortcuts and opens them with a double-click.
 Its Actions menu can snapshot the window or remove selected shortcuts.
@@ -850,6 +852,8 @@ Places where AxRT needs different code than AROS, guarded by `DOPUS_AXRT`:
   (`Modules/configopus/config_environment_native.c` and
   `Library/linux_dialog_helper.c`). The list initially follows the system's
   home and XDG user directories. Defaults restores that layout.
+  In a lister, drive names follow their icons and assign names start at the
+  left edge. The detail columns align across both kinds of entry.
   The device list keeps the order of the list, HOME: first, and shows the
   mounted media after it unless Show mounted media is off; the desktop
   shows them either way. A place named like an assign of the runtime shows

@@ -74,9 +74,11 @@ short lister_folder_icon_space(const Lister *lister, const DirEntry *entry)
 	return lister_icon_space(lister->folder_icon);
 }
 
-short lister_drive_icon_space(const Lister *lister)
+short lister_drive_name_offset(const Lister *lister, const DirEntry *entry, short *tab_origin)
 {
-	return lister_icon_space(lister->drive_icon);
+	// All rows share the detail columns. Only a drive has an icon before its name.
+	*tab_origin = lister_icon_space(lister->drive_icon);
+	return entry->de_Node.dn_Type == ENTRY_DEVICE && entry->de_Size == DLT_DEVICE ? *tab_origin : 0;
 }
 
 short lister_name_icon_padding(const Lister *lister, const DirEntry *entry)
@@ -1720,18 +1722,19 @@ static BOOL builddisplaystring_prop(DirEntry *entry,
 	// Does entry have a custom display string? (one row)
 	if ((src_ptr = (char *)GetTagData(DE_DisplayString, 0, entry->de_Tags)))
 	{
+		short name_offset = 0, tab_origin = 0;
+
 		if (sub > 0)
 			return TRUE;
 		// Draw display string
 #ifdef DOPUS_AXRT
-		if (lister->drive_icon && entry->de_Node.dn_Type == ENTRY_DEVICE && entry->de_Size == DLT_DEVICE)
+		name_offset = lister_drive_name_offset(lister, entry, &tab_origin);
+		if (name_offset)
 			lister_draw_name_icon(rp, lister->drive_icon, PEXTRA, margin, lister->row_height);
-		Move(rp, PEXTRA + lister_drive_icon_space(lister), margin + rp->TxBaseline);
 		lister_text_encoding(rp, src_ptr);
-#else
-		Move(rp, PEXTRA, margin + rp->TxBaseline);
 #endif
-		TabbedTextOut(rp, src_ptr, strlen(src_ptr), LISTER_TABSIZE);
+		Move(rp, PEXTRA + name_offset, margin + rp->TxBaseline);
+		TabbedTextOut(rp, src_ptr, strlen(src_ptr), LISTER_TABSIZE, PEXTRA + tab_origin);
 #ifdef DOPUS_AXRT
 		rp->Flags &= ~RPF_UTF8;
 #endif

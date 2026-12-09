@@ -305,7 +305,7 @@ static gboolean read_request(void)
 					   &req.panel.top,
 					   &req.panel.width,
 					   &req.panel.height,
-					   &req.panel.borderless,
+					   &req.panel.flags,
 					   &req.panel.font_pixels) != 8)
 				return FALSE;
 		}
