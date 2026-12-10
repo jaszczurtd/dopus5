@@ -249,6 +249,11 @@ BOOL _config_buttons_receive_edit(config_buttons_data *data, ButtonReturn *ret, 
 
 	// Start the select flash again
 	_config_buttons_flash(data, 1);
+#ifdef DOPUS_AXRT
+	// The labels in the editor in GTK
+	if (success)
+		config_buttons_native_changed(data);
+#endif
 
 	return success;
 }
@@ -267,8 +272,8 @@ void button_to_clipboard(config_buttons_data *data, Cfg_Button *button)
 	// Get first function
 	func = (Cfg_ButtonFunction *)button->function_list.mlh_Head;
 
-	// Remap if an image
-	if (func->node.ln_Succ && func->image)
+	// Remap if an image (for the window of the clipboard)
+	if (func->node.ln_Succ && func->image && data->window)
 		RemapImage(func->image, data->window->WScreen, &data->remap);
 
 	// Show clipboard

@@ -51,6 +51,7 @@ typedef struct
 	Cfg_Filetype *best_installed_ft;
 	Cfg_Filetype *best_stored_ft;
 	Cfg_Filetype *edited_filetype;
+	LONG blurb;	 // First string of the text finder_print_blurb() shows, 0 for none
 
 	IPCData *editor_ipc;
 	IPCData *creator_ipc;

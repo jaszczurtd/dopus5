@@ -1,6 +1,9 @@
 #include "config_lib.h"
 #include "config_filetypes.h"
 #include <Program/main_commands.h>
+#ifdef DOPUS_AXRT
+	#include "config_native.h"
+#endif
 
 // Edit a filetype (library function)
 
@@ -18,6 +21,17 @@ Cfg_Filetype *LIBFUNC L_EditFiletype(REG(a0, Cfg_Filetype *type),
 	// Valid filetype?
 	if (!type)
 		return 0;
+
+#ifdef DOPUS_AXRT
+	{
+		BOOL shown;
+		Cfg_Filetype *edited = config_filetype_edit_native(
+			type, ipc, IPC_Command(dopus_ipc, MAINCMD_GET_LIST, 0, 0, 0, REPLY_NO_PORT), flags, &shown);
+
+		if (shown)
+			return edited;
+	}
+#endif
 
 	// Allocate data for the editor, copy filetype
 	if (!(data = AllocVec(sizeof(filetype_ed_data), MEMF_CLEAR)) || !(data->type = CopyFiletype(type, 0)))

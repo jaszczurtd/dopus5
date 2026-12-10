@@ -448,6 +448,7 @@ DialogHost *dialoghost_form(const char *program, const struct DialogForm *form)
 	if (form->tabs)
 		for (const char *const *tab = form->tabs; *tab; ++tab)
 			text_item(&req, "tab", *tab);
+	text_path(&req, "font-dir", form->font_directory);
 	for (int i = 0; i < form->button_count; ++i)
 		text_item(&req, "button", form->buttons[i]);
 	for (int i = 0; i < form->pen_count; ++i)
@@ -562,6 +563,13 @@ int dialoghost_list_append(DialogHost *dialog, const char *row, int first)
 	int sent = !request.failed && send_all(dialog->fd, request.data, request.len);
 	free(request.data);
 	return sent;
+}
+
+int dialoghost_list_select(DialogHost *dialog, int row)
+{
+	char line[32];
+	int length = snprintf(line, sizeof(line), "list-select %d\n", row);
+	return row >= 0 && send_all(dialog->fd, line, (size_t)length);
 }
 
 int dialoghost_form_accept(DialogHost *dialog)

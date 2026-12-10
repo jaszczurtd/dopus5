@@ -48,53 +48,64 @@ static DialogHost *form_message(const char *program, const struct DialogForm *fo
 							form->latin2);
 }
 
+DialogHost *linux_dialog_form_start(struct DialogForm *form, struct DialogFormRead *state)
+{
+	char program[512], fonts[4];
+	if (!linux_dialog_program(program, sizeof(program)))
+		return NULL;
+	form->latin2 = GetVar("dopus/LinuxFonts", fonts, sizeof(fonts), GVF_GLOBAL_ONLY) > 0 && fonts[0] == '1';
+	*state = (struct DialogFormRead){.fields = form->field_count, .buttons = form->button_count};
+	return form->field_count ? dialoghost_form(program, form) : form_message(program, form);
+}
+
+int linux_dialog_form_read(DialogHost *dialog,
+						   struct DialogFormRead *state,
+						   char *const values[],
+						   const size_t capacities[],
+						   int timeout_ms)
+{
+	for (;;)
+	{
+		int value, next = state->next;
+		BOOL field = values && next < state->fields;
+		int event =
+			dialoghost_read(dialog, timeout_ms, &value, field ? values[next] : NULL, field ? capacities[next] : 0);
+		if (event == DIALOGHOST_NONE)
+			return state->shown || ++state->idle < LINUX_DIALOG_SHOW_POLLS ? LINUX_DIALOG_CONTINUE : -1;
+		if (event == DIALOGHOST_SHOWN)
+			state->shown = TRUE;
+		else if (event == DIALOGHOST_FIELD && next < state->fields && value == next)
+			++state->next;
+		else if (event == DIALOGHOST_BUTTON && value >= 0 && value < state->buttons &&
+				 (!values || next == state->fields))
+			return value;
+		else
+			return -1;
+		// Whatever else came already, without waiting
+		timeout_ms = 0;
+	}
+}
+
 int linux_dialog_form_loop(struct DialogForm *form,
 						   char *const values[],
 						   const size_t capacities[],
 						   int (*poll)(DialogHost *dialog, void *data),
 						   void *data)
 {
-	char program[512], fonts[4];
-	if (!linux_dialog_program(program, sizeof(program)))
-		return -1;
-	form->latin2 = GetVar("dopus/LinuxFonts", fonts, sizeof(fonts), GVF_GLOBAL_ONLY) > 0 && fonts[0] == '1';
-	DialogHost *dialog = form->field_count ? dialoghost_form(program, form) : form_message(program, form);
+	struct DialogFormRead state;
+	DialogHost *dialog = linux_dialog_form_start(form, &state);
 	if (!dialog)
 		return -1;
 
-	int next = 0, idle = 0, result = -1;
-	BOOL shown = FALSE;
-	while (shown || idle < 100)
+	int result;
+	do
 	{
-		int polled = poll ? poll(dialog, data) : LINUX_DIALOG_CONTINUE;
-		if (polled != LINUX_DIALOG_CONTINUE)
-		{
-			result = polled;
-			break;
-		}
-		int value;
-		int event = dialoghost_read(dialog,
-									50,
-									&value,
-									values && next < form->field_count ? values[next] : NULL,
-									values && next < form->field_count ? capacities[next] : 0);
-		if (event == DIALOGHOST_SHOWN)
-			shown = TRUE;
-		else if (event == DIALOGHOST_FIELD && next < form->field_count && value == next)
-			++next;
-		else if (event == DIALOGHOST_BUTTON && value >= 0 && value < form->button_count &&
-				 (!values || next == form->field_count))
-		{
-			result = value;
-			break;
-		}
-		else if (event == DIALOGHOST_NONE)
-			++idle;
-		else
-			break;
-	}
+		result = poll ? poll(dialog, data) : LINUX_DIALOG_CONTINUE;
+		if (result == LINUX_DIALOG_CONTINUE)
+			result = linux_dialog_form_read(dialog, &state, values, capacities, 50);
+	} while (result == LINUX_DIALOG_CONTINUE);
 	dialoghost_stop(dialog);
-	return result == -1 && shown ? form->cancel_button : result;
+	return result == -1 && state.shown ? form->cancel_button : result;
 }
 
 // The process's commands while its dialog is up: quit and abort end it

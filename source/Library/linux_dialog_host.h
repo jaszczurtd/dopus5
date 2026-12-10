@@ -144,11 +144,19 @@ enum DialogFieldKind {
 	DIALOG_FIELD_PATH_LIST,
 	DIALOG_FIELD_METER,
 	DIALOG_FIELD_PLACE_LIST,
+	/* An outline font of AxRT, chosen from the fonts of Linux: the text is
+	   "<name>.font/<YSize>"; DialogForm.font_directory has the fonts it
+	   makes. LINUX_DESKTOP_FONT is the font of the desktop. */
+	DIALOG_FIELD_FONT,
 };
+
+/* The font of the Linux desktop that linuxfonts.py makes at each start */
+#define LINUX_DESKTOP_FONT "Linux Desktop.font"
 
 static inline int dialog_field_is_text(int kind)
 {
-	return kind == DIALOG_FIELD_TEXT || kind == DIALOG_FIELD_FILE || kind == DIALOG_FIELD_DIRECTORY;
+	return kind == DIALOG_FIELD_TEXT || kind == DIALOG_FIELD_FILE || kind == DIALOG_FIELD_DIRECTORY ||
+		   kind == DIALOG_FIELD_FONT;
 }
 
 struct DialogField
@@ -208,17 +216,21 @@ struct DialogForm
 	int modal, latin2, changes_only;
 	int focus_field;
 	int action_choice, inactive_value; /* 1-based combo field controlling inactive_buttons */
-	unsigned int inactive_buttons;	   /* button indices as a bit mask */
+	unsigned int inactive_buttons;	   /* button indices as a bit mask; always inactive with action_choice 0 */
 	const struct DialogPen *pens;
 	int pen_count;
 	/* Optional page names in tab order, terminated by NULL. The first
 	   page also names their shared entry in the sidebar. */
 	const char *const *tabs;
 	int preferences_window; /* Start larger and show scrollbars wherever settings overflow. */
+	const char *font_directory; /* Host directory of the fonts the font fields make */
 };
 
 DialogHost *dialoghost_form(const char *program, const struct DialogForm *form);
+/* The rows of a form with one list field, while it is up: first starts
+   them again (and selects that row); list_select selects row (from 0) */
 int dialoghost_list_append(DialogHost *dialog, const char *row, int first);
+int dialoghost_list_select(DialogHost *dialog, int row);
 int dialoghost_form_accept(DialogHost *dialog);
 
 /* A Key Finder stays open across searches. SHOWN carries its X window ID. */

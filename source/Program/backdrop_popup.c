@@ -24,6 +24,7 @@ For more information on Directory Opus for Windows please see:
 #include "dopus.h"
 #ifdef DOPUS_AXRT
 	#include "linux_launch.h"
+	#include "linux_places.h"
 #endif
 
 #define BPF_SNAPSHOT (1 << 0)
@@ -1141,6 +1142,59 @@ BOOL popup_get_filetype(PopUpHandle *menu,
 	return ftype;
 }
 
+#ifdef DOPUS_AXRT
+	#define COPYTO_PLACES 16
+
+// A 'Copy To' item for an assign (name without the colon); its path is the data
+static void popup_copyto_target(PopUpHandle *menu, const char *to_str, const char *name)
+{
+	char *label, *path;
+	PopUpItem *item;
+
+	if (!(label = AllocMemH(menu->ph_Memory, strlen(to_str) + strlen(name) + 3)) ||
+		!(path = AllocMemH(menu->ph_Memory, strlen(name) + 2)))
+		return;
+	lsprintf(label, "%s %s:", to_str, name);
+	lsprintf(path, "%s:", name);
+	if ((item = PopUpNewItem(menu, (IPTR)label, MENU_ICON_COPY_TO, POPUPF_STRING)))
+		item->data = path;
+}
+
+// Is the assign (name without the colon) the desktop folder, which the
+// 'to Desktop' item of the menu has already?
+static BOOL popup_copyto_is_desktop(BPTR desktop, const char *name)
+{
+	char path[PLACES_NAME_LEN + 1];
+	BPTR lock;
+	BOOL same = FALSE;
+
+	if (!desktop)
+		return FALSE;
+	lsprintf(path, "%s:", name);
+	if ((lock = Lock(path, ACCESS_READ)))
+	{
+		same = SameLock(lock, desktop) == LOCK_SAME;
+		UnLock(lock);
+	}
+	return same;
+}
+
+static void popup_copyto_places(PopUpHandle *menu)
+{
+	char names[COPYTO_PLACES][PLACES_NAME_LEN];
+	const char *to_str = GetString(&locale, MSG_ICON_COPY_TO);
+	short count = places_names(names, COPYTO_PLACES), num;
+	BPTR desktop = Lock(environment->env->desktop_location, ACCESS_READ);
+
+	for (num = 0; num < count; num++)
+		if (!popup_copyto_is_desktop(desktop, names[num]))
+			popup_copyto_target(menu, to_str, names[num]);
+	if (desktop)
+		UnLock(desktop);
+	popup_copyto_target(menu, to_str, "RAM");
+}
+#endif
+
 // Build 'CopyTo' menu
 void popup_build_copyto(PopUpHandle *menu, PopUpItem *item)
 {
@@ -1260,9 +1314,15 @@ void popup_build_copyto(PopUpHandle *menu, PopUpItem *item)
 	// Need default?
 	if (ok)
 	{
+#ifdef DOPUS_AXRT
+		// The places of the device list (home, XDG directories, media), then
+		// RAM Disk:, which Linux shares; there is no floppy drive
+		popup_copyto_places(menu);
+#else
 		// Default copy items
 		PopUpNewItem(menu, MSG_ICON_COPY_RAM, MENU_ICON_COPY_TO, POPUPF_LOCALE);
 		PopUpNewItem(menu, MSG_ICON_COPY_DF0, MENU_ICON_COPY_TO, POPUPF_LOCALE);
+#endif
 	}
 
 	// Otherwise, add a separator

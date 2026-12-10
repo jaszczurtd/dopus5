@@ -264,18 +264,47 @@ static struct DiskObject *theme_image_apply(struct DiskObject *icon, const char 
 	return apply_image(icon, cached_theme_image(hostpath));
 }
 
+// The cached image of a theme file for a row of size pixels, NULL when it
+// does not load or does not fit
+static const struct MimeIconPixels *list_image(const char *hostpath, short size)
+{
+	const MimeIcon *image = cached_theme_image(hostpath);
+
+	if (!image || !image->pixels.argb || image->pixels.width > (ULONG)size || image->pixels.height > (ULONG)size)
+		return NULL;
+	return &image->pixels;
+}
+
+BOOL mime_list_icons_available(void)
+{
+	return CyberGfxBase && mime_ready;
+}
+
 const struct MimeIconPixels *mime_list_icon(short size, BOOL drive)
 {
 	const char *const names[] = {drive ? "drive-harddisk" : "folder"};
 	char hostpath[600];
-	const MimeIcon *image;
 
-	if (!CyberGfxBase || !mime_ready || !mimehost_named_icon_file_at_size(names, 1, size, hostpath, sizeof(hostpath)))
+	if (!mime_list_icons_available() || !mimehost_named_icon_file_at_size(names, 1, size, hostpath, sizeof(hostpath)))
 		return NULL;
-	image = cached_theme_image(hostpath);
-	if (!image || !image->pixels.argb || image->pixels.width > (ULONG)size || image->pixels.height > (ULONG)size)
+	return list_image(hostpath, size);
+}
+
+const char *mime_name_type(const char *name, BOOL exec)
+{
+	// A size above zero: the pattern of the name decides, not emptiness
+	const char *mime = mimehost_type(name, 0, exec, 1, NULL, -1);
+
+	return exec && !strcmp(mime, "application/octet-stream") ? "application/x-executable" : mime;
+}
+
+const struct MimeIconPixels *mime_list_type_icon(const char *mime, short size)
+{
+	char hostpath[600];
+
+	if (!mime_list_icons_available() || !mimehost_icon_file_at_size(mime, size, hostpath, sizeof(hostpath)))
 		return NULL;
-	return &image->pixels;
+	return list_image(hostpath, size);
 }
 
 // Keep the full AmigaDOS path: AxRT can truncate a long component when

@@ -7,6 +7,7 @@ void linux_bank_close(Buttons *buttons);
 void linux_bank_restore(Buttons *buttons, BOOL visible);
 BOOL linux_bank_poll(Buttons *buttons);
 void linux_bank_geometry(Buttons *buttons);
+void linux_bank_update(Buttons *buttons, BOOL reopen);
 
 BOOL linux_group_open(GroupData *group);
 void linux_group_close(GroupData *group);

@@ -72,6 +72,10 @@ static inline BOOL places_media_dir(const char *path)
 short places_media(char names[][PLACES_NAME_LEN], short max);
 BOOL places_is_medium(const char *name);
 
+// Names (without colon) of the places the device list shows, in its order,
+// media included; at most max
+short places_names(char names[][PLACES_NAME_LEN], short max);
+
 // The kind of drive of a volume of the desktop (device_name: its name with
 // the colon): PLACESHOST_USB, _OPTICAL or _REMOVABLE (linux_places_host.h)
 // for a medium (by its device in /sys/block), PLACESHOST_DISK for the rest

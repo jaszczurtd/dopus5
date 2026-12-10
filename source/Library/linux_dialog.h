@@ -39,4 +39,25 @@ int linux_dialog_form_loop(struct DialogForm *form,
 						   void *data);
 int linux_dialog_ipc_form(struct _IPC *ipc, struct DialogForm *form, char *const values[], const size_t capacities[]);
 
+/* The same form read in steps, for a process that waits for more than its
+   dialog: linux_dialog_form_start() shows it (NULL when it cannot), and
+   each linux_dialog_form_read() takes what the helper sent, waiting at most
+   timeout_ms for the first news. It returns a button index (the answers are
+   in values then), LINUX_DIALOG_CONTINUE while the form is up, or -1 when
+   it ended without a button or was not shown within
+   LINUX_DIALOG_SHOW_POLLS reads that found nothing. The caller stops the
+   dialog (dialoghost_stop()). */
+#define LINUX_DIALOG_SHOW_POLLS 100
+struct DialogFormRead
+{
+	int fields, buttons, next, idle;
+	BOOL shown;
+};
+struct DialogHost *linux_dialog_form_start(struct DialogForm *form, struct DialogFormRead *state);
+int linux_dialog_form_read(struct DialogHost *dialog,
+						   struct DialogFormRead *state,
+						   char *const values[],
+						   const size_t capacities[],
+						   int timeout_ms);
+
 #endif

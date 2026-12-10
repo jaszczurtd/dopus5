@@ -30,8 +30,10 @@ modify it under the terms of the AROS Public License version 1.1.
 
 #include <gtk/gtk.h>
 #include <gdk/gdkx.h>
+#include <fontconfig/fontconfig.h>
 #include <X11/Xlib.h>
 #include <X11/Xatom.h>
+#include <math.h>
 #include <pwd.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -42,6 +44,7 @@ modify it under the terms of the AROS Public License version 1.1.
 #include "linux_filechooser_protocol.h"
 #include "linux_dialog_viewer.h"
 #include "linux_dialog_panel.h"
+#include "linux_font_writer.h"
 
 #define MAX_BUTTONS 16
 #define MAX_LINE (CHOOSER_PATH_HEX + 16)
@@ -59,6 +62,7 @@ struct FormField
 	GPtrArray *choices;
 	GPtrArray *defaults; /* place list: the rows of its Defaults button */
 	GPtrArray *reserved; /* place list: names only for their own entry ("NAME:") */
+	char *font_description; /* font field: the font it started with (Pango) */
 	GtkWidget *input, *container, *browse, *entry, *dir_entry;
 };
 
@@ -101,6 +105,7 @@ static struct
 	int chooser, multiple, reject_icons, editable, filter;
 	unsigned int path_capacity;
 	char *accept_label, *cancel_label, *keyfinder;
+	char *font_dir; /* where the font fields write the fonts they make */
 	char pattern[CHOOSER_PATTERN_BYTES];
 	char folder[CHOOSER_PATH_BYTES], initial[CHOOSER_PATH_BYTES];
 } req;
@@ -336,6 +341,14 @@ static gboolean read_request(void)
 			g_free(req.form_page);
 			req.form_page = g_strdup(value);
 		}
+		else if (!strcmp(line, "font-dir"))
+		{
+			char decoded[CHOOSER_PATH_BYTES];
+			if (!chooser_decode(decoded, value, sizeof(decoded)))
+				return FALSE;
+			g_free(req.font_dir);
+			req.font_dir = g_strdup(decoded);
+		}
 		else if (!strcmp(line, "tab"))
 		{
 			if (!req.form_tabs)
@@ -354,7 +367,7 @@ static gboolean read_request(void)
 		else if (!strcmp(line, "inactive-actions"))
 		{
 			if (sscanf(value, "%d %d %u", &req.action_choice, &req.inactive_value, &req.inactive_buttons) != 3 ||
-				req.action_choice < 1 || req.action_choice > DIALOG_FORM_FIELDS_MAX)
+				req.action_choice < 0 || req.action_choice > DIALOG_FORM_FIELDS_MAX)
 				return FALSE;
 		}
 		else if (!strcmp(line, "changes-only"))
@@ -432,13 +445,16 @@ static gboolean read_request(void)
 					   &field->maximum,
 					   &field->number,
 					   &field->text_options) < 4 ||
-				field->kind < DIALOG_FIELD_CHECK || field->kind > DIALOG_FIELD_PLACE_LIST ||
-				field->minimum > field->maximum ||
+				field->kind < DIALOG_FIELD_CHECK || field->kind > DIALOG_FIELD_FONT ||
+				field->minimum > field->maximum + (field->kind == DIALOG_FIELD_LIST) ||
 				(dialog_field_is_text(field->kind) && (!req.form_value || field->maximum >= CHOOSER_PATH_BYTES)) ||
 				(field->kind == DIALOG_FIELD_PATH_LIST && field->maximum >= CHOOSER_PATH_BYTES) ||
 				(field->kind == DIALOG_FIELD_PLACE_LIST && !place_rows_valid(field)) ||
 				(field->kind != DIALOG_FIELD_PLACE_LIST && (req.form_defaults || req.form_reserved)))
 				return FALSE;
+			/* a list may be empty (maximum one below minimum) */
+			if (field->kind == DIALOG_FIELD_LIST && !req.form_choices)
+				req.form_choices = g_ptr_array_new_with_free_func(g_free);
 			if ((field->kind == DIALOG_FIELD_COMBO || field->kind == DIALOG_FIELD_LIST) &&
 				(!req.form_choices || req.form_choices->len != (unsigned int)(field->maximum - field->minimum + 1)))
 				return FALSE;
@@ -888,6 +904,26 @@ static void append_list_row(const char *row, gboolean first)
 	}
 }
 
+/* Selects a row of the only list field (its index from 0) and shows it */
+static void select_list_row(const char *text)
+{
+	struct FormField *field = req.fields;
+	char *end;
+	long index = strtol(text, &end, 10);
+	if (req.field_count != 1 || field->kind != DIALOG_FIELD_LIST || end == text || *end || index < 0 ||
+		index > G_MAXINT)
+		return;
+	GtkTreeView *view = GTK_TREE_VIEW(field->input);
+	GtkTreeModel *model = gtk_tree_view_get_model(view);
+	GtkTreeIter entry;
+	if (!gtk_tree_model_iter_nth_child(model, &entry, NULL, (int)index))
+		return;
+	gtk_tree_selection_select_iter(gtk_tree_view_get_selection(view), &entry);
+	GtkTreePath *path = gtk_tree_model_get_path(model, &entry);
+	gtk_tree_view_scroll_to_cell(view, path, NULL, FALSE, 0, 0);
+	gtk_tree_path_free(path);
+}
+
 /* Later lines from DOpus: activate, hide, quit (also the end of the input) */
 static gboolean on_input(GIOChannel *ch, GIOCondition cond, gpointer data)
 {
@@ -909,6 +945,8 @@ static gboolean on_input(GIOChannel *ch, GIOCondition cond, gpointer data)
 			append_list_row(line + strlen("list-first "), TRUE);
 		else if (g_str_has_prefix(line, "list-append "))
 			append_list_row(line + strlen("list-append "), FALSE);
+		else if (g_str_has_prefix(line, "list-select "))
+			select_list_row(line + strlen("list-select "));
 		else if (req.progress && g_str_has_prefix(line, "progress-state "))
 			show_progress_state(line + strlen("progress-state "));
 		else if (req.clock && g_str_has_prefix(line, "clock-text "))
@@ -1605,6 +1643,229 @@ static void link_pens(void)
 	}
 }
 
+/*********************************** Font fields ***********************************/
+
+/* A font field chooses an outline font of AxRT among the fonts of Linux,
+   as "<name>.font/<YSize>". The font of the desktop, which linuxfonts.py
+   makes at each start, is LINUX_DESKTOP_FONT; another font is made in the
+   font directory of the form (fontwriter_write()). */
+
+static double screen_dpi(void)
+{
+	GdkScreen *screen = gdk_screen_get_default();
+	double dpi = screen ? gdk_screen_get_resolution(screen) : -1;
+	return dpi > 0 ? dpi : 96.0;
+}
+
+/* A Pango description in one form, to compare two */
+static char *normal_description(const char *text)
+{
+	PangoFontDescription *font = pango_font_description_from_string(text);
+	char *normal = pango_font_description_to_string(font);
+	pango_font_description_free(font);
+	return normal;
+}
+
+static char *desktop_description(void)
+{
+	char *name = NULL, *normal;
+	g_object_get(gtk_settings_get_default(), "gtk-font-name", &name, NULL);
+	normal = normal_description(name ? name : "Sans 10");
+	g_free(name);
+	return normal;
+}
+
+static char *font_file(const PangoFontDescription *font, int *face, int *fixed);
+
+/* A size in points of em pixels at dpi: whole points when they make em */
+static double em_points(int em, double dpi)
+{
+	double points = em * 72.0 / dpi, whole = floor(points + 0.5);
+	return fontwriter_em(whole, dpi) == em ? whole : points;
+}
+
+/* The Pango description of the value of a font field: the font of the
+   desktop, or the family and style of the name at the size that made the
+   YSize (font_field_value()) */
+static char *font_value_description(const char *value)
+{
+	char *name = to_utf8(value), *slash = strrchr(name, '/'), *description;
+	int ysize = slash ? atoi(slash + 1) : 0;
+	size_t length;
+
+	if (slash)
+		*slash = 0;
+	length = strlen(name);
+	if (!*name || !g_ascii_strcasecmp(name, LINUX_DESKTOP_FONT))
+		description = desktop_description();
+	else
+	{
+		PangoFontDescription *font;
+		if (length > 5 && !g_ascii_strcasecmp(name + length - 5, ".font"))
+			name[length - 5] = 0;
+		font = pango_font_description_from_string(name);
+		pango_font_description_unset_fields(font, PANGO_FONT_MASK_SIZE);
+		if (ysize > 0)
+		{
+			char error[FONT_WRITER_ERROR];
+			double dpi = screen_dpi();
+			int face = 0, fixed = 0, em = -1;
+			char *path = font_file(font, &face, &fixed);
+			if (path)
+				em = fontwriter_em_for(path, face, fixed, ysize, error, sizeof(error));
+			pango_font_description_set_size(
+				font, (gint)((em > 0 ? em_points(em, dpi) : ysize * 72.0 / dpi) * PANGO_SCALE + 0.5));
+			g_free(path);
+		}
+		description = pango_font_description_to_string(font);
+		pango_font_description_free(font);
+	}
+	g_free(name);
+	return description;
+}
+
+/* The chooser offers outline fonts, the ones AxRT scales */
+static gboolean outline_face(const PangoFontFamily *family, const PangoFontFace *face, gpointer data)
+{
+	int *sizes = NULL, count = 0;
+
+	(void)family;
+	(void)data;
+	pango_font_face_list_sizes((PangoFontFace *)face, &sizes, &count);
+	g_free(sizes);
+	return count == 0;
+}
+
+/* The file of a Pango description that fontconfig matches, with its face
+   and whether it is monospaced */
+static char *font_file(const PangoFontDescription *font, int *face, int *fixed)
+{
+	static const int widths[] = {FC_WIDTH_ULTRACONDENSED,
+								 FC_WIDTH_EXTRACONDENSED,
+								 FC_WIDTH_CONDENSED,
+								 FC_WIDTH_SEMICONDENSED,
+								 FC_WIDTH_NORMAL,
+								 FC_WIDTH_SEMIEXPANDED,
+								 FC_WIDTH_EXPANDED,
+								 FC_WIDTH_EXTRAEXPANDED,
+								 FC_WIDTH_ULTRAEXPANDED};
+	const char *family = pango_font_description_get_family(font);
+	PangoStyle style = pango_font_description_get_style(font);
+	PangoStretch stretch = pango_font_description_get_stretch(font);
+	FcPattern *pattern = FcPatternCreate(), *match;
+	FcResult result;
+	FcChar8 *file;
+	char *path = NULL;
+	int spacing;
+
+	if (!pattern)
+		return NULL;
+	FcPatternAddString(pattern, FC_FAMILY, (const FcChar8 *)(family && *family ? family : "Sans"));
+	FcPatternAddInteger(pattern, FC_WEIGHT, FcWeightFromOpenType(pango_font_description_get_weight(font)));
+	FcPatternAddInteger(pattern,
+						FC_SLANT,
+						style == PANGO_STYLE_ITALIC	   ? FC_SLANT_ITALIC
+						: style == PANGO_STYLE_OBLIQUE ? FC_SLANT_OBLIQUE
+													   : FC_SLANT_ROMAN);
+	if ((unsigned int)stretch < G_N_ELEMENTS(widths))
+		FcPatternAddInteger(pattern, FC_WIDTH, widths[stretch]);
+	FcConfigSubstitute(NULL, pattern, FcMatchPattern);
+	FcDefaultSubstitute(pattern);
+	match = FcFontMatch(NULL, pattern, &result);
+	FcPatternDestroy(pattern);
+	if (!match)
+		return NULL;
+	if (FcPatternGetString(match, FC_FILE, 0, &file) == FcResultMatch)
+	{
+		path = g_strdup((const char *)file);
+		if (FcPatternGetInteger(match, FC_INDEX, 0, face) != FcResultMatch)
+			*face = 0;
+		*fixed = FcPatternGetInteger(match, FC_SPACING, 0, &spacing) == FcResultMatch && spacing == FC_MONO;
+	}
+	FcPatternDestroy(match);
+	return path;
+}
+
+/* The name of the font of AxRT made of a Pango description: its family and
+   style in ASCII, without the characters of AmigaDOS paths; shorter than
+   room bytes */
+static char *font_name(const PangoFontDescription *font, size_t room)
+{
+	PangoFontDescription *style = pango_font_description_copy(font);
+	char *text, *name;
+
+	pango_font_description_unset_fields(style,
+										PANGO_FONT_MASK_SIZE | PANGO_FONT_MASK_GRAVITY | PANGO_FONT_MASK_VARIATIONS);
+	text = pango_font_description_to_string(style);
+	name = g_str_to_ascii(text, "C");
+	pango_font_description_free(style);
+	g_free(text);
+	for (char *p = name; *p; ++p)
+		if (*p == '/' || *p == ':' || *p == '?' || (unsigned char)*p < ' ')
+			*p = ' ';
+	if (strlen(name) >= room)
+		name[room - 1] = 0;
+	return g_strstrip(name);
+}
+
+/* What a font field answers: NULL while it has the font it started with,
+   and when no font of AxRT can be made of the one chosen */
+static char *font_field_value(const struct FormField *field)
+{
+	char *chosen = gtk_font_chooser_get_font(GTK_FONT_CHOOSER(field->input));
+	char *normal, *desktop, *path, *value = NULL, error[FONT_WRITER_ERROR] = "";
+	PangoFontDescription *font;
+	double points, dpi = screen_dpi();
+	int face = 0, fixed = 0, ysize = -1;
+
+	if (!chosen)
+		return NULL;
+	normal = normal_description(chosen);
+	if (!strcmp(normal, field->font_description))
+	{
+		g_free(chosen);
+		g_free(normal);
+		return NULL;
+	}
+	font = pango_font_description_from_string(chosen);
+	points = pango_font_description_get_size(font) / (double)PANGO_SCALE;
+	if (pango_font_description_get_size_is_absolute(font))
+		points = points * 72 / dpi;
+	if (points <= 0)
+		points = 10;
+	desktop = desktop_description();
+	if (!(path = font_file(font, &face, &fixed)))
+		snprintf(error, sizeof(error), "fontconfig has no file for %s", chosen);
+	else if (!strcmp(normal, desktop))
+	{
+		/* the font of the desktop follows the desktop at each start */
+		ysize = fontwriter_ysize(path, face, fixed, fontwriter_em(points, dpi), error, sizeof(error));
+		if (ysize > 0 && ysize < 256)
+			value = g_strdup_printf(LINUX_DESKTOP_FONT "/%d", ysize);
+	}
+	else if (!req.font_dir)
+		snprintf(error, sizeof(error), "no directory for the font %s", chosen);
+	else
+	{
+		/* room for ".font/" and the YSize */
+		char *name = font_name(font, (size_t)field->maximum - 8);
+		ysize = *name ? fontwriter_write(
+							req.font_dir, name, path, face, fixed, fontwriter_em(points, dpi), error, sizeof(error))
+					  : -1;
+		if (ysize > 0 && ysize < 256)
+			value = g_strdup_printf("%s.font/%d", name, ysize);
+		g_free(name);
+	}
+	if (!value)
+		g_printerr("dopus-dialog: %s\n", *error ? error : "the font is too large");
+	pango_font_description_free(font);
+	g_free(path);
+	g_free(desktop);
+	g_free(normal);
+	g_free(chosen);
+	return value;
+}
+
 static void on_form_response(GtkDialog *widget, int response, gpointer unused)
 {
 	(void)widget;
@@ -1623,7 +1884,7 @@ static void on_form_response(GtkDialog *widget, int response, gpointer unused)
 		const char *value = number;
 		char *initial = NULL;
 		int selected = 0;
-		char *host_path = NULL;
+		char *host_path = NULL, *font = NULL;
 		if (field->kind == DIALOG_FIELD_PATH_LIST || field->kind == DIALOG_FIELD_PLACE_LIST)
 		{
 			append_form_paths(reply, field, i);
@@ -1662,6 +1923,10 @@ static void on_form_response(GtkDialog *widget, int response, gpointer unused)
 			}
 			break;
 		}
+		case DIALOG_FIELD_FONT:
+			font = font_field_value(field);
+			value = font ? font : field->text;
+			break;
 		case DIALOG_FIELD_TEXT:
 		case DIALOG_FIELD_FILE:
 		case DIALOG_FIELD_DIRECTORY:
@@ -1688,6 +1953,7 @@ static void on_form_response(GtkDialog *widget, int response, gpointer unused)
 		{
 			g_free(initial);
 			g_free(host_path);
+			g_free(font);
 			continue;
 		}
 		const char *entry_error = NULL;
@@ -1721,6 +1987,7 @@ static void on_form_response(GtkDialog *widget, int response, gpointer unused)
 			gtk_widget_grab_focus(field->input);
 			g_free(initial);
 			g_free(host_path);
+			g_free(font);
 			g_string_free(reply, TRUE);
 			return;
 		}
@@ -1728,6 +1995,7 @@ static void on_form_response(GtkDialog *widget, int response, gpointer unused)
 		g_string_append_printf(reply, "field %u %s\n", i, hex);
 		g_free(initial);
 		g_free(host_path);
+		g_free(font);
 	}
 	fputs(reply->str, stdout);
 	g_string_free(reply, TRUE);
@@ -1940,25 +2208,49 @@ static char *form_caption(const char *label, int button)
 	return g_strdup(label);
 }
 
+#define FORM_LIST_COLUMNS 4
+
+/* A list field with tabs in its label has columns: the label names them,
+   tab by tab, and each row has its texts in the same order. Without tabs
+   the list has one column and no header. */
 static void add_form_list(struct FormField *field, GtkGrid *grid, int row)
 {
 	GtkWidget *scroll = gtk_scrolled_window_new(NULL, NULL);
-	GtkListStore *items = gtk_list_store_new(1, G_TYPE_STRING);
-	GtkCellRenderer *renderer = gtk_cell_renderer_text_new();
-	gtk_cell_renderer_text_set_fixed_height_from_font(GTK_CELL_RENDERER_TEXT(renderer), 1);
+	char **headers = strchr(field->label, '\t') ? g_strsplit(field->label, "\t", FORM_LIST_COLUMNS) : NULL;
+	int columns = headers ? (int)g_strv_length(headers) : 1;
+	GType types[FORM_LIST_COLUMNS] = {G_TYPE_STRING, G_TYPE_STRING, G_TYPE_STRING, G_TYPE_STRING};
+	GtkListStore *items = gtk_list_store_newv(columns, types);
 
 	for (unsigned int i = 0; i < field->choices->len; ++i)
 	{
 		GtkTreeIter entry;
 		char *text = to_utf8(g_ptr_array_index(field->choices, i));
-		gtk_list_store_insert_with_values(items, &entry, -1, 0, text, -1);
+		char **cells = g_strsplit(text, "\t", columns);
+
+		gtk_list_store_append(items, &entry);
+		for (int c = 0; c < columns && cells[c]; ++c)
+			gtk_list_store_set(items, &entry, c, cells[c], -1);
+		g_strfreev(cells);
 		g_free(text);
 	}
 	field->input = gtk_tree_view_new_with_model(GTK_TREE_MODEL(items));
 	g_object_unref(items);
-	gtk_tree_view_insert_column_with_attributes(GTK_TREE_VIEW(field->input), -1, NULL, renderer, "text", 0, NULL);
-	gtk_tree_view_set_headers_visible(GTK_TREE_VIEW(field->input), FALSE);
-	gtk_tree_view_set_search_column(GTK_TREE_VIEW(field->input), 0);
+	for (int c = 0; c < columns; ++c)
+	{
+		GtkCellRenderer *renderer = gtk_cell_renderer_text_new();
+		char *title = headers ? to_utf8(headers[c]) : NULL;
+		GtkTreeViewColumn *column;
+
+		gtk_cell_renderer_text_set_fixed_height_from_font(GTK_CELL_RENDERER_TEXT(renderer), 1);
+		column = gtk_tree_view_column_new_with_attributes(title, renderer, "text", c, NULL);
+		gtk_tree_view_column_set_resizable(column, headers != NULL);
+		gtk_tree_view_column_set_expand(column, c == columns - 1);
+		gtk_tree_view_append_column(GTK_TREE_VIEW(field->input), column);
+		g_free(title);
+	}
+	g_strfreev(headers);
+	gtk_tree_view_set_headers_visible(GTK_TREE_VIEW(field->input), columns > 1);
+	gtk_tree_view_set_search_column(GTK_TREE_VIEW(field->input), columns - 1);
 	if (field->number >= field->minimum && field->number <= field->maximum)
 	{
 		GtkTreePath *path = gtk_tree_path_new_from_indices(field->number - field->minimum, -1);
@@ -2690,6 +2982,16 @@ static GtkWidget *build_form(const char *title)
 				gtk_progress_bar_set_fraction(GTK_PROGRESS_BAR(field->input), CLAMP(field->number, 0, 100) / 100.0);
 				gtk_progress_bar_set_show_text(GTK_PROGRESS_BAR(field->input), TRUE);
 			}
+			else if (field->kind == DIALOG_FIELD_FONT)
+			{
+				char *description = font_value_description(field->text);
+				field->font_description = normal_description(description);
+				field->input = gtk_font_button_new_with_font(description);
+				gtk_font_button_set_title(GTK_FONT_BUTTON(field->input), caption);
+				gtk_font_chooser_set_filter_func(GTK_FONT_CHOOSER(field->input), outline_face, NULL, NULL);
+				gtk_widget_set_halign(field->input, GTK_ALIGN_START);
+				g_free(description);
+			}
 			else if (field->kind == DIALOG_FIELD_COLOR)
 			{
 				GdkRGBA colour = value_rgba(field->number);
@@ -2810,7 +3112,10 @@ static GtkWidget *build_form(const char *title)
 			button = gtk_dialog_add_button(GTK_DIALOG(dialog), caption, i);
 			gtk_button_set_use_underline(GTK_BUTTON(button), TRUE);
 		}
-		if ((req.inactive_buttons & (1u << i)) && req.action_choice > 0 && req.action_choice <= (int)req.field_count)
+		if ((req.inactive_buttons & (1u << i)) && !req.action_choice)
+			gtk_widget_set_sensitive(button, FALSE);
+		else if ((req.inactive_buttons & (1u << i)) && req.action_choice > 0 &&
+				 req.action_choice <= (int)req.field_count)
 		{
 			struct FormField *source = &req.fields[req.action_choice - 1];
 			if (source->kind == DIALOG_FIELD_COMBO)
@@ -3059,6 +3364,36 @@ static void build_clock(const char *title)
 	g_signal_connect(dialog, "configure-event", G_CALLBACK(clock_position), NULL);
 }
 
+/* --write-font <directory> <name> <font file> <face> <fixed: 0 or 1>
+   <points> <dpi>: a font of AxRT for linuxfonts.py (fontwriter_write());
+   prints its YSize */
+static int write_font(int argc, char **argv)
+{
+	char error[FONT_WRITER_ERROR];
+	int ysize;
+
+	if (argc != 9)
+	{
+		g_printerr("usage: dopus-dialog --write-font <directory> <name> <file> <face> <fixed> <points> <dpi>\n");
+		return 2;
+	}
+	ysize = fontwriter_write(argv[2],
+							 argv[3],
+							 argv[4],
+							 atoi(argv[5]),
+							 atoi(argv[6]) != 0,
+							 fontwriter_em(g_ascii_strtod(argv[7], NULL), g_ascii_strtod(argv[8], NULL)),
+							 error,
+							 sizeof(error));
+	if (ysize < 0)
+	{
+		g_printerr("dopus-dialog: %s\n", error);
+		return 1;
+	}
+	printf("%d\n", ysize);
+	return 0;
+}
+
 int main(int argc, char **argv)
 {
 	GIOChannel *input;
@@ -3066,6 +3401,8 @@ int main(int argc, char **argv)
 	char *title, *text;
 	int pos;
 
+	if (argc > 1 && !strcmp(argv[1], "--write-font"))
+		return write_font(argc, argv);
 	if (argc > 1 && !strcmp(argv[1], "--icon"))
 		return render_icon(argc, argv);
 	if (argc > 1 && !strcmp(argv[1], "--icon-file"))

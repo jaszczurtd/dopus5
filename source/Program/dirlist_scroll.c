@@ -608,12 +608,20 @@ BOOL lister_fix_horiz_len(Lister *lister)
 #ifdef DOPUS_AXRT
 	lister->folder_icon = NULL;
 	lister->drive_icon = NULL;
+	lister->file_icon_size = 0;
+	// The theme may have changed: the file icons are looked up again
+	lister->file_icon_count = 0;
 	if (!(lister->flags & LISTERF_VIEW_ICONS) && !(environment->env->env_lister_flags & ENVLF_NO_FOLDER_ICONS))
 	{
 		if (buffer->more_flags & DWF_DEVICE_LIST)
 			lister->drive_icon = mime_list_icon(lister->row_height, TRUE);
-		else if (buffer->buf_TotalDirs[0] > 0)
-			lister->folder_icon = mime_list_icon(lister->row_height, FALSE);
+		else
+		{
+			if (buffer->buf_TotalDirs[0] > 0)
+				lister->folder_icon = mime_list_icon(lister->row_height, FALSE);
+			if (buffer->buf_TotalFiles[0] > 0 && mime_list_icons_available())
+				lister->file_icon_size = lister->row_height;
+		}
 	}
 #endif
 
@@ -722,7 +730,7 @@ BOOL lister_fix_horiz_len(Lister *lister)
 										   entry->de_Node.dn_Name,
 										   &buffer->name_length,
 										   DISPLAY_NAME,
-										   lister_folder_icon_space(lister, entry));
+										   lister_entry_icon_space(lister, entry));
 #else
 				lister_check_max_length(lister, entry->de_Node.dn_Name, &buffer->name_length, DISPLAY_NAME);
 #endif

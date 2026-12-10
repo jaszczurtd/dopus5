@@ -347,7 +347,7 @@ cell_edges() {
         ((16#$left < 16#$right))
     fi
 }
-raised=1 pressed=1 moved=1 actions=1 edited=1 other_open=1 restored=1
+raised=1 pressed=1 moved=1 actions=1 edited=1 other_open=1 button_edit=1 chosen=1 renamed=1 restored=1
 if test_bank_window "Bank colours" > /dev/null; then
     eval "$(test_bank_window "Bank colours")"
     xd mousemove 1250 120
@@ -387,20 +387,47 @@ if test_bank_window "Bank colours" > /dev/null; then
     xd key s
     wait_until "$(scaled 8)" test "$swatches" -nt "$B/before-menu-save" && actions=0
 
+    # The pencil edits the bank in GTK: the bank keeps its GTK window and the
+    # Button Bank Editor and the Button Editor are GTK forms
+    # (Modules/configopus/config_buttons_native.c; before, the bank turned
+    # into an Intuition window, edited in the Intuition editors)
+    bank_editor='Button Bank Editor: Bank colours'
     xd mousemove "$((X + WIDTH - 9))" "$((Y + 8))" click 1
-    if wait_until "$(scaled 12)" named_window '^Button Bank Editor$'; then
-        if wait_until "$(scaled 5)" named_window '^Bank colours$' && [[ -z $(gtk_bank "Bank colours") ]]; then
+    if wait_until "$(scaled 12)" named_dialog "^$bank_editor\$" > /dev/null; then
+        if [[ $(gtk_bank "Bank colours") == "$WINDOW" && -z $(named_window '^Bank colours$') ]]; then
             edited=0
             [[ $flat_window && $flat_pid =~ ^[0-9]+$ && $(gtk_bank "Flat bank") == "$flat_window" &&
                 $(dialog_pid "$flat_window") == "$flat_pid" ]] && other_open=0
         fi
-        editor=$(find_title 'Button Bank Editor')
-        if focus_gtk_window "$editor"; then
+        # Edit takes the button selected in the list (the first one)
+        if named_key "$bank_editor" alt+e && focused 'Button Editor'; then
             xd key Escape
-            if wait_until "$(scaled 8)" no_list 'Button Bank Editor' &&
-                wait_until "$(scaled 10)" gtk_bank "Bank colours" && [[ -z $(named_window '^Bank colours$') ]]; then
-                restored=0
+            wait_until "$(scaled 8)" no_list 'Button Editor' && button_edit=0
+        fi
+        # A button of the bank itself, chosen while the bank is edited
+        if wait_until "$(scaled 8)" find_title "$bank_editor" > /dev/null; then
+            xd mousemove "$((X + WIDTH * 5 / 8))" "$((Y + HEIGHT * 2 / 5))" click 1
+            if focused 'Button Editor'; then
+                xd key Escape
+                wait_until "$(scaled 8)" no_list 'Button Editor' && chosen=0
             fi
+        fi
+        # A name from Bank Settings shows in the GTK bank at once
+        if named_key "$bank_editor" alt+k && named_key 'Bank Settings: Bank colours' alt+n; then
+            xd key ctrl+a BackSpace
+            xd type --delay 25 'Bank renamed'
+            xd key alt+p
+            wait_until "$(scaled 10)" find_title 'Button Bank Editor: Bank renamed' > /dev/null &&
+                wait_until "$(scaled 10)" gtk_bank 'Bank renamed' > /dev/null && renamed=0
+        fi
+        # Cancel gives the bank back as it was, in its GTK dock
+        for title in 'Button Bank Editor: Bank renamed' "$bank_editor"; do
+            focus_title "$title" && xd key Escape && break
+        done
+        if wait_until "$(scaled 8)" no_list 'Button Bank Editor: Bank renamed' &&
+            wait_until "$(scaled 8)" no_list "$bank_editor" &&
+            wait_until "$(scaled 10)" gtk_bank "Bank colours" > /dev/null && [[ -z $(named_window '^Bank colours$') ]]; then
+            restored=0
         fi
     fi
 fi
@@ -408,9 +435,12 @@ step "the four button edges form a one-pixel raised border" $raised
 step "holding the primary button reverses the four edges" $pressed
 step "dragging the top grip moves the filled bank without a modifier" $moved "(${start_x:-?},${start_y:-?} to ${X:-?},${Y:-?})"
 step "right-clicking the grip opens the Actions menu and Save writes the bank" $actions
-step "the pencil opens the Button Bank Editor for Bank colours" $edited
+step "the pencil opens the GTK Button Bank Editor and Bank colours keeps its GTK window" $edited
 step "the second bank keeps its GTK window while Bank colours is edited" $other_open
-step "Cancel returns Bank colours to its GTK dock" $restored
+step "Edit in the Button Bank Editor opens the selected button in the GTK Button Editor" $button_edit
+step "a button chosen in the GTK bank while it is edited opens in the Button Editor" $chosen
+step "a name from Bank Settings shows in the GTK bank while it is edited" $renamed
+step "Cancel gives Bank colours back its name in its GTK dock" $restored
 close_bank "$swatches" "Bank colours"
 
 r=1

@@ -468,7 +468,8 @@ BOOL places_is_medium(const char *name)
 	return medium;
 }
 
-short places_media(char names[][PLACES_NAME_LEN], short max)
+// Names of the places of the table that match, at most max
+static short places_copy_names(char names[][PLACES_NAME_LEN], short max, BOOL media_only)
 {
 	short num, count = 0;
 
@@ -476,10 +477,24 @@ short places_media(char names[][PLACES_NAME_LEN], short max)
 		return 0;
 	ObtainSemaphoreShared(&places_lock);
 	for (num = 0; num < places_count && count < max; num++)
-		if (places_table[num].media && places_table[num].made)
-			strcpy(names[count++], places_table[num].name);
+	{
+		const PlaceShown *place = &places_table[num];
+
+		if (media_only ? place->media && place->made : !place->hidden)
+			strcpy(names[count++], place->name);
+	}
 	ReleaseSemaphore(&places_lock);
 	return count;
+}
+
+short places_media(char names[][PLACES_NAME_LEN], short max)
+{
+	return places_copy_names(names, max, TRUE);
+}
+
+short places_names(char names[][PLACES_NAME_LEN], short max)
+{
+	return places_copy_names(names, max, FALSE);
 }
 
 BOOL places_shown(ULONG type, struct DosList *entry, const char *name)

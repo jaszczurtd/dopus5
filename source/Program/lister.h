@@ -260,6 +260,18 @@ typedef struct
 	short cr_Alloc;	 // COLRF_ flags for each pen
 } ColourRecord;
 
+#ifdef DOPUS_AXRT
+	#define LISTER_FILE_ICONS 32
+
+// The icon of a MIME type at a size, NULL when the theme has none
+typedef struct
+{
+	const char *mime;  // String of the MIME database, valid while DOpus runs
+	const struct MimeIconPixels *icon;
+	short size;
+} ListerFileIcon;
+#endif
+
 #define COLRF_CUSTOM(num) (1 << (num))		   // Exclusive pen from GetCustomPen()
 #define COLRF_SHARED(num) (1 << ((num) + 2))  // Closest shared pen from ObtainBestPen()
 
@@ -539,6 +551,10 @@ typedef struct ListerWindow
 	struct SessionPanel *session_panel;	 // Present until both panels have finished restoring
 	const struct MimeIconPixels *folder_icon;  // Owned by the Linux icon theme cache
 	const struct MimeIconPixels *drive_icon;
+	// Icons of the file types the Name column showed last (lister_file_icon())
+	ListerFileIcon file_icons[LISTER_FILE_ICONS];
+	short file_icon_count;
+	short file_icon_size;  // Size of the file icons in the Name column, 0 for none
 #endif
 } Lister;
 
@@ -546,6 +562,18 @@ static inline short lister_visible_rows(const Lister *lister)
 {
 	return lister->text_height + (lister->text_area.box.Height > lister->text_height * lister->row_height);
 }
+
+#ifdef DOPUS_AXRT
+// The text of a row sits in the middle of the row: half of the row spacing
+// above it, the rest below
+static inline short lister_row_text_top(const Lister *lister)
+{
+	short pad = (lister->row_height - lister->text_area.rast.TxHeight) / 2;
+	return pad > 0 ? pad : 0;
+}
+#else
+	#define lister_row_text_top(lister) 0
+#endif
 
 #ifndef __amigaos3__
 	#pragma pack()
@@ -788,7 +816,7 @@ void lister_size_string(struct DirectoryEntry *entry, char *buf, size_t size, ch
 #ifdef DOPUS_AXRT
 	// Most rows of one name in the text view of a lister
 	#define LISTER_NAME_ROWS_MAX 9
-short lister_folder_icon_space(const Lister *, const struct DirectoryEntry *);
+short lister_entry_icon_space(const Lister *, const struct DirectoryEntry *);
 short lister_drive_name_offset(const Lister *, const struct DirectoryEntry *, short *tab_origin);
 short lister_name_icon_padding(const Lister *, const struct DirectoryEntry *);
 short lister_name_rows(struct RastPort *rp,

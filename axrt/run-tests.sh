@@ -1165,8 +1165,21 @@ if want fonts; then
     status=$?
     grep '^FAIL' "$logs/linuxfonts-test.log"
     record "fonts: checks of linuxfonts.py" $status
-    stubs=$work/font-stubs
     tt=$run/USERSYS/Fonts/TrueType
+    # The fonts of AxRT the dialog helper writes (Library/linux_font_writer.c)
+    rm -rf "$work/font-writer"
+    if mkdir -p "$work/font-writer/out" &&
+        gcc -O2 -Wall -I"$repo/source/Library" "$tests/font-writer.c" "$repo/source/Library/linux_font_writer.c" -lm \
+            -o "$work/font-writer/font-writer" > "$logs/font-writer-build.log" 2>&1 &&
+        "$work/font-writer/font-writer" "$tt/VeraSans.ttf" "$tt/VeraMono.ttf" "$work/font-writer/out" \
+            > "$logs/font-writer.log" 2>&1; then
+        status=0
+    else
+        status=1
+    fi
+    grep '^FAIL' "$logs/font-writer.log" 2>/dev/null
+    record "fonts: checks of the font writer" $status
+    stubs=$work/font-stubs
     mkdir -p "$stubs"
     cat > "$stubs/gsettings" << 'EOF'
 #!/bin/sh
@@ -1196,7 +1209,8 @@ EOF
     env_file=$run/DOpus5/Environment/default
     # six rows in the lister (RAM Disk:): topaz puts all of them into a band
     # of 62 pixels under the column titles, a font of the desktop at most
-    # four
+    # four. The band starts after the column of the icons, which are as high
+    # as the rows and touch each other in topaz
     for n in 1 2 3 4 5; do echo "$n" > "$AXRT_RAM_DIR/fonts-row-$n.txt"; done
     declare -A bank_height=([linux]=0 [axrt]=0)
     for mode in linux axrt; do
@@ -1237,7 +1251,7 @@ EOF
             read -r -a g <<< "$(lister_window left)"
             rows=0
             if [[ ${#g[@]} == 5 ]] && xwd -root -silent > "$work/fonts-$mode.xwd"; then
-                rows=$("$XWDLINES" "$work/fonts-$mode.xwd" $((g[1] + 6)) $((g[2] + 95)) 190 62 2>/dev/null)
+                rows=$("$XWDLINES" "$work/fonts-$mode.xwd" $((g[1] + 40)) $((g[2] + 95)) 156 62 2>/dev/null)
             fi
             if [[ $mode == linux ]]; then
                 status=1; ((${rows:-0} >= 1 && ${rows:-0} <= 4)) && status=0

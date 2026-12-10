@@ -24,6 +24,8 @@ int mimehost_supertypes(const char *mime, const char **out, int max);
 /* Host path of a PNG copy, named *.info, of the theme icon for the type;
    returns 0 when the theme has no PNG icon for it */
 int mimehost_icon_file(const char *mime, char *out, int outlen);
+/* The same at size pixels (the rows of a lister) */
+int mimehost_icon_file_at_size(const char *mime, int size, char *out, int outlen);
 
 /* The same for icon names of the theme (the first one the theme has wins,
    theme by theme as GTK looks), e.g. "drive-removable-media-usb",

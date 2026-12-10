@@ -34,6 +34,7 @@ For more information on Directory Opus for Windows please see:
 	#include "linux_places.h"
 	#include "linux_places_host.h"
 	#include "linux_session.h"
+	#include "../Library/linux_dialog_host.h"
 #endif
 
 static int write_env_string(APTR, char *, ULONG);
@@ -516,6 +517,43 @@ static void environment_linux_fonts(Cfg_Environment *env)
 		return;
 	cfg->env_flags |= ENVF_LINUX_FONTS | ENVF_LINUX_FONTS_SET;
 }
+
+// Once: a file dropped on a folder in a lister goes into it, as in the file
+// managers of Linux (Environment, Lister Options: drop into sub-directories);
+// a later choice of the user stays
+static void environment_linux_subdrop(Cfg_Environment *env)
+{
+	CFG_ENVR *cfg = env->env;
+
+	if (cfg->env_lister_flags & ENVLF_SUBDROP_SET)
+		return;
+	cfg->lister_options |= LISTEROPTF_SUBDROP;
+	cfg->env_lister_flags |= ENVLF_SUBDROP_SET;
+}
+
+// Once: the icons in the font of the Linux desktop (environment_font()),
+// unless the environment names a font of its own for them (topaz.font is
+// the default of DOpus); a later choice of the user (Environment, Icon
+// Display) stays. Not before the fonts of the desktop are on: until then
+// linuxfonts.py has not made the font
+static void environment_linux_icon_fonts(Cfg_Environment *env)
+{
+	CFG_ENVR *cfg = env->env;
+	char name[sizeof(cfg->font_name[0])];
+	UWORD size;
+
+	if ((cfg->env_lister_flags & ENVLF_ICON_FONTS_SET) || !(cfg->env_flags & ENVF_LINUX_FONTS))
+		return;
+	for (short which = FONT_ICONS; which <= FONT_WINDOW_ICONS; ++which)
+		if (!cfg->font_name[which][0] || !stricmp(cfg->font_name[which], "topaz.font"))
+		{
+			strcpy(cfg->font_name[which], LINUX_DESKTOP_FONT);
+			// Its size now, for the time the fonts of the desktop are off
+			if (environment_desktop_font(name, sizeof(name), &size))
+				cfg->font_size[which] = (size > 255) ? 255 : (UBYTE)size;
+		}
+	cfg->env_lister_flags |= ENVLF_ICON_FONTS_SET;
+}
 	#endif
 
 static void environment_harmonise_default_look(Cfg_Environment *env, char *name, BOOL first)
@@ -566,13 +604,15 @@ static void environment_harmonise_default_look(Cfg_Environment *env, char *name,
 
 // The font of a kind of the environment (FONT_DIRS, FONT_ICONS,
 // FONT_WINDOW_ICONS) into name (len bytes) and size; on Linux with the
-// fonts of the desktop on, the font of the desktop
+// fonts of the desktop on, the font of the desktop for the listers, and
+// for the icons that have it (its size follows the desktop)
 void environment_font(short which, char *name, short len, UBYTE *size)
 {
 #ifdef DOPUS_AXRT
 	UWORD ysize;
 
-	if (environment_desktop_font(name, len, &ysize))
+	if ((which == FONT_DIRS || !stricmp(environment->env->font_name[which], LINUX_DESKTOP_FONT)) &&
+		environment_desktop_font(name, len, &ysize))
 	{
 		*size = (ysize > 255) ? 255 : (UBYTE)ysize;
 		return;
@@ -682,6 +722,8 @@ BOOL environment_open(Cfg_Environment *env, char *name, BOOL first, APTR prog)
 		environment_linux_wbpattern(env);
 		environment_linux_fixed(env);
 		environment_linux_fonts(env);
+		environment_linux_subdrop(env);
+		environment_linux_icon_fonts(env);
 		environment_linux_vars(env);
 #endif
 

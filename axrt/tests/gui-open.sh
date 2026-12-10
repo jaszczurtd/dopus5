@@ -133,13 +133,14 @@ ask() {
 }
 r=1; ask s && wait_until "$(scaled 10)" named '^Filetype Finder$' && r=0
 f=$(named '^Filetype Finder$')
+# The finder is a GTK window of the dialog helper; Escape is its Cancel
 if [[ -n $f ]]; then
+    xprop -id "$f" WM_CLASS | grep -q '"dopus-dialog"' || r=1
     wait_screen "$(scaled 10)" 1
-    eval "$(window_shell "$f")"
-    xd mousemove $((X + WIDTH - 43)) $((Y + HEIGHT - 19)) click 1   # its Cancel
+    xd windowfocus "$f"; pause 0.5; xd key Escape
     wait_until "$(scaled 10)" gone '^Filetype Finder$' || r=1
 fi
-step "Sniff! opens the Filetype Finder" $r
+step "Sniff! opens the Filetype Finder of the desktop" $r
 viewer() { named '^f-data\.bin '; }
 r=1; ask r && wait_until "$(scaled 10)" viewer && r=0
 f=$(viewer)

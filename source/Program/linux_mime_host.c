@@ -1120,6 +1120,19 @@ int mimehost_icon_file(const char *mime, char *out, int outlen)
 	return ok;
 }
 
+int mimehost_icon_file_at_size(const char *mime, int size, char *out, int outlen)
+{
+	char names[3][256];
+	const char *list[3];
+	int n, i;
+
+	pthread_once(&once, mime_init);
+	n = icon_names(mime, names);
+	for (i = 0; i < n; i++)
+		list[i] = names[i];
+	return mimehost_named_icon_file_at_size(list, n, size, out, outlen);
+}
+
 int mimehost_named_icon_file(const char *const names[], int count, char *out, int outlen)
 {
 	return mimehost_named_icon_file_at_size(names, count, ICON_SIZE, out, outlen);

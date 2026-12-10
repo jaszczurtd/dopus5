@@ -342,7 +342,11 @@ IPC_EntryCode(buttons_code)
 				buttons->flags &= ~BUTTONF_EDIT_REQUEST;
 
 				// Is window open?
+#ifdef DOPUS_AXRT
+				if (buttons->window || buttons->native_window)
+#else
 				if (buttons->window)
+#endif
 				{
 					// Initialise edits
 					buttons->editor_sel_row = -1;
@@ -360,7 +364,7 @@ IPC_EntryCode(buttons_code)
 						buttons->native_edit_pending = FALSE;
 						IPC_Command(buttons->editor, IPC_ACTIVATE, 0, 0, 0, 0);
 					}
-					else
+					else if (buttons->window)
 #endif
 						ActivateWindow(buttons->window);
 
@@ -388,6 +392,12 @@ IPC_EntryCode(buttons_code)
 				if (buttons->native_edit && !(buttons->flags & BUTTONF_TOOLBAR))
 				{
 					linux_bank_restore(buttons, buttons->window != NULL);
+					break;
+				}
+				// A bank edited in GTK: its columns, font and flags again
+				if (buttons->native_window)
+				{
+					linux_bank_update(buttons, TRUE);
 					break;
 				}
 #endif
@@ -435,6 +445,15 @@ IPC_EntryCode(buttons_code)
 			case BUTTONEDIT_REOPEN: {
 				BOOL edit = 0;
 
+#ifdef DOPUS_AXRT
+				// A bank in GTK opens its panel again and stays edited
+				if (buttons->native_window)
+				{
+					linux_bank_update(buttons, TRUE);
+					break;
+				}
+#endif
+
 				// Were we being edited?
 				if (buttons->editor)
 					edit = 1;
@@ -455,7 +474,12 @@ IPC_EntryCode(buttons_code)
 			case BUTTONEDIT_REDRAW:
 
 				// Refresh display, with the font if it may have changed
-				if (buttons->window)
+#ifdef DOPUS_AXRT
+				if (buttons->native_window)
+					linux_bank_update(buttons, (lmsg->flags & BUTREDRAW_FONT) != 0);
+				else
+#endif
+					if (buttons->window)
 					buttons_refresh(
 						buttons,
 						(lmsg->flags & BUTREDRAW_FONT) ? BUTREFRESH_FONT | BUTREFRESH_REFRESH : BUTREFRESH_REFRESH);
@@ -513,6 +537,13 @@ IPC_EntryCode(buttons_code)
 
 			// Refresh window
 			case BUTTONEDIT_REFRESH:
+#ifdef DOPUS_AXRT
+				if (buttons->native_window)
+				{
+					linux_bank_update(buttons, (lmsg->flags & (BUTREFRESH_RESIZE | BUTREFRESH_FONT)) != 0);
+					break;
+				}
+#endif
 				buttons_refresh(buttons, lmsg->flags);
 
 				// Refresh window title (kludgy)
@@ -579,6 +610,13 @@ IPC_EntryCode(buttons_code)
 
 			// Redraw button
 			case BUTTONEDIT_REDRAW_BUTTON:
+#ifdef DOPUS_AXRT
+				if (buttons->native_window)
+				{
+					linux_bank_update(buttons, FALSE);
+					break;
+				}
+#endif
 				GetSemaphore(&buttons->bank->lock, SEMF_SHARED, 0);
 				buttons_redraw_button(buttons, (Cfg_Button *)lmsg->data);
 				FreeSemaphore(&buttons->bank->lock);

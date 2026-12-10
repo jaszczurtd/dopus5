@@ -41,6 +41,11 @@ For more information on Directory Opus for Windows please see:
 
 #include <math.h>
 
+#ifdef DOPUS_AXRT
+	#include "../../Library/linux_dialog.h"
+	#include "../../Library/linux_dialog_host.h"
+#endif
+
 /*#ifdef __amigaos3__
 extern struct ExecBase *SysBase;
 #endif*/
@@ -49,7 +54,10 @@ extern struct ExecBase *SysBase;
 #define max(a, b) ((a) > (b) ? (a) : (b))
 //#define GET_DOPUSLIB	(struct Library *)FindName(&((struct ExecBase *)SysBase)->LibList,"dopus5.library");
 
-// replacements for the C library memory functions, which can't be used in shared libraries
+// replacements for the C library memory functions, which can't be used in shared libraries.
+// An AxRT module has the C library and binds these names locally, and the
+// dialog host linked into it frees the memory of malloc(): it keeps the C ones
+#ifndef DOPUS_AXRT
 void free(void *ptr)
 {
 	return FreeVec(ptr);
@@ -61,6 +69,7 @@ char *strdup(const char *orig)
 		CopyMem((APTR)orig, copy, strlen(orig) + 1);
 	return copy;
 }
+#endif
 
 #warning Should not be here - Disabled - Remove eventually.
 /* Commented out - If no problems arise then remove.
@@ -337,6 +346,21 @@ static int Att_FindBestNodeNumber(Att_List *list)
 
 /********************************/
 
+// The screen of the finder window; the native finder has none of its own
+static struct Screen *finder_screen(finder_data *data)
+{
+	return data->window ? data->window->WScreen : data->screen;
+}
+
+// The file the finder shows: its name alone when the path is long
+static char *finder_shown_name(finder_data *data)
+{
+	return strlen(data->current_entry_path) > FILENAME_MAXLEN ? (char *)FilePart(data->current_entry_path)
+															  : data->current_entry_path;
+}
+
+/********************************/
+
 static int finder_openwindow(finder_data *data)
 {
 	int ok = TRUE;
@@ -395,7 +419,9 @@ static int finder_add_match_to_list(finder_data *data, Cfg_Filetype *ft, int ins
 
 	lsprintf(buffer, "%4ld\a\x5%s\a\xa%s", ft->type.priority, (IPTR)ft->type.id, (IPTR)ft->type.name);
 
-	SetGadgetChoices(data->list, GAD_FIND_LISTVIEW, (APTR)~0);
+	// The native finder (data->list NULL) shows the list once it is complete
+	if (data->list)
+		SetGadgetChoices(data->list, GAD_FIND_LISTVIEW, (APTR)~0);
 
 	if ((node = finder_Att_NewNode(data->listview_list, buffer, ft->type.priority, installed ? ADDNODE_INSTALLED : 0)))
 	{
@@ -404,6 +430,9 @@ static int finder_add_match_to_list(finder_data *data, Cfg_Filetype *ft, int ins
 
 		ok = TRUE;
 	}
+
+	if (!data->list)
+		return ok;
 
 	SetGadgetChoices(data->list, GAD_FIND_LISTVIEW, (APTR)data->listview_list);
 
@@ -430,7 +459,8 @@ static int finder_filetypes_in_cache(finder_data *data)
 	int *best_pri;
 	int ok = FALSE;
 
-	SetGadgetValue(data->list, GAD_FIND_TEXT2, (IPTR)GetString(locale, MSG_FIND_MATCHING));
+	if (data->list)
+		SetGadgetValue(data->list, GAD_FIND_TEXT2, (IPTR)GetString(locale, MSG_FIND_MATCHING));
 
 	data->count_filetypes = 0;
 	data->count_storage = 0;
@@ -505,12 +535,14 @@ static int finder_init_listview(finder_data *data)
 {
 	int ok = FALSE;
 
-	SetGadgetChoices(data->list, GAD_FIND_LISTVIEW, (APTR)~0);
+	if (data->list)
+		SetGadgetChoices(data->list, GAD_FIND_LISTVIEW, (APTR)~0);
 
 	if ((data->listview_list = Att_NewList(LISTF_POOL)))
 		ok = TRUE;
 
-	SetGadgetChoices(data->list, GAD_FIND_LISTVIEW, (APTR)data->listview_list);
+	if (data->list)
+		SetGadgetChoices(data->list, GAD_FIND_LISTVIEW, (APTR)data->listview_list);
 
 	return ok;
 }
@@ -531,6 +563,10 @@ static int finder_free_listview(finder_data *data)
 static void finder_print_blurb(finder_data *data, LONG s)
 {
 	int i;
+
+	data->blurb = s;
+	if (!data->list)
+		return;
 
 	for (i = 0; i < 7; i++)
 		SetGadgetValue(data->list, GAD_FIND_TEXT2 + i, (IPTR)(s ? (char *)GetString(locale, s + i) : ""));
@@ -815,7 +851,7 @@ static int finder_save_edited_filetype(finder_data *data)
 	}
 
 	if (!ok)
-		DisplayBeep(data->window->WScreen);
+		DisplayBeep(finder_screen(data));
 
 	return ok;
 }
@@ -855,7 +891,7 @@ void SAVEDS finder_editor_proc_code(void)
 	}
 	else
 		CloseLibrary(ConfigOpusBase);
-	DisplayBeep(data->window->WScreen);
+	DisplayBeep(finder_screen(data));
 
 	// Flush IPC port
 	IPC_Flush(data->editor_ipc);
@@ -1127,7 +1163,8 @@ static int finder_build_cache(finder_data *data)
 
 	SetWindowBusy(data->window);
 
-	SetGadgetValue(data->list, GAD_FIND_TEXT2, (IPTR)GetString(locale, MSG_FIND_SCANNING));
+	if (data->list)
+		SetGadgetValue(data->list, GAD_FIND_TEXT2, (IPTR)GetString(locale, MSG_FIND_SCANNING));
 
 	if ((data->filetype_cache = Att_NewList(LISTF_POOL)))
 	{
@@ -1240,12 +1277,203 @@ static void finder_free_cache(finder_data *data)
 
 /********************************/
 
+#ifdef DOPUS_AXRT
+enum { FIND_USE, FIND_INSTALL, FIND_CREATE, FIND_EDIT, FIND_CANCEL, FIND_BUTTONS };
+
+	#define FIND_ROW_LEN (NODENAMELEN + 5)
+
+// An entry of the match list for the native list: priority, ID and name
+// parted by tabs instead of the tab stops of the listview
+static void finder_native_row(const char *entry, char *row, size_t size)
+{
+	size_t length = 0;
+
+	while (*entry == ' ')
+		++entry;
+	for (; *entry && length + 1 < size; ++entry)
+	{
+		if (*entry == '\a' && entry[1])
+		{
+			row[length++] = '\t';
+			++entry;
+		}
+		else
+			row[length++] = *entry;
+	}
+	row[length] = 0;
+}
+
+// The file and what the finder found, for the top of the native window
+static void finder_native_message(finder_data *data, char *message, size_t size)
+{
+	size_t length = (size_t)snprintf(message, size, "%s\n", finder_shown_name(data));
+
+	for (int i = 0; data->blurb && i < 7 && length < size; ++i)
+	{
+		const char *line = GetString(locale, data->blurb + i);
+		size_t end = strlen(line);
+
+		while (end && line[end - 1] == ' ')
+			--end;
+		if (end)
+			length += (size_t)snprintf(message + length, size - length, "\n%.*s", (int)end, line);
+	}
+}
+
+// DOpus's commands while the native window is up: quit, hide and abort
+// close it and end the finder, activate brings it to the front
+static int finder_native_poll(DialogHost *dialog, void *context)
+{
+	finder_data *data = context;
+	IPCMessage *imsg;
+	int result = LINUX_DIALOG_CONTINUE;
+
+	while (data->ipc && (imsg = (IPCMessage *)GetMsg(data->ipc->command_port)))
+	{
+		if (imsg->command == IPC_ABORT || imsg->command == IPC_HIDE || imsg->command == IPC_QUIT)
+			result = LINUX_DIALOG_INTERRUPTED;
+		else if (imsg->command == IPC_ACTIVATE)
+			dialoghost_activate(dialog);
+		IPC_Reply(imsg);
+	}
+	return result;
+}
+
+// Waits until the editor or the creator the native finder started says
+// goodbye; the finder window comes back then. FALSE when DOpus asked the
+// finder to go meanwhile (the editor or the creator is told to quit first)
+static BOOL finder_native_wait(finder_data *data)
+{
+	BOOL stay = TRUE, gone = FALSE;
+
+	while (data->ipc && !gone)
+	{
+		IPCMessage *imsg;
+
+		WaitPort(data->ipc->command_port);
+		while ((imsg = (IPCMessage *)GetMsg(data->ipc->command_port)))
+		{
+			IPCData *child = data->editor_ipc ? data->editor_ipc : data->creator_ipc;
+
+			if (imsg->command == IPC_GOODBYE)
+				gone = TRUE;
+			else if (gone || !child)
+				;
+			else if (imsg->command == IPC_ACTIVATE)
+				IPC_Command(child, IPC_ACTIVATE, 0, 0, 0, (struct MsgPort *)-1);
+			else if (stay && (imsg->command == IPC_ABORT || imsg->command == IPC_HIDE || imsg->command == IPC_QUIT))
+			{
+				stay = FALSE;
+				IPC_Quit(child, FALSE, 0);
+			}
+			IPC_Reply(imsg);
+		}
+	}
+	return stay;
+}
+
+// The Filetype Finder of the Linux desktop (dopus-dialog) for the current
+// entry. Install, Create and Edit come back to it with the list scanned
+// again. 1 for the next entry, 0 to stop, -1 when the helper cannot show it
+static int finder_native(finder_data *data)
+{
+	const char *const buttons[FIND_BUTTONS] = {GetString(locale, MSG_FIND_USE),
+											   GetString(locale, MSG_FIND_INSTALL),
+											   GetString(locale, MSG_FIND_CREATE),
+											   GetString(locale, MSG_FIND_EDIT),
+											   GetString(locale, MSG_FIND_CANCEL)};
+	char columns[64], message[1024];
+
+	snprintf(columns,
+			 sizeof(columns),
+			 "%s\t%s\t%s",
+			 GetString(locale, MSG_FIND_PRI),
+			 GetString(locale, MSG_FIND_ID),
+			 GetString(locale, MSG_FIND_FILETYPE));
+	for (;;)
+	{
+		int count = data->listview_list ? Att_NodeCount(data->listview_list) : 0, row = 0, answer;
+		char(*texts)[FIND_ROW_LEN] = count ? AllocVec(count * sizeof(*texts), MEMF_ANY) : NULL;
+		const char **rows = count ? AllocVec(count * sizeof(*rows), MEMF_ANY) : NULL;
+		unsigned int inactive = 0;
+
+		if (count && (!texts || !rows))
+		{
+			FreeVec(texts);
+			FreeVec(rows);
+			return 0;
+		}
+		for (Att_Node *node = count ? (Att_Node *)data->listview_list->list.lh_Head : NULL;
+			 node && node->node.ln_Succ && row < count;
+			 node = (Att_Node *)node->node.ln_Succ, ++row)
+		{
+			finder_native_row(node->node.ln_Name, texts[row], sizeof(*texts));
+			rows[row] = texts[row];
+		}
+		finder_native_message(data, message, sizeof(message));
+		// As the Install and Edit buttons of the classic window
+		if (data->blurb == MSG_NONE_FOUND_1 || data->blurb == MSG_INSTALLED_FOUND_1)
+			inactive |= 1u << FIND_INSTALL;
+		if (data->blurb == MSG_NONE_FOUND_1 || data->blurb == MSG_STORED_FOUND_1)
+			inactive |= 1u << FIND_EDIT;
+
+		struct DialogField list = {.page = "",
+								   .label = columns,
+								   .kind = DIALOG_FIELD_LIST,
+								   .minimum = 0,
+								   .maximum = row - 1,
+								   .number = count ? Att_FindBestNodeNumber(data->listview_list) : -1,
+								   .choices = rows};
+		struct DialogForm form = {.title = GetString(locale, MSG_FIND_TITLE),
+								  .message = message,
+								  .buttons = buttons,
+								  .fields = &list,
+								  .field_count = 1,
+								  .button_count = FIND_BUTTONS,
+								  .default_button = FIND_USE,
+								  .cancel_button = FIND_CANCEL,
+								  .changes_only = TRUE,
+								  .inactive_buttons = inactive};
+		answer = linux_dialog_form_loop(&form, NULL, NULL, finder_native_poll, data);
+		FreeVec(texts);
+		FreeVec(rows);
+
+		if (answer == FIND_USE)
+			return 1;
+		if (answer == -1)
+			return -1;
+		if (answer == FIND_INSTALL)
+			finder_install_filetype(data);
+		else if (answer == FIND_CREATE || answer == FIND_EDIT)
+		{
+			if (answer == FIND_CREATE)
+				finder_create_filetype(data);
+			else
+				finder_edit_filetype(data);
+			if ((data->creator_ipc || data->editor_ipc) && !finder_native_wait(data))
+				return 0;
+		}
+		else
+			return 0;
+	}
+}
+#endif
+
+/********************************/
+
 static int finder(struct Screen *screen, IPCData *ipc, IPCData *main_ipc, EXT_FUNC(func_callback))
 {
 	finder_data *data;
 	FunctionEntry *entry;
 	struct endentry_packet end_pkt = {0};
 	int retval = 0;
+#ifdef DOPUS_AXRT
+	char program[512];
+	// With the dialog helper the window opens for each entry, in GTK
+	BOOL native = linux_dialog_program(program, sizeof(program));
+#else
+	BOOL native = FALSE;
+#endif
 
 	// Allocate data
 	if ((data = AllocVec(sizeof(finder_data), MEMF_CLEAR)))
@@ -1259,7 +1487,7 @@ static int finder(struct Screen *screen, IPCData *ipc, IPCData *main_ipc, EXT_FU
 		// Create message port
 		data->app_port = CreateMsgPort();
 
-		if (finder_openwindow(data))
+		if (native || finder_openwindow(data))
 		{
 			// Get path
 			REFCALL(func_callback, EXTCMD_GET_SOURCE, IPCDATA(ipc), data->path);
@@ -1271,11 +1499,8 @@ static int finder(struct Screen *screen, IPCData *ipc, IPCData *main_ipc, EXT_FU
 				AddPart(data->current_entry_path, entry->name, 256);
 
 				// Filename
-				SetGadgetValue(data->list,
-							   GAD_FIND_TEXT1,
-							   (IPTR)(strlen(data->current_entry_path) > FILENAME_MAXLEN
-										   ? (char *)FilePart(data->current_entry_path)
-										   : data->current_entry_path));
+				if (data->list)
+					SetGadgetValue(data->list, GAD_FIND_TEXT1, (IPTR)finder_shown_name(data));
 
 				if (!data->filetype_cache)
 					if (!finder_build_cache(data))
@@ -1303,8 +1528,26 @@ static int finder(struct Screen *screen, IPCData *ipc, IPCData *main_ipc, EXT_FU
 							finder_print_blurb(data, MSG_INSTALLED_FOUND_1);
 					}
 
+#ifdef DOPUS_AXRT
+					if (!data->window)
+					{
+						int next = finder_native(data);
+
+						// No helper to show it: the classic window from now on
+						if (next == -1 && finder_openwindow(data))
+						{
+							SetGadgetValue(data->list, GAD_FIND_TEXT1, (IPTR)finder_shown_name(data));
+							finder_rescan(data);
+						}
+						else if (next != 1)
+							break;
+					}
+					if (data->window && !finder_event_loop(data))
+						break;
+#else
 					if (!finder_event_loop(data))
 						break;
+#endif
 
 					finder_free_listview(data);
 				}

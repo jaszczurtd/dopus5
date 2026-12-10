@@ -377,8 +377,18 @@ void buttons_edit(IPCData *my_ipc, buttons_edit_packet *packet)
 				if ((pos = AllocVec(sizeof(Point), MEMF_CLEAR)))
 				{
 					// Convert coordinates to window relative
-					pos->x = button_col - buttons->window->LeftEdge;
-					pos->y = button_row - buttons->window->TopEdge;
+#ifdef DOPUS_AXRT
+					if (!buttons->window)
+					{
+						pos->x = button_col - buttons->pos.Left;
+						pos->y = button_row - buttons->pos.Top;
+					}
+					else
+#endif
+					{
+						pos->x = button_col - buttons->window->LeftEdge;
+						pos->y = button_row - buttons->window->TopEdge;
+					}
 
 					// Send command
 					IPC_Command(ipc, BUTTONEDIT_BUTTON_TO_BANK, 0, send_button, pos, 0);
@@ -584,19 +594,11 @@ BOOL buttons_edit_bank(Buttons *buttons,
 {
 	buttons_edit_packet *packet;
 #ifdef DOPUS_AXRT
+	// A bank in GTK stays in GTK: a button chosen in it opens in the editor
+	// (linux_bank_poll()), and BUTTONEDIT_HELLO brings the editor to front
 	BOOL native = buttons->native_window != NULL;
 	if (native)
-	{
-		// Editing selects and drags cells on the bank's Intuition surface.
-		buttons_close(buttons, 0);
-		buttons->native_edit = TRUE;
 		buttons->native_edit_pending = TRUE;
-		if (!buttons_open(buttons, GUI->screen_pointer, BUTOPENF_REMAP))
-		{
-			linux_bank_restore(buttons, TRUE);
-			return FALSE;
-		}
-	}
 #endif
 
 	// Allocate packet
@@ -623,7 +625,7 @@ BOOL buttons_edit_bank(Buttons *buttons,
 	}
 #ifdef DOPUS_AXRT
 	if (native)
-		linux_bank_restore(buttons, TRUE);
+		buttons->native_edit_pending = FALSE;
 #endif
 
 	return 0;

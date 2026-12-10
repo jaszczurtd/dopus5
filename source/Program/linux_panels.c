@@ -158,6 +158,23 @@ void linux_bank_close(Buttons *buttons)
 	buttons->native_drop = NULL;
 }
 
+/* The bank after a change in its editor: its title and items again, or with
+   reopen the panel opened again (columns, font and style of the buttons are
+   the panel's own); not buttons_close(), which sends the editor away */
+void linux_bank_update(Buttons *buttons, BOOL reopen)
+{
+	if (!buttons->native_window)
+		return;
+	if (reopen)
+	{
+		linux_bank_close(buttons);
+		buttons_open(buttons, GUI->screen_pointer, BUTOPENF_REMAP);
+		return;
+	}
+	dialoghost_panel_title(buttons->native_window, buttons->bank->window.name);
+	send_bank(buttons, GUI->screen_pointer);
+}
+
 void linux_bank_restore(Buttons *buttons, BOOL visible)
 {
 	buttons->native_edit = FALSE;
@@ -253,7 +270,17 @@ BOOL linux_bank_poll(Buttons *buttons)
 			bank_drop_add(buttons, value, line);
 			break;
 		case DIALOGHOST_BUTTON:
-			if (value >= 0)
+			if (value >= 0 && buttons->editor)
+			{
+				// In the editor: the button chosen is selected and edited
+				short columns = buttons->bank->window.columns > 0 ? buttons->bank->window.columns : 1;
+				short col = (value / 4) % columns, row = (value / 4) / columns;
+				buttons->editor_sel_col = col;
+				buttons->editor_sel_row = row;
+				IPC_Command(buttons->editor, BUTTONEDIT_SELECT_BUTTON, col, (APTR)(IPTR)row, 0, 0);
+				IPC_Command(buttons->editor, BUTTONEDIT_EDIT_BUTTON, col, (APTR)(IPTR)row, 0, 0);
+			}
+			else if (value >= 0)
 			{
 				static const short types[] = {
 					FTYPE_LEFT_BUTTON, FTYPE_RIGHT_BUTTON, FTYPE_MID_BUTTON, FTYPE_LEFT_BUTTON};

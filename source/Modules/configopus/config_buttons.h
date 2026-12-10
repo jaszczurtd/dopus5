@@ -73,6 +73,9 @@ typedef struct
 	CfgDragInfo drag;
 
 	ImageRemap remap;
+#ifdef DOPUS_AXRT
+	struct ButtonsNative *native;  // The editor in GTK (config_buttons_native.c)
+#endif
 } config_buttons_data;
 #ifndef __amigaos3__
 	#pragma pack()
@@ -128,11 +131,24 @@ void button_draw(Cfg_Button *,
 void _config_buttons_fix_controls(config_buttons_data *data);
 void _config_buttons_drop_button(config_buttons_data *data, short x, short y);
 void _config_buttons_fake_return(config_buttons_data *data, Cfg_Button *orig_button, Cfg_Button *new_button);
+void _config_buttons_clip_selected(config_buttons_data *data, UWORD id);
 void _button_to_bank(config_buttons_data *data, Cfg_Button *button, short x, short y);
 void config_buttons_show_clipboard(config_buttons_data *data);
 void config_buttons_hide_clipboard(config_buttons_data *data);
 
 void button_receive_appmsg(config_buttons_data *data, struct AppMessage *msg);
+
+#ifdef DOPUS_AXRT
+// The Button Bank Editor in GTK, in the loop of L_Config_Buttons()
+// (config_buttons_native.c): started when the dialog helper is there
+BOOL config_buttons_native_start(config_buttons_data *data);
+void config_buttons_native_end(config_buttons_data *data);
+ULONG config_buttons_native_signals(config_buttons_data *data);
+void config_buttons_native_show(config_buttons_data *data, BOOL show);
+void config_buttons_native_activate(config_buttons_data *data);
+void config_buttons_native_changed(config_buttons_data *data);
+BOOL config_buttons_native_turn(config_buttons_data *data, short *undo_flag, short *save_flag, long *ret);
+#endif
 
 #define BUTREFRESH_SELECTOR (1 << 0)
 #define BUTREFRESH_FONT (1 << 1)
@@ -145,6 +161,7 @@ void button_receive_appmsg(config_buttons_data *data, struct AppMessage *msg);
 #define DRAW_FIRST 2
 
 extern const MenuData button_toolbar_menu[], button_menu[];
+extern const UWORD _buttons_dragbar_labels[];
 
 Cfg_Button *button_create_drop(config_buttons_data *data,
 							   APTR memory,

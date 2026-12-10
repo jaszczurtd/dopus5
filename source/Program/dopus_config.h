@@ -526,6 +526,8 @@ typedef struct
 #ifndef ENVLF_SIZE_UNITS
 	#define ENVLF_SIZE_UNITS (1 << 0)  // Sizes in KB, MB, GB, TB (of 1024) in the lister
 	#define ENVLF_NO_FOLDER_ICONS (1 << 1)
+	#define ENVLF_SUBDROP_SET (1 << 2)	   // LISTEROPTF_SUBDROP turned on once (Program/environment.c)
+	#define ENVLF_ICON_FONTS_SET (1 << 3)  // Icon fonts made the font of the desktop once (Program/environment.c)
 #endif
 
 	UBYTE env_icon_spacing;	 // Pixels after a lister name icon + 1, zero for default

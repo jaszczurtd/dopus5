@@ -53,8 +53,15 @@ int LIBFUNC L_Config_Buttons(REG(a0, ButtonsStartup *startup),
 										 FOF_PRIVATEIDCMP,
 										 TAG_END);
 
+#ifdef DOPUS_AXRT
+	// The editor in GTK when the dialog helper is there (its window needs the screen's pens)
+	if (config_buttons_native_start(data))
+		IPC_Command(data->owner_ipc, MAINCMD_GET_SCREEN_DATA, 0, &data->screen_data, 0, REPLY_NO_PORT);
+
 	// Open window
-	if (!(_config_buttons_open(data, screen)))
+	else
+#endif
+		if (!(_config_buttons_open(data, screen)))
 	{
 		// Failed
 		_config_buttons_cleanup(data);
@@ -104,6 +111,13 @@ int LIBFUNC L_Config_Buttons(REG(a0, ButtonsStartup *startup),
 
 			// Hide
 			case IPC_HIDE:
+#ifdef DOPUS_AXRT
+				if (data->native)
+				{
+					config_buttons_native_show(data, FALSE);
+					break;
+				}
+#endif
 				if (data->window)
 				{
 					bank_node *bank;
@@ -136,6 +150,13 @@ int LIBFUNC L_Config_Buttons(REG(a0, ButtonsStartup *startup),
 
 			// Show
 			case IPC_SHOW:
+#ifdef DOPUS_AXRT
+				if (data->native)
+				{
+					config_buttons_native_show(data, TRUE);
+					break;
+				}
+#endif
 				if (!data->window)
 				{
 					// Re-open window
@@ -161,6 +182,9 @@ int LIBFUNC L_Config_Buttons(REG(a0, ButtonsStartup *startup),
 
 			// Activate
 			case IPC_ACTIVATE:
+#ifdef DOPUS_AXRT
+				config_buttons_native_activate(data);
+#endif
 				if (data->window)
 				{
 					WindowToFront(data->window);
@@ -180,7 +204,11 @@ int LIBFUNC L_Config_Buttons(REG(a0, ButtonsStartup *startup),
 
 			// Edit a button
 			case BUTTONEDIT_EDIT_BUTTON:
+#ifdef DOPUS_AXRT
+				if (!pending_quit && (data->window || data->native))
+#else
 				if (!pending_quit && data->window)
+#endif
 					_config_buttons_edit_button(data, (short)imsg->flags, (short)(IPTR)imsg->data);
 				break;
 
@@ -241,8 +269,11 @@ int LIBFUNC L_Config_Buttons(REG(a0, ButtonsStartup *startup),
 
 				// Store selected button
 				data->select_col = (short)imsg->flags;
-					data->select_row = (short)(IPTR)imsg->data;
+				data->select_row = (short)(IPTR)imsg->data;
 				_config_buttons_fix_controls(data);
+#ifdef DOPUS_AXRT
+				config_buttons_native_changed(data);
+#endif
 
 				// Valid button?
 				if (data->select_col != -1)
@@ -302,7 +333,7 @@ int LIBFUNC L_Config_Buttons(REG(a0, ButtonsStartup *startup),
 					FreeButton(button);
 				}
 				else
-					DisplayBeep(data->window->WScreen);
+					DisplayBeep(data->window ? data->window->WScreen : 0);
 
 				// Free button
 				FreeButton((Cfg_Button *)imsg->data);
@@ -421,6 +452,12 @@ int LIBFUNC L_Config_Buttons(REG(a0, ButtonsStartup *startup),
 
 		if (pending_quit == 2)
 			break;
+
+#ifdef DOPUS_AXRT
+		// The editor in GTK
+		if (!quit_flag && !pending_quit && config_buttons_native_turn(data, &undo_flag, &save_flag, &ret))
+			quit_flag = 1;
+#endif
 
 		// Intuimessages
 		if (data->window)
@@ -890,44 +927,9 @@ int LIBFUNC L_Config_Buttons(REG(a0, ButtonsStartup *startup),
 					// Copy/cut/erase a button
 					case GAD_BUTTONS_COPY:
 					case GAD_BUTTONS_CUT:
-					case GAD_BUTTONS_ERASE: {
-						Cfg_Button *button;
-
-						// Get button
-						if ((button = _config_buttons_get_button(data, data->select_col, data->select_row)))
-						{
-							// Copy to clipboard (unless erase)
-							if (gadget->GadgetID != GAD_BUTTONS_ERASE)
-							{
-								Cfg_Button *copy;
-
-								// Copy button
-								if ((copy = CopyButton(button, 0, -1)))
-									button_to_clipboard(data, copy);
-							}
-
-							// Erase button (unless copy)
-							if (gadget->GadgetID != GAD_BUTTONS_COPY)
-							{
-								Cfg_Button *blank;
-
-								// Create a blank button
-								if ((blank = NewButton(0)))
-								{
-									// Graphical button?
-									if (button->button.flags & BUTNF_GRAPHIC)
-										blank->button.flags |= BUTNF_GRAPHIC;
-
-									// Fake button return
-									_config_buttons_fake_return(data, button, blank);
-
-									// Free blank button
-									FreeButton(blank);
-								}
-							}
-						}
-					}
-					break;
+					case GAD_BUTTONS_ERASE:
+						_config_buttons_clip_selected(data, gadget->GadgetID);
+						break;
 
 					// Paint mode
 					case GAD_BUTTONS_PAINT_MODE:
@@ -1134,6 +1136,9 @@ int LIBFUNC L_Config_Buttons(REG(a0, ButtonsStartup *startup),
 				// Set busy pointer
 				if (data->window)
 					SetWindowBusy(data->window);
+#ifdef DOPUS_AXRT
+				config_buttons_native_end(data);
+#endif
 
 				// Go through bank list
 				for (bank = (bank_node *)data->bank_list.lh_Head; bank->node.ln_Succ;)
@@ -1171,6 +1176,9 @@ int LIBFUNC L_Config_Buttons(REG(a0, ButtonsStartup *startup),
 		// Wait for an event
 		Wait(1 << ipc->command_port->mp_SigBit | ((data->drag.timer) ? (1 << data->drag.timer->port->mp_SigBit) : 0) |
 			 ((data->clip_window) ? (1 << data->clip_window->UserPort->mp_SigBit) : 0) |
+#ifdef DOPUS_AXRT
+			 config_buttons_native_signals(data) |
+#endif
 			 ((data->window) ? (1 << data->window->UserPort->mp_SigBit) : 0));
 	}
 
@@ -1188,6 +1196,46 @@ int LIBFUNC L_Config_Buttons(REG(a0, ButtonsStartup *startup),
 		ret |= CONFIG_SAVE;
 
 	return (undo_flag) ? 0 : ret;
+}
+
+// Copy, cut or erase the selected button (GAD_BUTTONS_COPY, _CUT or _ERASE)
+void _config_buttons_clip_selected(config_buttons_data *data, UWORD id)
+{
+	Cfg_Button *button;
+
+	// Get button
+	if (!(button = _config_buttons_get_button(data, data->select_col, data->select_row)))
+		return;
+
+	// Copy to clipboard (unless erase)
+	if (id != GAD_BUTTONS_ERASE)
+	{
+		Cfg_Button *copy;
+
+		// Copy button
+		if ((copy = CopyButton(button, 0, -1)))
+			button_to_clipboard(data, copy);
+	}
+
+	// Erase button (unless copy)
+	if (id != GAD_BUTTONS_COPY)
+	{
+		Cfg_Button *blank;
+
+		// Create a blank button
+		if ((blank = NewButton(0)))
+		{
+			// Graphical button?
+			if (button->button.flags & BUTNF_GRAPHIC)
+				blank->button.flags |= BUTNF_GRAPHIC;
+
+			// Fake button return
+			_config_buttons_fake_return(data, button, blank);
+
+			// Free blank button
+			FreeButton(blank);
+		}
+	}
 }
 
 // Open button editor display
@@ -1239,6 +1287,9 @@ void _config_buttons_cleanup(config_buttons_data *data)
 	{
 		// Hide the clipboard
 		config_buttons_hide_clipboard(data);
+#ifdef DOPUS_AXRT
+		config_buttons_native_end(data);
+#endif
 
 		// Close window
 		CloseConfigWindow(data->window);
@@ -1463,7 +1514,8 @@ void _config_buttons_new_bank(config_buttons_data *data, Cfg_ButtonBank *bank, I
 	}
 
 	// Set menu for normal or toolbar buttons
-	AddWindowMenus(data->window, (node && node->toolbar) ? button_toolbar_menu : button_menu);
+	if (data->window)
+		AddWindowMenus(data->window, (node && node->toolbar) ? button_toolbar_menu : button_menu);
 
 	// Update display
 	_config_buttons_update(data);
@@ -1472,6 +1524,9 @@ void _config_buttons_new_bank(config_buttons_data *data, Cfg_ButtonBank *bank, I
 	data->select_col = -1;
 	data->select_row = -1;
 	_config_buttons_fix_controls(data);
+#ifdef DOPUS_AXRT
+	config_buttons_native_changed(data);
+#endif
 
 	// Get flags value
 	if (data->bank_node)

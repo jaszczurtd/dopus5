@@ -85,6 +85,13 @@ void ButtonEditor(void)
 	// Build function list
 	buttoned_build_function_list(data);
 
+#ifdef DOPUS_AXRT
+	// The editor in GTK, when the dialog helper is there
+	if ((success = button_editor_native(data, ipc)) != -1)
+		goto edited;
+	success = 0;
+#endif
+
 	// Message loop
 	FOREVER
 	{
@@ -139,24 +146,9 @@ void ButtonEditor(void)
 				break;
 
 			// Editor saying goodbye
-			case IPC_GOODBYE: {
-				ButtonEditorNode *editor;
-
-				// Go through editor list
-				for (editor = (ButtonEditorNode *)data->editors.mlh_Head; editor->node.mln_Succ;
-					 editor = (ButtonEditorNode *)editor->node.mln_Succ)
-				{
-					// This the one?
-					if ((IPCData *)msg->data == editor->editor)
-					{
-						// Remove node
-						Remove((struct Node *)editor);
-						FreeVec(editor);
-						break;
-					}
-				}
-			}
-			break;
+			case IPC_GOODBYE:
+				buttoned_editor_gone(data, (IPCData *)msg->data);
+				break;
 
 			// Editor returning a function
 			case FUNCTIONEDIT_RETURN:
@@ -687,6 +679,9 @@ void ButtonEditor(void)
 		}
 	}
 
+#ifdef DOPUS_AXRT
+edited:
+#endif
 	// End any drag in progress
 	buttoned_end_drag(data, 0);
 
@@ -758,20 +753,21 @@ void _buttoned_show_button(ButtonEdData *data)
 	// Get function
 	func = buttoned_find_function(data, data->which);
 
-	// Draw button
-	button_draw(data->button,
-				&data->display_box,
-				&data->button_rect,
-				data->window,
-				data->which,
-				func,
-				(short *)data->startup->palette_data.screen_data.pen_array,
-				DRAW_MASK,
-				0,
-				0,
-				-1,
-				DOpusBase,
-				(struct Library *)GfxBase);
+	// Draw button (unless there is no window, as with the editor in GTK)
+	if (data->window)
+		button_draw(data->button,
+					&data->display_box,
+					&data->button_rect,
+					data->window,
+					data->which,
+					func,
+					(short *)data->startup->palette_data.screen_data.pen_array,
+					DRAW_MASK,
+					0,
+					0,
+					-1,
+					DOpusBase,
+					(struct Library *)GfxBase);
 
 	// Fill out fields
 	SetGadgetValue(data->objlist, GAD_BUTTONED_NAME, (func) ? (IPTR)func->node.ln_Name : 0);
@@ -1343,6 +1339,26 @@ void buttoned_fix_functionlist(ButtonEdData *data)
 
 	// Attach function list
 	SetGadgetChoices(data->objlist, GAD_BUTTONED_FUNCTIONS, data->func_list);
+}
+
+// A function editor said goodbye: forget it
+void buttoned_editor_gone(ButtonEdData *data, IPCData *ipc)
+{
+	ButtonEditorNode *editor;
+
+	// Go through editor list
+	for (editor = (ButtonEditorNode *)data->editors.mlh_Head; editor->node.mln_Succ;
+		 editor = (ButtonEditorNode *)editor->node.mln_Succ)
+	{
+		// This the one?
+		if (ipc == editor->editor)
+		{
+			// Remove node
+			Remove((struct Node *)editor);
+			FreeVec(editor);
+			break;
+		}
+	}
 }
 
 // Find an editor

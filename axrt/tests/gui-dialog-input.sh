@@ -128,6 +128,55 @@ fi
 step "A numeric requester rejects text and accepts a signed integer" $r
 stop_helper
 
+# A font field (DIALOG_FIELD_FONT): Space on its button opens the font
+# chooser of GTK; another size makes an outline font of AxRT in the font
+# directory of the form (Library/linux_font_writer.c), answered as
+# "<name>.font/<YSize>"; a form with that value shows the same size again,
+# so choosing it changes and writes nothing
+fonts=$work/fonts
+to_hex() { printf %s "$1" | od -An -v -tx1 | tr -d ' \n'; }
+font_form() {
+    printf 'title Font check\nokay 1\ncancel-response 0\nbutton Cancel\nbutton Apply\nfont-dir %s\n%spage\nlabel Font\nvalue %s\nfield 12 0 83 0 0\nshow\n' \
+        "$(to_hex "$fonts")" "$2" "$(to_hex "$1")"
+}
+font_chooser() { gtk_window_named Font; }
+no_font_chooser() { [[ -z $(font_chooser) ]]; }
+# choose_size <points>: in the chooser of the focused font button, the size
+# (after the search, the list, the preview and the slider), then Select
+choose_size() {
+    xd key space
+    wait_until 5 font_chooser > /dev/null && focus_gtk_window "$(font_chooser)" || return 1
+    xd key Tab Tab Tab Tab; pause 0.3
+    xd key ctrl+a; xd type "$1"; xd key Tab; pause 0.3
+    xd key alt+s
+    wait_until 5 no_font_chooser
+}
+r=1 value=
+if open_helper 'Font check' < <(font_form 'Linux Desktop.font/13' ''); then
+    if choose_size 14; then
+        printf 'accept-form\n' >&8
+        wait_until 5 reply_is 'button 1'
+    fi
+    value=$(sed -n 's/^field 0 //p' "$work/replies" | perl -ne 'chomp; print pack("H*", $_)')
+    name=${value%/*}
+    [[ $value =~ ^[^/]+\.font/[0-9]+$ && $(od -An -tx1 "$fonts/$name" 2>/dev/null | tr -d ' \n') == 0f030000 &&
+        -s $fonts/${name%.font}.otag ]] && r=0
+fi
+step "A font field makes another size chosen in GTK an outline font in the font directory of its form" $r "($value)"
+stop_helper
+r=1
+otag=$fonts/${name%.font}.otag
+inode=$(stat -c %i "$otag" 2>/dev/null)
+if [[ -n $inode ]] && open_helper 'Font check' < <(font_form "$value" $'changes-only 1\n'); then
+    if choose_size 14; then
+        printf 'accept-form\n' >&8
+        wait_until 5 reply_is 'button 1' && ! grep -q '^field ' "$work/replies" &&
+            [[ $(stat -c %i "$otag") == "$inode" ]] && r=0
+    fi
+fi
+step "A font field shows the size of its font again: the same size changes and writes nothing" $r
+stop_helper
+
 ppmmake '#ff00ff' 1600 900 > "$work/zoom.ppm"
 viewer_request() {
     printf 'title Viewer check\nviewer %d 0 -1 -1 480 320\nviewer-path %s\nshow\n' \

@@ -106,6 +106,11 @@ void ButtonEditor(void);
 void _buttoned_show_button(ButtonEdData *);
 void _button_editor_edit_function(ButtonEdData *);
 BOOL _button_editor_receive_edit(ButtonEdData *, FunctionReturn *);
+#ifdef DOPUS_AXRT
+// The Button Editor in GTK (config_buttons_native.c): 1 to keep the edits,
+// 0 not, -1 without the dialog helper
+int button_editor_native(ButtonEdData *data, IPCData *ipc);
+#endif
 void button_editor_init(ButtonEdStartup *);
 void palette_editor_init(PaletteBoxData *);
 void function_editor_init(FunctionStartup *, IPTR);
@@ -125,6 +130,7 @@ Cfg_ButtonFunction *buttoned_find_function(ButtonEdData *, short);
 BOOL buttoned_function_empty(Cfg_ButtonFunction *);
 void buttoned_fix_functionlist(ButtonEdData *);
 ButtonEditorNode *buttoned_find_editor(ButtonEdData *, Cfg_ButtonFunction *);
+void buttoned_editor_gone(ButtonEdData *, IPCData *);
 void buttoned_add_function(ButtonEdData *);
 void buttoned_del_function(ButtonEdData *);
 void buttoned_build_function_list(ButtonEdData *data);

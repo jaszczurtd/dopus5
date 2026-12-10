@@ -59,6 +59,7 @@ typedef struct ListerDualState
 #ifdef DOPUS_AXRT
 	const struct MimeIconPixels *folder_icon[LISTER_DUAL_SIDES];
 	const struct MimeIconPixels *drive_icon[LISTER_DUAL_SIDES];
+	short file_icon_size[LISTER_DUAL_SIDES];
 #endif
 	struct Rectangle header_rect[LISTER_DUAL_SIDES];
 	struct Rectangle scroll_border[LISTER_DUAL_SIDES];
@@ -286,8 +287,10 @@ static void lister_dual_apply_panel(Lister *lister, short side)
 #ifdef DOPUS_AXRT
 		state->folder_icon[state->view] = lister->folder_icon;
 		state->drive_icon[state->view] = lister->drive_icon;
+		state->file_icon_size[state->view] = lister->file_icon_size;
 		lister->folder_icon = state->folder_icon[side];
 		lister->drive_icon = state->drive_icon[side];
+		lister->file_icon_size = state->file_icon_size[side];
 #endif
 	}
 	state->view = side;

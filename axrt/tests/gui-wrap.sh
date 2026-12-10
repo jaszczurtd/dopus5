@@ -151,8 +151,10 @@ row_pitch() {
     local x
     read -r _ x _ <<< "$(lister_window left)" || return 1
     xwd -root -silent > "$shot" || return 1
-    # The column-title border may also show up above the three names.
-    "$XWDLINES" "$shot" $((x + 6)) $((ROW1 - 6)) 50 74 pos |
+    # The column-title border may also show up above the three names. The
+    # names begin after the column of the file icons (as wide as a row, 16
+    # pixels at most here, and six clear pixels), which the ink leaves out.
+    "$XWDLINES" "$shot" $((x + 30)) $((ROW1 - 6)) 30 74 pos |
         awk '{ first = second; second = last; last = $1 }
              END { if (NR < 3 || last - second != second - first) exit 1; print last - second }'
 }
@@ -162,6 +164,29 @@ r=1; goto_dir left "$S" && wait_screen "$(scaled 10)" 1 && pitch=$(row_pitch) &&
 step "an old environment uses the default two pixels of row spacing" $r "(${pitch:-?} pixels per row)"
 r=1; row_spacing 8 49 && pitch=$(row_pitch) && [[ $pitch == 16 ]] && r=0
 step "Save applies eight pixels of row spacing without Enter" $r "(${pitch:-?} pixels per row)"
+
+# Rows of 16 pixels are twice as high as topaz 8, whose text sits in their
+# middle. The date of a name in two rows (30 characters break where the
+# column ends) is in the middle of both rows, drawn in part in each: its
+# ink is as high as the date of a name in one row. The strip lies in the
+# Date column, left of Access; the last two lines of ink are the dates.
+T=$TEST_WORK/two-rows
+rm -rf "$T"; mkdir -p "$T"
+echo x > "$T/a$(printf '%029d' 0)"; echo x > "$T/b"
+date_heights() {
+    local x w
+    read -r _ x _ w _ <<< "$(lister_window left)" || return 1
+    xwd -root -silent > "$shot" || return 1
+    "$XWDLINES" "$shot" $((x + w - 200)) $((ROW1 - 6)) 80 74 pos |
+        awk '{ h[NR] = $2 - $1 + 1 } END { if (NR < 2) exit 1; print h[NR - 1], h[NR] }'
+}
+r=1; heights=
+if goto_dir left "$T" && wait_screen "$(scaled 10)" 1 && heights=$(date_heights); then
+    read -r two one <<< "$heights"
+    ((two == one)) && r=0
+fi
+step "the date of a name in two rows is whole between them" $r "(${heights:-?} pixels of ink, two rows and one)"
+goto_dir left "$S" && wait_screen "$(scaled 10)" 1
 r=1; row_spacing 0 239 && pitch=$(row_pitch) && [[ $pitch == 8 ]] && r=0
 step "Use applies zero spacing to the open lister" $r "(${pitch:-?} pixels per row)"
 env_file=$(realpath -m "$TEST_WORK/../run/DOpus5/Environment/default")
@@ -274,7 +299,8 @@ partial_row() (
         xd windowsize --sync "$win" "$w" "$((h + i))" || return 1
         pause 0.4
         xwd -root -silent > "$shot" || return 1
-        bands=$("$XWDLINES" "$shot" $((x + 8)) $((ROW1 - 4)) 53 $((y + h + i - ROW1 - 12)) pos) || return 1
+        # the names, after the column of the file icons
+        bands=$("$XWDLINES" "$shot" $((x + 30)) $((ROW1 - 4)) 50 $((y + h + i - ROW1 - 12)) pos) || return 1
         read -r row py <<< "$(awk -v pitch="$ROW_STEP" '
             NR == 1 { top = $1; height = $2 - $1 }
             $1 == top + (NR - 1) * pitch && $2 - $1 < height && NR > 6 {
@@ -388,8 +414,10 @@ if open_label label-drawer ACTION && label_picture && [[ $label_count == 1 ]] &&
 step "the limit also applies to a drawer in Icon Action" $r "(${label_count:-?} lines)"
 close_label || step "close the Icon Action lister" 1
 
-# The fixture gives folder icons a unique colour. Files start at the edge,
-# and on a folder row there are six clear pixels after the themed image.
+# The fixture gives each icon a unique colour. A file shows the icon of its
+# type (HHHH-file, with no pattern of a type: application-x-generic) in the
+# column of the folder icons, and on a folder row there are six clear
+# pixels after the themed image.
 F=$TEST_WORK/folder-icons
 mkdir -p "$F/HHHH-1" "$F/HHHH-ż"
 touch "$F/HHHH-file"
@@ -408,6 +436,25 @@ folder_pixels() {
 }
 folder_icons_visible() { [[ $(folder_pixels "${1:-folder}") -eq $((2 * ROW_STEP * ROW_STEP)) ]]; }
 folder_icons_hidden() { [[ $(folder_pixels folder) == 0 ]]; }
+file_icon_visible() { [[ $(folder_pixels application-x-generic) -eq $((ROW_STEP * ROW_STEP)) ]]; }
+file_icon_hidden() { [[ $(folder_pixels application-x-generic) == 0 ]]; }
+# name_offset: name_off, twice the distance from the middle of the file's
+# icon to the middle of the ink of its name in the row (HHHH-file reaches
+# neither above the capitals nor below the baseline), and name_rows, the
+# rows of that ink and of the icon
+name_offset() {
+    local n ix iy top bottom icon_top
+    name_off="" name_rows=""
+    xwd -root -silent > "$shot" || return 1
+    read -r _ n ix iy <<< "$(python3 "$THEME_PY" count "$shot" | awk '$1 == "application-x-generic"')"
+    [[ $n == $((ROW_STEP * ROW_STEP)) ]] || return 1
+    # the mean of a square icon's rows and columns, rounded down
+    icon_top=$((iy - (ROW_STEP - 1) / 2))
+    read -r top bottom <<< "$("$XWDLINES" "$shot" $((ix + ROW_STEP)) $((icon_top - 1)) 40 $((ROW_STEP + 2)) pos | head -n 1)"
+    [[ -n $bottom ]] || return 1
+    name_rows="name $top-$bottom, icon $icon_top-$((icon_top + ROW_STEP - 1))"
+    name_off=$((top + bottom - 2 * icon_top - (ROW_STEP - 1)))
+}
 folder_icon_option() {
     local editor
     screen_menu 158 186 96
@@ -427,12 +474,16 @@ folder_icon_option() {
 }
 r=1
 if goto_dir left "$F" && wait_screen "$(scaled 10)" 1 && folder_marks &&
-    ((gap_ink == 0 && file_ink > 0)) && folder_icons_visible; then r=0; fi
-gutter="(themed pixels $(folder_pixels folder), ink in gap ${gap_ink:-?}, ink at file edge ${file_ink:-?})"
-step "themed folder icons have a six-pixel gap and files start at the edge" $r "$gutter"
+    ((gap_ink == 0 && file_ink > 0)) && folder_icons_visible && file_icon_visible; then r=0; fi
+gutter="(folder pixels $(folder_pixels folder), file icon pixels $(folder_pixels application-x-generic)"
+gutter+=", ink in gap ${gap_ink:-?}, ink at file edge ${file_ink:-?})"
+step "themed folder icons have a six-pixel gap and a file shows the icon of its type" $r "$gutter"
+r=1; name_offset && ((name_off >= -1 && name_off <= 1)) && r=0
+step "a name is in the middle of its row, as the icon beside it" $r "(${name_rows:-no icon or name})"
 
-# HHHH-1 with three appended letters is as long as HHHH-file. The icon
-# makes the edited name wider than both that file and the other folder.
+# HHHH-1 with four appended letters is longer than HHHH-file. Folders and
+# files have icons of one width, so the edited name with its icon is wider
+# than both that file and the other folder.
 column_titles_sum() (
     set -o pipefail
     screen_part "$1" $((ROW1 - 21)) 220 13 | md5sum
@@ -442,12 +493,12 @@ if read -r lw lx _ <<< "$(lister_window left)" && [[ -n $lw ]]; then
     xd mousemove $((lx + 35)) "$ROW1" click 2; pause 1
     xd key shift+Right
     if before=$(column_titles_sum "$lx"); then
-        xd type XXX
+        xd type XXXX
         wait_screen "$(scaled 10)" 1 && after=$(column_titles_sum "$lx") && [[ $after != "$before" ]] && r=0
     fi
     xd key Escape
 fi
-step "the Name column grows while editing a folder whose text fits without the icon" $r
+step "the Name column grows while editing a folder past the longest name" $r
 
 r=1
 if folder_icon_option alt+s 0 && folder_marks && ((gap_ink > 0 && file_ink > 0)) && folder_icons_visible; then r=0; fi
@@ -465,8 +516,8 @@ r=1; wait_until "$(scaled 30)" folder_icons_visible && r=0
 step "restoring the theme restores the folder icon" $r
 
 r=1
-if folder_icon_option alt+s && folder_marks && ((file_ink > 0)) && folder_icons_hidden; then r=0; fi
-step "Show folder icons off removes the icons and leaves files at the edge" $r
+if folder_icon_option alt+s && folder_marks && ((file_ink > 0)) && folder_icons_hidden && file_icon_hidden; then r=0; fi
+step "Folder, file and drive icons off removes the icons of folders and files and leaves the names at the edge" $r
 r=1
 if folder_icon_option alt+u && folder_icons_visible; then r=0; fi
 step "Use restores the folder icon immediately" $r

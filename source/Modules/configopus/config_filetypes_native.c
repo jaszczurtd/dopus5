@@ -377,6 +377,33 @@ static BOOL edit_type(config_filetypes_data *data, Cfg_Filetype *copy, BOOL *int
 	return FALSE;
 }
 
+// The editor of one file type on a copy of type, which it returns when
+// Apply ends it (NULL otherwise). EFTF_EDIT_CLASS in flags shows the
+// recognition first. *shown: the editor showed, FALSE when the dialog
+// helper could not start
+Cfg_Filetype *config_filetype_edit_native(Cfg_Filetype *type, IPCData *ipc, IPTR command_list, ULONG flags, BOOL *shown)
+{
+	config_filetypes_data data = {.ipc = ipc, .command_list = command_list};
+	BOOL interrupted = FALSE;
+	Cfg_Filetype *copy;
+	BOOL applied;
+
+	*shown = FALSE;
+	if (!(copy = CopyFiletype(type, 0)))
+		return NULL;
+	if (flags & EFTF_EDIT_CLASS)
+		edit_type_recognition(&data, copy, &interrupted);
+	applied = edit_type(&data, copy, &interrupted, shown);
+	// A quit while the recognition was up ends the editor as well
+	*shown |= interrupted;
+	if (!applied)
+	{
+		FreeFiletype(copy);
+		return NULL;
+	}
+	return copy;
+}
+
 // What stops a new file type from taking this name: each one is saved in a
 // file of its name, so the name must be new to the list (also among the new
 // types not saved yet) and to the disk. NULL when the name is fine

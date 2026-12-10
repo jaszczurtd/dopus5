@@ -1885,6 +1885,11 @@ GL_Object *LIBFUNC L_GetObject(REG(a0, ObjectList *list), REG(d0, int id))
 {
 	GL_Object *object;
 
+	// No list (an editor without its window, as on AxRT with the editors in
+	// GTK): no object, so setting and reading gadgets does nothing
+	if (!list)
+		return 0;
+
 	// Go through linked lists
 	for (; list->node.mln_Succ; list = (ObjectList *)list->node.mln_Succ)
 	{

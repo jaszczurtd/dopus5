@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """linuxfonts-test.py <run directory>: checks of axrt/linuxfonts.py with the
 fonts of the run directory (USERSYS/Fonts/TrueType: Bitstream Vera Sans and
-Sans Mono, copied there by the runtime's buildusersys.sh) and its font
-preferences. gsettings, fc-match and xrdb are replaced by functions that
-answer as those programs would; nothing runs on the host. One line per
-check, then "result: PASS" or "result: FAIL"."""
+Sans Mono, copied there by the runtime's buildusersys.sh), its font
+preferences and its dialog helper (DOpus5/dopus-dialog, which writes the
+fonts; font-writer.c checks how). gsettings, fc-match and xrdb are replaced
+by functions that answer as those programs would; only the helper runs.
+One line per check, then "result: PASS" or "result: FAIL"."""
 import os
 import shutil
 import struct
@@ -18,6 +19,7 @@ run_dir = sys.argv[1]
 TT = os.path.join(run_dir, "USERSYS", "Fonts", "TrueType")
 SANS, MONO = os.path.join(TT, "VeraSans.ttf"), os.path.join(TT, "VeraMono.ttf")
 PREFS = os.path.join(run_dir, "USERSYS", "Prefs", "Env-Archive", "SYS", "font.prefs")
+HELPER = os.path.join(run_dir, "DOpus5", "dopus-dialog")
 fails = 0
 
 
@@ -42,18 +44,6 @@ def fake(answers):
     return run
 
 
-def tags(otag):
-    """(tag, data) pairs of an .otag file up to TAG_DONE."""
-    out, i = [], 0
-    while i + 8 <= len(otag):
-        t, d = struct.unpack(">II", otag[i:i + 8])
-        out.append((t, d))
-        i += 8
-        if t == 0:
-            break
-    return out
-
-
 def fc_answers(argv):
     pattern = argv[-1]
     if pattern.startswith("Bitstream Vera Sans Mono"):
@@ -68,6 +58,7 @@ DESKTOP = {
     ("gsettings", "get", "org.gnome.desktop.interface", "monospace-font-name"): "'Bitstream Vera Sans Mono 10'\n",
     ("fc-match",): fc_answers,
     ("xrdb", "-query"): "Xft.dpi:\t96\n",
+    (HELPER, "--write-font"): lf.run_command,
 }
 
 # Pango descriptions: the style words end the family, the size comes last
@@ -104,66 +95,21 @@ check("no fontconfig: no font", lf.resolve("Sans", [], fake({})) is None)
 check("DPI from Xft.dpi", lf.desktop_dpi(fake({("xrdb", "-query"): "Xft.dpi:\t120\n"})) == 120.0)
 check("DPI 96 without xrdb", lf.desktop_dpi(fake({})) == 96.0)
 
-# sizes: the YSize that reaches an em is the smallest one
-sans, mono = lf.FontFile(SANS), lf.FontFile(MONO, 0, True)
-for font, label in ((sans, "Vera Sans"), (mono, "Vera Sans Mono")):
-    y = lf.ysize_for(font, 13)
-    check("%s: YSize %d renders em 13, YSize %d less" % (label, y, y - 1),
-          lf.engine_em(font, y) >= 13 and lf.engine_em(font, y - 1) < 13)
-    padded, bounds = lf.padded_bounds(font, y)
-    check("%s: one extra bitmap row without scaling the glyphs" % label,
-          padded == y + 1 and lf.engine_em(font, padded, bounds) == lf.engine_em(font, y))
-
-# FreeMono's exact 12:3 baseline split at 15 pixels becomes fractional if
-# its bounds are simply rounded to the new bitmap height.
-class FreeMonoMetrics:
-    def upem(self):
-        return 1000
-
-    def ascender_descender(self):
-        return 800, -200
-
-
-font = FreeMonoMetrics()
-padded, bounds = lf.padded_bounds(font, 15)
-check("padding a 15-pixel FreeMono keeps its 15-pixel em",
-      padded == 16 and lf.engine_em(font, padded, bounds) == 15)
-
-# nominal width: the cell of the fixed font, wider than the space of the
-# proportional one (its space would shrink every layout of DOpus)
-sp = sans.advance(sans.glyph(0x20)) * 13 / sans.upem()
-xs = lf.nominal_width(sans, 13)
-check("proportional nominal width is a letter, not the space (%d px, space %.1f px)" % (xs, sp), xs > sp + 1)
-cell = round(mono.advance(mono.glyph(ord("M"))) * 13 / mono.upem())
-check("fixed width nominal width is the cell (%d px)" % cell, lf.nominal_width(mono, 13) == cell)
-bad = [(x, y) for x in range(2, 20) for y in range(8, 40)
-       if ((lf.space_width(x, y) * y) // 250) * 72 // 2540 != x]
-check("OT_SpaceWidth gives tf_XSize exactly through bullet.c's integers", not bad, bad[:3])
-
-# the .otag file
-otag = lf.otag_bytes(sans, SANS, 0x40000, "Linux Desktop", 16, 13, sans.ascender_descender())
-t = tags(otag)
-d = dict(t)
-check(".otag: OT_FileIdent first, the file length", t[0] == (lf.OT_FileIdent, len(otag)))
-check(".otag: ends with TAG_DONE", t[-1] == (0, 0))
-order = [k for k, _ in t]
-check(".otag: face before the font file", order.index(lf.OT_Spec6_FaceNum) < order.index(lf.OT_Spec1_FontFile))
-check(".otag: face index as given", d.get(lf.OT_Spec6_FaceNum) == 0x40000)
-off = d[lf.OT_Spec1_FontFile]
-check(".otag: font file as a ROOT: path", otag[off:].split(b"\0")[0] == b"ROOT:" + SANS.lstrip("/").encode())
-off = d[lf.OT_AvailSizes]
-n = struct.unpack(">H", otag[off:off + 2])[0]
-sizes = struct.unpack(">%dH" % n, otag[off + 2:off + 2 + 2 * n])
-check(".otag: sizes big-endian and with the YSize", 16 in sizes and list(sizes) == sorted(sizes), sizes)
-off = d.get(lf.OT_Spec2_CodePage)
-cp = struct.unpack("<256H", otag[off:off + 512]) if off else [0] * 256
-check(".otag: ISO-8859-2 codepage in native byte order (0xA1 is U+0104, 0xB3 U+0142)",
-      cp[0xA1] == 0x0104 and cp[0xB3] == 0x0142 and cp[0x41] == 0x41, (hex(cp[0xA1]), hex(cp[0xB3])))
-check(".otag: proportional font not fixed", d.get(lf.OT_IsFixed) == 0)
-check(".otag: fixed font fixed",
-      dict(tags(lf.otag_bytes(mono, MONO, 0, "M", 17, 13, mono.ascender_descender()))).get(lf.OT_IsFixed) == 1)
-ends = [v for k, v in t if k & lf._IND]
-check(".otag: indirect data inside the file", all(len(t) * 8 <= v < len(otag) for v in ends))
+# the helper writes the font from the file fontconfig names, at the size in
+# points and the DPI of the desktop; its answer is the YSize
+run = fake({("fc-match",): fc_answers, (HELPER, "--write-font"): "17\n"})
+got = lf.write_font("/f", "Linux Desktop", "Bitstream Vera Sans 10.5", 120.0, HELPER, run)
+check("write_font: the YSize the helper answers, the file of fontconfig", got == (17, SANS), got)
+check("write_font: helper arguments",
+      run.calls[-1] == (HELPER, "--write-font", "/f", "Linux Desktop", SANS, "0", "0", "10.5", "120.0"),
+      run.calls[-1])
+run = fake({("fc-match",): fc_answers, (HELPER, "--write-font"): None})
+try:
+    lf.write_font("/f", "M", "Bitstream Vera Sans Mono 10", 96.0, HELPER, run)
+    check("write_font: a helper that fails is an error", False)
+except ValueError:
+    check("write_font: a helper that fails is an error", True)
+check("write_font: a monospaced match is fixed for the helper", run.calls[-1][6] == "1", run.calls[-1])
 
 # font.prefs: only names and sizes change
 original = open(PREFS, "rb").read()
@@ -197,7 +143,7 @@ with tempfile.TemporaryDirectory() as tmp:
     prefs = os.path.join(sysdir, "font.prefs")
     env = {"XDG_CURRENT_DESKTOP": "X-Cinnamon"}
     log = open(os.devnull, "w")
-    used = lf.apply(tmp, fake(DESKTOP), env, log)
+    used = lf.apply(tmp, fake(DESKTOP), env, log, helper=HELPER)
     fonts = os.path.join(tmp, "USERSYS", "Fonts")
     check("desktop fonts in use", used)
     check("Linux Desktop and Linux Monospace written",
@@ -205,20 +151,26 @@ with tempfile.TemporaryDirectory() as tmp:
               ("Linux Desktop.font", "Linux Desktop.otag", "Linux Monospace.font", "Linux Monospace.otag")))
     check("the .font file is an outline font header",
           open(os.path.join(fonts, "Linux Desktop.font"), "rb").read() == b"\x0f\x03\x00\x00")
+    otag = open(os.path.join(fonts, "Linux Desktop.otag"), "rb").read()
+    check("the .otag names the file of the desktop font", (b"ROOT:" + SANS.lstrip("/").encode() + b"\0") in otag)
     got = fonts_of(open(prefs, "rb").read())
     check("font.prefs names them", got[2][0] == "Linux Desktop.font" and got[1][0] == "Linux Monospace.font",
           {k: v[:2] for k, v in got.items()})
+    check("font.prefs: the YSizes of the helper (Vera at 10 points and 96 DPI: 18)",
+          got[2][1] == 18 and got[1][1] == 18, {k: v[:2] for k, v in got.items()})
     check("AxRT's font.prefs kept", open(prefs + ".axrt", "rb").read() == original)
     switch = os.path.join(tmp, "USERSYS", "Prefs", "Env-Archive", "dopus")
     os.makedirs(switch)
     open(os.path.join(switch, "LinuxFonts"), "w").write("0\n")
-    used = lf.apply(tmp, fake(DESKTOP), env, log)
+    used = lf.apply(tmp, fake(DESKTOP), env, log, helper=HELPER)
     check("dopus/LinuxFonts 0: AxRT's font preferences back", not used and open(prefs, "rb").read() == original)
     open(os.path.join(switch, "LinuxFonts"), "w").write("1\n")
-    check("dopus/LinuxFonts 1: desktop fonts again", lf.apply(tmp, fake(DESKTOP), env, log))
+    check("dopus/LinuxFonts 1: desktop fonts again", lf.apply(tmp, fake(DESKTOP), env, log, helper=HELPER))
     os.remove(os.path.join(switch, "LinuxFonts"))
-    used = lf.apply(tmp, fake({k: v for k, v in DESKTOP.items() if k[0] != "fc-match"}), env, log)
+    used = lf.apply(tmp, fake({k: v for k, v in DESKTOP.items() if k[0] != "fc-match"}), env, log, helper=HELPER)
     check("no fontconfig: AxRT's font preferences stay", not used and open(prefs, "rb").read() == original)
+    used = lf.apply(tmp, fake(DESKTOP), env, log, helper=os.path.join(tmp, "no-helper"))
+    check("no helper: AxRT's font preferences stay", not used and open(prefs, "rb").read() == original)
 
 print("result: %s" % ("PASS" if fails == 0 else "FAIL"))
 sys.exit(1 if fails else 0)

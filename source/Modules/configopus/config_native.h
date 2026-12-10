@@ -12,6 +12,12 @@ int config_native_list(IPCData *ipc,
 					   const char *const buttons[],
 					   int button_count,
 					   int edit);
+// EditFiletype() on the Linux desktop (config_filetypes_native.c)
+Cfg_Filetype *config_filetype_edit_native(Cfg_Filetype *type,
+										  IPCData *ipc,
+										  IPTR command_list,
+										  ULONG flags,
+										  BOOL *shown);
 BOOL config_native_bank(IPCData *ipc,
 						Cfg_ButtonBank *original,
 						char *path,
@@ -50,5 +56,15 @@ BOOL config_native_instructions(IPCData *ipc,
 								APTR memory,
 								IPTR command_list,
 								BOOL *interrupted);
+
+/* A font field (DIALOG_FIELD_FONT) of a font name and its size:
+   "<name>/<size>", at most CONFIG_NATIVE_FONT_TEXT(sizeof name) bytes; the
+   desktop's font for none or topaz.font while the desktop's fonts are on */
+#define CONFIG_NATIVE_FONT_TEXT(name_size) ((name_size) + 4)
+void config_native_font_text(char *text, size_t size, const char *name, unsigned int font_size);
+// The name and size of an answer (changed in place), FALSE when it is not one
+BOOL config_native_font_read(char *value, char *name, size_t name_size, unsigned int *font_size);
+// FONTS: on the host, where the font fields make their fonts (NULL if none)
+const char *config_native_font_directory(char *directory, LONG size, char *work, LONG work_size);
 
 #endif

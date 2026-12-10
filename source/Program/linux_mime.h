@@ -30,6 +30,14 @@ struct MimeIconPixels
 
 /* The themed folder image at lister row size, owned by the shared image cache. */
 const struct MimeIconPixels *mime_list_icon(short size, BOOL drive);
+/* Can the text view show theme icons at all? */
+BOOL mime_list_icons_available(void);
+/* The MIME type of a file by its name alone (no file is read, so a lister
+   can ask for every row): a static string of the MIME database. exec: the
+   file is executable, for a name without a known pattern. */
+const char *mime_name_type(const char *name, BOOL exec);
+/* The theme image of a MIME type at lister row size, like mime_list_icon(). */
+const struct MimeIconPixels *mime_list_type_icon(const char *mime, short size);
 void lister_update_thumbnails(Lister *lister, BOOL scan);
 BOOL backdrop_sidecar_changed(BackdropObject *object);
 BOOL backdrop_thumbnail_update(BackdropInfo *info, BackdropObject *object, BOOL show);

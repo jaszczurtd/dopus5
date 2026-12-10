@@ -1,6 +1,41 @@
 /* Directory Opus 5, AxRT (Linux) port. */
 #include "config_lib.h"
 #include "config_native.h"
+#include <dopus/linux_mounts.h>
+
+void config_native_font_text(char *text, size_t size, const char *name, unsigned int font_size)
+{
+	char fonts[4];
+
+	// While the fonts of the desktop are on, DOpus draws in the desktop's font
+	// where no font is named or topaz.font, the font of AmigaOS that no font
+	// of Linux matches (environment_desktop_font())
+	if ((!*name || !stricmp(name, "topaz.font")) &&
+		GetVar("dopus/LinuxFonts", fonts, sizeof(fonts), GVF_GLOBAL_ONLY) > 0 && fonts[0] == '1')
+		name = LINUX_DESKTOP_FONT;
+	snprintf(text, size, "%s/%u", name, font_size);
+}
+
+BOOL config_native_font_read(char *value, char *name, size_t name_size, unsigned int *font_size)
+{
+	char *slash = strrchr(value, '/'), *end;
+	long size;
+
+	if (!slash || (size_t)(slash - value) >= name_size)
+		return FALSE;
+	size = strtol(slash + 1, &end, 10);
+	if (!slash[1] || *end || size < 1 || size > 255)
+		return FALSE;
+	*slash = 0;
+	strcpy(name, value);
+	*font_size = (unsigned int)size;
+	return TRUE;
+}
+
+const char *config_native_font_directory(char *directory, LONG size, char *work, LONG work_size)
+{
+	return linux_mount_object_path("FONTS:", work, work_size, directory, size, linux_mount_to_host) ? directory : NULL;
+}
 
 int config_native_list_form(IPCData *ipc,
 							const char *title,

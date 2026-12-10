@@ -2,6 +2,7 @@
 #include "config_lib.h"
 #include "config_environment.h"
 #include "config_linux.h"
+#include "config_native.h"
 #include <dopus/lister_spacing.h>
 #include "../../Library/linux_dialog.h"
 #include "../../Library/linux_dialog_host.h"
@@ -111,16 +112,11 @@ struct EnvField
 		MSG_ENVIRONMENT_SUB_ICON_COLOURS, label, MEMBER(field), DIALOG_FIELD_NUMBER, 0, LAST_PEN, VALUE_ICON_PEN, idx, \
 			NULL                                                                                                       \
 	}
-#define ICON_COLOURS(idx, fg, bg, style)                                                                \
-	ICON_COLOUR(MSG_LINUX_FONT_NAME,                                                                    \
-				idx,                                                                                    \
-				font_name[idx],                                                                         \
-				0,                                                                                      \
-				sizeof(((CFG_ENVR *)0)->font_name[idx]) - 1,                                            \
-				DIALOG_FIELD_TEXT,                                                                      \
-				NULL),                                                                                  \
-		ICON_COLOUR(MSG_LINUX_LISTER_FONT_SIZE, idx, font_size[idx], 1, 96, DIALOG_FIELD_NUMBER, NULL), \
-		ICON_PEN(MSG_PALETTE_FOREGROUND, idx, fg), ICON_PEN(MSG_PALETTE_BACKGROUND, idx, bg),           \
+// The font of the icons is one font field: "<name>/<size>"
+#define ICON_FONT_TEXT CONFIG_NATIVE_FONT_TEXT(sizeof(((CFG_ENVR *)0)->font_name[0]))
+#define ICON_COLOURS(idx, fg, bg, style)                                                                   \
+	ICON_COLOUR(MSG_LINUX_FONT_NAME, idx, font_name[idx], 0, ICON_FONT_TEXT - 1, DIALOG_FIELD_FONT, NULL), \
+		ICON_PEN(MSG_PALETTE_FOREGROUND, idx, fg), ICON_PEN(MSG_PALETTE_BACKGROUND, idx, bg),              \
 		ICON_COLOUR(MSG_FONT_DRAWMODE, idx, style, 0, 3, DIALOG_FIELD_COMBO, icon_font_styles)
 
 extern const UWORD _environment_listeredit_labels[];
@@ -453,6 +449,9 @@ struct EnvForm
 	int palette_fields[ENV_MAX_USER_PENS]; /* 1-based fields of the user pens' colours */
 	char reserved[DIALOG_PLACE_RESERVED_MAX][PLACES_NAME_LEN + 1];
 	const char *reserved_names[DIALOG_PLACE_RESERVED_MAX];
+	char fonts[4][ICON_FONT_TEXT];		  /* font fields, by the kind of font */
+	char font_directory[DOPUS_PATH_SIZE]; /* FONTS: on the host */
+	char work[DOPUS_PATH_SIZE];
 };
 
 enum EnvEditKind { ENV_DRIVE_HIDDEN, ENV_SOUND_FILE, ENV_SOUND_VOLUME, ENV_AUTOSTART };
@@ -635,6 +634,17 @@ static unsigned int picture_index(const struct EnvField *field)
 	return (field->offset - offsetof(CFG_ENVR, env_BackgroundFlags)) / sizeof(UWORD);
 }
 
+// A font field of a kind of font: its name and size
+static BOOL read_font(CFG_ENVR *config, int which, char *value)
+{
+	unsigned int size;
+
+	if (!config_native_font_read(value, config->font_name[which], sizeof(config->font_name[which]), &size))
+		return FALSE;
+	config->font_size[which] = (UBYTE)size;
+	return TRUE;
+}
+
 static BOOL read_field(CFG_ENVR *config, const struct EnvField *field, char *value)
 {
 	char *dest = (char *)config + field->offset;
@@ -647,6 +657,8 @@ static BOOL read_field(CFG_ENVR *config, const struct EnvField *field, char *val
 		config_env_parse_popkey(config, value);
 		return TRUE;
 	}
+	if (field->kind == DIALOG_FIELD_FONT)
+		return read_font(config, field->bit, value);
 	if (dialog_field_is_text(field->kind))
 	{
 		if (strlen(value) >= field->size)
@@ -909,6 +921,14 @@ static DialogHost *open_form(const char *program,
 							   form_data->popkey);
 			out->text = form_data->popkey;
 		}
+		else if (field->kind == DIALOG_FIELD_FONT)
+		{
+			config_native_font_text(form_data->fonts[field->bit],
+									sizeof(form_data->fonts[field->bit]),
+									config->font_name[field->bit],
+									config->font_size[field->bit]);
+			out->text = form_data->fonts[field->bit];
+		}
 		else if (dialog_field_is_text(field->kind))
 		{
 			out->text = (const char *)config + field->offset;
@@ -992,6 +1012,9 @@ static DialogHost *open_form(const char *program,
 		.pen_count = LAST_PEN + 1,
 		.tabs = tabs,
 		.preferences_window = TRUE,
+		// The fonts the font fields make
+		.font_directory = config_native_font_directory(
+			form_data->font_directory, sizeof(form_data->font_directory), form_data->work, sizeof(form_data->work)),
 	};
 	DialogHost *dialog = dialoghost_form(program, &form);
 	FreeVec(paths);

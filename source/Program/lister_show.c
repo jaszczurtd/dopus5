@@ -67,11 +67,42 @@ static short lister_icon_space(const struct MimeIconPixels *icon)
 	return icon ? icon->width + 1 + lister_icon_spacing_pixels(environment->env->env_icon_spacing) : 0;
 }
 
-short lister_folder_icon_space(const Lister *lister, const DirEntry *entry)
+// Folders and files share one icon column, so that their names line up
+short lister_entry_icon_space(const Lister *lister, const DirEntry *entry)
 {
-	if (!entry->de_Node.dn_Succ || entry->de_Node.dn_Type < ENTRY_DIRECTORY)
+	short width;
+
+	if (!entry->de_Node.dn_Succ || entry->de_Node.dn_Type == ENTRY_DEVICE)
 		return 0;
-	return lister_icon_space(lister->folder_icon);
+	if (entry->de_Node.dn_Type >= ENTRY_DIRECTORY ? !lister->folder_icon : !lister->file_icon_size)
+		return 0;
+	width = lister->folder_icon ? (short)lister->folder_icon->width : lister->file_icon_size;
+	return width + 1 + lister_icon_spacing_pixels(environment->env->env_icon_spacing);
+}
+
+// The theme icon of the file's MIME type, by its name; the lister keeps the
+// icons of the last types it showed
+static const struct MimeIconPixels *lister_file_icon(Lister *lister, const DirEntry *entry)
+{
+	const char *mime = mime_name_type(entry->de_Node.dn_Name, !(entry->de_Protection & FIBF_EXECUTE));
+	short size = lister->file_icon_size, num;
+	ListerFileIcon *slot;
+
+	for (num = 0; num < lister->file_icon_count; num++)
+		if (lister->file_icons[num].size == size && !strcmp(lister->file_icons[num].mime, mime))
+			return lister->file_icons[num].icon;
+	if (lister->file_icon_count < LISTER_FILE_ICONS)
+		slot = &lister->file_icons[lister->file_icon_count++];
+	else
+	{
+		// Full: the oldest goes
+		memmove(lister->file_icons, lister->file_icons + 1, sizeof(lister->file_icons) - sizeof(lister->file_icons[0]));
+		slot = &lister->file_icons[LISTER_FILE_ICONS - 1];
+	}
+	slot->mime = mime;
+	slot->size = size;
+	slot->icon = mime_list_type_icon(mime, size);
+	return slot->icon;
 }
 
 short lister_drive_name_offset(const Lister *lister, const DirEntry *entry, short *tab_origin)
@@ -83,7 +114,7 @@ short lister_drive_name_offset(const Lister *lister, const DirEntry *entry, shor
 
 short lister_name_icon_padding(const Lister *lister, const DirEntry *entry)
 {
-	short space = lister_folder_icon_space(lister, entry);
+	short space = lister_entry_icon_space(lister, entry);
 	return lister->cur_buffer->buf_FieldWidth[DISPLAY_NAME] >= space + lister->text_area.rast.TxWidth ? space : 0;
 }
 
@@ -459,7 +490,8 @@ static void lister_draw_entry(Lister *lister,
 		// The centre of the entry can fall between rows. Draw that text
 		// in both rows and blit only the part visible in each.
 		shift = (lister_entry_lines(entry) - 1) * lister->row_height / 2 - sub * lister->row_height;
-		attributes = shift > -rp->TxHeight && shift < lister->row_height;
+		attributes = shift + lister_row_text_top(lister) > -rp->TxHeight &&
+					 shift + lister_row_text_top(lister) < lister->row_height;
 		if (attributes)
 			margin = ABS(shift);
 	}
@@ -525,7 +557,7 @@ static void lister_draw_entry(Lister *lister,
 
 				if (stop > start)
 				{
-					short baseline = margin + row->TxBaseline + (column == 1 ? 0 : shift);
+					short baseline = margin + row->TxBaseline + lister_row_text_top(lister) + (column == 1 ? 0 : shift);
 					Move(row, PEXTRA + (start - offset) * row->TxWidth, baseline);
 					Text(row, lister->display_buf + start, stop - start);
 					start = stop;
@@ -535,12 +567,17 @@ static void lister_draw_entry(Lister *lister,
 		}
 		else if (!partial)
 		{
-			Move(rp, x, y);
+			short text_top = lister_row_text_top(lister);
+
+			Move(rp, x, y + text_top);
 			Text(rp, lister->display_buf + offset, width);
 			if (lister->row_height > rp->TxHeight && width > 0)
 			{
 				SetAPen(rp, rp->BgPen);
-				RectFill(rp, x, row_top + rp->TxHeight, x + width * rp->TxWidth - 1, row_bottom);
+				if (text_top > 0)
+					RectFill(rp, x, row_top, x + width * rp->TxWidth - 1, row_top + text_top - 1);
+				if (row_top + text_top + rp->TxHeight <= row_bottom)
+					RectFill(rp, x, row_top + text_top + rp->TxHeight, x + width * rp->TxWidth - 1, row_bottom);
 			}
 		}
 		else if (width > 0)
@@ -569,16 +606,17 @@ static void lister_draw_entry(Lister *lister,
 		// Editing line? (the first row of the entry)
 		if (line == lister->cursor_line && sub == 0)
 		{
-			short w;
-			short cursor_height = (row_height < rp->TxHeight) ? row_height : rp->TxHeight;
+			short w, text_top = lister_row_text_top(lister);
+			short cursor_height = (row_height - text_top < rp->TxHeight) ? row_height - text_top : rp->TxHeight;
 
 			// Get position of cursor
 			x = lister->text_area.rect.MinX + lister->cursor_pos - lister->cur_buffer->buf_HorizOffset;
 			y -= lister->text_area.font->tf_Baseline;
+			y += text_top;
 			w = lister_edit_cursor_width(lister, &lister->text_area.rast);
 
 			// Within display?
-			if (x + lister->text_area.rast.TxWidth - 1 <= lister->text_area.rect.MaxX)
+			if (cursor_height > 0 && x + lister->text_area.rast.TxWidth - 1 <= lister->text_area.rect.MaxX)
 			{
 				// Show cursor
 #ifdef __AROS__
@@ -1733,7 +1771,7 @@ static BOOL builddisplaystring_prop(DirEntry *entry,
 			lister_draw_name_icon(rp, lister->drive_icon, PEXTRA, margin, lister->row_height);
 		lister_text_encoding(rp, src_ptr);
 #endif
-		Move(rp, PEXTRA + name_offset, margin + rp->TxBaseline);
+		Move(rp, PEXTRA + name_offset, margin + rp->TxBaseline + lister_row_text_top(lister));
 		TabbedTextOut(rp, src_ptr, strlen(src_ptr), LISTER_TABSIZE, PEXTRA + tab_origin);
 #ifdef DOPUS_AXRT
 		rp->Flags &= ~RPF_UTF8;
@@ -1783,9 +1821,13 @@ static BOOL builddisplaystring_prop(DirEntry *entry,
 #ifdef DOPUS_AXRT
 			{
 				short padding = lister_name_icon_padding(lister, entry);
+				const struct MimeIconPixels *icon = NULL;
 
 				if (padding && sub == 0)
-					lister_draw_name_icon(rp, lister->folder_icon, pos, margin, lister->row_height);
+					icon = entry->de_Node.dn_Type >= ENTRY_DIRECTORY ? lister->folder_icon
+																	 : lister_file_icon(lister, entry);
+				if (icon)
+					lister_draw_name_icon(rp, icon, pos, margin, lister->row_height);
 				text_x += padding;
 				field_width -= padding;
 			}
@@ -1848,7 +1890,7 @@ static BOOL builddisplaystring_prop(DirEntry *entry,
 			break;
 		}
 
-		baseline = margin + rp->TxBaseline + (num == DISPLAY_NAME ? 0 : shift);
+		baseline = margin + rp->TxBaseline + lister_row_text_top(lister) + (num == DISPLAY_NAME ? 0 : shift);
 		if (!attributes && num != DISPLAY_NAME)
 			src_ptr = 0;
 

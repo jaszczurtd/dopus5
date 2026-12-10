@@ -6,6 +6,7 @@
 # text/uri-list, and a file that a Linux program drops on a lister goes into
 # the lister's drawer the same way. The Linux side is xdnd-peer (XDND_PEER: the
 # host program built by run-tests.sh), as a target window and as a source.
+# A file dropped on a folder of its own lister moves into the folder.
 # shellcheck source=lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 : "${XDND_PEER:?XDND_PEER is not set}"
@@ -70,5 +71,20 @@ r=1
     wait_until "$(scaled 20)" arrived "from linux.txt" "dropped by a Linux program" && r=0
 pause 2
 step "file dropped by a Linux program goes into the lister" $r "$(cat "$M/source.err" 2>/dev/null)"
+
+# A file dropped on a folder of its own lister goes into the folder, as in
+# the file managers of Linux (Lister Options: drop into sub-directories,
+# which the environment of the port turns on once; Program/environment.c)
+rm -f "$M/src/"*.txt
+mkdir -p "$M/src/inner"
+echo "dropped on a folder" > "$M/src/c-three.txt"
+setpath left "$(aros_path "$M/src")/"
+wait_screen "$(scaled 20)" 1
+# rows: inner, c-three.txt
+drag "$LIST_X" "$ROW2" "$LIST_X" "$ROW1"
+moved_in() { [[ $(cat "$M/src/inner/c-three.txt" 2>/dev/null) == "dropped on a folder" && ! -e $M/src/c-three.txt ]]; }
+r=1; wait_until "$(scaled 20)" moved_in && r=0
+pause 2
+step "a file dropped on a folder of its lister moves into the folder" $r "$(ls -R "$M/src" 2>/dev/null | tr '\n' ' ')"
 
 finish gui-drag
