@@ -34,6 +34,9 @@ ICONS = {
     # desktop file (Icon=, gui-themeicons.sh)
     'drive-harddisk': (20, 230, 230),
     'drive-removable-media': (230, 120, 160),
+    # the corner of the assign icon in a device list (Program/linux_mime.c):
+    # no channel at 0 or 255, so a wrong alpha byte changes the colour
+    'emblem-symbolic-link': (40, 200, 130),
     'dopus-test-app': (130, 250, 60),
     # only as SVG: the dialog helper of the library draws it (dopus-dialog
     # --icon, Program/linux_mime_host.c)
@@ -64,16 +67,17 @@ def make(data):
     base = os.path.join(data, 'icons', 'hicolor')
     dirs = {'folder': 'places', 'user-home': 'places', 'folder-documents': 'places',
             'drive-harddisk': 'devices', 'drive-removable-media': 'devices',
-            'dopus-test-app': 'apps'}
-    for sub in ('mimetypes', 'places', 'devices', 'apps'):
+            'dopus-test-app': 'apps', 'emblem-symbolic-link': 'emblems'}
+    for sub in ('mimetypes', 'places', 'devices', 'apps', 'emblems'):
         os.makedirs(os.path.join(base, '48x48', sub), exist_ok=True)
     os.makedirs(os.path.join(base, 'scalable', 'apps'), exist_ok=True)
     with open(os.path.join(base, 'index.theme'), 'w') as f:
         f.write('[Icon Theme]\nName=Hicolor\nComment=Test fixture\n'
-                'Directories=48x48/mimetypes,48x48/places,48x48/devices,48x48/apps,scalable/apps\n\n'
+                'Directories=48x48/mimetypes,48x48/places,48x48/devices,48x48/apps,48x48/emblems,scalable/apps\n\n'
                 '[48x48/mimetypes]\nSize=48\nContext=MimeTypes\nType=Threshold\n\n'
                 '[48x48/places]\nSize=48\nContext=Places\nType=Threshold\n\n'
                 '[48x48/devices]\nSize=48\nContext=Devices\nType=Threshold\n\n'
+                '[48x48/emblems]\nSize=48\nContext=Emblems\nType=Threshold\n\n'
                 '[48x48/apps]\nSize=48\nContext=Applications\nType=Threshold\n\n'
                 '[scalable/apps]\nSize=48\nMinSize=8\nMaxSize=512\nContext=Applications\nType=Scalable\n')
     for name, rgb in ICONS.items():

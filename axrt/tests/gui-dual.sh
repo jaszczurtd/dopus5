@@ -5,7 +5,8 @@
 # without a directory of its own (Program/lister_dual.c gives an empty panel
 # the device list of the other). A path typed into that panel opens the
 # directory; DOpus once dereferenced the missing directory to return to
-# (check_special_buffer()) and died.
+# (check_special_buffer()) and died. The menu of the right button over the
+# path field of a panel copies the Linux path of that panel's drawer.
 # Menu items and separators are about 16 pixels high, from y 52.
 # shellcheck source=lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
@@ -57,5 +58,17 @@ if (( r == 0 )); then
     fi
 fi
 step "selecting a folder in the other panel keeps its name icon" $r
+
+clipboard() { timeout 3 "$CLIPBOARD_PEER" read; }
+clip_is() { [[ $(clipboard) == "$1" ]]; }
+if (( r == 0 )); then
+    r=1
+    path_menu $((X + WIDTH * 3 / 4)) $((Y + HEIGHT - 35)) 3 && wait_until "$(scaled 12)" clip_is "$M" &&
+        path_menu $((X + WIDTH / 4)) $((Y + HEIGHT - 35)) 3 &&
+        wait_until "$(scaled 12)" clip_is "$M/files-only" && r=0
+    step "Copy Path of the path field menu of each panel copies its drawer" $r "($(clipboard))"
+else
+    echo "SKIP Copy Path of the panels: the panels do not show their drawers"
+fi
 
 finish gui-dual

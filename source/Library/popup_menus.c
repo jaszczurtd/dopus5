@@ -24,10 +24,48 @@ For more information on Directory Opus for Windows please see:
 #include "dopuslib.h"
 #include "boopsi.h"
 #include "popup.h"
+#ifdef DOPUS_AXRT
+	#include "linux_window_host.h"
+#endif
 
 #define SHADOW
 #define SHADOW_X 4
 #define SHADOW_Y 4
+
+#ifdef DOPUS_AXRT
+// Narrows the screen to the work area of the desktop, so that the menus stay
+// above and beside its panels (a lister moved partly below the panel)
+static void popup_work_area(struct IBox *area)
+{
+	int left, top, width, height;
+
+	if (!linux_window_work_area(&left, &top, &width, &height))
+		return;
+
+	// Only the part on the screen
+	if (left < 0)
+	{
+		width += left;
+		left = 0;
+	}
+	if (top < 0)
+	{
+		height += top;
+		top = 0;
+	}
+	if (width > area->Width - left)
+		width = area->Width - left;
+	if (height > area->Height - top)
+		height = area->Height - top;
+	if (width <= 0 || height <= 0)
+		return;
+
+	area->Left = left;
+	area->Top = top;
+	area->Width = width;
+	area->Height = height;
+}
+#endif
 
 // Coordinates are relative to the parent lister or backdrop window.
 static void popup_mouse_move(PopUpData *data, short x, short y)
@@ -147,6 +185,11 @@ UWORD LIBFUNC L_DoPopUpMenu(REG(a0, struct Window *window),
 
 	// Store some pointers, get font we use
 	data->parent_window = window;
+	data->area.Width = window->WScreen->Width;
+	data->area.Height = window->WScreen->Height;
+#ifdef DOPUS_AXRT
+	popup_work_area(&data->area);
+#endif
 	data->menu = menu;
 	data->font = ((menu->flags & POPUPMF_FONT) && menu->font) ? menu->font : window->WScreen->RastPort.Font;
 	data->menu_list[0].item_list = &menu->item_list;
@@ -1571,7 +1614,7 @@ BOOL popup_init_list(PopUpData *data, short which)
 		}
 
 		// Not too high for screen?
-		if (data->menu_list[which].pos.Height <= data->parent_window->WScreen->Height - (SCROLL_V_SIZE << 1))
+		if (data->menu_list[which].pos.Height <= data->area.Height - (SCROLL_V_SIZE << 1))
 			max_height = data->menu_list[which].pos.Height;
 	}
 
@@ -1589,8 +1632,8 @@ BOOL popup_init_list(PopUpData *data, short which)
 		data->menu_list[which].item_width + data->menu_list[which].h_pad_left + data->menu_list[which].h_pad_right;
 
 	// Bounds-check width
-	if (data->menu_list[which].pos.Width > data->parent_window->WScreen->Width)
-		data->menu_list[which].pos.Width = data->parent_window->WScreen->Width;
+	if (data->menu_list[which].pos.Width > data->area.Width)
+		data->menu_list[which].pos.Width = data->area.Width;
 
 	// Get final item width
 	data->menu_list[which].item_width =
@@ -1602,13 +1645,13 @@ BOOL popup_init_list(PopUpData *data, short which)
 	data->menu_list[which].item_count += data->menu_list[which].sep_count;
 
 	// Bounds-check height
-	if (data->menu_list[which].pos.Height > data->parent_window->WScreen->Height)
+	if (data->menu_list[which].pos.Height > data->area.Height)
 	{
 		// Too big, we need to scroll
 		if (max_height)
 			data->menu_list[which].pos.Height = max_height + (SCROLL_V_SIZE << 1);
 		else
-			data->menu_list[which].pos.Height = data->parent_window->WScreen->Height;
+			data->menu_list[which].pos.Height = data->area.Height;
 		data->menu_list[which].scroll = 1;
 
 		// Increase vertical padding for imagery
@@ -1632,8 +1675,8 @@ BOOL popup_init_list(PopUpData *data, short which)
 			left = data->menu_list[which - 1].pos.Left + space;
 
 		// See if window is off the screen to the right
-		if (left + data->menu_list[which].pos.Width > data->parent_window->WScreen->Width)
-			left = data->parent_window->WScreen->Width - data->menu_list[which].pos.Width;
+		if (left + data->menu_list[which].pos.Width > data->area.Left + data->area.Width)
+			left = data->area.Left + data->area.Width - data->menu_list[which].pos.Width;
 
 		// Does clipping put the window over the parent?
 		if (left < data->menu_list[which - 1].pos.Left + (data->menu_list[which - 1].pos.Width >> 1))
@@ -1665,21 +1708,21 @@ BOOL popup_init_list(PopUpData *data, short which)
 #ifdef SHADOW
 	// Check menu position
 	if (data->menu_list[which].pos.Left + data->menu_list[which].pos.Width + SHADOW_X >
-		data->parent_window->WScreen->Width)
+		data->area.Left + data->area.Width)
 	{
 		data->menu_list[which].pos.Left =
-			data->parent_window->WScreen->Width - data->menu_list[which].pos.Width - SHADOW_X;
+			data->area.Left + data->area.Width - data->menu_list[which].pos.Width - SHADOW_X;
 	}
-	if (data->menu_list[which].pos.Left < 0)
-		data->menu_list[which].pos.Left = 0;
+	if (data->menu_list[which].pos.Left < data->area.Left)
+		data->menu_list[which].pos.Left = data->area.Left;
 	if (data->menu_list[which].pos.Top + data->menu_list[which].pos.Height + SHADOW_Y >
-		data->parent_window->WScreen->Height)
+		data->area.Top + data->area.Height)
 	{
 		data->menu_list[which].pos.Top =
-			data->parent_window->WScreen->Height - data->menu_list[which].pos.Height - SHADOW_Y;
+			data->area.Top + data->area.Height - data->menu_list[which].pos.Height - SHADOW_Y;
 	}
-	if (data->menu_list[which].pos.Top < 0)
-		data->menu_list[which].pos.Top = 0;
+	if (data->menu_list[which].pos.Top < data->area.Top)
+		data->menu_list[which].pos.Top = data->area.Top;
 
 	// Get depth
 	if (((struct Library *)GfxBase)->lib_Version >= 39)

@@ -105,11 +105,25 @@ static const struct MimeIconPixels *lister_file_icon(Lister *lister, const DirEn
 	return slot->icon;
 }
 
+// The icon before the name in a row of the device list: a drive or an
+// assign, none for the paths of a multi-path assign below it
+static const struct MimeIconPixels *lister_device_icon(const Lister *lister, const DirEntry *entry)
+{
+	if (entry->de_Node.dn_Type != ENTRY_DEVICE || entry->de_SubType == SUBENTRY_BUFFER)
+		return NULL;
+	if (entry->de_Size == DLT_DEVICE)
+		return lister->drive_icon;
+	return entry->de_Size == DLT_DIRECTORY ? lister->assign_icon : NULL;
+}
+
 short lister_drive_name_offset(const Lister *lister, const DirEntry *entry, short *tab_origin)
 {
-	// All rows share the detail columns. Only a drive has an icon before its name.
-	*tab_origin = lister_icon_space(lister->drive_icon);
-	return entry->de_Node.dn_Type == ENTRY_DEVICE && entry->de_Size == DLT_DEVICE ? *tab_origin : 0;
+	// All rows share the detail columns, and the names of drives and assigns
+	// start after their icons
+	short drive = lister_icon_space(lister->drive_icon), assign = lister_icon_space(lister->assign_icon);
+
+	*tab_origin = drive > assign ? drive : assign;
+	return lister_device_icon(lister, entry) ? *tab_origin : 0;
 }
 
 short lister_name_icon_padding(const Lister *lister, const DirEntry *entry)
@@ -502,7 +516,7 @@ static void lister_draw_entry(Lister *lister,
 	// Draw UTF-8 a column at a time so byte offsets cannot split a glyph.
 	if (prop
 #ifdef DOPUS_AXRT
-		|| lister->drive_icon || lister_name_icon_padding(lister, entry) ||
+		|| lister->drive_icon || lister->assign_icon || lister_name_icon_padding(lister, entry) ||
 		(entry->de_Node.dn_Succ && (lister_entry_uses_utf8(entry) || lister_utf8_string(display_date)))
 #endif
 	)
@@ -1768,7 +1782,7 @@ static BOOL builddisplaystring_prop(DirEntry *entry,
 #ifdef DOPUS_AXRT
 		name_offset = lister_drive_name_offset(lister, entry, &tab_origin);
 		if (name_offset)
-			lister_draw_name_icon(rp, lister->drive_icon, PEXTRA, margin, lister->row_height);
+			lister_draw_name_icon(rp, lister_device_icon(lister, entry), PEXTRA, margin, lister->row_height);
 		lister_text_encoding(rp, src_ptr);
 #endif
 		Move(rp, PEXTRA + name_offset, margin + rp->TxBaseline + lister_row_text_top(lister));

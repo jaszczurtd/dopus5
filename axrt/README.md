@@ -296,6 +296,9 @@ and choose **Copy Path** to copy its absolute Linux path. Drag across text
 in an Opus field to select it. **Ctrl+C** and **Ctrl+V** use the Linux
 clipboard. **Ctrl+A** selects the whole field. To paste a mouse selection
 into another Opus field, focus the field and click the middle button.
+Hold the right mouse button over the path field of a lister for **Select
+All**, **Copy** (the text you selected while editing the path) and **Copy
+Path** (the Linux path of the drawer).
 
 Linux names hold UTF-8, and the file list, the lister titles and the path
 field show them that way. An in-place edit of a name (middle button on the
@@ -459,6 +462,9 @@ A double-click on a file that no DOpus filetype claims opens it the way a
 Linux file manager does: a Linux program, or a script starting with `#!`,
 that you may run starts as a Linux process in the file's drawer; anything
 else goes to `xdg-open`, which starts the desktop's program for its type.
+A Windows program (a PE executable such as `setup.exe`, with or without the
+execute bit) starts with Wine in its drawer when `wine` is in `PATH`;
+without Wine it opens like any other file.
 When the desktop has no program for the type, DOpus asks what to do, as it
 does on the Amiga about a file it cannot identify: **Open With...**,
 **Read** (the text viewer) or, with the Filetype Sniffer on in the
@@ -598,9 +604,10 @@ pager, while an Intuition menu stays a dock.
   script of `Execute` (`S:Startup-Sequence` runs `S:User-Startup`) is left
   in `T:`, the `/tmp` of the host.
 - `tests/launch-host.c`: a host program that checks how
-  `Program/linux_launch_host.c` tells Linux programs, scripts, AxRT programs
-  and documents apart, the environment it gives started programs, their
-  working directory and that they do not inherit DOpus's open files.
+  `Program/linux_launch_host.c` tells Linux programs, scripts, AxRT programs,
+  Windows programs and documents apart, how it finds a program in `PATH`,
+  the environment it gives started programs, their working directory and
+  that they do not inherit DOpus's open files.
 - `tests/apps-host.c`: a host program that checks, in a fixture of XDG
   directories, the applications `Program/linux_apps_host.c` lists for a
   file (order, types a type is a kind of, removed and hidden entries,
@@ -627,7 +634,7 @@ pager, while an Intuition menu stays a dock.
   968 files while shell commands change both directories, and the device
   list, which may show only `ROOT:`, `HOME:`, `RAM Disk:`, the user's XDG
   directories and mounted media (`tests/xwdlines.c` counts its rows on the
-  screen). `gui-ramdisk.sh` copies a file from a lister to `RAM Disk:`,
+  screen), with the theme's icons of drives and assigns. `gui-ramdisk.sh` copies a file from a lister to `RAM Disk:`,
   finds it in the directory of the run, and opens it and a file a Linux
   program wrote there with the recording `xdg-open`.
   `gui-open.sh` double-clicks a text file, a PNG, a Linux program and
@@ -638,7 +645,10 @@ pager, while an Intuition menu stays a dock.
   which gives an error requester; and Open With (a recording `gio`): the
   list of all applications for a file of no known type, the entry the
   application then gets in the Open With menu, and the list for plain text
-  with its default. `gui-desktop.sh` copies a file into the
+  with its default. It then checks Copy Path, the path field (text selection,
+  the Linux clipboard, its right-button menu) and a Windows program and DLL
+  without and with a recording `wine` in `PATH`, and a pop-up menu that
+  keeps above a panel set through `_NET_WORKAREA`. `gui-desktop.sh` copies a file into the
   XDG desktop directory and back out, watches its icon on the desktop and
   double-clicks it (the file has no icon of its own, so it opens as in a
   lister, through `xdg-open`). `gui-media.sh` mounts a medium under `/mnt`
@@ -879,8 +889,11 @@ Places where AxRT needs different code than AROS, guarded by `DOPUS_AXRT`:
   (`Modules/configopus/config_environment_native.c` and
   `Library/linux_dialog_helper.c`). The list initially follows the system's
   home and XDG user directories. Defaults restores that layout.
-  In a lister, drive names follow their icons and assign names start at the
-  left edge. The detail columns align across both kinds of entry.
+  In a lister, drives show the drive icon of the icon theme and assigns its
+  folder icon with the theme's `emblem-symbolic-link` in the bottom right
+  corner (`Program/lister_show.c`, `Program/linux_mime.c`; the folder alone
+  when the theme has no such emblem). The names of both start after the
+  icons, and the detail columns align across both kinds of entry.
   The device list keeps the order of the list, HOME: first, and shows the
   mounted media after it unless Show mounted media is off; the desktop
   shows them either way. A place named like an assign of the runtime shows
@@ -1070,7 +1083,21 @@ Places where AxRT needs different code than AROS, guarded by `DOPUS_AXRT`:
   programs (see Run in an X11 session); AxRT programs are told apart from
   Linux ones by the `__startup_entry` symbol that AxRT's `LoadSeg()` runs.
   A file of a type the desktop has no program for gets the requester DOpus
-  shows for a file it cannot identify, with Open With added.
+  shows for a file it cannot identify, with Open With added. A Windows
+  program (a PE image marked executable, not a DLL, for the Windows GUI or
+  console) starts as `wine <file>` while a `wine` is in `PATH`.
+- `Library/button_class.c`, `Program/lister_menus.c`,
+  `Program/lister_idcmp.c`: the right button over the path field of a
+  lister opens a DOpus pop-up menu (Select All, Copy, Copy Path). The string
+  gadget of AxRT gives up the field on the right button, so the string
+  class keeps its selection with the time of the click
+  (`GTCustom_MenuSelection`); the lister gives it back
+  (`GTCustom_Selection`) and activates the field again after the menu.
+- `Library/popup_menus.c`, `Library/linux_window_host.c`: pop-up menus open
+  inside the work area of the desktop (`_NET_WORKAREA` of the root window,
+  the screen without its panels), so the menu of a lister moved partly
+  below a panel opens above the panel. Without a window manager that
+  publishes it, the menus keep to the screen.
 - `Program/function_filetype.c`: a double-click on a file DOpus may not
   read (no filetype matches it then) shows the DOS error instead of doing
   nothing.

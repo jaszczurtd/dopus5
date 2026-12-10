@@ -220,6 +220,22 @@ static IPTR string_selection_input(Class *cl, Object *obj, struct gpInput *input
 	if (!data->selection_hook.h_Entry || !event || event->ie_Class != IECLASS_RAWMOUSE)
 		return DoSuperMethodA(cl, obj, (Msg)input);
 
+	// The right button ends the editing (strgclass gives the event back to
+	// the window, GMR_REUSE): the menu of the field gets the selection
+	if (event->ie_Code == MENUDOWN)
+	{
+		struct StringInfo *info = gadget->SpecialInfo;
+		short start, end;
+
+		// The anchor is the end the cursor is not at
+		string_selection_range(data, info, &start, &end);
+		__atomic_store_n(&data->menu_selection,
+						 ((IPTR)GTSEL_STAMP(event->ie_TimeStamp.tv_secs, event->ie_TimeStamp.tv_micro) << 32) |
+							 GTSEL_PACK(info->BufferPos == start ? end : start, info->BufferPos),
+						 __ATOMIC_RELAXED);
+		return DoSuperMethodA(cl, obj, (Msg)input);
+	}
+
 	if (event->ie_Code == SELECTDOWN)
 	{
 		IPTR result = DoSuperMethodA(cl, obj, (Msg)input);
@@ -670,6 +686,24 @@ IPTR LIBFUNC button_dispatch(REG(a0, Class *cl), REG(a2, Object *obj), REG(a1, M
 				handle = 0;
 			}
 
+#ifdef DOPUS_AXRT
+			// Selection of an inactive field, for ActivateGadget(); the
+			// cursor takes the second end
+			if (data->flags & BUTTONF_STRING && !(DOPUS_ATOMIC_LOAD(gadget->Flags) & GFLG_SELECTED) &&
+				(tag = FindTagItem(GTCustom_Selection, ((struct opSet *)msg)->ops_AttrList)))
+			{
+				struct StringInfo *info = gadget->SpecialInfo;
+				short anchor = GTSEL_ANCHOR(tag->ti_Data), cursor = GTSEL_CURSOR(tag->ti_Data);
+				long length = strlen((char *)info->Buffer);
+
+				if (anchor >= 0 && anchor <= length && cursor >= 0 && cursor <= length)
+				{
+					info->BufferPos = cursor;
+					string_selection_anchor((StringData *)data, anchor);
+				}
+			}
+#endif
+
 			// Let it handle its own sets?
 			if (msg->MethodID == OM_SET && handle)
 				retval = DoSuperMethodA(cl, obj, msg);
@@ -1015,6 +1049,19 @@ IPTR LIBFUNC button_dispatch(REG(a0, Class *cl), REG(a2, Object *obj), REG(a1, M
 			}
 		}
 		break;
+
+#ifdef DOPUS_AXRT
+	// The selection a right click took from the field
+	case OM_GET:
+		if (data && data->flags & BUTTONF_STRING && ((struct opGet *)msg)->opg_AttrID == GTCustom_MenuSelection)
+		{
+			*((struct opGet *)msg)->opg_Storage = DOPUS_ATOMIC_LOAD(((StringData *)data)->menu_selection);
+			retval = 1;
+		}
+		else
+			retval = DoSuperMethodA(cl, obj, msg);
+		break;
+#endif
 
 	// Resize
 	case GM_RESIZE:

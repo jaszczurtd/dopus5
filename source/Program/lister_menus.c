@@ -22,6 +22,9 @@ For more information on Directory Opus for Windows please see:
 */
 
 #include "dopus.h"
+#ifdef DOPUS_AXRT
+	#include "linux_launch.h"
+#endif
 
 #ifdef DOPUS_AXRT
 // The screen menu can take focus from the lister, including an icon lister
@@ -407,3 +410,131 @@ UWORD lister_listerpopup(Lister *lister, UWORD code)
 	PopUpFreeHandle(menu);
 	return res;
 }
+
+#ifdef DOPUS_AXRT
+enum { PATH_MENU_SELECT_ALL = 1, PATH_MENU_COPY, PATH_MENU_COPY_PATH };
+
+// Is the window coordinate over the gadget? (placed by its GFLG_REL* flags)
+static BOOL lister_over_gadget(struct Window *window, struct Gadget *gadget, short x, short y)
+{
+	UWORD flags = DOPUS_ATOMIC_LOAD(gadget->Flags);
+	short left = gadget->LeftEdge + ((flags & GFLG_RELRIGHT) ? window->Width - 1 : 0);
+	short top = gadget->TopEdge + ((flags & GFLG_RELBOTTOM) ? window->Height - 1 : 0);
+	short width = gadget->Width + ((flags & GFLG_RELWIDTH) ? window->Width : 0);
+	short height = gadget->Height + ((flags & GFLG_RELHEIGHT) ? window->Height : 0);
+
+	return x >= left && y >= top && x < left + width && y < top + height;
+}
+
+// Text to the clipboard (the Linux clipboard)
+static void lister_clip_text(char *text, long length)
+{
+	struct ClipHandle *clip;
+
+	if ((clip = OpenClipBoard(0)))
+	{
+		WriteClipString(clip, text, length);
+		CloseClipBoard(clip);
+	}
+}
+
+// The menu looks like the other pop-up menus of the lister. Select All and
+// Copy work on the text of the field, Copy Path gives the Linux path of the
+// directory it shows. A right click in a field being edited ends the editing
+// (strgclass); the field keeps its selection for the menu and takes the
+// editing up again after it.
+BOOL lister_path_popup(Lister *lister, struct IntuiMessage *msg)
+{
+	struct Gadget *fields[LISTER_DUAL_SIDES] = {0}, *field = 0;
+	DirBuffer *buffers[LISTER_DUAL_SIDES] = {0}, *buffer = 0;
+	struct StringInfo *info;
+	PopUpHandle *menu;
+	PopUpItem *item;
+	IPTR saved = 0;
+	char *host;
+	short side, anchor, cursor, start, end, length;
+	BOOL editing, disabled, have_path = FALSE;
+	UWORD res;
+
+	if (!lister->window || !(lister->flags & LISTERF_PATH_FIELD) || lister->hot_name_req || lister->filter_name_req)
+		return FALSE;
+
+	// The field under the pointer and the buffer it shows
+	if (!lister_dual_path_fields(lister, fields, buffers))
+	{
+		fields[0] = lister->path_field;
+		buffers[0] = lister->cur_buffer;
+	}
+	for (side = 0; side < LISTER_DUAL_SIDES && !field; side++)
+	{
+		if (fields[side] && lister_over_gadget(lister->window, fields[side], msg->MouseX, msg->MouseY))
+		{
+			field = fields[side];
+			buffer = buffers[side];
+		}
+	}
+	if (!field)
+		return FALSE;
+
+	info = (struct StringInfo *)field->SpecialInfo;
+	length = strlen((char *)info->Buffer);
+	disabled = (DOPUS_ATOMIC_LOAD(field->Flags) & GFLG_DISABLED) != 0;
+
+	// Was it this click that ended the editing?
+	GetAttr(GTCustom_MenuSelection, (Object *)field, &saved);
+	editing = !disabled && GTSEL_TIME(saved) == GTSEL_STAMP(msg->Seconds, msg->Micros);
+	anchor = editing ? GTSEL_ANCHOR(saved) : length;
+	cursor = editing ? GTSEL_CURSOR(saved) : length;
+	if (anchor < 0 || anchor > length || cursor < 0 || cursor > length)
+		anchor = cursor = length;
+	start = (anchor < cursor) ? anchor : cursor;
+	end = (anchor < cursor) ? cursor : anchor;
+
+	// No Linux path for a device or buffer list, or a custom handler's
+	// (FTP) path, which is no volume of the runtime
+	if ((host = AllocVec(DOPUS_PATH_SIZE, MEMF_CLEAR)) && buffer && buffer->buf_ExpandedPath[0] &&
+		!buffer->buf_CustomHandler[0] && !(buffer->more_flags & (DWF_DEVICE_LIST | DWF_CACHE_LIST)))
+		have_path = linux_host_path(buffer->buf_ExpandedPath, host, DOPUS_PATH_SIZE);
+
+	if (!(menu = PopUpNewHandle((IPTR)lister, lister->backdrop_info->callback, &locale)))
+	{
+		FreeVec(host);
+		return TRUE;
+	}
+	if ((item = PopUpNewItem(menu, MSG_ICON_SELECT_ALL_MENU, PATH_MENU_SELECT_ALL, POPUPF_LOCALE)) &&
+		(disabled || !length))
+		item->flags |= POPUPF_DISABLED;
+	if ((item = PopUpNewItem(menu, MSG_COPY, PATH_MENU_COPY, POPUPF_LOCALE)) && end <= start)
+		item->flags |= POPUPF_DISABLED;
+	PopUpSeparator(menu);
+	if ((item = PopUpNewItem(menu, MSG_LISTER_COPY_PATH, PATH_MENU_COPY_PATH, POPUPF_LOCALE)) && !have_path)
+		item->flags |= POPUPF_DISABLED;
+
+	// A right click on an inactive lister arrives through commodities; the
+	// pop-up needs the window to receive motion and keys after release
+	if (!(DOPUS_ATOMIC_LOAD(lister->window->Flags) & WFLG_WINDOWACTIVE))
+		ActivateWindow(lister->window);
+	item = 0;
+	res = DoPopUpMenu(lister->window, &menu->ph_Menu, &item, MENUDOWN);
+	PopUpFreeHandle(menu);
+
+	if (res == PATH_MENU_SELECT_ALL)
+	{
+		anchor = 0;
+		cursor = length;
+		editing = TRUE;
+	}
+	else if (res == PATH_MENU_COPY)
+		lister_clip_text((char *)info->Buffer + start, end - start);
+	else if (res == PATH_MENU_COPY_PATH)
+		lister_clip_text(host, -1);
+	FreeVec(host);
+
+	if (editing)
+	{
+		SetGadgetAttrs(field, lister->window, 0, GTCustom_Selection, GTSEL_PACK(anchor, cursor), TAG_END);
+		ActivateGadget(field, lister->window, 0);
+	}
+	return TRUE;
+}
+#endif

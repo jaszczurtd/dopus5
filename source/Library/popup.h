@@ -109,6 +109,7 @@ typedef struct
 	PopUpMenu *menu;			   // Pointer to menu data
 	struct TextFont *font;		   // Font we use
 	struct Window *parent_window;  // Window we're attached to
+	struct IBox area;			   // Where the menus open: the screen (Linux: its work area)
 	struct MsgPort *port;		   // Our IDCMP port
 	struct MsgPort *old_port;	   // Old window IDCMP port
 	struct DrawInfo *drawinfo;	   // DrawInfo cache

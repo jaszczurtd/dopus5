@@ -12,7 +12,10 @@
 # recording xdg-open and gio first in PATH; they write "<working
 # directory>|<arguments>" to $TEST_WORK/xdg-open.log and gio.log. The
 # programs leave their marks in the parent drawer, so the lister rows stay
-# in place.
+# in place. The clipboard checks cover Copy Path and the path field: its text
+# selection, the Linux clipboard and its own right-button menu. A Windows
+# program runs with Wine when a wine is in PATH (a recording one, made by the
+# test). A pop-up menu stays in the work area of the desktop (_NET_WORKAREA).
 # shellcheck source=lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 M=$TEST_WORK/open
@@ -327,6 +330,34 @@ kill "$owner" 2>/dev/null || true
 wait "$owner" 2>/dev/null || true
 step "Ctrl+A and Ctrl+V replace the field with text from the Linux clipboard" $r
 
+# The right button over the path field opens a menu of its own: Select All,
+# Copy (the selected text, so only while the field is edited) and Copy Path
+# (the Linux path of the drawer). A right click while the field is edited
+# leaves it active with its selection.
+field_text=$(aros_path "$C/a drawer")
+clip_is_field() { local t; t=$(get_clipboard); [[ $t == "$field_text" || $t == "$field_text/" ]]; }
+field_menu() { path_menu $((cx + 196)) "$path_y" "$@"; }
+r=1; wait_screen "$(scaled 10)" 1
+field_menu 3 gui-open-pathmenu && wait_until "$(scaled 12)" clip_is "$C/a drawer" && r=0
+[[ $r == 0 || -z ${SHOT_DIR:-} ]] || { mkdir -p "$SHOT_DIR" &&
+    xwdtopnm < "$TEST_WORK/gui-open-pathmenu.xwd" 2>/dev/null | pnmtopng > "$SHOT_DIR/gui-open-pathmenu.png" 2>/dev/null; }
+step "Copy Path of the path field menu puts the drawer's Linux path in the clipboard" $r "($(get_clipboard))"
+r=1; field_menu 2 && pause 1.5 && clip_is "$C/a drawer" && r=0
+step "Copy of the path field menu is off while the field is not edited" $r "($(get_clipboard))"
+r=1; field_menu 1 && xd key ctrl+c && wait_until "$(scaled 12)" clip_is_field && r=0
+step "Select All of the path field menu selects the whole path for editing" $r "($(get_clipboard))"
+r=1
+if field_menu 3 && wait_until "$(scaled 12)" clip_is "$C/a drawer"; then
+    xd key ctrl+c; wait_until "$(scaled 12)" clip_is_field && r=0
+fi
+step "a right click while editing keeps the field active with its selection" $r "($(get_clipboard))"
+r=1
+if field_menu 3 && wait_until "$(scaled 12)" clip_is "$C/a drawer"; then
+    field_menu 2 && wait_until "$(scaled 12)" clip_is_field && r=0
+fi
+step "Copy of the path field menu copies the selected text" $r "($(get_clipboard))"
+xd key Return; wait_screen "$(scaled 10)" 1
+
 # The factory Play button opens videos through xdg-open and keeps sound in
 # the Play module. Record both launch paths without needing a media player.
 P=$TEST_WORK/play
@@ -370,5 +401,106 @@ if showing left play; then
 fi
 step "Play still sends the selected WAV through the sound module" $r
 rm -f "$audio_player"
+
+# A Windows program (a PE executable, here without the execute bit) starts
+# with Wine when a wine is in PATH: a recording one in the directory of the
+# programs above, made and removed here (DOpus looks at each double-click).
+# Without Wine it is a file of a type the desktop has no program for, and so
+# is a Windows DLL also with Wine.
+W=$TEST_WORK/windows
+WINE=${TEST_WORK%/files}/bin/wine
+WINE_LOG=$TEST_WORK/wine.log
+rm -rf "$W" "$WINE_LOG" "$WINE"
+mkdir -p "$W"
+python3 - "$W" << 'PY'
+import struct
+import sys
+
+def pe(name, flags):
+    image = bytearray(0x40 + 4 + 20 + 240)
+    image[0:2] = b"MZ"
+    struct.pack_into("<I", image, 0x3C, 0x40)
+    image[0x40:0x44] = b"PE\0\0"
+    struct.pack_into("<HHIIIHH", image, 0x44, 0x8664, 0, 0, 0, 0, 240, flags)
+    struct.pack_into("<H", image, 0x58, 0x20B)
+    struct.pack_into("<H", image, 0x58 + 68, 2)
+    with open(sys.argv[1] + "/" + name, "wb") as out:
+        out.write(image)
+
+pe("a-setup.exe", 0x0022)
+pe("b-library.dll", 0x2022)
+PY
+wine_ran() { grep -qxF "$W|$W/a-setup.exe" "$WINE_LOG" 2>/dev/null; }
+# unknown <row y>: the double-click asks about a file of no known type;
+# Cancel opens nothing
+unknown() {
+    xd mousemove "$LIST_X" "$1" click --repeat 2 --delay 120 1
+    wait_until "$(scaled 10)" new_dialog || return 1
+    answer_dialog c && wait_until "$(scaled 10)" no_dialog
+}
+goto_dir left "$W" && wait_screen "$(scaled 10)" 1
+if command -v wine > /dev/null; then
+    echo "SKIP a Windows program without Wine: wine is installed ($(command -v wine))"
+else
+    r=1; unknown "$ROW1" && [[ ! -e $WINE_LOG ]] && r=0
+    step "without Wine a Windows program is a file of no known type" $r
+fi
+# shellcheck disable=SC2016 # $PWD and $* belong to the fake script
+printf '#!/bin/sh\nprintf "%%s|%%s\\n" "$PWD" "$*" >> "$TEST_WORK/wine.log"\n' > "$WINE"
+chmod +x "$WINE"
+xd mousemove "$LIST_X" "$ROW1" click --repeat 2 --delay 120 1
+r=1; wait_until "$(scaled 10)" wine_ran && no_dialog && r=0
+step "with Wine a double-click runs the Windows program in its drawer" $r "($(tr '\n' ' ' 2>/dev/null < "$WINE_LOG"))"
+r=1; unknown "$ROW2" && [[ $(grep -c . "$WINE_LOG") == 1 ]] && r=0
+step "a Windows DLL does not go to Wine" $r "($(tr '\n' ' ' 2>/dev/null < "$WINE_LOG"))"
+rm -f "$WINE"
+
+# A pop-up menu stays in the work area of the desktop (_NET_WORKAREA of the
+# root window: the screen without its panels), set here to end 180 pixels
+# above the bottom of the screen as a panel there would. The menu of the
+# lowest row of the left lister opens downwards: without the work area it
+# reaches below that line, with it the whole window of the menu (its shadow
+# too) stays above. The previous value of the property comes back after.
+A=$TEST_WORK/workarea
+mkdir -p "$A"
+for i in $(seq -w 1 60); do : > "$A/file$i.bin"; done
+read -r screen_w screen_h < <(xd getdisplaygeometry)
+area_bottom=$((screen_h - 180))
+area_before=$(xprop -root -notype _NET_WORKAREA 2>/dev/null | sed -n 's/^_NET_WORKAREA = //p')
+# menu_span <row y>: "<top> <bottom>" of the window of the menu of that row;
+# the button goes up over the first row, outside the menu
+menu_span() {
+    local before menu X Y WIDTH HEIGHT WINDOW
+    before=$(windows_now)
+    xd mousemove "$LIST_X" "$1"; pause 0.3; xd mousedown 3
+    if ! wait_until "$(scaled 8)" popup_shown_after "$before"; then
+        xd mouseup 3
+        return 1
+    fi
+    pause 0.5
+    menu=$(new_windows "$before" | head -n 1)
+    eval "$(window_shell "$menu")"
+    xd mousemove "$LIST_X" "$ROW1"; pause 0.3; xd mouseup 3
+    wait_until "$(scaled 5)" window_closed "$menu"
+    [[ -n $WINDOW ]] && echo "$Y $((Y + HEIGHT))"
+}
+r=1; low_row=
+if goto_dir left "$A" && wait_screen "$(scaled 10)" 1 && read -r _ _ ly _ lh <<< "$(lister_window left)"; then
+    low_row=$((ROW1 + (ly + lh - 60 - ROW1) / ROW_STEP * ROW_STEP))
+    read -r top0 bottom0 <<< "$(menu_span "$low_row")"
+    ((${bottom0:-0} > area_bottom)) && r=0
+fi
+step "test setup: the menu of the lowest row reaches below the line of the panel" $r "(menu ${top0:-?}-${bottom0:-?}, line $area_bottom)"
+r=1
+if [[ -n $low_row ]] && xprop -root -f _NET_WORKAREA 32c -set _NET_WORKAREA "0, 0, $screen_w, $area_bottom"; then
+    read -r top1 bottom1 <<< "$(menu_span "$low_row")"
+    [[ -n ${bottom1:-} ]] && ((top1 >= 0 && bottom1 <= area_bottom)) && r=0
+fi
+step "a pop-up menu stays above the panel of the desktop (_NET_WORKAREA)" $r "(menu ${top1:-?}-${bottom1:-?}, line $area_bottom)"
+if [[ -n $area_before ]]; then
+    xprop -root -f _NET_WORKAREA 32c -set _NET_WORKAREA "$area_before"
+else
+    xprop -root -remove _NET_WORKAREA
+fi
 
 finish gui-open

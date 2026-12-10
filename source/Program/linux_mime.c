@@ -41,6 +41,17 @@ static struct MinList mime_icons;
 static struct SignalSemaphore mime_lock;
 static BOOL mime_ready;
 
+// The assign image of a lister row: a theme folder with the theme's link
+// emblem in its corner, made once for each pair of theme images
+typedef struct
+{
+	struct MinNode node;
+	const struct MimeIconPixels *folder, *emblem;  // owned by mime_icons
+	struct MimeIconPixels pixels;				   // follows this structure
+} MimeAssignIcon;
+
+static struct MinList assign_icons;
+
 void mime_icons_init(void)
 {
 	if (!mime_ready)
@@ -48,6 +59,7 @@ void mime_icons_init(void)
 		char renderer[600];
 
 		NewList((struct List *)&mime_icons);
+		NewList((struct List *)&assign_icons);
 		InitSemaphore(&mime_lock);
 
 		// Icons the theme has only as SVG: the dialog helper of the library
@@ -67,9 +79,12 @@ void mime_icons_init(void)
 void mime_icons_cleanup(void)
 {
 	MimeIcon *mi;
+	struct Node *assign;
 
 	if (!mime_ready)
 		return;
+	while ((assign = RemHead((struct List *)&assign_icons)))
+		FreeVec(assign);
 	while ((mi = (MimeIcon *)RemHead((struct List *)&mime_icons)))
 	{
 		FreeDiskObject(mi->source);
@@ -288,6 +303,69 @@ const struct MimeIconPixels *mime_list_icon(short size, BOOL drive)
 	if (!mime_list_icons_available() || !mimehost_named_icon_file_at_size(names, 1, size, hostpath, sizeof(hostpath)))
 		return NULL;
 	return list_image(hostpath, size);
+}
+
+// Draws emblem over the bottom right corner of image (ARGB in memory order
+// A, R, G, B with straight alpha, as icon.library gives it)
+static void blend_corner(struct MimeIconPixels *image, const struct MimeIconPixels *emblem)
+{
+	ULONG left = image->width - emblem->width, top = image->height - emblem->height, x, y;
+
+	for (y = 0; y < emblem->height; y++)
+	{
+		for (x = 0; x < emblem->width; x++)
+		{
+			const UBYTE *src = (const UBYTE *)&emblem->argb[y * emblem->width + x];
+			UBYTE *dst = (UBYTE *)&image->argb[(top + y) * image->width + left + x];
+			ULONG back = dst[0] * (255 - src[0]), alpha = src[0] * 255 + back, c;
+
+			if (!alpha)
+				continue;
+			for (c = 1; c < 4; c++)
+				dst[c] = (src[c] * src[0] * 255 + dst[c] * back + alpha / 2) / alpha;
+			dst[0] = (alpha + 127) / 255;
+		}
+	}
+}
+
+const struct MimeIconPixels *mime_list_assign_icon(short size)
+{
+	const char *const names[] = {"emblem-symbolic-link"};
+	const struct MimeIconPixels *folder, *emblem = NULL;
+	short emblem_size = (size * 5 + 4) / 8;
+	MimeAssignIcon *icon;
+	char hostpath[600];
+
+	if (!(folder = mime_list_icon(size, FALSE)))
+		return NULL;
+	if (emblem_size < 8)
+		emblem_size = 8;
+	if (emblem_size < size && mimehost_named_icon_file_at_size(names, 1, emblem_size, hostpath, sizeof(hostpath)))
+		emblem = list_image(hostpath, emblem_size);
+
+	// Without the emblem the folder alone
+	if (!emblem || emblem->width > folder->width || emblem->height > folder->height)
+		return folder;
+
+	ObtainSemaphore(&mime_lock);
+	for (icon = (MimeAssignIcon *)assign_icons.mlh_Head; icon->node.mln_Succ;
+		 icon = (MimeAssignIcon *)icon->node.mln_Succ)
+		if (icon->folder == folder && icon->emblem == emblem)
+			break;
+	if (!icon->node.mln_Succ &&
+		(icon = AllocVec(sizeof(MimeAssignIcon) + folder->width * folder->height * sizeof(ULONG), MEMF_ANY)))
+	{
+		icon->folder = folder;
+		icon->emblem = emblem;
+		icon->pixels.argb = (ULONG *)(icon + 1);
+		icon->pixels.width = folder->width;
+		icon->pixels.height = folder->height;
+		CopyMem(folder->argb, icon->pixels.argb, folder->width * folder->height * sizeof(ULONG));
+		blend_corner(&icon->pixels, emblem);
+		AddTail((struct List *)&assign_icons, (struct Node *)icon);
+	}
+	ReleaseSemaphore(&mime_lock);
+	return icon ? &icon->pixels : folder;
 }
 
 const char *mime_name_type(const char *name, BOOL exec)

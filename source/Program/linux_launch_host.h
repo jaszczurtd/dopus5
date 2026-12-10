@@ -16,8 +16,13 @@ modify it under the terms of the AROS Public License version 1.1.
 #define LAUNCH_DOCUMENT 1 /* opened by the desktop's program for its type */
 #define LAUNCH_NATIVE 2	  /* a Linux program or #! script the user may run */
 #define LAUNCH_AXRT 3	  /* an AxRT program, which LoadSeg() runs */
+#define LAUNCH_WINDOWS 4  /* a Windows program (PE executable), for Wine */
 
 int launchhost_kind(const char *path);
+
+/* Is there a program of this name where launchhost_spawn() looks for
+   argv[0] (PATH)? 1 for an executable regular file */
+int launchhost_has_program(const char *name);
 
 /* Starts argv[0] (searched in PATH) in directory dir, in its own session,
    with stdin from /dev/null and the environment of hostenv_environ()

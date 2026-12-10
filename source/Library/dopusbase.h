@@ -229,6 +229,20 @@ For more information on Directory Opus for Windows please see:
 #define GTCustom_ChangeCopy TAG_USER + 59	   // Buffer the edit hook copies a change into
 #define GTCustom_ChangeCopySize TAG_USER + 60  // Size of that buffer
 #define GTCustom_ChangeLock TAG_USER + 61	   // Semaphore held while it copies
+#ifdef DOPUS_AXRT
+	// Text selection of a string field (Linux): GTSEL_PACK(anchor, cursor),
+	// byte offsets; equal for none. OM_SET: on an inactive field, which
+	// ActivateGadget() then shows with it. OM_GET: the selection of the
+	// right click that ended its editing, in the low 32 bits, and that
+	// click's GTSEL_STAMP() above them
+	#define GTCustom_Selection TAG_USER + 62
+	#define GTCustom_MenuSelection TAG_USER + 63
+	#define GTSEL_PACK(anchor, cursor) ((((IPTR)(UWORD)(anchor)) << 16) | (IPTR)(UWORD)(cursor))
+	#define GTSEL_ANCHOR(value) ((short)(((value) >> 16) & 0xffff))
+	#define GTSEL_CURSOR(value) ((short)((value) & 0xffff))
+	#define GTSEL_STAMP(seconds, micros) ((ULONG)((ULONG)(seconds) * 1000000U + (ULONG)(micros)))
+	#define GTSEL_TIME(value) ((ULONG)((UQUAD)(value) >> 32))
+#endif
 
 #define LAYOUTF_SAME_HEIGHT (1 << 0)
 #define LAYOUTF_SAME_WIDTH (1 << 1)

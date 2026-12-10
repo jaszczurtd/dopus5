@@ -59,6 +59,7 @@ typedef struct ListerDualState
 #ifdef DOPUS_AXRT
 	const struct MimeIconPixels *folder_icon[LISTER_DUAL_SIDES];
 	const struct MimeIconPixels *drive_icon[LISTER_DUAL_SIDES];
+	const struct MimeIconPixels *assign_icon[LISTER_DUAL_SIDES];
 	short file_icon_size[LISTER_DUAL_SIDES];
 #endif
 	struct Rectangle header_rect[LISTER_DUAL_SIDES];
@@ -287,9 +288,11 @@ static void lister_dual_apply_panel(Lister *lister, short side)
 #ifdef DOPUS_AXRT
 		state->folder_icon[state->view] = lister->folder_icon;
 		state->drive_icon[state->view] = lister->drive_icon;
+		state->assign_icon[state->view] = lister->assign_icon;
 		state->file_icon_size[state->view] = lister->file_icon_size;
 		lister->folder_icon = state->folder_icon[side];
 		lister->drive_icon = state->drive_icon[side];
+		lister->assign_icon = state->assign_icon[side];
 		lister->file_icon_size = state->file_icon_size[side];
 #endif
 	}
@@ -1791,6 +1794,27 @@ BOOL lister_dual_handle_path_gadget(Lister *lister, struct Gadget *gadget)
 
 	return TRUE;
 }
+
+#ifdef DOPUS_AXRT
+BOOL lister_dual_path_fields(Lister *lister, struct Gadget **fields, DirBuffer **buffers)
+{
+	ListerDualState *state;
+	short side;
+
+	if (!lister_valid_window(lister) || !(state = lister_dual_get_state(lister)) || !(state->flags & DUALF_ONE_WINDOW))
+		return FALSE;
+
+	// The shown panel's buffer as lister_dual_update_pathfields() takes it
+	lister_dual_capture_view(lister, state);
+	state->path_field[LISTER_DUAL_LEFT] = lister->path_field;
+	for (side = 0; side < LISTER_DUAL_SIDES; side++)
+	{
+		fields[side] = state->path_field[side];
+		buffers[side] = state->buffer[side];
+	}
+	return TRUE;
+}
+#endif
 
 BOOL lister_dual_activate_pathfield(Lister *lister)
 {

@@ -30,6 +30,10 @@ struct MimeIconPixels
 
 /* The themed folder image at lister row size, owned by the shared image cache. */
 const struct MimeIconPixels *mime_list_icon(short size, BOOL drive);
+/* The assign image at lister row size: the folder with the link emblem of
+   the theme in its corner (the folder alone when the theme has no emblem);
+   kept until DOpus quits. */
+const struct MimeIconPixels *mime_list_assign_icon(short size);
 /* Can the text view show theme icons at all? */
 BOOL mime_list_icons_available(void);
 /* The MIME type of a file by its name alone (no file is read, so a lister

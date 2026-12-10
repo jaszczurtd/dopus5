@@ -4,6 +4,11 @@
 #include <stdint.h>
 
 int linux_window_has_focus(uint32_t xid);
+/* The work area of the current desktop: the screen without the panels of
+   the desktop, as the window manager publishes it on the root window
+   (_NET_WORKAREA). 0 without one (no window manager); the rectangle may
+   reach beyond the screen. */
+int linux_window_work_area(int *left, int *top, int *width, int *height);
 void linux_window_set_transient(uintptr_t window, uintptr_t parent);
 struct xcb_connection_t;
 struct xcb_connection_t *linux_window_resize_pointer(struct xcb_connection_t *connection,

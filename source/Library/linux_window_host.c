@@ -62,14 +62,75 @@ void linux_window_end_xsettings(struct LinuxXSettings *settings)
 		xcb_disconnect(settings->connection);
 }
 
-static xcb_atom_t window_address_atom(xcb_connection_t *connection)
+/* The atom of that name, none when no client made it yet */
+static xcb_atom_t existing_atom(xcb_connection_t *connection, const char *name)
 {
-	static const char name[] = "_AXRT_WINDOW";
 	xcb_intern_atom_reply_t *atom =
-		xcb_intern_atom_reply(connection, xcb_intern_atom(connection, 1, sizeof(name) - 1, name), NULL);
+		xcb_intern_atom_reply(connection, xcb_intern_atom(connection, 1, strlen(name), name), NULL);
 	xcb_atom_t result = atom ? atom->atom : XCB_ATOM_NONE;
 	free(atom);
 	return result;
+}
+
+static xcb_atom_t window_address_atom(xcb_connection_t *connection)
+{
+	return existing_atom(connection, "_AXRT_WINDOW");
+}
+
+/* count CARDINAL values of a property of the window from the index first;
+   0 when the window does not have that many */
+static int cardinals(xcb_connection_t *connection,
+					 xcb_window_t window,
+					 xcb_atom_t atom,
+					 uint32_t first,
+					 uint32_t count,
+					 uint32_t *values)
+{
+	xcb_get_property_reply_t *property = xcb_get_property_reply(
+		connection, xcb_get_property(connection, 0, window, atom, XCB_ATOM_CARDINAL, first, count), NULL);
+	int ok = property && property->type == XCB_ATOM_CARDINAL && property->format == 32 && property->value_len == count;
+
+	if (ok)
+		memcpy(values, xcb_get_property_value(property), count * sizeof(uint32_t));
+	free(property);
+	return ok;
+}
+
+int linux_window_work_area(int *left, int *top, int *width, int *height)
+{
+	int screen_number, found = 0;
+	xcb_connection_t *connection = xcb_connect(NULL, &screen_number);
+
+	if (!xcb_connection_has_error(connection))
+	{
+		xcb_screen_iterator_t screen = xcb_setup_roots_iterator(xcb_get_setup(connection));
+		xcb_atom_t area = existing_atom(connection, "_NET_WORKAREA");
+		uint32_t desktop = 0, value[4];
+
+		for (int i = 0; i < screen_number && screen.rem; i++)
+			xcb_screen_next(&screen);
+		if (screen.rem && area)
+		{
+			xcb_window_t root = screen.data->root;
+			xcb_atom_t current = existing_atom(connection, "_NET_CURRENT_DESKTOP");
+
+			/* Four values (x, y, width, height) for each desktop; the first
+			   when the list is shorter */
+			if (!current || !cardinals(connection, root, current, 0, 1, &desktop) || desktop > 1024)
+				desktop = 0;
+			found = cardinals(connection, root, area, desktop * 4, 4, value) ||
+					(desktop && cardinals(connection, root, area, 0, 4, value));
+			if (found)
+			{
+				*left = (int)value[0];
+				*top = (int)value[1];
+				*width = (int)value[2];
+				*height = (int)value[3];
+			}
+		}
+	}
+	xcb_disconnect(connection);
+	return found;
 }
 
 struct WindowHint

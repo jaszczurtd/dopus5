@@ -12,8 +12,9 @@ modify it under the terms of the AROS Public License version 1.1.
  * A double-click on a file that no DOpus filetype claims opens it the way a
  * Linux file manager does (linux_launch_host.c): a program or script the
  * user may run starts as a Linux process in the file's drawer, a document
- * goes to the desktop's program for its type. "Run" on a Linux program does
- * the same instead of LoadSeg(), which only loads AxRT programs. For a file
+ * goes to the desktop's program for its type. A Windows program starts with
+ * Wine when it is installed. "Run" on a Linux or Windows program does the
+ * same instead of LoadSeg(), which only loads AxRT programs. For a file
  * that the desktop has no program for, function_show.c asks as DOpus does
  * about a file it cannot identify. "Open With" offers the applications the
  * Linux desktop has for the file's type (linux_apps_host.c).
@@ -407,7 +408,8 @@ static void host_drawer(const char *path, char *dir)
 
 enum LinuxLaunchMode { LINUX_LAUNCH_RUN, LINUX_LAUNCH_OPEN, LINUX_LAUNCH_VIDEO };
 
-// Starts a Linux program in the drawer of the file, or xdg-open on it
+// Starts a Linux program (a Windows program with Wine) in the drawer of the
+// file, or xdg-open on it
 static short linux_launch(const char *name, enum LinuxLaunchMode mode)
 {
 	char *path, *dir;
@@ -424,7 +426,20 @@ static short linux_launch(const char *name, enum LinuxLaunchMode mode)
 		host_drawer(path, dir);
 
 		kind = launchhost_kind(path);
-		if (kind == LAUNCH_NATIVE && mode != LINUX_LAUNCH_VIDEO)
+
+		// A Windows program runs with Wine when it is installed; without
+		// Wine it stays a document for the desktop
+		if (kind == LAUNCH_WINDOWS && (mode == LINUX_LAUNCH_VIDEO || !launchhost_has_program("wine")))
+			kind = LAUNCH_DOCUMENT;
+		if (kind == LAUNCH_WINDOWS)
+		{
+			argv[0] = "wine";
+			argv[1] = path;
+			argv[2] = 0;
+			if (launchhost_spawn(dir, argv) == 0)
+				ret = LINUX_OPEN_STARTED;
+		}
+		else if (kind == LAUNCH_NATIVE && mode != LINUX_LAUNCH_VIDEO)
 		{
 			argv[0] = path;
 			argv[1] = 0;

@@ -1490,6 +1490,12 @@ void lister_process_msg(Lister *lister, struct IntuiMessage *msg)
 		// Not locked?
 		if (!(lister->flags & LISTERF_LOCK))
 		{
+#ifdef DOPUS_AXRT
+			// Right button over a path field: its own menu
+			if (msg->Code == MENUDOWN && lister_path_popup(lister, msg))
+				break;
+#endif
+
 			// Right button over borders?
 			if (msg->Code == MENUDOWN && cx_mouse_outside(lister->window, msg->MouseX, msg->MouseY))
 			{

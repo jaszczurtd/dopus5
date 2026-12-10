@@ -5,6 +5,8 @@
 # directory of the host (run-tests.sh: AXRT_RAM_DIR). Devices and assigns of
 # the runtime (EMU:, RAM:, C:, LIBS: ...) add rows.
 # Counts the rows of the list in the left lister (XWDLINES: the xwdlines tool).
+# A volume has the drive icon of the icon theme before its name, an assign
+# the theme folder with the theme's link emblem over its bottom right corner.
 # In icon mode the volumes show the images of the icon theme of the desktop.
 # shellcheck source=lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
@@ -24,30 +26,35 @@ devlist_rows() { # <window> <height>
 }
 
 # On the test display ROOT and RAM Disk are the two volumes, followed by
-# HOME and the other assigns. The solid fixture icon locates the left edge.
+# HOME and the other assigns. The solid fixture icons locate the left edge;
+# each assign shows the folder colour and the emblem colour, which together
+# fill its icon, the emblem below and right of the folder's rest.
 # In Topaz 8 a single space within a name is shorter than the three spaces
 # between fields. The first letter of each field may have a small bearing.
 devlist_columns() { # <width> <plain|full>
-    local width=$1 mode=$2 top bottom index=0 icon_x edge start name type fields drive_type
-    read -r drive_pixels icon_x < <(python3 "$THEME_PY" count "$shot" | awk '$1 == "drive-harddisk" {print $2,$3}')
+    local width=$1 mode=$2 top bottom index=0 icon_x edge start name type fields drive_name drive_type
+    local counts folder_x folder_y emblem_x emblem_y assigns=$((want - 2))
+    counts=$(python3 "$THEME_PY" count "$shot")
+    read -r drive_pixels icon_x < <(awk '$1 == "drive-harddisk" {print $2,$3}' <<< "$counts")
+    read -r folder_pixels folder_x folder_y < <(awk '$1 == "folder" {print $2,$3,$4}' <<< "$counts")
+    read -r emblem_pixels emblem_x emblem_y < <(awk '$1 == "emblem-symbolic-link" {print $2,$3,$4}' <<< "$counts")
     (( drive_pixels == 2 * ROW_STEP * ROW_STEP )) || return 1
+    (( assigns > 0 && folder_pixels > 0 && emblem_pixels > 0 )) || return 1
+    (( folder_pixels + emblem_pixels == assigns * ROW_STEP * ROW_STEP && emblem_pixels % assigns == 0 )) || return 1
+    (( folder_x >= icon_x - 2 && folder_x <= icon_x && emblem_x > folder_x && emblem_y > folder_y )) || return 1
     edge=$((icon_x - (ROW_STEP - 1) / 2 - 1))
+    start=$((edge + 1 + ROW_STEP))
     while read -r top bottom; do
-        start=$edge
-        ((index < 2)) && start=$((edge + 1 + ROW_STEP))
         read -r name type fields < <("$XWDLINES" "$shot" "$start" "$top" "$((width - start - 24))" \
             "$((bottom - top + 1))" all cols | awk '
                 NR == 1 { name=$1; fields=1 }
                 NR > 1 && $1-last > 16 { if (++fields == 2) type=$1 }
                 { last=$2 }
                 END { if (fields >= 2) print name,type,fields }') || return 1
-        if ((index < 2)); then
-            ((name >= start)) || return 1
-        else
-            ((name >= edge && name < edge + 5)) || return 1
-            [[ $mode == plain && $fields == 2 || $mode == full && $fields -ge 3 ]] || return 1
-        fi
-        if ((index == 0)); then drive_type=$type; fi
+        ((name >= start)) || return 1
+        ((index < 2)) || [[ $mode == plain && $fields == 2 || $mode == full && $fields -ge 3 ]] || return 1
+        if ((index == 0)); then drive_name=$name drive_type=$type; fi
+        ((name >= drive_name - 3 && name <= drive_name + 3)) || return 1
         ((type >= drive_type - 3 && type <= drive_type + 3)) || return 1
         ((++index))
     done <<< "$bands"
@@ -62,8 +69,8 @@ step "device list: only the Linux file system and places ($rows rows, expected $
 
 r=1
 [[ $rows == "$want" ]] && devlist_columns "${g[3]}" plain && r=0
-step "drive names follow their icons, assign names start at the edge and the type column aligns" $r \
-    "(${drive_pixels:-0} themed pixels)"
+step "drives and assigns have theme icons, their names line up after them and the type column aligns" $r \
+    "(${drive_pixels:-0} drive, ${folder_pixels:-0} folder, ${emblem_pixels:-0} emblem pixels)"
 
 # DeviceList FULL: each place shows its directory of the Linux file system,
 # the type of the file system and the device on its own row
@@ -85,7 +92,7 @@ r=1; alive && [[ $rows == "$want" ]] && r=0
 step "device list FULL: one row per place ($rows rows, expected $want)" $r
 r=1
 [[ $rows == "$want" ]] && devlist_columns "$full_width" full && r=0
-step "FULL keeps assign names at the edge and shows their paths after the aligned type column" $r
+step "FULL keeps the icons and shows the paths of the assigns after the aligned type column" $r
 
 # The device list in icon mode (the popup menu of the lister title: View As,
 # Icon): the places (non-binding assigns, Program/linux_places.c) are

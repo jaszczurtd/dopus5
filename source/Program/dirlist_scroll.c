@@ -608,13 +608,17 @@ BOOL lister_fix_horiz_len(Lister *lister)
 #ifdef DOPUS_AXRT
 	lister->folder_icon = NULL;
 	lister->drive_icon = NULL;
+	lister->assign_icon = NULL;
 	lister->file_icon_size = 0;
 	// The theme may have changed: the file icons are looked up again
 	lister->file_icon_count = 0;
 	if (!(lister->flags & LISTERF_VIEW_ICONS) && !(environment->env->env_lister_flags & ENVLF_NO_FOLDER_ICONS))
 	{
 		if (buffer->more_flags & DWF_DEVICE_LIST)
+		{
 			lister->drive_icon = mime_list_icon(lister->row_height, TRUE);
+			lister->assign_icon = mime_list_assign_icon(lister->row_height);
+		}
 		else
 		{
 			if (buffer->buf_TotalDirs[0] > 0)

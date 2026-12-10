@@ -1,8 +1,11 @@
 /* launch-host <AxRT program> <shared library> <work directory>: checks
    Program/linux_launch_host.c, a host program. A Linux program and a #!
    script with the execute bit run as Linux processes, an AxRT program is left
-   to LoadSeg(), and documents go to xdg-open: also a text file with the
-   execute bit (as on FAT media) and a shared library. Started programs get
+   to LoadSeg(), a Windows program (PE executable, also without the execute
+   bit) goes to Wine, and documents go to xdg-open: also a text file with the
+   execute bit (as on FAT media), a shared library, a Windows DLL, an EFI or
+   a DOS program. A program is found as posix_spawnp() finds it in PATH.
+   Started programs get
    the session's values of the variables that run-dopus changes back from the
    DOPUS_HOST_ variables, and run in the given directory without the file
    descriptors of DOpus. Prints
@@ -103,6 +106,104 @@ static void check_long_names(const char *dir)
 	}
 }
 
+/* A PE image as a linker writes it: DOS header, signature at 0x40, COFF
+   header (x86-64) and a PE32+ optional header of 240 bytes */
+static void write_pe(const char *path, const char *signature, unsigned int flags, unsigned int subsystem, mode_t mode)
+{
+	unsigned char image[0x40 + 4 + 20 + 240] = {'M', 'Z'};
+	unsigned char *coff = image + 0x44, *optional = coff + 20;
+	FILE *f;
+
+	image[0x3c] = 0x40;
+	memcpy(image + 0x40, signature, 4);
+	coff[0] = 0x64;
+	coff[1] = 0x86;
+	coff[16] = 240;
+	coff[18] = flags & 0xff;
+	coff[19] = flags >> 8;
+	optional[0] = 0x0b;
+	optional[1] = 0x02;
+	optional[68] = subsystem;
+	if ((f = fopen(path, "wb")))
+	{
+		fwrite(image, 1, sizeof(image), f);
+		fclose(f);
+	}
+	chmod(path, mode);
+}
+
+static void check_windows_programs(const char *dir)
+{
+	char path[4096];
+	FILE *f;
+
+	snprintf(path, sizeof(path), "%s/console.exe", dir);
+	write_pe(path, "PE\0\0", 0x0022, 3, 0644);
+	check(launchhost_kind(path) == LAUNCH_WINDOWS, "Windows console program without execute bit goes to Wine");
+	write_pe(path, "PE\0\0", 0x0022, 2, 0755);
+	check(launchhost_kind(path) == LAUNCH_WINDOWS, "Windows GUI program with execute bit goes to Wine");
+	write_pe(path, "PE\0\0", 0x2022, 2, 0755);
+	check(launchhost_kind(path) == LAUNCH_DOCUMENT, "Windows DLL is a document");
+	write_pe(path, "PE\0\0", 0x0022, 10, 0755);
+	check(launchhost_kind(path) == LAUNCH_DOCUMENT, "EFI application is a document");
+	write_pe(path, "PE\0\0", 0x0020, 3, 0644);
+	check(launchhost_kind(path) == LAUNCH_DOCUMENT, "PE image not marked executable is a document");
+	write_pe(path, "\0\0\0\0", 0x0022, 3, 0755);
+	check(launchhost_kind(path) == LAUNCH_DOCUMENT, "DOS program with execute bit is a document");
+
+	// The header points past the end of a short file
+	if ((f = fopen(path, "wb")))
+	{
+		unsigned char dos[64] = {'M', 'Z'};
+
+		dos[0x3c] = 0x40;
+		fwrite(dos, 1, sizeof(dos), f);
+		fwrite("PE\0\0", 1, 4, f);
+		fclose(f);
+	}
+	check(launchhost_kind(path) == LAUNCH_DOCUMENT, "truncated PE image is a document");
+	unlink(path);
+}
+
+static void check_program_search(const char *dir)
+{
+	char bin[2048], path[4096], cwd[4096], *saved = getenv("PATH");
+
+	saved = saved ? strdup(saved) : 0;
+	snprintf(bin, sizeof(bin), "%s/bin", dir);
+	mkdir(bin, 0755);
+	snprintf(path, sizeof(path), "%s/dopus-test-wine", bin);
+	write_file(path, "#!/bin/sh\n", 0755);
+	snprintf(path, sizeof(path), "/dopus-no-such-dir:%s", bin);
+	setenv("PATH", path, 1);
+	check(launchhost_has_program("dopus-test-wine"), "a program in a later PATH entry is found");
+	check(!launchhost_has_program("dopus-no-such-program"), "a missing program is not found");
+	snprintf(path, sizeof(path), "%s/dopus-test-wine", bin);
+	chmod(path, 0644);
+	check(!launchhost_has_program("dopus-test-wine"), "a file without execute bit is no program");
+	chmod(path, 0755);
+	snprintf(path, sizeof(path), "%s/dopus-test-dir", bin);
+	mkdir(path, 0755);
+	check(!launchhost_has_program("dopus-test-dir"), "a directory is no program");
+	setenv("PATH", "/dopus-no-such-dir:", 1);
+	if (getcwd(cwd, sizeof(cwd)) && chdir(bin) == 0)
+	{
+		check(launchhost_has_program("dopus-test-wine"), "an empty PATH entry is the current directory");
+		check(chdir(cwd) == 0, "back to the directory of the test");
+	}
+	else
+		check(0, "current directory");
+	if (saved)
+		setenv("PATH", saved, 1);
+	else
+		unsetenv("PATH");
+	free(saved);
+	rmdir(path);
+	snprintf(path, sizeof(path), "%s/dopus-test-wine", bin);
+	unlink(path);
+	rmdir(bin);
+}
+
 int main(int argc, char **argv)
 {
 	char path[4096], out[4096], line[4096];
@@ -143,6 +244,8 @@ int main(int argc, char **argv)
 	check(launchhost_kind(argv[3]) == LAUNCH_NONE, "directory is none");
 	snprintf(path, sizeof(path), "%s/missing", argv[3]);
 	check(launchhost_kind(path) == LAUNCH_NONE, "missing file is none");
+	check_windows_programs(argv[3]);
+	check_program_search(argv[3]);
 
 	// run-dopus: LC_ALL was set, FOO_SET was not set, NEW_SET was set
 	setenv("LC_ALL", "C.UTF-8", 1);

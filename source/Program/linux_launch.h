@@ -67,7 +67,8 @@ void linux_terminal_setting(char *program, LONG len, BOOL *keep_open);
 	#define LINUX_OPEN_UNKNOWN 2	// the desktop has no program for its type
 
 // Opens a file with the Linux desktop: a Linux program or script runs, a
-// file of a type that the desktop has a program for goes to it (xdg-open).
+// Windows program runs with Wine when it is installed, a file of a type that
+// the desktop has a program for goes to it (xdg-open).
 // LINUX_OPEN_ELSEWHERE for a file that is not on the Linux file system or
 // is not a plain file, an AxRT program, and a file that could not be handed
 // over.
@@ -76,8 +77,9 @@ short linux_open_file(const char *name);
 // Open a Linux video. Other files are left to the Play module.
 short linux_open_video(const char *name);
 
-// Runs a Linux program or script as a Linux process; FALSE for anything
-// else (an AxRT program, a document) and when it could not be started
+// Runs a Linux program or script as a Linux process, a Windows program with
+// Wine when it is installed; FALSE for anything else (an AxRT program, a
+// document) and when it could not be started
 BOOL linux_run_native(const char *name);
 
 // Execute Command: runs a command line of the Linux shell (/bin/sh -c) in

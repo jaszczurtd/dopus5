@@ -551,6 +551,7 @@ typedef struct ListerWindow
 	struct SessionPanel *session_panel;	 // Present until both panels have finished restoring
 	const struct MimeIconPixels *folder_icon;  // Owned by the Linux icon theme cache
 	const struct MimeIconPixels *drive_icon;
+	const struct MimeIconPixels *assign_icon;  // Assigns of the device list
 	// Icons of the file types the Name column showed last (lister_file_icon())
 	ListerFileIcon file_icons[LISTER_FILE_ICONS];
 	short file_icon_count;
@@ -780,6 +781,11 @@ BOOL lister_dual_update_pathfields(Lister *lister);
 BOOL lister_dual_disable_pathfields(Lister *lister, short disable);
 BOOL lister_dual_handle_path_gadget(Lister *lister, struct Gadget *gadget);
 BOOL lister_dual_activate_pathfield(Lister *lister);
+#ifdef DOPUS_AXRT
+// The path fields of the two panels of a dual lister in one window (left,
+// right) and the buffers they show; FALSE for any other lister
+BOOL lister_dual_path_fields(Lister *lister, struct Gadget **fields, struct DirectoryBuffer **buffers);
+#endif
 BOOL lister_dual_update_sliders(Lister *lister, int which);
 BOOL lister_dual_handle_scroll_gadget(Lister *lister, struct Gadget *gadget, short which);
 BOOL lister_dual_handle_close_button(Lister *lister, UWORD x, UWORD y);
@@ -997,6 +1003,11 @@ void lister_zoom_window(Lister *);
 
 
 UWORD lister_listerpopup(Lister *, UWORD);
+#ifdef DOPUS_AXRT
+// Right button on a path field: its menu (Select All, Copy, Copy Path).
+// FALSE when the pointer is over no path field
+BOOL lister_path_popup(Lister *lister, struct IntuiMessage *msg);
+#endif
 
 void lister_edit_calc_position(Lister *lister, short type);
 short lister_edit_cursor_width(Lister *lister, struct RastPort *rp);

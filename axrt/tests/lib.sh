@@ -99,6 +99,34 @@ setpath() {
     xd key ctrl+x; xd type --delay 40 "$2"; xd key Return; pause 0.8
 }
 
+# path_menu <x> <y> <item> [<xwd>]: holds the right button over a path field
+# at x, y and releases it on item 1 (Select All), 2 (Copy) or 3 (Copy Path)
+# of the menu that opens; with <xwd>, the screen with the menu goes to
+# $TEST_WORK/<xwd>.xwd. The menu has three items of one height, a separator
+# of 6 pixels and a border of 3 pixels above and below (popup_menus.c)
+path_menu() {
+    local before menu X Y WIDTH HEIGHT WINDOW h y
+    before=$(windows_now)
+    xd mousemove "$1" "$2"; pause 0.3; xd mousedown 3
+    path_menu_open() { [[ -n $(new_windows "$before") ]]; }
+    if ! wait_until "$(scaled 8)" path_menu_open; then
+        xd mouseup 3
+        return 1
+    fi
+    menu=$(new_windows "$before" | head -n 1)
+    eval "$(window_shell "$menu")"
+    h=$(((HEIGHT - 12) / 3))
+    case $3 in
+        1) y=$((Y + 3 + h / 2)) ;;
+        2) y=$((Y + 3 + h + h / 2)) ;;
+        *) y=$((Y + HEIGHT - 3 - h / 2)) ;;
+    esac
+    xd mousemove $((X + WIDTH / 2)) "$y"; pause 0.5
+    [[ -z ${4:-} ]] || xwd -root -silent > "$TEST_WORK/$4.xwd" 2>/dev/null
+    xd mouseup 3
+    pause 0.5
+}
+
 # lister_title <left|right>: the window title of that lister; it names the
 # drawer once the lister has read it ("ROOT:..open")
 lister_title() { xd getwindowname "$(lister_window "$1" | cut -d' ' -f1)" 2>/dev/null; }

@@ -172,6 +172,7 @@ typedef struct
 	BOOL dragging;
 	BOOL extending_selection;
 	BOOL paste_mouse_selection;
+	IPTR menu_selection;  // GTCustom_MenuSelection
 #endif
 } StringData;
 
