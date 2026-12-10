@@ -14,6 +14,7 @@
 #include <string.h>
 #include <stdlib.h>
 #include <unistd.h>
+#include "probe.h"
 
 static int fails;
 static ULONG mask;
@@ -48,20 +49,6 @@ static void write_file(const char *path, const char *text)
 		Write(fh, (APTR)text, strlen(text));
 		Close(fh);
 	}
-}
-
-static void read_back(const char *path, char *out, int len)
-{
-	BPTR fh = Open((CONST_STRPTR)path, MODE_OLDFILE);
-	LONG got = 0;
-
-	out[0] = 0;
-	if (fh)
-	{
-		got = Read(fh, out, len - 1);
-		Close(fh);
-	}
-	out[got > 0 ? got : 0] = 0;
 }
 
 int main(int argc, char **argv)
@@ -130,7 +117,7 @@ int main(int argc, char **argv)
 		got = Write(fh, "XY", 2);
 		Close(fh);
 	}
-	read_back(file, buf, sizeof(buf));
+	probe_read(file, buf, sizeof(buf));
 	snprintf(detail, sizeof(detail), "(wrote %ld, file \"%s\")", (long)got, buf);
 	result("MODE_OLDFILE write at the read position", got == 2 && !strcmp(buf, "abXYef"), detail);
 	result("the write notifies", notified(), 0);
@@ -142,7 +129,7 @@ int main(int argc, char **argv)
 		got = SetFileSize(fh, 3, OFFSET_BEGINNING);
 		Close(fh);
 	}
-	read_back(file, buf, sizeof(buf));
+	probe_read(file, buf, sizeof(buf));
 	snprintf(detail, sizeof(detail), "(SetFileSize %ld, file \"%s\")", (long)got, buf);
 	result("MODE_OLDFILE SetFileSize()", got == 3 && !strcmp(buf, "abX"), detail);
 	notified();
@@ -158,7 +145,7 @@ int main(int argc, char **argv)
 			err = IoErr();
 		Close(fh);
 	}
-	read_back(ro, buf, sizeof(buf));
+	probe_read(ro, buf, sizeof(buf));
 	snprintf(detail, sizeof(detail), "(read %ld, write error %ld, file \"%s\")", (long)got, (long)err, buf);
 	if (geteuid() == 0)
 		result("read-only file: read works (root may write)", got == 5, detail);
@@ -176,7 +163,7 @@ int main(int argc, char **argv)
 			Close(fh);
 		else
 			err = IoErr();
-		read_back(ro, buf, sizeof(buf));
+		probe_read(ro, buf, sizeof(buf));
 		snprintf(detail, sizeof(detail), "(error %ld, file \"%s\")", (long)err, buf);
 		result("read-only file: MODE_NEWFILE refused, contents kept",
 			   !fh && err == ERROR_WRITE_PROTECTED && !strcmp(buf, "fixed"),

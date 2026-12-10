@@ -12,6 +12,7 @@
 #include <string.h>
 #include <stdlib.h>
 #include <unistd.h>
+#include "probe.h"
 
 static int fails;
 
@@ -20,20 +21,6 @@ static void result(const char *name, int ok, const char *detail)
 	printf("%-44s %s %s\n", name, ok ? "PASS" : "FAIL", detail ? detail : "");
 	if (!ok)
 		fails++;
-}
-
-static void read_file(const char *path, char *out, int len)
-{
-	BPTR fh = Open((CONST_STRPTR)path, MODE_OLDFILE);
-	LONG got = 0;
-
-	out[0] = 0;
-	if (fh)
-	{
-		got = Read(fh, out, len - 1);
-		Close(fh);
-	}
-	out[got > 0 ? got : 0] = 0;
 }
 
 int main(int argc, char **argv)
@@ -78,7 +65,7 @@ int main(int argc, char **argv)
 	target[n > 0 ? n : 0] = 0;
 	snprintf(detail, sizeof(detail), "(%s -> \"%s\")", volfile, target);
 	result("link to ROOT:... is a link to the host path", !strcmp(target, host), detail);
-	read_file(link, buf, sizeof(buf));
+	probe_read(link, buf, sizeof(buf));
 	result("AmigaDOS opens it", !strcmp(buf, "linked"), buf);
 	buf[0] = 0;
 	if ((lock = Lock((CONST_STRPTR)dir, SHARED_LOCK)))
@@ -99,13 +86,13 @@ int main(int argc, char **argv)
 	unlink(hostlink);
 	n = symlink(host, hostlink);
 	snprintf(link, sizeof(link), "%s/linux-absolute", dir);
-	read_file(link, buf, sizeof(buf));
+	probe_read(link, buf, sizeof(buf));
 	result("a Linux link with an absolute target opens", n == 0 && !strcmp(buf, "linked"), buf);
 	snprintf(hostlink, sizeof(hostlink), "/%s/softlink/linux-relative", getenv("META_DIR") + 5);
 	unlink(hostlink);
 	n = symlink("data.txt", hostlink);
 	snprintf(link, sizeof(link), "%s/linux-relative", dir);
-	read_file(link, buf, sizeof(buf));
+	probe_read(link, buf, sizeof(buf));
 	result("a Linux link with a relative target opens", n == 0 && !strcmp(buf, "linked"), buf);
 
 	snprintf(link, sizeof(link), "%s/amiga-link", dir);

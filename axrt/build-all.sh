@@ -3,6 +3,7 @@
 #
 #   build-all.sh [--install-deps | --install-missing] [--reuse-runtime]
 #                [--ports-sources <dir>] [--test]
+#   build-all.sh --print-deps
 #
 # Steps: build dependencies (optional apt install), AxRuntime from the
 # submodule third_party/AxRuntime, xadmaster library from AROS-Contrib at
@@ -17,9 +18,13 @@
 # leaves the submodule as it is.
 #
 # --install-deps installs all dependencies with apt, --install-missing only
-# those not installed (no apt call when none is missing). --reuse-runtime
+# those not installed (no apt call when none is missing). apt removes nothing
+# (--no-remove): a package that conflicts with one of them, such as a cross
+# gcc with gcc-multilib, stops the build instead. --reuse-runtime
 # keeps the AxRuntime build in WORK when it comes from the same submodule
 # files and CONTRIB_SHA (its logs record them); DOpus5 is built clean anyway.
+# --print-deps prints the build packages, one per line, and does nothing
+# else (bootstrap.sh installs them).
 #
 # Environment:
 #   WORK      work directory for AxRT sources and build (default ~/axrt-work);
@@ -73,6 +78,7 @@ while [[ $# -gt 0 ]]; do
     --reuse-runtime) reuse_runtime=yes; shift ;;
     --ports-sources) ports_sources=$(realpath "$2"); shift 2 ;;
     --test) run_tests=yes; shift ;;
+    --print-deps) printf '%s\n' "${DEPS[@]}"; exit 0 ;;
     *) echo "build-all: unknown argument $1" >&2; exit 2 ;;
     esac
 done
@@ -109,10 +115,18 @@ fetch_commit() {
 SUDO=sudo
 [[ $(id -u) == 0 ]] && SUDO=
 
+# --no-remove: apt -y would remove a conflicting package without asking
+apt_install() {
+    $SUDO apt-get update
+    $SUDO env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-remove "$@" || {
+        echo "build-all: apt-get install failed; it removes nothing, so a package that conflicts with these (a cross gcc with gcc-multilib) has to go first" >&2
+        exit 1
+    }
+}
+
 step "dependencies"
 if [[ $install_deps == yes ]]; then
-    $SUDO apt-get update
-    $SUDO env DEBIAN_FRONTEND=noninteractive apt-get install -y "${DEPS[@]}"
+    apt_install "${DEPS[@]}"
 fi
 missing_packages() {
     missing=()
@@ -122,8 +136,7 @@ missing_packages() {
 }
 missing_packages
 if [[ ${#missing[@]} -gt 0 && $install_missing == yes ]]; then
-    $SUDO apt-get update
-    $SUDO env DEBIAN_FRONTEND=noninteractive apt-get install -y "${missing[@]}"
+    apt_install "${missing[@]}"
     missing_packages
 fi
 if [[ ${#missing[@]} -gt 0 ]]; then

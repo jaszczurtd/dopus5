@@ -21,3 +21,5 @@ source/Modules/ftp/third_party/libssh2/build/
 __pycache__/
 catalogs/bin/
 /tests/
+# axrt/tests/cpd.sh: the pinned PMD and the CPD reports
+/.build/

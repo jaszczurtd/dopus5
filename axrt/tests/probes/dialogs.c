@@ -27,6 +27,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "probe.h"
 
 struct Library *DOpusBase;
 
@@ -35,22 +36,6 @@ static const char *prefix;
 static struct Task *main_task;
 static BYTE signal_bit = -1;
 static volatile int sender_done;
-
-// step_asked: the file of step n exists (and is removed)
-static int step_asked(int n)
-{
-	char name[512];
-	BPTR lock;
-
-	if (!prefix)
-		return 0;
-	snprintf(name, sizeof(name), "%s%d", prefix, n);
-	if (!(lock = Lock((STRPTR)name, ACCESS_READ)))
-		return 0;
-	UnLock(lock);
-	DeleteFile((STRPTR)name);
-	return 1;
-}
 
 static void events(void)
 {
@@ -78,7 +63,7 @@ static void sender(void)
 {
 	int i;
 
-	for (i = 0; i < 600 && !step_asked(6); i++)
+	for (i = 0; i < 600 && !probe_step(prefix, 6); i++)
 		Delay(5);
 	Signal(main_task, 1UL << signal_bit);
 	sender_done = 1;
@@ -180,9 +165,9 @@ int main(void)
 	for (;;)
 	{
 		events();
-		if (step_asked(1))
+		if (probe_step(prefix, 1))
 			simple();
-		if (step_asked(2))
+		if (probe_step(prefix, 2))
 		{
 			InitRequester(&busy);
 			if (Request(&busy, win))
@@ -194,14 +179,14 @@ int main(void)
 				printf("result none (no requester)\n");
 			fflush(stdout);
 		}
-		if (step_asked(3))
+		if (probe_step(prefix, 3))
 		{
 			InitRequester(&busy);
 			blocked = Request(&busy, win) ? 1 : 0;
 			printf("blocked %d\n", blocked);
 			fflush(stdout);
 		}
-		if (step_asked(4))
+		if (probe_step(prefix, 4))
 		{
 			if (blocked)
 				EndRequest(&busy, win);
@@ -209,9 +194,9 @@ int main(void)
 			printf("unblocked\n");
 			fflush(stdout);
 		}
-		if (step_asked(5))
+		if (probe_step(prefix, 5))
 			with_signal();
-		if (step_asked(9) || (!prefix && ++ticks > 100))
+		if (probe_step(prefix, 9) || (!prefix && ++ticks > 100))
 			break;
 		Delay(5);
 	}

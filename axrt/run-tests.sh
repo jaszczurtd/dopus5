@@ -587,6 +587,7 @@ if want probes; then
         [[ $name == windowbox || $name == frames || $name == dialogs || $name == mounts ]] && continue # below
         (cd "$run" && LD_LIBRARY_PATH=$run/lib META_DIR=ROOT:${TEST_WORK#/}/meta \
             ICON_A=ROOT:${TEST_WORK#/}/icons/a ICON_B=ROOT:${TEST_WORK#/}/icons/b PICTURES_DIR=ROOT:${PICTURES#/} \
+            DOPUS_DIR=ROOT:${run#/}/DOpus5 \
             timeout 180 "$work/probes/$name") > "$logs/probe-$name.log" 2>&1 < /dev/null
         grep -q "^result: PASS" "$logs/probe-$name.log"
         status=$?

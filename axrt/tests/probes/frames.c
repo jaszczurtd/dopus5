@@ -19,6 +19,7 @@
 #include <intuition/extensions.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include "probe.h"
 
 // A runtime without the tag ignores it (the tests then fail)
 #ifndef WA_HostDecoration
@@ -27,22 +28,6 @@
 
 static struct Window *win;
 static const char *prefix;
-
-// step_asked: the file of step n exists (and is removed)
-static int step_asked(int n)
-{
-	char name[512];
-	BPTR lock;
-
-	if (!prefix)
-		return 0;
-	snprintf(name, sizeof(name), "%s%d", prefix, n);
-	if (!(lock = Lock((STRPTR)name, ACCESS_READ)))
-		return 0;
-	UnLock(lock);
-	DeleteFile((STRPTR)name);
-	return 1;
-}
 
 // events: print and reply the IntuiMessages that came
 static void events(void)
@@ -115,18 +100,18 @@ int main(void)
 	{
 		Delay(5);
 		events();
-		if (step_asked(1))
+		if (probe_step(prefix, 1))
 		{
 			RefreshWindowFrame(win);
 			printf("refreshed\n");
 			fflush(stdout);
 		}
-		if (step_asked(2))
+		if (probe_step(prefix, 2))
 		{
 			printf("box %d %d %d %d\n", win->LeftEdge, win->TopEdge, win->Width, win->Height);
 			fflush(stdout);
 		}
-		if (step_asked(9))
+		if (probe_step(prefix, 9))
 			done = 1;
 	}
 	CloseWindow(win);

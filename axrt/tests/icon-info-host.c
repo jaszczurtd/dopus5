@@ -24,17 +24,9 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include "icon_info_host.h"
+#include "host-fixture.h"
 
-static int failed;
-static char work[1024];
 static struct IconHostInfo info;
-
-static void check(int ok, const char *what)
-{
-	printf("%s %s\n", ok ? "PASS" : "FAIL", what);
-	if (!ok)
-		failed = 1;
-}
 
 /* check() of a text, with what it was when it differs */
 static void check_text(const char *got, const char *want, const char *what)
@@ -42,27 +34,6 @@ static void check_text(const char *got, const char *want, const char *what)
 	check(!strcmp(got, want), what);
 	if (strcmp(got, want))
 		printf("     got [%s], want [%s]\n", got, want);
-}
-
-static const char *at(const char *name)
-{
-	static char paths[4][1200];
-	static int next;
-	char *path = paths[next++ & 3];
-
-	snprintf(path, sizeof(paths[0]), "%s/%s", work, name);
-	return path;
-}
-
-static void write_file(const char *name, const char *text)
-{
-	FILE *f = fopen(at(name), "w");
-
-	if (f)
-	{
-		fputs(text, f);
-		fclose(f);
-	}
 }
 
 /* A sparse file of size bytes */

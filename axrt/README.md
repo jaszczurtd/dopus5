@@ -36,6 +36,12 @@ axrt/build-all.sh --install-deps     # apt packages, then the build
 WORK=/path/to/work axrt/build-all.sh  # default work directory: ~/axrt-work
 ```
 
+`bootstrap.sh` in the top directory wraps the whole chain: the missing
+packages of `build-all.sh --print-deps` (apt through sudo, after a
+question; `--yes` skips it, `--deps-only` stops there), the submodule,
+`make-deb.sh` and a portable `linux-opus-<version>.tar.gz` of the
+`prepare-run.sh` directory, all in `<work>/packages`.
+
 In a git checkout without the submodule, `build-all.sh` runs that
 `git submodule update` itself. Besides the build logs, `$WORK/logs`
 receives `portssources.sha256` (sources fetched by the AxRT build) and
@@ -43,7 +49,9 @@ receives `portssources.sha256` (sources fetched by the AxRT build) and
 its files differ from it), a checksum of its files, the AROS-Contrib commit,
 the compiler and the system. `--reuse-runtime` keeps the runtime that
 `$WORK` holds when it comes from the same files; `--install-missing`
-installs only the packages that are missing.
+installs only the packages that are missing. Neither option lets apt remove
+a package (`--no-remove`): a conflicting one, such as a cross gcc with
+`gcc-multilib`, stops the build until it is removed by hand.
 
 The fork adds `Procure()` and `Vacate()` to exec.library so DOpus
 can run one environment load at a time. It also fixes requester activation
@@ -529,6 +537,15 @@ axrt/run-tests.sh --only gui --gui-tests scenario,mimeicons
 axrt/build-all.sh --install-deps --test
 ```
 
+`tests/cpd.sh` looks for copied code with PMD CPD, using the same settings
+as the JaszczurHAL gate: PMD 7.26.0 (downloaded into `.build/tools/pmd` and
+checked by SHA-256, Java needed), C at 100 tokens, Python at 50, with
+production code and tests scanned apart. It skips `third_party`, so the
+AxRuntime submodule is not scanned. It lists the duplicate groups and the
+share of duplicated tokens per area, keeps the XML reports in `.build/cpd`,
+and exits with 1 when it finds a group. Every change runs it and adds no
+group; as in JaszczurHAL, it scans `.c` files, not headers.
+
 `--gui-tests` picks GUI tests by the name of `tests/gui-<name>.sh` for the
 GUI and memcheck parts. Every failing GUI step leaves a screenshot in
 `logs/shots` of the work directory.
@@ -559,8 +576,13 @@ pager, while an Intuition menu stays a dock.
   directory was deleted, `GetVar()` on a variable that opens but cannot be
   read (an error, not the copy in ENVARC:), and a clip that
   `dopus5.library` writes short, which must still release the clipboard
-  unit for the next writer. `probes/windowbox.c` moves and resizes a
-  borderless window without a size gadget with `ChangeWindowBox()`, as
+  unit for the next writer. `probes/modules.c` opens every module of the
+  run directory twice through their library frame
+  (`Modules/module_libinit.c`), with `Module_Identify()` giving its name.
+  Code that several probes share is in `tests/probes/probe.h`, since
+  `run-tests.sh` builds every `.c` file there as a probe.
+  `probes/windowbox.c` moves and resizes a borderless window without a
+  size gadget with `ChangeWindowBox()`, as
   DOpus does with its button banks, and keeps it open while `run-tests.sh`
   measures the X window: on the bare display and once more with the atoms
   of a window manager on it but none running, as after one quit (`xlogo`
@@ -585,6 +607,8 @@ pager, while an Intuition menu stays a dock.
   localised names), all the applications that open files, and the desktop
   directory of
   `Program/linux_places_host.c`.
+- `tests/host-fixture.h`: the checks and fixture files of the host tests
+  below that work in a fixture directory.
 - `tests/autostart-host.c`: a host program that checks start at login,
   `Library/linux_autostart_host.c`, in a fixture of XDG directories: which
   autostart entry counts (the user's, then the first system directory),
@@ -805,6 +829,9 @@ Build; the pinned AxRT alone fails some of them.
   (`-shared -sharedmodule -nostartfiles`). AxRT finds their `Resident`
   structure through the exported `__get_resident()`
   (`DOPUS_EXPORT_RESIDENT()` in `Include/dopus/lib_macros.h`).
+- The modules share one library frame, `Modules/module_libinit.c`: each
+  `init/libinit.c` includes it with what its module adds (its own function
+  vector or catalog, extra libraries), as the top of that file describes.
 - The debug variant uses `-g`; `makefile.aros` uses `-gstabs`, which current
   GCC no longer writes.
 

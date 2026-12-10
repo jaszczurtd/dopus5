@@ -136,7 +136,19 @@ Mint 22 with MATE and Ubuntu 24.04.
 
 ## Building and running
 
-You need an x86_64 Linux system with the build dependencies of AxRuntime;
+On Ubuntu 24.04 or Linux Mint 22 one command does it all:
+
+```sh
+./bootstrap.sh
+```
+
+It lists the build packages that are missing and asks before it installs
+them with apt; sudo runs only `apt-get update` and `apt-get install`. Then it
+fetches the submodule, builds AxRuntime and DOpus5, and leaves the Debian
+package and a portable `.tar.gz` (unpack it, start `LinuxOpus/run-dopus`)
+in `~/axrt-work/packages`. `./bootstrap.sh --help` lists its options.
+
+The steps one by one: you need an x86_64 Linux system with the build dependencies of AxRuntime;
 `build-all.sh` installs them with `--install-deps` on Ubuntu 24.04 and Linux
 Mint 22. The program needs the runtime of the AxRuntime fork, the submodule
 `third_party/AxRuntime`:
