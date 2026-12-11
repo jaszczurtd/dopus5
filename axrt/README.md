@@ -285,7 +285,9 @@ Environment editor. A new configuration has it on (DOpus turns it on once
 for an environment): they write with the screen font, Linux Desktop, and
 the fonts the configuration names for them wait for the option to go off.
 A change applies after Use or Save, to the Start menus when they open
-again (at the latest at the next start). At startup, `run-dopus` reads
+again (at the latest at the next start). With the option off, the **Font**
+field on the Lister Display page picks the lister font from the outline
+fonts of Linux, as the icon fonts do. At startup, `run-dopus` reads
 the switch from the shared Environment. In portable mode it reads
 `USERSYS/Prefs/Env-Archive/dopus/LinuxFonts` in the run directory. With the
 switch off, the next start uses AxRT fonts for title bars, menus and
@@ -345,7 +347,13 @@ Its Actions menu can snapshot the window or remove selected shortcuts.
 The Environment editor opens at 900 by 700 pixels, or smaller to fit within
 90% of the monitor's work area. The page list and the settings each show a
 scrollbar whenever their contents extend beyond the window. The scrollbar
-stays visible while the pointer is elsewhere.
+stays visible while the pointer is elsewhere. The search field under the
+page list (**Ctrl+F**) of this and other dialogs with pages keeps the pages
+and settings whose names contain the typed text.
+
+Listers, the functions that work in them and the windows these open always
+run at priority 19, the highest in DOpus. The Priority page of the
+Environment sets only the main process, at most 18.
 
 In **Project -> Key Finder**, press a shortcut to see where it is assigned and
 which instructions it runs. The shortcut is captured while the finder has
@@ -585,6 +593,11 @@ pager, while an Intuition menu stays a dock.
   unit for the next writer. `probes/modules.c` opens every module of the
   run directory twice through their library frame
   (`Modules/module_libinit.c`), with `Module_Identify()` giving its name.
+  `probes/exnext-delete.c` deletes each entry `ExNext()` gives, as Delete
+  walks a tree, and expects the whole tree gone; `run-tests.sh` runs it
+  once more on a ramfs in a user namespace, which counts directory
+  positions as CIFS does. Two scans of one lock keep their own positions,
+  and a scan skips entries deleted after it read them ahead.
   Code that several probes share is in `tests/probes/probe.h`, since
   `run-tests.sh` builds every `.c` file there as a probe.
   `probes/windowbox.c` moves and resizes a borderless window without a
@@ -973,7 +986,8 @@ Places where AxRT needs different code than AROS, guarded by `DOPUS_AXRT`:
   once: the emul-handler watches the parent of each watched directory too.
 - `Include/libraries/dopus5.h`, `Library/64bit.c`: file sizes above 2 GiB
   come from the runtime's 64-bit examine data; `join` uses 64-bit sizes.
-- `Modules/play/play_host.c`: playback through `pw-play`.
+- `Modules/play/play_host.c`: playback through `pw-play`, `paplay` or
+  `aplay`, the first two at the volume of the sound event.
 - `Library/config_open.c`: the default lister format hides dot files.
 - `Program/environment.c`, `Program/linux_places_host.c`: the first time on
   Linux the desktop folder becomes the XDG desktop directory, then long

@@ -17,17 +17,26 @@ modify it under the terms of the AROS Public License version 1.1.
 #include <errno.h>
 #include <signal.h>
 #include <spawn.h>
+#include <stdio.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 #include "play_host.h"
 #include "../../Library/linux_host_env.h"
 
-int play_host_start(const char *hostpath)
+int play_host_start(const char *hostpath, int volume)
 {
 	static const char *const players[] = {"pw-play", "paplay", "aplay"};
 	unsigned int num;
-	char **env;
+	char **env, pw_volume[24], pa_volume[24];
 	int ret = -1;
+
+	if (volume < 1 || volume > 64)
+		volume = 64;
+	// pw-play takes a factor (1 is full volume), paplay 0 to 65536; aplay has
+	// no volume. pw-play reads the factor in the locale of the session, where
+	// "0.500" can be 0 (pl_PL), so it gets thousandths with an exponent
+	snprintf(pw_volume, sizeof(pw_volume), "--volume=%de-3", volume * 1000 / 64);
+	snprintf(pa_volume, sizeof(pa_volume), "--volume=%d", volume * 1024);
 
 	// The environment of the session, as for the other programs DOpus
 	// starts: a sanitizer build must not preload its runtime into the player
@@ -35,7 +44,9 @@ int play_host_start(const char *hostpath)
 		return -1;
 	for (num = 0; num < sizeof(players) / sizeof(players[0]); num++)
 	{
-		char *argv[] = {(char *)players[num], (char *)hostpath, 0};
+		char *option = num == 0 ? pw_volume : num == 1 ? pa_volume : NULL;
+		char *argv[] = {
+			(char *)players[num], option ? option : (char *)hostpath, option ? (char *)hostpath : NULL, NULL};
 		pid_t pid;
 
 		if (posix_spawnp(&pid, players[num], 0, 0, argv, env) == 0)

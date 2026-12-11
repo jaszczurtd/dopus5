@@ -28,6 +28,7 @@ For more information on Directory Opus for Windows please see:
 	#include "../Library/linux_window_host.h"
 	#include "linux_session.h"
 	#include "linux_mime.h"
+	#include <dopus/lister_priority.h>
 #endif
 
 #define SNIFFF_SHOW (1 << 0)
@@ -124,8 +125,12 @@ IPC_StartupCode(lister_init, Lister *, lister, static)
 	lister->toolbar_offset = 0;
 
 	// Fix priority
+#ifdef DOPUS_AXRT
+	lister->normal_pri = lister->busy_pri = LISTER_PRI_LINUX;
+#else
 	lister->normal_pri = environment->env->settings.pri_lister[0];
 	lister->busy_pri = environment->env->settings.pri_lister[1];
+#endif
 	SetTaskPri((struct Task *)lister->ipc->proc, lister->normal_pri);
 
 	// Get font to use
@@ -825,8 +830,10 @@ IPC_EntryCode(lister_code)
 				case IPC_PRIORITY:
 
 					// Store priorities
+#ifndef DOPUS_AXRT
 					lister->normal_pri = (short)(IPTR)lmsg->data;
 					lister->busy_pri = (short)lmsg->flags;
+#endif
 
 					// Fix priority
 					lister_fix_priority(lister);

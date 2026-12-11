@@ -3,6 +3,7 @@
 #include "config_environment.h"
 #include "config_linux.h"
 #include "config_native.h"
+#include <dopus/lister_priority.h>
 #include <dopus/lister_spacing.h>
 #include "../../Library/linux_dialog.h"
 #include "../../Library/linux_dialog_host.h"
@@ -112,11 +113,11 @@ struct EnvField
 		MSG_ENVIRONMENT_SUB_ICON_COLOURS, label, MEMBER(field), DIALOG_FIELD_NUMBER, 0, LAST_PEN, VALUE_ICON_PEN, idx, \
 			NULL                                                                                                       \
 	}
-// The font of the icons is one font field: "<name>/<size>"
-#define ICON_FONT_TEXT CONFIG_NATIVE_FONT_TEXT(sizeof(((CFG_ENVR *)0)->font_name[0]))
-#define ICON_COLOURS(idx, fg, bg, style)                                                                   \
-	ICON_COLOUR(MSG_LINUX_FONT_NAME, idx, font_name[idx], 0, ICON_FONT_TEXT - 1, DIALOG_FIELD_FONT, NULL), \
-		ICON_PEN(MSG_PALETTE_FOREGROUND, idx, fg), ICON_PEN(MSG_PALETTE_BACKGROUND, idx, bg),              \
+// A font (of the listers, of the icons) is one font field: "<name>/<size>"
+#define FONT_FIELD_TEXT CONFIG_NATIVE_FONT_TEXT(sizeof(((CFG_ENVR *)0)->font_name[0]))
+#define ICON_COLOURS(idx, fg, bg, style)                                                                    \
+	ICON_COLOUR(MSG_LINUX_FONT_NAME, idx, font_name[idx], 0, FONT_FIELD_TEXT - 1, DIALOG_FIELD_FONT, NULL), \
+		ICON_PEN(MSG_PALETTE_FOREGROUND, idx, fg), ICON_PEN(MSG_PALETTE_BACKGROUND, idx, bg),               \
 		ICON_COLOUR(MSG_FONT_DRAWMODE, idx, style, 0, 3, DIALOG_FIELD_COMBO, icon_font_styles)
 
 extern const UWORD _environment_listeredit_labels[];
@@ -161,8 +162,15 @@ static const UWORD picture_precision[] = {
 
 static const struct EnvField env_fields[] = {
 	CHECK(MSG_ENVIRONMENT_SUB_LISTER_DISPLAY, MSG_LINUX_DESKTOP_FONTS, env_flags, ENVF_LINUX_FONTS),
-	TEXT(MSG_ENVIRONMENT_SUB_LISTER_DISPLAY, MSG_ENVIRONMENT_SCREENMODE_FONT, font_name[FONT_DIRS]),
-	NUMBER(MSG_ENVIRONMENT_SUB_LISTER_DISPLAY, MSG_LINUX_LISTER_FONT_SIZE, font_size[FONT_DIRS], 1, 96),
+	{MSG_ENVIRONMENT_SUB_LISTER_DISPLAY,
+	 MSG_ENVIRONMENT_SCREENMODE_FONT,
+	 MEMBER(font_name[FONT_DIRS]),
+	 DIALOG_FIELD_FONT,
+	 0,
+	 FONT_FIELD_TEXT - 1,
+	 VALUE_DIRECT,
+	 FONT_DIRS,
+	 NULL},
 	TEXT(MSG_ENVIRONMENT_SUB_LISTER_DISPLAY, MSG_ENVIRONMENT_LISTER_STATUS, status_text),
 	CHECK(MSG_ENVIRONMENT_SUB_LISTER_DISPLAY, MSG_ENVIRONMENT_FIELD_TITLES, lister_options, LISTEROPTF_TITLES),
 	INVERTED(MSG_ENVIRONMENT_SUB_LISTER_DISPLAY, MSG_LINUX_FOLDER_ICONS, env_lister_flags, ENVLF_NO_FOLDER_ICONS),
@@ -306,7 +314,8 @@ static const struct EnvField env_fields[] = {
 		  settings.dir_flags,
 		  DIRFLAGS_REREAD_CHANGED),
 	CHECK(MSG_SETTINGS_SUB_DIRECTORIES, MSG_SETTINGS_ENABLE_MUFS, settings.general_flags, GENERALF_ENABLE_MUFS),
-	NUMBER(MSG_SETTINGS_SUB_DIRECTORIES, MSG_SETTINGS_MAX_FILENAME, settings.max_filename, 30, MAX_FILENAME_LEN),
+	// No Maximum Filename Length: every load makes it MAX_FILENAME_LEN
+	// (environment_linux_fixed() in Program/environment.c)
 
 	NUMBER(MSG_ENVIRONMENT_SUB_ICON_LAYOUT, MSG_ENVIRONMENT_ICON_SPACE_X, env_icon_space_x, 1, 9999),
 	NUMBER(MSG_ENVIRONMENT_SUB_ICON_LAYOUT, MSG_ENVIRONMENT_ICON_SPACE_Y, env_icon_space_y, 1, 9999),
@@ -315,7 +324,8 @@ static const struct EnvField env_fields[] = {
 	NUMBER(MSG_ENVIRONMENT_SUB_ICON_LAYOUT, MSG_LINUX_ICON_LABEL_ROWS, env_icon_label_rows, 1, 9),
 	CHECK(MSG_ENVIRONMENT_SUB_ICON_LAYOUT, MSG_ENVIRONMENT_BENIFY, env_flags, ENVF_BENIFY),
 
-	INVERTED(MSG_ENVIRONMENT_SUB_ICONS, MSG_ENVIRONMENT_CACHE_ICONS, desktop_flags, DESKTOPF_NO_CACHE),
+	// No Cache icon images: icon.library 44 of AxRT draws the icons, and the
+	// cache of DOpus stays unused (Library/icon_cache.c)
 	INVERTED(MSG_ENVIRONMENT_SUB_ICONS, MSG_ENVIRONMENT_REMAP_ICONS, desktop_flags, DESKTOPF_NO_REMAP),
 	INVERTED(MSG_ENVIRONMENT_SUB_ICONS, MSG_ENVIRONMENT_BORDERS_ON, desktop_flags, DESKTOPF_NO_BORDERS),
 	CHECK(MSG_ENVIRONMENT_SUB_ICONS, MSG_ENVIRONMENT_FULL_TRANSPARENCY, desktop_flags, DESKTOPF_TRANSPARENCY),
@@ -384,10 +394,18 @@ static const struct EnvField env_fields[] = {
 	NUMBER(MSG_SETTINGS_SUB_MISC, MSG_SETTINGS_MAX_OPENWITH, settings.max_openwith, 0, 100),
 	NUMBER(MSG_SETTINGS_SUB_MISC, MSG_SETTINGS_WHEEL_SCROLL_LINES, env_wheel_scroll_lines, 1, 9999),
 
-	PRIORITY(MSG_SETTINGS_PRI_MAIN, pri_main[0]),
+	// The main process stays below the listers, and they have
+	// LISTER_PRI_LINUX, busy or not (dopus/lister_priority.h)
+	{MSG_SETTINGS_SUB_PRI,
+	 MSG_SETTINGS_PRI_MAIN,
+	 MEMBER(settings.pri_main[0]),
+	 DIALOG_FIELD_NUMBER,
+	 -128,
+	 LISTER_PRI_LINUX - 1,
+	 VALUE_PRIORITY,
+	 0,
+	 NULL},
 	PRIORITY(MSG_LINUX_MAIN_BUSY, pri_main[1]),
-	PRIORITY(MSG_SETTINGS_PRI_LISTER, pri_lister[0]),
-	PRIORITY(MSG_LINUX_LISTER_BUSY, pri_lister[1]),
 
 	NUMBER(MSG_ENVIRONMENT_SUB_PALETTE, MSG_ENVIRONMENT_PALETTE_COUNT, palette_count, 0, 16),
 	USER_COLOUR(0),
@@ -449,7 +467,7 @@ struct EnvForm
 	int palette_fields[ENV_MAX_USER_PENS]; /* 1-based fields of the user pens' colours */
 	char reserved[DIALOG_PLACE_RESERVED_MAX][PLACES_NAME_LEN + 1];
 	const char *reserved_names[DIALOG_PLACE_RESERVED_MAX];
-	char fonts[4][ICON_FONT_TEXT];		  /* font fields, by the kind of font */
+	char fonts[4][FONT_FIELD_TEXT];		  /* font fields, by the kind of font */
 	char font_directory[DOPUS_PATH_SIZE]; /* FONTS: on the host */
 	char work[DOPUS_PATH_SIZE];
 };
@@ -494,26 +512,20 @@ static unsigned int prepare_extras(config_env_data *data, struct EnvEdit *edits)
 			(struct EnvEdit){.kind = ENV_SOUND_VOLUME, .page = sounds, .label = sound->dse_Name, .target.sound = sound};
 	}
 	const char *drives = GetString(locale, MSG_ENVIRONMENT_HIDDEN_DRIVES);
+	// Only the drives hidden on the desktop: it shows no DOS devices on AxRT
+	// (places_shown() in Program/linux_places.c), so the drives hidden while
+	// no disk is in them change nothing. Without desktop_drives[1] that list
+	// stays in the environment as it is (_config_env_update_drives_list())
 	_config_env_build_drive_list(data, 0);
-	if (data->desktop_drives[0] && (data->desktop_drives[1] = Att_NewList(0)))
+	if (data->desktop_drives[0])
 	{
-		for (Att_Node *drive = (Att_Node *)data->desktop_drives[0]->list.lh_Head; drive->node.ln_Succ;
+		_config_env_fix_drive_list(data, DESKTOP_HIDE);
+		for (Att_Node *drive = (Att_Node *)data->desktop_drives[0]->list.lh_Head; drive->node.ln_Succ && count < limit;
 			 drive = (Att_Node *)drive->node.ln_Succ)
-			Att_NewNode(data->desktop_drives[1], drive->node.ln_Name, 0, 0);
-	}
-	for (int which = 0; which < 2; ++which)
-	{
-		Att_List *list = data->desktop_drives[which];
-		if (!list)
-			continue;
-		_config_env_fix_drive_list(data, which ? DESKTOP_HIDE_BAD : DESKTOP_HIDE);
-		for (Att_Node *drive = (Att_Node *)list->list.lh_Head; drive->node.ln_Succ && count < limit;
-			 drive = (Att_Node *)drive->node.ln_Succ)
-			edits[count++] =
-				(struct EnvEdit){.kind = ENV_DRIVE_HIDDEN,
-								 .page = drives,
-								 .label = GetString(locale, which ? MSG_LINUX_DRIVE_HIDE_BAD : MSG_LINUX_DRIVE_HIDE),
-								 .target.drive = drive};
+			edits[count++] = (struct EnvEdit){.kind = ENV_DRIVE_HIDDEN,
+											  .page = drives,
+											  .label = GetString(locale, MSG_LINUX_DRIVE_HIDE),
+											  .target.drive = drive};
 	}
 	if (autostart)
 		edits[count++] = (struct EnvEdit){.kind = ENV_AUTOSTART,
@@ -813,7 +825,7 @@ static DialogHost *open_form(const char *program,
 							 GetString(locale, MSG_CANCEL),
 							 GetString(locale, MSG_LINUX_OTHER_SETTINGS)};
 	struct EnvForm *form_data = AllocVec(sizeof(*form_data), MEMF_CLEAR);
-	int linux_fonts = 0, backgrounds = 0, desktop_popup = 0;
+	int linux_fonts = 0, backgrounds = 0, desktop_popup = 0, frames = 0;
 	int path_count = 0, place_count, default_count;
 	const Att_Node *node;
 	const char **paths = NULL;
@@ -836,6 +848,11 @@ static DialogHost *open_form(const char *program,
 		for (node = (Att_Node *)path_list->list.lh_Head; node->node.ln_Succ; node = (Att_Node *)node->node.ln_Succ)
 			paths[position++] = node->node.ln_Name;
 	}
+
+	// Frames of the Linux Desktop, which comes after Hide Padlock
+	for (unsigned int i = 0; i < FIELD_COUNT; ++i)
+		if (env_fields[i].label == MSG_LINUX_DESKTOP_FRAMES)
+			frames = i + 1;
 
 	for (unsigned int i = 0; i < FIELD_COUNT; ++i)
 	{
@@ -865,7 +882,7 @@ static DialogHost *open_form(const char *program,
 		}
 		if (field->label == MSG_LINUX_DESKTOP_FONTS)
 			linux_fonts = i + 1;
-		else if (field->label == MSG_ENVIRONMENT_SCREENMODE_FONT || field->label == MSG_LINUX_LISTER_FONT_SIZE)
+		else if (field->label == MSG_ENVIRONMENT_SCREENMODE_FONT)
 			out->require_toggle = -linux_fonts;
 		else if (field->label == MSG_ENVIRONMENT_OPTIONS_ENABLE_PATTERN)
 			backgrounds = i + 1;
@@ -875,6 +892,19 @@ static DialogHost *open_form(const char *program,
 			desktop_popup = i + 1;
 		else if (field->label == MSG_ENVIRONMENT_DESKTOP_DEFAULT)
 			out->require_toggle = desktop_popup;
+		else if (field->label == MSG_ENVIRONMENT_HIDE_PADLOCK || field->label == MSG_ENVIRONMENT_VOSTY_ZOOM)
+		{
+			// Only the frames DOpus draws have the padlock and zoom to the
+			// title bar (lister_host_frame() in Program/lister_window.c and
+			// Program/lister.c): off with the frames of the desktop
+			out->require_toggle = -frames;
+			snprintf(form_data->labels[i],
+					 sizeof(form_data->labels[i]),
+					 "%s %s",
+					 out->label,
+					 GetString(locale, MSG_LINUX_DOPUS_FRAMES));
+			out->label = form_data->labels[i];
+		}
 		if (field->encoding >= VALUE_COLOUR_PEN && field->encoding <= VALUE_COLOUR_RGB)
 		{
 			int channel = field->encoding == VALUE_COLOUR_CUSTOM ? field->bit >= (1UL << CUST_PENS) : field->bit;

@@ -372,9 +372,11 @@ with wave.open(sys.argv[1], "wb") as wav:
     wav.writeframes(b"\x80" * 800)
 PY
 audio_player=${TEST_WORK%/files}/bin/pw-play
+# The file comes last, after the volume option
 cat > "$audio_player" <<'EOF'
 #!/bin/sh
-printf '%s\n' "$1" >> "$TEST_WORK/pw-play.log"
+for arg; do file=$arg; done
+printf '%s\n' "$file" >> "$TEST_WORK/pw-play.log"
 EOF
 chmod +x "$audio_player"
 play_video_opened() { grep -Fxq "$P|$P/my clip.mp4" "$OPENED"; }

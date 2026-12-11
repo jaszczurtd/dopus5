@@ -21,25 +21,43 @@
 # Environment writes the environment of the run directory, which has the
 # WBPattern prefs off from the first start (Program/environment.c: the
 # runtime has neither the prefs file nor its editor; with the option on,
-# DOpus ignored its own background pictures). Runs last: the saved
-# environment is the one the next start of the run directory reads.
+# DOpus ignored its own background pictures). The Environment editor has no
+# fields AxRT leaves without effect (Maximum Filename Length, Cache icon
+# images, the drives hidden without a disk, the priorities of the listers);
+# Use on Icon Settings in the classic editor keeps Cache icon images as
+# they are. The font of the listers is one font field in GTK: another size
+# makes a font, which Save writes. The listers keep the highest priority
+# whatever the Environment says (where AxRT maps priorities to nice
+# values). Runs last: the saved environment is the one the next start of
+# the run directory reads.
 # shellcheck source=lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 ENV_FILE=$(realpath -m "$TEST_WORK/../run/DOpus5/Environment/default")
 
-# display_options of an environment file: in its ENVR chunk (CFG_ENVR in
-# Program/dopus_config.h) at offset 1128, after status_text at 1032, the
-# font sizes and a pad
-display_options() {
+# envr <file> <offset> <length> [<hex>]: bytes of the ENVR chunk of an
+# environment file (CFG_ENVR in Program/dopus_config.h) in hex, written
+# first when given
+envr() {
     python3 -c 'import struct, sys
-d = open(sys.argv[1], "rb").read()
+path, at, n = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
+d = bytearray(open(path, "rb").read())
 pos = 12
 while pos + 8 <= len(d):
-    cid, size = d[pos:pos + 4], struct.unpack(">I", d[pos + 4:pos + 8])[0]
-    if cid == b"ENVR" and size >= 1130:
-        print(struct.unpack(">H", d[pos + 8 + 1128:pos + 8 + 1130])[0])
+    cid, size = bytes(d[pos:pos + 4]), struct.unpack(">I", d[pos + 4:pos + 8])[0]
+    if cid == b"ENVR" and size >= at + n:
+        at += pos + 8
+        if len(sys.argv) > 4:
+            d[at:at + n] = bytes.fromhex(sys.argv[4])
+            open(path, "wb").write(d)
+        print(d[at:at + n].hex())
         break
-    pos += 8 + size + (size & 1)' "$1" 2>/dev/null
+    pos += 8 + size + (size & 1)' "$@" 2>/dev/null
+}
+# display_options of an environment file: offset 1128 of ENVR, after
+# status_text at 1032, the font sizes and a pad
+display_options() {
+    local hex
+    hex=$(envr "$1" 1128 2) && [[ -n $hex ]] && echo $((16#$hex))
 }
 saved() { [[ $(stat -c %Y "$ENV_FILE" 2>/dev/null) != "$before" ]]; }
 
@@ -65,11 +83,12 @@ if open_env_editor; then
     # Keep open after a command: off
     xd mousemove $((X + 227)) $((Y + 145)) click 1; pause 0.5
     # Icon Settings (page 8, the list back at its top): Real-time icon
-    # scrolling off, an option of the look the AROS port applies
+    # scrolling off, an option of the look the AROS port applies (the
+    # seventh row of 16 pixels: AxRT has no Cache icon images above it)
     for _ in 1 2 3 4 5 6 7 8 9 10; do env_click "${ENV_PAGES_UP[@]}"; sleep 0.2; done
     pause 1
     xd mousemove $((X + 33)) $((Y + 42 + 16 * 8)) click 1; pause 1.5
-    xd mousemove $((X + 244)) $((Y + 210)) click 1; pause 0.5
+    xd mousemove $((X + 244)) $((Y + 194)) click 1; pause 0.5
     # Save
     env_click 49 "$ENV_BUTTONS_Y"
     wait_until "$(scaled 20)" no_env_editor && r=0
@@ -117,6 +136,61 @@ r=1
 startup_page Escape && [[ ! -e $AUTOSTART ]] && r=0
 alive || r=1
 step "Start at login on and Cancel write nothing" $r
+
+# The Environment editor in GTK has no Maximum Filename Length (every load
+# makes it 256), no Cache icon images (icon.library 44 of AxRT draws the
+# icons) and no list of the drives hidden while no disk is in them (the
+# desktop shows no DOS devices): the request DOpus sends to the dialog
+# helper, which a wrapper of the helper copies to a file, names the drives
+# hidden on the desktop, but none of those. The helper keeps its process
+# (exec) and gets the request through tee
+HELPER=$(realpath -m "$TEST_WORK/../run/DOpus5")/dopus-dialog
+REQUEST=$TEST_WORK/environment-request.txt
+r=1
+if [[ -x $HELPER ]] && mv "$HELPER" "$HELPER.real"; then
+    printf '#!/bin/bash\nexec "%s.real" "$@" < <(exec tee "%s")\n' "$HELPER" "$REQUEST" > "$HELPER"
+    chmod +x "$HELPER"
+    screen_menu 158 186 96
+    if wait_until "$(scaled 20)" gtk_env_editor > /dev/null; then
+        pause 2
+        wait_until "$(scaled 5)" focus_gtk_window "$(gtk_env_editor)" && xd key Escape
+        wait_until "$(scaled 20)" no_env_editor && grep -q '^label Hide ' "$REQUEST" &&
+            ! grep -Eq '^label (M_aximum Filename Length|Cache icon images|Hide when there is no recognised disk)' \
+                "$REQUEST" && r=0
+    fi
+    mv "$HELPER.real" "$HELPER"
+fi
+alive || r=1
+step "Environment in GTK: no Maximum Filename Length, Cache icon images or drives hidden without a disk" $r \
+    "($(grep -c '^label' "$REQUEST" 2>/dev/null) fields)"
+# field_of <label>: the lines of a field of that request after its label
+field_of() { awk -v l="label $1" '$0 == l { on = 1; next } on { print } on && /^field / { exit }' "$REQUEST"; }
+# The font of the listers is one font field (12), off while the fonts of
+# the Linux desktop (the first field) are on, and no field of its size
+r=1
+[[ $(field_of _Font: | sed -n '1p;$p' | cut -d' ' -f1-2 | tr '\n' ' ') == 'require-toggle -1 field 12 ' ]] &&
+    ! grep -q '^label Font si_ze' "$REQUEST" && r=0
+step "Environment in GTK: the font of the listers is one font field, off with the fonts of the Linux desktop" $r \
+    "($(field_of _Font: | tr '\n' ' '))"
+# The Priority page: the listers always have the highest priority
+# (LISTER_PRI_LINUX, 19), so no fields of theirs, and the main process at
+# most one below
+r=1
+field_of '_Main priority' | grep -q '^field 2 -128 18 ' &&
+    ! grep -Eq '^label (_Listers|Lister priority when busy)$' "$REQUEST" && r=0
+step "Environment in GTK: no priority of the listers, the main priority at most 18" $r \
+    "($(field_of '_Main priority' | tr '\n' ' '))"
+# Hide Padlock and Window Zooms to Title Bar, which only the frames of DOpus
+# have: off while Frames of the Linux Desktop is on, and the label says why
+frames=$(awk '/^field / { n++ } $0 == "label F_rames of the Linux Desktop" { print n + 1; exit }' "$REQUEST")
+r=1
+if [[ -n $frames ]] &&
+    field_of '_Hide Padlock In Lister Title (DOpus frames only)' | grep -qx "require-toggle -$frames" &&
+    field_of 'Window _Zooms to Title Bar (DOpus frames only)' | grep -qx "require-toggle -$frames"; then
+    r=0
+fi
+step "Environment in GTK: Hide Padlock and Window Zooms to Title Bar off with the frames of the desktop" $r \
+    "(frames field ${frames:-?}: $(grep -A1 -E '^label .*(Padlock|Zooms)' "$REQUEST" | tr '\n' ' '))"
 
 # The Lister Colours page of the Environment editor in GTK
 # (Modules/configopus/config_environment_native.c, the pens of
@@ -263,9 +337,9 @@ fi
 # call 32 bits wide the list wrote through a pointer cut to its low half and
 # DOpus died. The same file type opens again afterwards: the list cleared its
 # editor. Positions from the window corners
-# the directory resolved, not the helper: in the run directory of a system
-# installation (run-dopus) the helper is a link into the installation
-HELPER=$(realpath -m "$TEST_WORK/../run/DOpus5")/dopus-dialog
+# the directory resolved, not the helper (HELPER above): in the run
+# directory of a system installation (run-dopus) the helper is a link into
+# the installation
 classic_ft_list() { axrt_window_named 'File Types'; }
 classic_ft_editor() { axrt_window_named 'All, Directories'; }
 no_classic_ft_list() { [[ -z $(classic_ft_list) ]]; }
@@ -333,5 +407,178 @@ r=1; [[ -n $opts ]] && (((opts & (1 << 8)) == 0)) && r=0
 step "the saved environment has the WBPattern prefs off" $r "(display_options ${opts:-?})"
 r=1; [[ -n $opts ]] && (((opts & (1 << 10)) == 0)) && r=0
 step "Real-time icon scrolling turned off stays off after loading the environment again" $r "(display_options ${opts:-?})"
+
+# The Icon Settings page of the classic editor on AxRT has no Cache icon
+# images: the environment loaded with the cache off (DESKTOPF_NO_CACHE, bit
+# 1 of desktop_flags, offset 2134 of ENVR) keeps it off after Use on that
+# page, DOpus asks for no restart, and Settings/Save Environment writes the
+# flag back. no_cache <file> [on|off]: the flag in the file, changed first
+no_cache() {
+    local hex flags
+    hex=$(envr "$1" 2134 4) && [[ -n $hex ]] || return 1
+    flags=$((16#$hex))
+    if [[ -n $2 ]]; then
+        if [[ $2 == on ]]; then flags=$((flags | 2)); else flags=$((flags & ~2)); fi
+        envr "$1" 2134 4 "$(printf %08x "$flags")" > /dev/null || return 1
+    fi
+    echo $((flags >> 1 & 1))
+}
+r=1; restart=
+if [[ $(no_cache "$ENV_FILE" on) == 1 ]]; then
+    dopus_cmd "+LoadEnvironment $(aros_path "$ENV_FILE")"
+    wait_screen "$(scaled 30)" 2
+    if open_env_editor; then
+        env_page 8
+        env_click 239 "$ENV_BUTTONS_Y"
+        if wait_until "$(scaled 20)" no_env_editor; then
+            pause 3
+            restart=$(dialog_window)
+            before=$(stat -c %Y "$ENV_FILE" 2>/dev/null)
+            sleep 1.1
+            [[ -z $restart ]] && screen_menu 158 196 265 && wait_until "$(scaled 20)" saved &&
+                [[ $(no_cache "$ENV_FILE") == 1 ]] && r=0
+        fi
+    fi
+fi
+if [[ -n $restart ]] && focus_gtk_window "$restart"; then
+    xd key Return
+    pause 1
+fi
+no_cache "$ENV_FILE" off > /dev/null
+alive || r=1
+step "classic editor: Use on Icon Settings keeps Cache icon images off and asks for no restart" $r \
+    "(restart requester: ${restart:-none})"
+
+# Two steps on a changed environment file, which comes back afterwards
+cp "$ENV_FILE" "$TEST_WORK/environment-saved"
+restore_environment() {
+    cp "$TEST_WORK/environment-saved" "$ENV_FILE"
+    dopus_cmd "+LoadEnvironment $(aros_path "$ENV_FILE")"
+    wait_screen "$(scaled 30)" 2
+}
+
+# The font of the listers in GTK, with the fonts of the Linux desktop off:
+# the font field (Alt+F on Lister Display, the first page) starts at the
+# font of the desktop, which the chooser lists; another size makes an
+# outline font of AxRT in FONTS: (USERSYS/Fonts of the run directory), and
+# Save writes its name and size into the environment (font_name[1] at
+# offset 392 of ENVR, font_size[1] at 1113). The editor has no Cache icon
+# images: that Save keeps the flag as the file had it (on, no_cache above).
+# lister_font <file>: that font as "<name>/<size>"
+FONT_DIR=$(realpath -m "$TEST_WORK/../run/USERSYS/Fonts")
+lister_font() {
+    local name size
+    name=$(envr "$1" 392 80) && size=$(envr "$1" 1113 1) && [[ -n $size ]] || return 1
+    printf '%s/%d\n' "$(perl -e 'print pack("H*", $ARGV[0]) =~ s/\0.*//sr' "$name")" "$((16#$size))"
+}
+font_dialog() {
+    local window
+    window=$(xd search --onlyvisible --name '^_?Font:?$' 2>/dev/null | head -n 1)
+    [[ -n $window ]] && printf '%s\n' "$window"
+}
+no_font_dialog() { [[ -z $(font_dialog) ]]; }
+r=1 font= cache=
+hex=$(printf %s 'Linux Desktop.font' | od -An -v -tx1 | tr -d ' \n')
+if envr "$ENV_FILE" 392 80 "$hex$(printf '%0*d' $((160 - ${#hex})) 0)" > /dev/null &&
+    envr "$ENV_FILE" 1113 1 0d > /dev/null && [[ $(no_cache "$ENV_FILE" on) == 1 ]]; then
+    dopus_cmd "+LoadEnvironment $(aros_path "$ENV_FILE")"
+    wait_screen "$(scaled 30)" 2
+    screen_menu 158 186 96
+    if wait_until "$(scaled 20)" gtk_env_editor > /dev/null; then
+        pause 2
+        editor=$(gtk_env_editor)
+        if focus_gtk_window "$editor"; then
+            eval "$(window_shell "$editor")"
+            xd key alt+f; pause 1
+            [[ -n $(font_dialog) ]] || xd key space
+            if wait_until 5 font_dialog > /dev/null && focus_gtk_window "$(font_dialog)"; then
+                # The size after the search, the list, the preview and the slider
+                xd key Tab Tab Tab Tab; pause 0.3
+                xd key ctrl+a; xd type 20; xd key Tab; pause 0.3
+                xd key alt+s
+                wait_until 5 no_font_dialog
+            fi
+            before=$(stat -c %Y "$ENV_FILE" 2>/dev/null)
+            sleep 1.1
+            focus_gtk_window "$editor" && xd key alt+s
+            wait_until "$(scaled 20)" no_env_editor && wait_until "$(scaled 20)" saved && cache=$(no_cache "$ENV_FILE")
+            font=$(lister_font "$ENV_FILE")
+            name=${font%/*}
+            [[ $font =~ ^[^/]+\.font/[0-9]+$ && $font != 'Linux Desktop.font/13' &&
+                $(od -An -tx1 -N4 "$FONT_DIR/$name" 2>/dev/null | tr -d ' \n') == 0f030000 &&
+                -s $FONT_DIR/${name%.font}.otag ]] && r=0
+        fi
+    fi
+fi
+if [[ -n $(gtk_env_editor) ]] && focus_gtk_window "$(gtk_env_editor)"; then
+    xd key Escape
+    wait_until "$(scaled 20)" no_env_editor
+fi
+restore_environment
+alive || r=1
+step "Environment in GTK: another size in the font field of the listers makes a font and Save writes it" $r \
+    "(${font:-no font})"
+r=1; [[ $cache == 1 ]] && r=0
+step "Environment in GTK: Save keeps Cache icon images, which the editor does not show, as the file had it" $r \
+    "(cache off in the file after Save: ${cache:-not saved})"
+
+# The search field of the editor in GTK (under the list of pages, Ctrl+F):
+# "keep open" leaves the page with Keep open after a command, so its key
+# (Alt+K, which a hidden page does not take) turns it over, and Save
+# writes it (ENVF_TERMINAL_CLOSE, bit 30 of env_flags at offset 2110)
+r=1 flags=$(envr "$ENV_FILE" 2110 4) saved_flags=
+screen_menu 158 186 96
+if [[ -n $flags ]] && wait_until "$(scaled 20)" gtk_env_editor > /dev/null; then
+    pause 2
+    if focus_gtk_window "$(gtk_env_editor)"; then
+        xd key ctrl+f; pause 0.3
+        xd type 'keep open'; pause 1
+        xd key alt+k; pause 0.5
+        before=$(stat -c %Y "$ENV_FILE" 2>/dev/null)
+        sleep 1.1
+        xd key alt+s
+        wait_until "$(scaled 20)" no_env_editor && wait_until "$(scaled 20)" saved &&
+            saved_flags=$(envr "$ENV_FILE" 2110 4)
+        [[ -n $saved_flags ]] && (((16#$flags ^ 16#$saved_flags) == 1 << 30)) && r=0
+    fi
+fi
+if [[ -n $(gtk_env_editor) ]] && focus_gtk_window "$(gtk_env_editor)"; then
+    xd key Escape Escape
+    wait_until "$(scaled 20)" no_env_editor
+fi
+restore_environment
+alive || r=1
+step "Environment in GTK: the search finds Keep open after a command on its page" $r \
+    "(env_flags $flags -> ${saved_flags:-not saved})"
+
+# The listers have the highest priority (LISTER_PRI_LINUX), whatever the
+# Environment says: with priorities below 0 for the main process (-3) and
+# the listers (-5, busy -7; settings.pri_main at offset 3288 of ENVR,
+# pri_lister at 3290), AxRT makes a thread (the main process) 3 nicer and
+# leaves the threads of the listers (dopus_lister) as they started. AxRT
+# maps priorities below 0 to nice values only when RLIMIT_NICE lets a
+# thread come back (exec_hostpri.c of AxRT), which a user of Mint or Debian
+# does not have by default; then the step is skipped
+base=$(nice)
+limit=$(awk '/^Max nice priority/ { print $4 }' "/proc/$DOPUS_PID/limits" 2>/dev/null)
+thread_nices() { ps -L -o ni=,comm= -p "$DOPUS_PID" | awk -v t="$1" '$2 == t { print $1 }'; }
+listers=$(thread_nices dopus_lister | wc -l)
+if [[ $limit != unlimited ]] && ((${limit:-0} < 20 - base)); then
+    echo "SKIP the listers at the highest priority: RLIMIT_NICE ${limit:-?}, AxRT keeps nice values as they are"
+elif ((listers == 0)); then
+    echo "SKIP the listers at the highest priority: no lister open"
+else
+    r=1
+    if envr "$ENV_FILE" 3288 4 fd00fbf9 > /dev/null; then
+        dopus_cmd "+LoadEnvironment $(aros_path "$ENV_FILE")"
+        wait_screen "$(scaled 30)" 2
+        nicer() { ps -L -o ni= -p "$DOPUS_PID" | grep -qx " *$((base + 3))"; }
+        wait_until "$(scaled 10)" nicer && [[ -z $(thread_nices dopus_lister | grep -vx " *$base") ]] && r=0
+    fi
+    details="(nice of the listers: $(thread_nices dopus_lister | tr -s ' \n' ' '))"
+    restore_environment
+    alive || r=1
+    step "the listers keep the highest priority with priorities below 0 in the Environment" $r "$details"
+fi
 
 finish gui-environment

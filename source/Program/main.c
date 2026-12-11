@@ -33,6 +33,7 @@ For more information on Directory Opus for Windows please see:
 #include "linux_session.h"
 #ifdef DOPUS_AXRT
 	#include "linux_session_host.h"
+	#include <dopus/lister_priority.h>
 #endif
 #include "eliza.h"
 //#include "scripts.h"
@@ -872,7 +873,11 @@ void startup_process_args(int argc, char **argv)
 	{
 		// Tool priority
 		if ((ptr = FindToolType((APTR)arg_array, "TOOLPRI")))
+#ifdef DOPUS_AXRT
+			SetTaskPri((struct Task *)main_proc, BELOW_LISTER_PRI(atoi(ptr)));
+#else
 			SetTaskPri((struct Task *)main_proc, atoi(ptr));
+#endif
 
 		// Commodity priority
 		if ((ptr = FindToolType((APTR)arg_array, "CX_PRIORITY")))

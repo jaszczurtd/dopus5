@@ -303,6 +303,12 @@ unsigned long LIBFUNC L_Config_Environment(REG(a0, Cfg_Environment *env),
 		for (a = 0; _environment_iconsettings_labels[a]; a++)
 		{
 			char buf[40], *ptr;
+	#ifdef DOPUS_AXRT
+			// Not Cache icon images: icon.library 44 of AxRT draws the icons
+			// and the cache of DOpus stays unused (Library/icon_cache.c)
+			if (a == 0)
+				continue;
+	#endif
 			strcpy(buf, GetString(locale, _environment_iconsettings_labels[a]));
 			for (ptr = buf; *ptr; ptr++)
 			{
@@ -2529,7 +2535,9 @@ void _config_env_set(config_env_data *data, short option)
 		//			SetGadgetValue(data->option_list,GAD_SETTINGS_EXPAND_PATHS,data->config->settings.dir_flags&DIRFLAGS_EXPANDPATHS);
 		SetGadgetValue(
 			data->option_list, GAD_SETTINGS_ENABLE_MUFS, data->config->settings.general_flags & GENERALF_ENABLE_MUFS);
+#ifndef DOPUS_AXRT
 		SetGadgetValue(data->option_list, GAD_SETTINGS_MAX_FILENAME, (ULONG)data->config->settings.max_filename);
+#endif
 		break;
 
 	// Date
@@ -2601,8 +2609,10 @@ void _config_env_set(config_env_data *data, short option)
 	case ENVIRONMENT_PRI:
 		SetGadgetValue(data->option_list, GAD_SETTINGS_PRI_MAIN, data->config->settings.pri_main[0]);
 		SetGadgetValue(data->option_list, GAD_SETTINGS_PRI_MAIN_BUSY, data->config->settings.pri_main[1]);
+#ifndef DOPUS_AXRT
 		SetGadgetValue(data->option_list, GAD_SETTINGS_PRI_LISTER, data->config->settings.pri_lister[0]);
 		SetGadgetValue(data->option_list, GAD_SETTINGS_PRI_LISTER_BUSY, data->config->settings.pri_lister[1]);
+#endif
 		break;
 
 	// Path list
@@ -3021,7 +3031,12 @@ void _config_env_store(config_env_data *data, short option)
 			Att_Node *node;
 
 			// Initialise flags
+#ifdef DOPUS_AXRT
+			// Cache icon images is not in the list: its flag stays
+			data->config->desktop_flags &= DESKTOPF_NO_CACHE;
+#else
 			data->config->desktop_flags = 0;
+#endif
 			data->config->display_options &= ~(DISPOPTF_ICON_POS | DISPOPTF_REMOPUSPOS | DISPOPTF_REALTIME_SCROLL);
 			data->config->settings.icon_flags = 0;
 
@@ -3183,11 +3198,13 @@ void _config_env_store(config_env_data *data, short option)
 		*/
 		if (GetGadgetValue(data->option_list, GAD_SETTINGS_ENABLE_MUFS))
 			data->config->settings.general_flags |= GENERALF_ENABLE_MUFS;
+#ifndef DOPUS_AXRT
 		data->config->settings.max_filename = GetGadgetValue(data->option_list, GAD_SETTINGS_MAX_FILENAME);
 		if (data->config->settings.max_filename < 30)
 			data->config->settings.max_filename = 30;
 		else if (data->config->settings.max_filename > MAX_FILENAME_LEN)
 			data->config->settings.max_filename = MAX_FILENAME_LEN;
+#endif
 		break;
 
 	// Date
@@ -3248,8 +3265,10 @@ void _config_env_store(config_env_data *data, short option)
 	case ENVIRONMENT_PRI:
 		data->config->settings.pri_main[0] = GetGadgetValue(data->option_list, GAD_SETTINGS_PRI_MAIN);
 		data->config->settings.pri_main[1] = GetGadgetValue(data->option_list, GAD_SETTINGS_PRI_MAIN_BUSY);
+#ifndef DOPUS_AXRT
 		data->config->settings.pri_lister[0] = GetGadgetValue(data->option_list, GAD_SETTINGS_PRI_LISTER);
 		data->config->settings.pri_lister[1] = GetGadgetValue(data->option_list, GAD_SETTINGS_PRI_LISTER_BUSY);
+#endif
 		break;
 
 	// Path list

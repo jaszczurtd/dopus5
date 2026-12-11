@@ -64,6 +64,8 @@ struct FormField
 	GPtrArray *reserved; /* place list: names only for their own entry ("NAME:") */
 	char *font_description; /* font field: the font it started with (Pango) */
 	GtkWidget *input, *container, *browse, *entry, *dir_entry;
+	GtkWidget *grid; /* the grid of its page and its row there, shared by */
+	int row;		 /* the fields of a row with a pen */
 };
 
 static struct
@@ -2854,6 +2856,96 @@ static void wrap_pen_label(GtkWidget *label)
 	gtk_label_set_line_wrap_mode(GTK_LABEL(label), PANGO_WRAP_WORD_CHAR);
 }
 
+/* The search field of a form with pages, under the list of pages (Ctrl+F):
+   a page stays when its name or a label on it has the text, and on it the
+   rows whose labels have it, or all of them when the name has it. Neither
+   case nor the mark of a key counts */
+static gboolean form_text_has(const char *text, const char *needle)
+{
+	char *shown = to_utf8(text), *plain = unmarked(shown), *folded = g_utf8_casefold(plain, -1);
+	gboolean found = strstr(folded, needle) != NULL;
+
+	g_free(folded);
+	g_free(plain);
+	g_free(shown);
+	return found;
+}
+
+/* The row of a grid shown or not; a widget the form hides stays hidden */
+static void show_form_row(GtkWidget *grid, int row, gboolean shown)
+{
+	GList *children = gtk_container_get_children(GTK_CONTAINER(grid));
+
+	for (GList *child = children; child; child = child->next)
+	{
+		int top;
+		gtk_container_child_get(GTK_CONTAINER(grid), child->data, "top-attach", &top, NULL);
+		if (top != row)
+			continue;
+		gpointer before = g_object_get_data(child->data, "form-shown");
+		if (!before)
+		{
+			before = GINT_TO_POINTER(gtk_widget_get_visible(child->data) ? 2 : 1);
+			g_object_set_data(child->data, "form-shown", before);
+		}
+		gtk_widget_set_visible(child->data, shown && GPOINTER_TO_INT(before) == 2);
+	}
+	g_list_free(children);
+}
+
+/* The entry of the list of pages for a field: its page, or the notebook of
+   its tab */
+static GtkWidget *form_page(const struct FormField *field)
+{
+	GtkWidget *parent = gtk_widget_get_parent(field->container);
+	return GTK_IS_NOTEBOOK(parent) ? parent : field->container;
+}
+
+static void search_form(GtkSearchEntry *entry, gpointer data)
+{
+	char *needle = g_utf8_casefold(gtk_entry_get_text(GTK_ENTRY(entry)), -1);
+	gboolean shown[DIALOG_FORM_FIELDS_MAX];
+	GtkWidget *first = NULL;
+
+	(void)data;
+	for (unsigned int i = 0; i < req.field_count; ++i)
+		shown[i] = !*needle || form_text_has(req.fields[i].page, needle) || form_text_has(req.fields[i].label, needle);
+	g_free(needle);
+	for (unsigned int i = 0; i < req.field_count; ++i)
+	{
+		const struct FormField *field = req.fields + i;
+		gboolean row_shown = FALSE;
+		for (unsigned int j = 0; j < req.field_count; ++j)
+			if (req.fields[j].grid == field->grid && req.fields[j].row == field->row)
+				row_shown |= shown[j];
+		show_form_row(field->grid, field->row, row_shown);
+		gtk_widget_set_visible(field->container, FALSE);
+		gtk_widget_set_visible(form_page(field), FALSE);
+	}
+	for (unsigned int i = 0; i < req.field_count; ++i)
+		if (shown[i])
+		{
+			GtkWidget *page = form_page(req.fields + i);
+			gtk_widget_set_visible(req.fields[i].container, TRUE);
+			gtk_widget_set_visible(page, TRUE);
+			if (!first)
+				first = page;
+		}
+	GtkWidget *visible = gtk_stack_get_visible_child(GTK_STACK(form_stack));
+	if (first && (!visible || !gtk_widget_get_visible(visible)))
+		gtk_stack_set_visible_child(GTK_STACK(form_stack), first);
+}
+
+static gboolean form_search_key(GtkWidget *widget, GdkEventKey *event, gpointer search)
+{
+	(void)widget;
+	if ((event->state & gtk_accelerator_get_default_mod_mask()) != GDK_CONTROL_MASK ||
+		gdk_keyval_to_lower(event->keyval) != GDK_KEY_f)
+		return FALSE;
+	gtk_widget_grab_focus(search);
+	return TRUE;
+}
+
 static GtkWidget *build_form(const char *title)
 {
 	GtkWidget *root = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
@@ -2888,8 +2980,26 @@ static GtkWidget *build_form(const char *title)
 		g_free(text);
 	}
 	gtk_box_pack_start(content, root, TRUE, TRUE, 0);
-	gtk_box_pack_start(GTK_BOX(root), page_list, FALSE, TRUE, 0);
-	gtk_widget_set_no_show_all(page_list, !paged);
+	GtkWidget *side = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+	gtk_box_pack_start(GTK_BOX(side), page_list, TRUE, TRUE, 0);
+	if (paged)
+	{
+		GtkWidget *search = gtk_search_entry_new();
+		gtk_entry_set_placeholder_text(GTK_ENTRY(search), "Search (Ctrl+F)");
+		// As wide as the list of pages, which keeps its width: an entry asks
+		// for 150 pixels by default
+		gtk_entry_set_width_chars(GTK_ENTRY(search), 10);
+		atk_object_set_name(gtk_widget_get_accessible(search), "Search the settings");
+		gtk_widget_set_margin_start(search, 6);
+		gtk_widget_set_margin_end(search, 6);
+		gtk_widget_set_margin_top(search, 6);
+		gtk_widget_set_margin_bottom(search, 6);
+		gtk_box_pack_end(GTK_BOX(side), search, FALSE, FALSE, 0);
+		g_signal_connect(search, "search-changed", G_CALLBACK(search_form), NULL);
+		g_signal_connect(dialog, "key-press-event", G_CALLBACK(form_search_key), search);
+	}
+	gtk_box_pack_start(GTK_BOX(root), side, FALSE, TRUE, 0);
+	gtk_widget_set_no_show_all(side, !paged);
 	gtk_box_pack_start(GTK_BOX(root), stack, TRUE, TRUE, 0);
 
 	take_form_keys();
@@ -2930,6 +3040,8 @@ static GtkWidget *build_form(const char *title)
 		}
 
 		field->container = scroll;
+		field->grid = grid;
+		field->row = row;
 		if (!column)
 			pen_row = starts_pen_row(i);
 		if (field->kind == DIALOG_FIELD_LIST)

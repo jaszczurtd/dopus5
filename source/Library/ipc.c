@@ -24,6 +24,9 @@ For more information on Directory Opus for Windows please see:
 */
 
 #include "dopuslib.h"
+#ifdef DOPUS_AXRT
+	#include <dopus/lister_priority.h>
+#endif
 
 void ipc_remove_list(IPCData *ipc);
 
@@ -80,6 +83,12 @@ int LIBFUNC L_IPC_Launch(REG(a0, struct ListLock *list),
 	tags[3].ti_Data = IPCM_STACK(stack);
 	tags[4].ti_Tag = NP_Priority;
 	tags[4].ti_Data = 0;
+#ifdef DOPUS_AXRT
+	// A process a lister or its locker starts (a function, a progress
+	// window, a requester) gets their priority (dopus/lister_priority.h)
+	if (FindTask(0)->tc_Node.ln_Pri == LISTER_PRI_LINUX)
+		tags[4].ti_Data = LISTER_PRI_LINUX;
+#endif
 
 #if defined(__MORPHOS__)
 	// All Dopus5 code is compiled PPC on MorphOS, and IPC entry points are

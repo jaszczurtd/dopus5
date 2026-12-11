@@ -1937,7 +1937,9 @@ const ObjectDef _config_environment_objects[] =
 						 GAD_SETTINGS_ENABLE_MUFS,
 						 _environment_relative_taglist},
 
-						// Max filename length
+#ifndef DOPUS_AXRT
+						// Max filename length (on Linux every load makes it
+						// MAX_FILENAME_LEN, Program/environment.c)
 						{OD_GADGET,
 						 INTEGER_KIND,
 						 {4, 9, 5, 1},
@@ -1946,6 +1948,7 @@ const ObjectDef _config_environment_objects[] =
 						 PLACETEXT_RIGHT,
 						 GAD_SETTINGS_MAX_FILENAME,
 						 _environment_max_openwith_taglist},
+#endif
 
 						{OD_END}},
 
@@ -2237,7 +2240,9 @@ const ObjectDef _config_environment_objects[] =
 						 GAD_SETTINGS_PRI_MAIN_BUSY,
 						 _environment_priority_taglist},
 
-						// Lister priority
+#ifndef DOPUS_AXRT
+						// Lister priority (on Linux always LISTER_PRI_LINUX,
+						// dopus/lister_priority.h)
 						{OD_GADGET,
 						 INTEGER_KIND,
 						 {18, 5, 6, 1},
@@ -2256,6 +2261,7 @@ const ObjectDef _config_environment_objects[] =
 						 PLACETEXT_LEFT,
 						 GAD_SETTINGS_PRI_LISTER_BUSY,
 						 _environment_priority_taglist},
+#endif
 
 						{OD_END}},
 

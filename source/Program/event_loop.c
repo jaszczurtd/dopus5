@@ -26,6 +26,7 @@ For more information on Directory Opus for Windows please see:
 #include "dopus.h"
 #ifdef DOPUS_AXRT
 	#include "linux_thumbnail_host.h"
+	#include <dopus/lister_priority.h>
 #endif
 
 #define DELETE_TIMER 300
@@ -421,7 +422,11 @@ void event_loop()
 
 			// Change priority
 			case IPC_PRIORITY:
+#ifdef DOPUS_AXRT
+				SetTaskPri(FindTask(0), BELOW_LISTER_PRI((long)ipc_msg->data));
+#else
 				SetTaskPri(FindTask(0), (long)ipc_msg->data);
+#endif
 				break;
 
 			// Backfill pattern has changed

@@ -682,6 +682,27 @@ if want probes; then
         record "probe mounts: type, device and mount point as findmnt shows them" $status
         echo "$([[ $status == 0 ]] && echo PASS || echo FAIL) probe mounts"
     fi
+    # ExNext while the scan deletes, on a file system that counts directory
+    # positions as CIFS does (AxRT 096): probes/exnext-delete.c on a ramfs,
+    # in a user and mount namespace of its own. Root in it mounts the ramfs;
+    # the probe runs as the user again in a nested namespace, since AxRT
+    # does not start as root of a namespace
+    if [[ -x $work/probes/exnext-delete ]]; then
+        ramfs=$TEST_WORK/exnext-ramfs
+        mkdir -p "$ramfs"
+        as_user=(unshare --user --map-user="$(id -u)" --map-group="$(id -g)")
+        if unshare -r -m sh -c 'mount -t ramfs none "$1" && shift && exec "$@" true' sh "$ramfs" "${as_user[@]}" 2> /dev/null; then
+            (cd "$run" && LD_LIBRARY_PATH=$run/lib META_DIR=ROOT:${TEST_WORK#/}/meta EXNEXT_DIR=ROOT:${ramfs#/} \
+                timeout 120 unshare -r -m sh -c 'mount -t ramfs none "$1" && shift && exec "$@"' sh "$ramfs" \
+                "${as_user[@]}" "$work/probes/exnext-delete") > "$logs/probe-exnext-delete-ramfs.log" 2>&1 < /dev/null
+            status=0
+            grep -q "^result: PASS" "$logs/probe-exnext-delete-ramfs.log" || status=1
+            record "probe exnext-delete: a deleting scan empties a directory on a ramfs" $status
+            echo "$([[ $status == 0 ]] && echo PASS || echo FAIL) probe exnext-delete on a ramfs"
+        else
+            echo "SKIP probe exnext-delete on a ramfs: no mount in a user namespace"
+        fi
+    fi
     # Dialogs of the Linux desktop for simple requesters (Library/linux_dialog.c,
     # its helper DOpus5/dopus-dialog, AxRT 075 _AXRT_WINDOW): probes/dialogs.c
     # opens dopus5.library with the window frames of the Linux desktop on and
@@ -894,6 +915,20 @@ if want probes; then
     fi
     record "probe launch-host" $status
     echo "$([[ $status == 0 ]] && echo PASS || echo FAIL) probe launch-host"
+
+    # sounds through the Linux audio server: the arguments of the players,
+    # with the volume of the sound, host code
+    if gcc -O2 -g -Wall -I"$repo/source/Modules/play" "$tests/play-host.c" "$repo/source/Modules/play/play_host.c" \
+        "$repo/source/Library/linux_host_env.c" -o "$work/probes/play-host" > "$logs/probe-play-host-build.log" 2>&1; then
+        "$work/probes/play-host" "$work" > "$logs/probe-play-host.log" 2>&1 < /dev/null
+        grep -q "^result: PASS" "$logs/probe-play-host.log"
+        status=$?
+        grep '^FAIL' "$logs/probe-play-host.log"
+    else
+        status=1
+    fi
+    record "probe play-host" $status
+    echo "$([[ $status == 0 ]] && echo PASS || echo FAIL) probe play-host"
 
     # applications for Open With and the XDG desktop directory, host code
     if gcc -O2 -g -Wall -I"$repo/source/Program" -I"$repo/source/Library" "$tests/apps-host.c" "$repo/source/Program/linux_apps_host.c" \

@@ -208,8 +208,9 @@ static BOOL play_host_path(const char *file, char *buf, int size)
 	return ok;
 }
 
-// Play through the Linux audio server; -1 if that is not possible
-static short play_host_file(play_data *data)
+// Play through the Linux audio server at volume (1 to 64); -1 if that is
+// not possible
+static short play_host_file(play_data *data, short volume)
 {
 	struct Task *waiter;
 	char *path;
@@ -217,7 +218,7 @@ static short play_host_file(play_data *data)
 
 	if (!(path = AllocVec(1024, 0)))
 		return -1;
-	if (!play_host_path(data->file, path, 1024) || (data->host_pid = play_host_start(path)) <= 0)
+	if (!play_host_path(data->file, path, 1024) || (data->host_pid = play_host_start(path, volume)) <= 0)
 	{
 		data->host_pid = 0;
 		FreeVec(path);
@@ -289,7 +290,7 @@ BOOL play_file(play_data *data)
 	{
 		short res;
 
-		if ((res = play_host_file(data)) >= 0)
+		if ((res = play_host_file(data, volume)) >= 0)
 			return (BOOL)res;
 	}
 #endif
