@@ -28,6 +28,9 @@ For more information on Directory Opus for Windows please see:
 #endif
 
 #include "dopuslib.h"
+#ifdef DOPUS_AXRT
+	#include "linux_scrollbar_theme.h"
+#endif
 #include "boopsi.h"
 
 // Initialise a BOOPSI class
@@ -88,6 +91,44 @@ void class_free(Class *cl)
 	}
 }
 
+#ifdef DOPUS_AXRT
+enum { SCROLL_SKIN_UNKNOWN, SCROLL_SKIN_AXRT, SCROLL_SKIN_GTK, SCROLL_SKIN_GTK_ARROWS };
+
+static int scroll_skin = SCROLL_SKIN_UNKNOWN;
+
+// The skin of the window decorator: the skin of AxRT has arrows apart from
+// the bar; a skin with the scroll bars of the GTK theme (dopus-dialog
+// --scrollbar-theme, linux_scrollbar_theme.c) fills the border with the bar
+// and has arrows only when its System/Config says so
+static int scroll_bar_skin(void)
+{
+	int skin = DOPUS_ATOMIC_LOAD(scroll_skin);
+	char line[256];
+	BPTR file;
+
+	if (skin != SCROLL_SKIN_UNKNOWN)
+		return skin;
+	skin = SCROLL_SKIN_AXRT;
+	if ((file = Open("THEME:System/Config", MODE_OLDFILE)))
+	{
+		while (FGets(file, line, sizeof(line)))
+		{
+			char *value;
+
+			if (strncmp(line, SCROLLBAR_THEME_ARROWS_KEY, sizeof(SCROLLBAR_THEME_ARROWS_KEY) - 1) ||
+				!(value = strchr(line, '=')))
+				continue;
+			while (*++value == ' ' || *value == '\t')
+				;
+			skin = strncmp(value, "Yes", 3) ? SCROLL_SKIN_GTK : SCROLL_SKIN_GTK_ARROWS;
+		}
+		Close(file);
+	}
+	DOPUS_ATOMIC_STORE(scroll_skin, skin);
+	return skin;
+}
+#endif
+
 // Add a set of scroll bars to a window
 struct Gadget *LIBFUNC L_AddScrollBars(REG(a0, struct Window *window),
 									   REG(a1, struct List *list),
@@ -96,11 +137,22 @@ struct Gadget *LIBFUNC L_AddScrollBars(REG(a0, struct Window *window),
 {
 	struct Image *image[4] = {0, 0, 0, 0};
 	struct Gadget *gadget = 0;
-	short a;
+	short a, arrows = 1, gap = 2, arrow_height = 0, arrow_width = 0, down_height = 0;
+	short vert_inset = 4, horiz_inset = 2;	// across each bar, on both sides
 	static struct TagItem map_tags[] = {{PGA_Top, ICSPECIAL_CODE}, {TAG_END}};
 
+#ifdef DOPUS_AXRT
+	// With the scroll bars of the GTK theme the bar fills its border and
+	// meets the window edges and its arrows, if there are any
+	if (scroll_bar_skin() != SCROLL_SKIN_AXRT)
+	{
+		gap = vert_inset = horiz_inset = 0;
+		arrows = scroll_bar_skin() == SCROLL_SKIN_GTK_ARROWS;
+	}
+#endif
+
 	// Create arrow images
-	for (a = 0; a < 4; a++)
+	for (a = 0; arrows && a < 4; a++)
 	{
 		if (((a % 2) == 1 && flags & SCROLL_VERT) || ((a % 2) == 0 && flags & SCROLL_HORIZ))
 		{
@@ -119,51 +171,60 @@ struct Gadget *LIBFUNC L_AddScrollBars(REG(a0, struct Window *window),
 		}
 	}
 
+	// Room the arrows take along each bar
+	if (arrows && flags & SCROLL_VERT)
+	{
+		arrow_height = image[1]->Height + image[3]->Height;
+		down_height = (gap) ? image[0]->Height : image[3]->Height;
+	}
+	if (arrows && flags & SCROLL_HORIZ)
+		arrow_width = image[0]->Width + image[2]->Width;
+
 	// Want vertical scroller?
 	if (flags & SCROLL_VERT)
 	{
 		// Create vertical slider
-		if (!(gadget = (struct Gadget *)NewObject(
-				  0,
-				  "propgclass",
-				  GA_ID,
-				  GAD_VERT_SCROLLER,
-				  GA_RelRight,
-				  -(window->BorderRight - 5),
-				  GA_Top,
-				  window->BorderTop + 2,
-				  GA_Width,
-				  window->BorderRight - 8,
-				  GA_RelHeight,
-				  -(window->BorderTop + window->BorderBottom + image[1]->Height + image[3]->Height + 4),
-				  GA_Immediate,
-				  TRUE,
-				  GA_FollowMouse,
-				  TRUE,
-				  GA_RelVerify,
-				  TRUE,
-				  GA_RightBorder,
-				  TRUE,
-				  PGA_Freedom,
-				  FREEVERT,
-				  PGA_NewLook,
-				  TRUE,
-				  PGA_Borderless,
-				  TRUE,
-				  PGA_Visible,
-				  1,
-				  PGA_Total,
-				  1,
-				  (flags & SCROLL_NOIDCMP) ? TAG_IGNORE : ICA_TARGET,
-				  ICTARGET_IDCMP,
-				  ICA_MAP,
-				  map_tags,
-				  TAG_END)))
+		if (!(gadget = (struct Gadget *)NewObject(0,
+												  "propgclass",
+												  GA_ID,
+												  GAD_VERT_SCROLLER,
+												  GA_RelRight,
+												  -(window->BorderRight - 1 - vert_inset),
+												  GA_Top,
+												  window->BorderTop + gap,
+												  GA_Width,
+												  window->BorderRight - 2 * vert_inset,
+												  GA_RelHeight,
+												  -(window->BorderTop + window->BorderBottom + arrow_height + 2 * gap),
+												  GA_Immediate,
+												  TRUE,
+												  GA_FollowMouse,
+												  TRUE,
+												  GA_RelVerify,
+												  TRUE,
+												  GA_RightBorder,
+												  TRUE,
+												  PGA_Freedom,
+												  FREEVERT,
+												  PGA_NewLook,
+												  TRUE,
+												  PGA_Borderless,
+												  TRUE,
+												  PGA_Visible,
+												  1,
+												  PGA_Total,
+												  1,
+												  (flags & SCROLL_NOIDCMP) ? TAG_IGNORE : ICA_TARGET,
+												  ICTARGET_IDCMP,
+												  ICA_MAP,
+												  map_tags,
+												  TAG_END)))
 			return 0;
 		DoMethod((Object *)gadget, OM_ADDTAIL, list);
 
 		// Up arrow
-		if (!(gadget = (struct Gadget *)NewObject(0,
+		if (arrows &&
+			!(gadget = (struct Gadget *)NewObject(0,
 												  "buttongclass",
 												  GA_ID,
 												  GAD_VERT_ARROW_UP,
@@ -189,85 +250,87 @@ struct Gadget *LIBFUNC L_AddScrollBars(REG(a0, struct Window *window),
 												  ICTARGET_IDCMP,
 												  TAG_END)))
 			return 0;
-		DoMethod((Object *)gadget, OM_ADDTAIL, list);
+		if (arrows)
+			DoMethod((Object *)gadget, OM_ADDTAIL, list);
 
 		// Down arrow
-		if (!(gadget = (struct Gadget *)NewObject(0,
-												  "buttongclass",
-												  GA_ID,
-												  GAD_VERT_ARROW_DOWN,
-												  GA_Image,
-												  image[3],
-												  GA_Previous,
-												  gadget,
-												  GA_RelRight,
-												  -(window->BorderRight - 1),
-												  GA_RelBottom,
-												  -(window->BorderBottom + image[3]->Height - 1),
-												  GA_Width,
-												  window->BorderRight,
-												  GA_Height,
-												  image[0]->Height,
-												  GA_Immediate,
-												  TRUE,
-												  GA_RelVerify,
-												  TRUE,
-												  GA_RightBorder,
-												  TRUE,
-												  (flags & SCROLL_NOIDCMP) ? TAG_IGNORE : ICA_TARGET,
-												  ICTARGET_IDCMP,
-												  TAG_END)))
+		if (arrows && !(gadget = (struct Gadget *)NewObject(0,
+															"buttongclass",
+															GA_ID,
+															GAD_VERT_ARROW_DOWN,
+															GA_Image,
+															image[3],
+															GA_Previous,
+															gadget,
+															GA_RelRight,
+															-(window->BorderRight - 1),
+															GA_RelBottom,
+															-(window->BorderBottom + image[3]->Height - 1),
+															GA_Width,
+															window->BorderRight,
+															GA_Height,
+															down_height,
+															GA_Immediate,
+															TRUE,
+															GA_RelVerify,
+															TRUE,
+															GA_RightBorder,
+															TRUE,
+															(flags & SCROLL_NOIDCMP) ? TAG_IGNORE : ICA_TARGET,
+															ICTARGET_IDCMP,
+															TAG_END)))
 			return 0;
-		DoMethod((Object *)gadget, OM_ADDTAIL, list);
+		if (arrows)
+			DoMethod((Object *)gadget, OM_ADDTAIL, list);
 	}
 
 	// Want horizontal scroller?
 	if (flags & SCROLL_HORIZ)
 	{
 		// Create horizontal slider
-		if (!(gadget = (struct Gadget *)NewObject(
-				  0,
-				  "propgclass",
-				  GA_ID,
-				  GAD_HORIZ_SCROLLER,
-				  (gadget) ? GA_Previous : TAG_IGNORE,
-				  gadget,
-				  GA_Left,
-				  window->BorderLeft,
-				  GA_RelBottom,
-				  -(window->BorderBottom - 3),
-				  GA_RelWidth,
-				  -(window->BorderLeft + window->BorderRight + image[0]->Width + image[2]->Width + 2),
-				  GA_Height,
-				  window->BorderBottom - 4,
-				  GA_Immediate,
-				  TRUE,
-				  GA_FollowMouse,
-				  TRUE,
-				  GA_RelVerify,
-				  TRUE,
-				  GA_BottomBorder,
-				  TRUE,
-				  PGA_Freedom,
-				  FREEHORIZ,
-				  PGA_NewLook,
-				  TRUE,
-				  PGA_Borderless,
-				  TRUE,
-				  PGA_Visible,
-				  1,
-				  PGA_Total,
-				  1,
-				  (flags & SCROLL_NOIDCMP) ? TAG_IGNORE : ICA_TARGET,
-				  ICTARGET_IDCMP,
-				  ICA_MAP,
-				  map_tags,
-				  TAG_END)))
+		if (!(gadget = (struct Gadget *)NewObject(0,
+												  "propgclass",
+												  GA_ID,
+												  GAD_HORIZ_SCROLLER,
+												  (gadget) ? GA_Previous : TAG_IGNORE,
+												  gadget,
+												  GA_Left,
+												  window->BorderLeft,
+												  GA_RelBottom,
+												  -(window->BorderBottom - 1 - horiz_inset),
+												  GA_RelWidth,
+												  -(window->BorderLeft + window->BorderRight + arrow_width + gap),
+												  GA_Height,
+												  window->BorderBottom - 2 * horiz_inset,
+												  GA_Immediate,
+												  TRUE,
+												  GA_FollowMouse,
+												  TRUE,
+												  GA_RelVerify,
+												  TRUE,
+												  GA_BottomBorder,
+												  TRUE,
+												  PGA_Freedom,
+												  FREEHORIZ,
+												  PGA_NewLook,
+												  TRUE,
+												  PGA_Borderless,
+												  TRUE,
+												  PGA_Visible,
+												  1,
+												  PGA_Total,
+												  1,
+												  (flags & SCROLL_NOIDCMP) ? TAG_IGNORE : ICA_TARGET,
+												  ICTARGET_IDCMP,
+												  ICA_MAP,
+												  map_tags,
+												  TAG_END)))
 			return 0;
 		DoMethod((Object *)gadget, OM_ADDTAIL, list);
 
 		// Left arrow
-		if (!(gadget = (struct Gadget *)NewObject(0,
+		if (arrows &&
+			!(gadget = (struct Gadget *)NewObject(0,
 												  "buttongclass",
 												  GA_ID,
 												  GAD_HORIZ_ARROW_LEFT,
@@ -293,34 +356,35 @@ struct Gadget *LIBFUNC L_AddScrollBars(REG(a0, struct Window *window),
 												  ICTARGET_IDCMP,
 												  TAG_END)))
 			return 0;
-		DoMethod((Object *)gadget, OM_ADDTAIL, list);
+		if (arrows)
+			DoMethod((Object *)gadget, OM_ADDTAIL, list);
 
 		// Right arrow
-		if (!(gadget = (struct Gadget *)NewObject(0,
-												  "buttongclass",
-												  GA_ID,
-												  GAD_HORIZ_ARROW_RIGHT,
-												  GA_Image,
-												  image[2],
-												  GA_Previous,
-												  gadget,
-												  GA_RelRight,
-												  -(window->BorderRight + image[0]->Width - 1),
-												  GA_RelBottom,
-												  -(window->BorderBottom - 1),
-												  GA_Width,
-												  image[2]->Width,
-												  GA_Height,
-												  window->BorderBottom,
-												  GA_Immediate,
-												  TRUE,
-												  GA_RelVerify,
-												  TRUE,
-												  GA_BottomBorder,
-												  TRUE,
-												  (flags & SCROLL_NOIDCMP) ? TAG_IGNORE : ICA_TARGET,
-												  ICTARGET_IDCMP,
-												  TAG_END)))
+		if (arrows && !(gadget = (struct Gadget *)NewObject(0,
+															"buttongclass",
+															GA_ID,
+															GAD_HORIZ_ARROW_RIGHT,
+															GA_Image,
+															image[2],
+															GA_Previous,
+															gadget,
+															GA_RelRight,
+															-(window->BorderRight + image[0]->Width - 1),
+															GA_RelBottom,
+															-(window->BorderBottom - 1),
+															GA_Width,
+															image[2]->Width,
+															GA_Height,
+															window->BorderBottom,
+															GA_Immediate,
+															TRUE,
+															GA_RelVerify,
+															TRUE,
+															GA_BottomBorder,
+															TRUE,
+															(flags & SCROLL_NOIDCMP) ? TAG_IGNORE : ICA_TARGET,
+															ICTARGET_IDCMP,
+															TAG_END)))
 			return 0;
 		DoMethod((Object *)gadget, OM_ADDTAIL, list);
 	}

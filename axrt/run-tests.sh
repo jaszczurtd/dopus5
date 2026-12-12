@@ -980,6 +980,20 @@ if want probes; then
     record "probe thumbnail-content" $status
     echo "$([[ $status == 0 ]] && echo PASS || echo FAIL) probe thumbnail-content"
 
+    # the scroll bars of a GTK theme in a skin of the windows (run-dopus)
+    if gcc -O2 -Wall "$tests/scrollbar-theme.c" $(pkg-config --cflags --libs gdk-pixbuf-2.0) \
+        -o "$work/probes/scrollbar-theme" > "$logs/probe-scrollbar-theme-build.log" 2>&1 &&
+        mkdir "$work/probes/scrollbar-theme-files" &&
+        timeout 60 "$work/probes/scrollbar-theme" "$run/DOpus5/dopus-dialog" "$work/probes/scrollbar-theme-files" \
+            > "$logs/probe-scrollbar-theme.log" 2>&1 &&
+        grep -q "^result: PASS" "$logs/probe-scrollbar-theme.log"; then
+        status=0
+    else
+        status=1
+    fi
+    record "probe scrollbar-theme" $status
+    echo "$([[ $status == 0 ]] && echo PASS || echo FAIL) probe scrollbar-theme"
+
     # start at login (XDG autostart), host code
     if gcc -O2 -g -Wall -I"$repo/source/Library" "$tests/autostart-host.c" "$repo/source/Library/linux_autostart_host.c" \
         -o "$work/probes/autostart-host" > "$logs/probe-autostart-host-build.log" 2>&1; then
@@ -1043,6 +1057,13 @@ if want gui; then
     if [[ -z $gui_tests || ,$gui_tests, == *,lister-session,* ]]; then
         bash "$tests/gui-lister-session.sh" "$run" > "$logs/lister-session.log" 2>&1
         record "gui: listers restored across restarts" $?
+    fi
+    # run-dopus and the scroll bars of a GTK theme; starts DOpus itself
+    if [[ -z $gui_tests || ,$gui_tests, == *,scrollbars,* ]]; then
+        bash "$tests/gui-scrollbars.sh" "$run" > "$logs/scrollbars.log" 2>&1
+        status=$?
+        grep '^FAIL' "$logs/scrollbars.log"
+        record "gui: the scroll bars of a GTK theme fill the lister borders (run-dopus)" $status
     fi
     # the frame of the window manager: needs the window manager
     [[ -n $wm ]] && frames_host

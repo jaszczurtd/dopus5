@@ -19,7 +19,9 @@ modify it under the terms of the AROS Public License version 1.1.
  * With "modal 1" (the caller blocked the parent) the window manager is told
  * that the dialog is modal.
  *
- * With --icon it draws an icon of the theme instead (render_icon()).
+ * With --icon it draws an icon of the theme instead (render_icon()), with
+ * --scrollbar-theme the scroll bars of the theme for AxRT
+ * (linux_scrollbar_theme.c).
  *
  * Keys as in the requester of Intuition (Library/simplerequest.c): each
  * button has the first letter of its label that no button before it has
@@ -45,6 +47,7 @@ modify it under the terms of the AROS Public License version 1.1.
 #include "linux_dialog_viewer.h"
 #include "linux_dialog_panel.h"
 #include "linux_font_writer.h"
+#include "linux_scrollbar_theme.h"
 
 #define MAX_BUTTONS 16
 #define MAX_LINE (CHOOSER_PATH_HEX + 16)
@@ -3517,6 +3520,8 @@ int main(int argc, char **argv)
 		return write_font(argc, argv);
 	if (argc > 1 && !strcmp(argv[1], "--icon"))
 		return render_icon(argc, argv);
+	if (argc > 1 && !strcmp(argv[1], "--scrollbar-theme"))
+		return scrollbar_theme_main(argc, argv);
 	if (argc > 1 && !strcmp(argv[1], "--icon-file"))
 		return theme_icon_file(argc, argv);
 	if (argc == 2 && !strcmp(argv[1], "--icon-theme"))

@@ -279,6 +279,19 @@ size of the desktop at its DPI, a variable font comes in the named instance
 the desktop asks for, and the glyphs map through ISO-8859-2, so the Polish
 letters show. A change of the desktop fonts applies at the next start.
 
+The scroll bars in the window borders look like those of the GTK theme of
+the desktop and stay on the screen. Before the runtime starts, `run-dopus`
+has `dopus-dialog --scrollbar-theme` draw the bar, its slider (normal,
+pressed, in an inactive window) and the corner between the two bars as GTK
+draws a scroll bar that does not overlay the content, into a copy of the
+AxRT skin in `~/.cache/dopus5/skins`; the runtime takes that copy from
+`AXRT_THEME`. The bars keep the width of the borders and fill them, the
+slider is never shorter than the theme allows, and arrows show only with a
+theme that has stepper buttons. The size gadget is the corner between the
+bars. The bar between the panels of a dual lister looks the same. A new
+theme applies at the next start. With an `AXRT_THEME` of its
+caller, or when the copy fails, `run-dopus` leaves the skin of AxRT.
+
 The file list, the icons, the button banks and the Start menus follow
 **Fonts of the Linux Desktop** on the Lister Display page of the
 Environment editor. A new configuration has it on (DOpus turns it on once
@@ -639,6 +652,12 @@ pager, while an Intuition menu stays a dock.
   sizes at the steps between units, what is in a directory and when it
   says "at least", the comment of shared-mime-info, permissions with
   set-id and sticky bits, links and broken links, and setting the mode.
+- `tests/scrollbar-theme.c`: a host program that runs
+  `dopus-dialog --scrollbar-theme` on a fixture skin with two GTK themes of
+  its own, one with stepper buttons: the images of each state of the bar,
+  the slider, the corner and the arrows, the tiles and keys it writes into
+  `System/Config` (the shortest slider too), the case of the names of the
+  source skin, the files it keeps, the cache of skins and its failures.
 - GUI tests (`tests/gui-*.sh`) on a fresh run directory: copy with dates,
   Delete All, makedir, `+XADExtract` on a tar and an LHA archive (written
   by `tests/lha.py`), the type-ahead field of a lister
@@ -650,6 +669,13 @@ pager, while an Intuition menu stays a dock.
   screen), with the theme's icons of drives and assigns. `gui-ramdisk.sh` copies a file from a lister to `RAM Disk:`,
   finds it in the directory of the run, and opens it and a file a Linux
   program wrote there with the recording `xdg-open`.
+  `gui-scrollbars.sh` starts DOpus through `run-dopus` with a GTK theme in
+  colours of its own: the bars fill the right and bottom borders without
+  arrows, the corner is the junction of the theme, and the knob is as long
+  as the shortest slider of the theme, takes its pressed colour while held,
+  follows a drag, moves a page on a click into the bar and takes the
+  backdrop colour in an inactive window; the bar between the panels of a
+  dual lister has the same colours, width and knob.
   `gui-open.sh` double-clicks a text file, a PNG, a Linux program and
   scripts with and without the execute bit, with a recording `xdg-open`
   first in `PATH` and the run's desktop application for text and PNG; a

@@ -403,7 +403,7 @@ static short lister_dual_bottom_scroll_height(Lister *lister)
 	short height = 8;
 
 	if (lister_valid_window(lister))
-		height = lister->window->BorderBottom - 4;
+		height = lister->window->BorderBottom - (lister_scroll_fills_border(lister) ? 0 : 4);
 	if (height < 1)
 		height = 1;
 
@@ -524,6 +524,13 @@ static void lister_dual_clear_gadget_chain(Lister *lister, struct Gadget *gadget
 		gadget = next;
 		--count;
 	}
+}
+
+// The gadgets of a panel's scrollers: two bars and, unless the scroll bars of
+// the skin have none (lister_scroll_gadgets()), four arrows
+static short lister_dual_side_gadgets(ListerDualState *state, short side)
+{
+	return (state->vert_arrow_up[side]) ? 6 : 2;
 }
 
 static char *lister_dual_path_buffer(Lister *lister, ListerDualState *state, short side)
@@ -837,7 +844,9 @@ static void lister_dual_scroll_rects(Lister *lister,
 
 	panel_left = state->path_border[side].MinX;
 	panel_right = state->path_border[side].MaxX;
-	bottom_strip_top = lister->window->Height - lister->window->BorderBottom + 3;
+	bottom_strip_top = lister->window->Height - lister->window->BorderBottom;
+	if (!lister_scroll_fills_border(lister))
+		bottom_strip_top += 3;
 	bottom_strip_bottom = bottom_strip_top + bottom_strip_height - 1;
 	bar_h = bottom_strip_height;
 	bottom_top = bottom_strip_top;
@@ -845,6 +854,10 @@ static void lister_dual_scroll_rects(Lister *lister,
 		bar_h = bottom_strip_bottom - bottom_top + 1;
 	if (bar_h < 1)
 		bar_h = 1;
+
+	// Without arrows the bars reach the end of the panel
+	if (!state->vert_arrow_up[side])
+		arrow_h = 0;
 
 	vert->MinX = panel_right - bar_w + 1;
 	vert->MaxX = panel_right;
@@ -874,7 +887,7 @@ static void lister_dual_scroll_rects(Lister *lister,
 	left->MaxY = right->MaxY;
 
 	horiz->MinX = panel_left;
-	horiz->MaxX = left->MinX - 4;
+	horiz->MaxX = (state->horiz_arrow_left[side]) ? left->MinX - 4 : panel_right;
 	horiz->MinY = bottom_top;
 	horiz->MaxY = bottom_top + bar_h - 1;
 	if (horiz->MaxX < horiz->MinX)
@@ -903,7 +916,7 @@ static BOOL lister_dual_position_scrollbars(Lister *lister, ListerDualState *sta
 		return FALSE;
 
 	if (attached && lister_valid_window(lister))
-		pos = RemoveGList(lister->window, state->vert_scroller[side], 6);
+		pos = RemoveGList(lister->window, state->vert_scroller[side], lister_dual_side_gadgets(state, side));
 
 	lister_dual_clear_gadget_box(lister, state->vert_scroller[side]);
 	lister_dual_clear_gadget_box(lister, state->vert_arrow_up[side]);
@@ -923,7 +936,7 @@ static BOOL lister_dual_position_scrollbars(Lister *lister, ListerDualState *sta
 	state->scroll_rect[side][2] = right;
 
 	if (attached && lister_valid_window(lister))
-		AddGList(lister->window, state->vert_scroller[side], pos, 6, 0);
+		AddGList(lister->window, state->vert_scroller[side], pos, lister_dual_side_gadgets(state, side), 0);
 	return TRUE;
 }
 
@@ -974,7 +987,7 @@ static void lister_dual_dispose_scrollbar_side(Lister *lister, ListerDualState *
 		return;
 
 	if (attached && lister_valid_window(lister) && state->vert_scroller[side])
-		RemoveGList(lister->window, state->vert_scroller[side], 6);
+		RemoveGList(lister->window, state->vert_scroller[side], lister_dual_side_gadgets(state, side));
 
 	if (state->vert_scroller[side])
 		DisposeObject((Object *)state->vert_scroller[side]);
@@ -1010,17 +1023,21 @@ static void lister_dual_dispose_scrollbar_side(Lister *lister, ListerDualState *
 
 static BOOL lister_dual_create_scrollbar_side(Lister *lister, ListerDualState *state, short side)
 {
-	short a;
+	short a, count;
+	BOOL arrows;
 	static struct TagItem map_tags[] = {{PGA_Top, ICSPECIAL_CODE}, {TAG_END}};
 
 	if (state->vert_scroller[side])
 	{
 		lister_dual_position_scrollbars(lister, state, side, TRUE);
-		RefreshGList(state->vert_scroller[side], lister->window, 0, 6);
+		RefreshGList(state->vert_scroller[side], lister->window, 0, lister_dual_side_gadgets(state, side));
 		return TRUE;
 	}
 
-	for (a = 0; a < 4; a++)
+	// The scroll bars of the skin may have no arrows (AddScrollBars())
+	arrows = lister_scroll_gadgets(lister) == 6;
+
+	for (a = 0; arrows && a < 4; a++)
 	{
 		if (!(state->scroll_image[side][a] = NewObject(0,
 													   "sysiclass",
@@ -1037,128 +1054,144 @@ static BOOL lister_dual_create_scrollbar_side(Lister *lister, ListerDualState *s
 
 	state->scroll_knob[side] = DOPUS_NEW_PROP_KNOB(TRUE);
 
-	if (!(state->vert_scroller[side] = (struct Gadget *)NewObject(0,
-																 "propgclass",
-																 GA_ID,
-																 GAD_VERT_SCROLLER,
-																 GA_Immediate,
-																 TRUE,
-																 GA_FollowMouse,
-																 TRUE,
-																 GA_RelVerify,
-																 TRUE,
-																 PGA_Freedom,
-																 FREEVERT,
-																 PGA_NewLook,
-																 TRUE,
-																 PGA_Borderless,
-																 TRUE,
-																 PGA_Visible,
-																 1,
-																 PGA_Total,
-																 1,
-																 DOPUS_PROP_KNOB_TAG(state->scroll_knob[side]),
-																 (IPTR)state->scroll_knob[side],
-																 ICA_TARGET,
-																 ICTARGET_IDCMP,
-																 ICA_MAP,
-																 map_tags,
-																 TAG_END)) ||
-		!(state->vert_arrow_up[side] = (struct Gadget *)NewObject(0,
-																  "buttongclass",
-																  GA_ID,
-																  GAD_VERT_ARROW_UP,
-																  GA_Image,
-																  state->scroll_image[side][1],
-																  GA_Immediate,
-																  TRUE,
-																  GA_RelVerify,
-																  TRUE,
-																  ICA_TARGET,
-																  ICTARGET_IDCMP,
-																  TAG_END)) ||
-		!(state->vert_arrow_down[side] = (struct Gadget *)NewObject(0,
-																	"buttongclass",
-																	GA_ID,
-																	GAD_VERT_ARROW_DOWN,
-																	GA_Image,
-																	state->scroll_image[side][3],
-																	GA_Immediate,
-																	TRUE,
-																	GA_RelVerify,
-																	TRUE,
-																	ICA_TARGET,
-																	ICTARGET_IDCMP,
-																	TAG_END)) ||
+	// The vertical bars stand inside the window, at the right of each panel.
+	// With the scroll bars of the GTK theme they are marked as border
+	// gadgets, so that the window decorator draws them as the bars in the
+	// borders, with the knob minimum of the skin and its inactive look
+	if (!(state->vert_scroller[side] =
+			  (struct Gadget *)NewObject(0,
+										 "propgclass",
+										 lister_scroll_fills_border(lister) ? GA_RightBorder : TAG_IGNORE,
+										 TRUE,
+										 GA_ID,
+										 GAD_VERT_SCROLLER,
+										 GA_Immediate,
+										 TRUE,
+										 GA_FollowMouse,
+										 TRUE,
+										 GA_RelVerify,
+										 TRUE,
+										 PGA_Freedom,
+										 FREEVERT,
+										 PGA_NewLook,
+										 TRUE,
+										 PGA_Borderless,
+										 TRUE,
+										 PGA_Visible,
+										 1,
+										 PGA_Total,
+										 1,
+										 DOPUS_PROP_KNOB_TAG(state->scroll_knob[side]),
+										 (IPTR)state->scroll_knob[side],
+										 ICA_TARGET,
+										 ICTARGET_IDCMP,
+										 ICA_MAP,
+										 map_tags,
+										 TAG_END)) ||
+		(arrows && !(state->vert_arrow_up[side] = (struct Gadget *)NewObject(0,
+																			 "buttongclass",
+																			 GA_ID,
+																			 GAD_VERT_ARROW_UP,
+																			 GA_Image,
+																			 state->scroll_image[side][1],
+																			 GA_Immediate,
+																			 TRUE,
+																			 GA_RelVerify,
+																			 TRUE,
+																			 ICA_TARGET,
+																			 ICTARGET_IDCMP,
+																			 TAG_END))) ||
+		(arrows && !(state->vert_arrow_down[side] = (struct Gadget *)NewObject(0,
+																			   "buttongclass",
+																			   GA_ID,
+																			   GAD_VERT_ARROW_DOWN,
+																			   GA_Image,
+																			   state->scroll_image[side][3],
+																			   GA_Immediate,
+																			   TRUE,
+																			   GA_RelVerify,
+																			   TRUE,
+																			   ICA_TARGET,
+																			   ICTARGET_IDCMP,
+																			   TAG_END))) ||
 		!(state->horiz_scroller[side] = (struct Gadget *)NewObject(0,
-																  "propgclass",
-																  GA_ID,
-																  GAD_HORIZ_SCROLLER,
-																  GA_Immediate,
-																  TRUE,
-																  GA_FollowMouse,
-																  TRUE,
-																  GA_RelVerify,
-																  TRUE,
-																  GA_BottomBorder,
-																  TRUE,
-																  PGA_Freedom,
-																  FREEHORIZ,
-																  PGA_NewLook,
-																  TRUE,
-																  PGA_Borderless,
-																  TRUE,
-																  PGA_Visible,
-																  1,
-																  PGA_Total,
-																  1,
-																  ICA_TARGET,
-																  ICTARGET_IDCMP,
-																  ICA_MAP,
-																  map_tags,
-																  TAG_END)) ||
-		!(state->horiz_arrow_left[side] = (struct Gadget *)NewObject(0,
-																	"buttongclass",
-																	GA_ID,
-																	GAD_HORIZ_ARROW_LEFT,
-																	GA_Image,
-																	state->scroll_image[side][0],
-																	GA_Immediate,
-																	TRUE,
-																	GA_RelVerify,
-																	TRUE,
-																	GA_BottomBorder,
-																	TRUE,
-																	ICA_TARGET,
-																	ICTARGET_IDCMP,
-																	TAG_END)) ||
-		!(state->horiz_arrow_right[side] = (struct Gadget *)NewObject(0,
-																	 "buttongclass",
-																	 GA_ID,
-																	 GAD_HORIZ_ARROW_RIGHT,
-																	 GA_Image,
-																	 state->scroll_image[side][2],
-																	 GA_Immediate,
-																	 TRUE,
-																	 GA_RelVerify,
-																	 TRUE,
-																	 GA_BottomBorder,
-																	 TRUE,
-																	 ICA_TARGET,
-																	 ICTARGET_IDCMP,
-																	 TAG_END)))
+																   "propgclass",
+																   GA_ID,
+																   GAD_HORIZ_SCROLLER,
+																   GA_Immediate,
+																   TRUE,
+																   GA_FollowMouse,
+																   TRUE,
+																   GA_RelVerify,
+																   TRUE,
+																   GA_BottomBorder,
+																   TRUE,
+																   PGA_Freedom,
+																   FREEHORIZ,
+																   PGA_NewLook,
+																   TRUE,
+																   PGA_Borderless,
+																   TRUE,
+																   PGA_Visible,
+																   1,
+																   PGA_Total,
+																   1,
+																   ICA_TARGET,
+																   ICTARGET_IDCMP,
+																   ICA_MAP,
+																   map_tags,
+																   TAG_END)) ||
+		(arrows && !(state->horiz_arrow_left[side] = (struct Gadget *)NewObject(0,
+																				"buttongclass",
+																				GA_ID,
+																				GAD_HORIZ_ARROW_LEFT,
+																				GA_Image,
+																				state->scroll_image[side][0],
+																				GA_Immediate,
+																				TRUE,
+																				GA_RelVerify,
+																				TRUE,
+																				GA_BottomBorder,
+																				TRUE,
+																				ICA_TARGET,
+																				ICTARGET_IDCMP,
+																				TAG_END))) ||
+		(arrows && !(state->horiz_arrow_right[side] = (struct Gadget *)NewObject(0,
+																				 "buttongclass",
+																				 GA_ID,
+																				 GAD_HORIZ_ARROW_RIGHT,
+																				 GA_Image,
+																				 state->scroll_image[side][2],
+																				 GA_Immediate,
+																				 TRUE,
+																				 GA_RelVerify,
+																				 TRUE,
+																				 GA_BottomBorder,
+																				 TRUE,
+																				 ICA_TARGET,
+																				 ICTARGET_IDCMP,
+																				 TAG_END))))
 		goto fail;
 
-	state->vert_scroller[side]->NextGadget = state->vert_arrow_up[side];
-	state->vert_arrow_up[side]->NextGadget = state->vert_arrow_down[side];
-	state->vert_arrow_down[side]->NextGadget = state->horiz_scroller[side];
-	state->horiz_scroller[side]->NextGadget = state->horiz_arrow_left[side];
-	state->horiz_arrow_left[side]->NextGadget = state->horiz_arrow_right[side];
-	state->horiz_arrow_right[side]->NextGadget = 0;
+	if (arrows)
+	{
+		state->vert_scroller[side]->NextGadget = state->vert_arrow_up[side];
+		state->vert_arrow_up[side]->NextGadget = state->vert_arrow_down[side];
+		state->vert_arrow_down[side]->NextGadget = state->horiz_scroller[side];
+		state->horiz_scroller[side]->NextGadget = state->horiz_arrow_left[side];
+		state->horiz_arrow_left[side]->NextGadget = state->horiz_arrow_right[side];
+		state->horiz_arrow_right[side]->NextGadget = 0;
+	}
+	else
+	{
+		state->vert_scroller[side]->NextGadget = state->horiz_scroller[side];
+		state->horiz_scroller[side]->NextGadget = 0;
+	}
 
 	lister_dual_position_scrollbars(lister, state, side, FALSE);
-	AddGList(lister->window, state->vert_scroller[side], -1, 6, 0);
-	RefreshGList(state->vert_scroller[side], lister->window, 0, 6);
+	count = lister_dual_side_gadgets(state, side);
+	AddGList(lister->window, state->vert_scroller[side], -1, count, 0);
+	RefreshGList(state->vert_scroller[side], lister->window, 0, count);
 	return TRUE;
 
 fail:
@@ -1186,8 +1219,8 @@ static void lister_dual_remove_scrollbars(Lister *lister, ListerDualState *state
 
 	if (lister_valid_window(lister) && state->flags & DUALF_SCROLLBARS_REMOVED && state->system_scroller)
 	{
-		AddGList(lister->window, state->system_scroller, -1, 6, 0);
-		RefreshGList(state->system_scroller, lister->window, 0, 6);
+		AddGList(lister->window, state->system_scroller, -1, lister_scroll_gadgets(lister), 0);
+		RefreshGList(state->system_scroller, lister->window, 0, lister_scroll_gadgets(lister));
 		RefreshWindowFrame(lister->window);
 		lister->backdrop_info->vert_scroller = state->system_scroller;
 		lister->backdrop_info->horiz_scroller = state->system_horiz_scroller;
@@ -1228,8 +1261,8 @@ static BOOL lister_dual_ensure_scrollbars(Lister *lister, ListerDualState *state
 	{
 		state->system_scroller = lister->backdrop_info->vert_scroller;
 		state->system_horiz_scroller = lister->backdrop_info->horiz_scroller;
-		RemoveGList(lister->window, state->system_scroller, 6);
-		lister_dual_clear_gadget_chain(lister, state->system_scroller, 6);
+		RemoveGList(lister->window, state->system_scroller, lister_scroll_gadgets(lister));
+		lister_dual_clear_gadget_chain(lister, state->system_scroller, lister_scroll_gadgets(lister));
 		RefreshWindowFrame(lister->window);
 		state->flags |= DUALF_SCROLLBARS_REMOVED;
 	}

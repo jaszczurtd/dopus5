@@ -1000,7 +1000,8 @@ BOOL lister_want_gauge(Lister *);
 
 struct Window *lister_valid_window(Lister *);
 void lister_zoom_window(Lister *);
-
+short lister_scroll_gadgets(Lister *);
+BOOL lister_scroll_fills_border(Lister *);
 
 UWORD lister_listerpopup(Lister *, UWORD);
 #ifdef DOPUS_AXRT

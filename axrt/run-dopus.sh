@@ -166,13 +166,28 @@ else
 fi
 # Linux programs started from DOpus get the session's values of the variables
 # changed here back (Program/linux_launch_host.c): "+value", or "-" if unset
-for name in LD_LIBRARY_PATH LC_ALL LD_PRELOAD TSAN_OPTIONS ASAN_OPTIONS AXRT_WINDOW_ICON; do
+for name in LD_LIBRARY_PATH LC_ALL LD_PRELOAD TSAN_OPTIONS ASAN_OPTIONS AXRT_WINDOW_ICON AXRT_THEME; do
     if [[ -v $name ]]; then
         export "DOPUS_HOST_$name=+${!name}"
     else
         export "DOPUS_HOST_$name=-"
     fi
 done
+# The windows of the runtime draw their scroll bars and size gadget as the
+# GTK theme of the session does (dopus-dialog --scrollbar-theme writes a copy
+# of the skin of AxRT, Library/linux_scrollbar_theme.c; the runtime takes it
+# from AXRT_THEME). An AXRT_THEME of the caller stays; if the copy fails, the
+# skin of AxRT stays
+skin=$bundle/USERSYS/Prefs/Presets/Themes/pixblue
+if [[ -z ${AXRT_THEME:-} && -x DOpus5/dopus-dialog && -d $skin ]]; then
+    cache=${XDG_CACHE_HOME:-}
+    [[ $cache == /* ]] || cache=${HOME:?HOME is required}/.cache
+    if skin=$(DOpus5/dopus-dialog --scrollbar-theme "$cache/dopus5/skins" "$skin") && [[ $skin == /* && $skin != *:* ]]; then
+        export AXRT_THEME="ROOT:${skin#/}"
+    else
+        echo "run-dopus: no skin with the scroll bars of the GTK theme, the skin of AxRT stays" >&2
+    fi
+fi
 export LD_LIBRARY_PATH="$bundle/lib"
 export LC_ALL=C.UTF-8
 export AXRT_WINDOW_ICON="$bundle/window-icon.argb"

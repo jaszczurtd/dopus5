@@ -852,6 +852,31 @@ struct Window *lister_valid_window(Lister *lister)
 	return (lister && lister->window && !(lister->more_flags & LISTERF_TITLEBARRED)) ? lister->window : 0;
 }
 
+// The gadgets of the scroll bars of a lister: the two bars and their four
+// arrows. On AxRT the scroll bars of a GTK theme may have no arrows
+// (AddScrollBars())
+short lister_scroll_gadgets(Lister *lister)
+{
+#ifdef DOPUS_AXRT
+	if (!FindBOOPSIGadget(&lister->backdrop_info->boopsi_list, GAD_VERT_ARROW_UP))
+		return 2;
+#endif
+	return 6;
+}
+
+// Whether the scroll bars of a lister fill its borders, as AddScrollBars()
+// makes those of a GTK theme on AxRT
+BOOL lister_scroll_fills_border(Lister *lister)
+{
+#ifdef DOPUS_AXRT
+	struct Gadget *gadget = FindBOOPSIGadget(&lister->backdrop_info->boopsi_list, GAD_HORIZ_SCROLLER);
+
+	return gadget && lister->window && gadget->Height == lister->window->BorderBottom;
+#else
+	return FALSE;
+#endif
+}
+
 // Zoom the window
 void lister_zoom_window(Lister *lister)
 {
@@ -900,9 +925,11 @@ void lister_zoom_window(Lister *lister)
 		if (lister->flags & LISTERF_PATH_FIELD)
 			lister_remove_pathfield(lister, 0);
 
-		// Remove scrollers
+		// Remove scrollers (and the gauge after them)
 		if (lister->backdrop_info->vert_scroller)
-			RemoveGList(lister->window, lister->backdrop_info->vert_scroller, (lister->gauge_gadget) ? 7 : 6);
+			RemoveGList(lister->window,
+						lister->backdrop_info->vert_scroller,
+						lister_scroll_gadgets(lister) + ((lister->gauge_gadget) ? 1 : 0));
 
 		// Shrink to title bar
 		ChangeWindowBox(lister->window,
