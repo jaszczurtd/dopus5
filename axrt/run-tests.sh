@@ -1086,6 +1086,7 @@ if want gui; then
         gui_test "$log" gui-menus.sh
         gui_test "$log" gui-resize.sh
         gui_test "$log" gui-wrap.sh
+        gui_test "$log" gui-hidden.sh
         gui_test "$log" gui-info.sh
         gui_test "$log" gui-longnames.sh
         gui_test "$log" gui-shell.sh

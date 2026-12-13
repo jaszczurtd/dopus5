@@ -1727,23 +1727,12 @@ BOOL LIBFUNC L_OpenEnvironment(REG(a0, char *name), REG(a1, struct OpenEnvironme
 	iff_file_id = 0;
 
 #ifdef DOPUS_AXRT
-	// First use on Linux: hide what Linux hides (names starting with a dot,
-	// which the file system reports with the H bit), like the native file
-	// manager, in the default format and in the listers this environment
-	// opens. env_pad_15 records it, so a later choice of the user stays.
+	// First use on Linux: env_pad_15 records it for the later steps
+	// (Program/environment.c). Hidden files (names starting with a dot, which
+	// the file system reports with the H bit) follow the environment, not
+	// the format (ENVLF_SHOW_HIDDEN, off by default)
 	if ((data->flags & OEDF_ENVR) && !ENV_AXRT_MARKED(data->env.env_pad_15))
-	{
-		OpenListerNode *lister;
-
-		data->env.list_format.flags |= LFORMATF_HIDDEN_BIT;
-		for (lister = (OpenListerNode *)data->listers.mlh_Head; lister->node.ln_Succ;
-			 lister = (OpenListerNode *)lister->node.ln_Succ)
-		{
-			if (lister->lister)
-				((Cfg_Lister *)lister->lister)->lister.format.flags |= LFORMATF_HIDDEN_BIT;
-		}
 		data->env.env_pad_15 = ENV_AXRT_DEFAULTS;
-	}
 #endif
 
 	// Bring environment file up to date

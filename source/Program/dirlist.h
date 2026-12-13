@@ -29,6 +29,14 @@ For more information on Directory Opus for Windows please see:
 #define RESORT_REVERSE 4
 #define RESORT_SEPARATE 8
 
+#ifdef DOPUS_AXRT
+	// The H (hidden) protection bit, which dos.h of AROS does not name; the
+	// file system of AxRT gives it to names starting with a dot
+	#ifndef FIBF_HIDDEN
+		#define FIBF_HIDDEN (1 << 7)
+	#endif
+#endif
+
 // Holds Envoy information about an entry
 #ifndef __amigaos3__
 	#pragma pack(2)
@@ -278,6 +286,7 @@ typedef struct DirectoryBuffer
 	UQUAD buf_HostSignature;  // Entries as read_dir() last read them (function_readdir.c)
 	ULONG buf_HostEntries;	  // Their number
 	BOOL buf_HostSigned;	  // The two above are valid
+	BOOL buf_ShowHidden;	  // Hidden entries were let in when the rejects were last made
 #endif
 } DirBuffer;
 

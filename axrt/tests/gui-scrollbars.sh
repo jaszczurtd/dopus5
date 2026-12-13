@@ -2,8 +2,9 @@
 # The scroll bars of the GTK theme in the borders of a lister, as run-dopus
 # starts DOpus (dopus-dialog --scrollbar-theme, AXRT_THEME): with a GTK
 # theme of the fixture in colours of its own the bars fill the right and
-# bottom borders without arrows, the corner between them is the junction of
-# the theme, the knob keeps the shortest slider of the theme, takes its
+# bottom borders without arrows, 85 percent as thick as the borders of
+# pixblue, the corner between them is the junction of the theme with the
+# resize grip of GTK, the knob keeps the shortest slider of the theme, takes its
 # pressed colour while held, scrolls when dragged, a click on the bar pages,
 # and the knob takes its backdrop colour in an inactive window. A dual
 # lister has the same bar between its panels (Program/lister_dual.c), drawn
@@ -20,6 +21,8 @@ DOPUS_PID=0
 theme=dopus-test-scrollbars
 TROUGH=405060 SLIDER=a0b0c0 PRESSED=d01010 BACKDROP=808080 JUNCTION=20f020
 MIN=60 # the shortest slider of the theme, in pixels
+B=20   # the bars: 85 percent of the borders of 24 pixels of pixblue
+C=$((B / 2))
 work=$TEST_WORK/scrollbars
 mkdir -p "$work/many" "${XDG_DATA_HOME:?}/themes/$theme/gtk-3.0"
 cat > "$XDG_DATA_HOME/themes/$theme/gtk-3.0/gtk.css" << EOF
@@ -62,31 +65,44 @@ read -r _ X Y WIDTH HEIGHT <<< "$(lister_window left)"
 column() { screen_part "$1" "$2" 1 "$3" | pamdepth 255 2> /dev/null | tail -c $(($3 * 3)) | od -An -tx1 -v -w3 | tr -d ' '; }
 # row <x> <y> <width>: the colours of a row of the screen from the left
 row() { screen_part "$1" "$2" "$3" 1 | pamdepth 255 2> /dev/null | tail -c $(($3 * 3)) | od -An -tx1 -v -w3 | tr -d ' '; }
+# block <x> <y> <side>: the colours of a square of the screen, row by row
+block() { screen_part "$1" "$2" "$3" "$3" | pamdepth 255 2> /dev/null | tail -c $(($3 * $3 * 3)) | od -An -tx1 -v -w3 | tr -d ' '; }
 # knob <colour> [<x>]: the first row and the number of rows of that colour
 # in the column x of the window, by default the middle of the right border,
 # "<top> <rows>" (top -1 without any)
 knob() {
-    column "${2:-$((X + WIDTH - 12))}" "$Y" $((HEIGHT - 24)) | awk -v c="$1" '$1 == c { if (!n) t = NR - 1; n++ } END { print (n ? t : -1), n + 0 }'
+    column "${2:-$((X + WIDTH - C))}" "$Y" $((HEIGHT - B)) | awk -v c="$1" '$1 == c { if (!n) t = NR - 1; n++ } END { print (n ? t : -1), n + 0 }'
 }
 one_of() { [[ " $2 " == *" $1 "* ]]; }
 
 mid=$((Y + HEIGHT / 2))
-right=$(pixel $((X + WIDTH - 1)) "$mid") inner=$(pixel $((X + WIDTH - 24)) "$mid")
+right=$(pixel $((X + WIDTH - 1)) "$mid") inner=$(pixel $((X + WIDTH - B)) "$mid")
 # the width of the bar: the trough from the right edge of the window
 bar_w=$(row $((X + WIDTH - 40)) "$mid" 40 | tac | awk -v c="$TROUGH" '$1 != c { exit } { n++ } END { print n + 0 }')
 r=1
-[[ $right == "$TROUGH" && $inner == "$TROUGH" ]] && r=0
-step "the vertical bar of the theme fills the right border" $r "(outer column $right, inner column $inner, trough $TROUGH)"
+[[ $right == "$TROUGH" && $inner == "$TROUGH" && $bar_w == "$B" ]] && r=0
+step "the vertical bar of the theme fills the right border, $B columns" $r \
+    "(outer column $right, inner column $inner, trough $TROUGH, $bar_w columns)"
 mid=$((X + WIDTH / 2))
-bottom=$(pixel "$mid" $((Y + HEIGHT - 1))) top=$(pixel "$mid" $((Y + HEIGHT - 24)))
+bottom=$(pixel "$mid" $((Y + HEIGHT - 1))) top=$(pixel "$mid" $((Y + HEIGHT - B)))
+bar_h=$(column "$mid" $((Y + HEIGHT - 40)) 40 | tac |
+    awk -v t="$TROUGH" -v s="$SLIDER" '$1 != t && $1 != s { exit } { n++ } END { print n + 0 }')
 r=1
-one_of "$bottom" "$TROUGH $SLIDER" && one_of "$top" "$TROUGH $SLIDER" && r=0
-step "the horizontal bar of the theme fills the bottom border" $r "(bottom row $bottom, top row $top)"
-corner=$(pixel $((X + WIDTH - 12)) $((Y + HEIGHT - 12)))
+one_of "$bottom" "$TROUGH $SLIDER" && one_of "$top" "$TROUGH $SLIDER" && [[ $bar_h == "$B" ]] && r=0
+step "the horizontal bar of the theme fills the bottom border, $B rows" $r \
+    "(bottom row $bottom, top row $top, $bar_h rows)"
+# the corner: the junction, with the stripes of the grip in the square of
+# 14 pixels 3 pixels away from the right and bottom edges and in a pixel
+# around it
+read -r inside stripes outside <<< "$(block $((X + WIDTH - B)) $((Y + HEIGHT - B)) "$B" |
+    awk -v j="$JUNCTION" -v b="$B" '{ x = (NR - 1) % b; y = int((NR - 1) / b) }
+        x == 1 && y == 1 { i = $1 } $1 != j { if (x >= 2 && y >= 2 && x < b - 2 && y < b - 2) s++; else o++ }
+        END { print i, s + 0, o + 0 }')"
 r=1
-[[ $corner == "$JUNCTION" ]] && r=0
-step "the corner between the bars is the junction of the theme" $r "($corner, junction $JUNCTION)"
-end=$(pixel $((X + WIDTH - 12)) $((Y + HEIGHT - 26)))
+[[ $inside == "$JUNCTION" ]] && ((stripes >= C && outside == 0)) && r=0
+step "the corner between the bars is the junction of the theme with the resize grip" $r \
+    "($inside, junction $JUNCTION; $stripes pixels of the grip, $outside other)"
+end=$(pixel $((X + WIDTH - C)) $((Y + HEIGHT - B - 2)))
 r=1
 [[ $end == "$TROUGH" ]] && r=0
 step "without stepper buttons in the theme the vertical bar reaches the corner" $r "($end above the corner)"
@@ -97,12 +113,12 @@ r=1
 step "the knob is as long as the shortest slider of the theme" $r "($rows rows from row $ktop, shortest $MIN)"
 
 if ((ktop >= 0)); then
-    xd mousemove $((X + WIDTH - 12)) $((Y + ktop + rows / 2)) mousedown 1
+    xd mousemove $((X + WIDTH - C)) $((Y + ktop + rows / 2)) mousedown 1
     pause 1
-    held=$(pixel $((X + WIDTH - 12)) $((Y + ktop + rows / 2)))
+    held=$(pixel $((X + WIDTH - C)) $((Y + ktop + rows / 2)))
     # dragged down by 150 pixels, it scrolls the list
     for i in 1 2 3 4 5 6; do
-        xd mousemove $((X + WIDTH - 12)) $((Y + ktop + rows / 2 + 25 * i))
+        xd mousemove $((X + WIDTH - C)) $((Y + ktop + rows / 2 + 25 * i))
         sleep 0.05
     done
     pause 0.5
@@ -117,7 +133,7 @@ if ((ktop >= 0)); then
     step "dragging the knob down by 150 pixels moves it with the mouse" $r "(top row $ktop, then $moved)"
     # a click on the bar below the knob scrolls down by a page, a page of
     # 2000 files moves the knob a few pixels
-    xd mousemove $((X + WIDTH - 12)) $((Y + HEIGHT - 60)) click 1
+    xd mousemove $((X + WIDTH - C)) $((Y + HEIGHT - 60)) click 1
     pause 1
     read -r paged _ <<< "$(knob "$SLIDER")"
     r=1

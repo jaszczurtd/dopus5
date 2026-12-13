@@ -51,6 +51,7 @@ modify it under the terms of the AROS Public License version 1.1.
 	#define MSG_LINUX_FOLDER_ICONS 29029
 	#define MSG_LINUX_ICON_SPACING 29030
 	#define MSG_LINUX_DOPUS_FRAMES 29031  // Environment: an option of the frames DOpus draws
+	#define MSG_LINUX_SHOW_HIDDEN 29032	  // Environment, Lister Display: files and folders with a dot
 #endif
 
 #endif

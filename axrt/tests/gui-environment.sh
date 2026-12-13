@@ -106,24 +106,7 @@ step "Execute Command's Terminal button runs the terminal of the settings, which
 # the first page of the list, then End), Alt+L (Start at login), then the
 # key that closes the editor
 AUTOSTART=$XDG_CONFIG_HOME/autostart/${DOPUS_AUTOSTART_ENTRY##*/}
-gtk_env_editor() {
-    local window
-    window=$(env_editor) && xprop -id "$window" WM_CLASS | grep -q '"dopus-dialog"' && printf '%s\n' "$window"
-}
-startup_page() {
-    local editor
-    screen_menu 158 186 96
-    wait_until "$(scaled 20)" gtk_env_editor > /dev/null || return 1
-    pause 2
-    editor=$(gtk_env_editor)
-    wait_until "$(scaled 5)" focus_gtk_window "$editor" || return 1
-    eval "$(window_shell "$editor")"
-    xd mousemove $((X + 50)) $((Y + 24)) click 1; pause 0.5
-    xd key End; pause 1
-    xd key alt+l; pause 0.5
-    xd key "$1"
-    wait_until "$(scaled 20)" no_env_editor
-}
+startup_page() { gtk_env_keys End alt+l "$1"; }
 rm -f "$AUTOSTART"
 # DOpus writes the autostart entry after the GTK helper closes.
 r=1
@@ -202,14 +185,7 @@ step "Environment in GTK: Hide Padlock and Window Zooms to Title Bar off with th
 # the Lister Colours page (the fifth from the end of the page list)
 FG_PEN=(308 43) FG_SWATCH=(662 43) BG_CUSTOM=(708 101) BG_SWATCH=(662 101)
 lc_page() {
-    local editor
-    screen_menu 158 186 96
-    wait_until "$(scaled 20)" gtk_env_editor > /dev/null || return 1
-    pause 2
-    editor=$(gtk_env_editor)
-    wait_until "$(scaled 5)" focus_gtk_window "$editor" || return 1
-    eval "$(window_shell "$editor")"
-    xd mousemove $((X + 50)) $((Y + 24)) click 1; pause 0.5
+    gtk_env_open || return 1
     xd key End; pause 0.5
     for _ in 1 2 3 4; do xd key Up; pause 0.3; done
     pause 1

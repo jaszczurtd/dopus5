@@ -13,10 +13,14 @@
 #include <time.h>
 #include <utime.h>
 
-/* The borders with gadgets of the fixture skin: different, so that the
-   test tells the vertical and horizontal bars apart */
-#define RIGHT 24
-#define BOTTOM 20
+/* The bars drawn for the borders with gadgets of the fixture skin (24 and
+   20 pixels), 85 percent as thick; different, so that the test tells the
+   vertical and horizontal bars apart */
+#define RIGHT 20
+#define BOTTOM 17
+
+/* The frame of the junction in the fixture theme */
+#define FRAME 0xf02020
 
 /* GTK draws steppers unless a theme turns them off, as Adwaita does */
 static const char bars_css[] =
@@ -29,7 +33,7 @@ static const char bars_css[] =
 	"scrollbar slider:backdrop { background-color: #808080; }\n"
 	"scrollbar.vertical slider { min-height: 30px; }\n"
 	"scrollbar.horizontal slider { min-width: 20px; }\n"
-	"scrolledwindow junction { background-color: #20f020; }\n"
+	"scrolledwindow junction { background-color: #20f020; border: 1px solid #f02020; }\n"
 	"scrolledwindow junction:backdrop { background-color: #109010; }\n";
 
 static const char steppers_css[] =
@@ -145,6 +149,45 @@ static void pixel(GdkPixbuf *pixbuf, const char *what, int x, int y, guint32 rgb
 		g_error("%s at %d,%d: %06x alpha %d, expected %06x", what, x, y, found, channels == 4 ? p[3] : 255, rgb);
 }
 
+/* The size gadget of state <state> in <corner>: the junction <rgb> in its
+   whole frame, with the stripes of the resize grip at its bottom right and
+   without another frame around them. Inside the frame of 1 pixel the grip
+   is a square of 7 tenths of the inside, a tenth and a pixel away from the
+   right and bottom edges; its stripes reach a pixel beyond the square */
+static void grip(GdkPixbuf *corner, const char *what, int state, guint32 rgb)
+{
+	int channels = gdk_pixbuf_get_n_channels(corner), size = MIN(RIGHT, BOTTOM) - 2, stripes = 0, x, y;
+	int side = size * 7 / 10, inset = size / 10 + 1, left = RIGHT - 1 - inset - side - 1,
+		top = BOTTOM - 1 - inset - side - 1;
+
+	for (x = 0; x < RIGHT; x++)
+	{
+		pixel(corner, what, state * RIGHT + x, 0, FRAME);
+		pixel(corner, what, state * RIGHT + x, BOTTOM - 1, FRAME);
+	}
+	for (y = 0; y < BOTTOM; y++)
+	{
+		pixel(corner, what, state * RIGHT, y, FRAME);
+		pixel(corner, what, state * RIGHT + RIGHT - 1, y, FRAME);
+	}
+	pixel(corner, what, state * RIGHT + 1, 1, rgb);
+	for (y = 1; y < BOTTOM - 1; y++)
+		for (x = 1; x < RIGHT - 1; x++)
+		{
+			const guchar *p =
+				gdk_pixbuf_read_pixels(corner) + y * gdk_pixbuf_get_rowstride(corner) + (state * RIGHT + x) * channels;
+			guint32 found = (guint32)p[0] << 16 | (guint32)p[1] << 8 | p[2];
+
+			if (found == rgb)
+				continue;
+			if (found == FRAME || x < left || y < top)
+				g_error("%s at %d,%d: %06x outside the stripes of the grip from %d,%d", what, x, y, found, left, top);
+			stripes++;
+		}
+	if (stripes < size)
+		g_error("%s: %d pixels of the grip, expected %d or more", what, stripes, size);
+}
+
 /* The lines of <config> that start with "<key> " */
 static int key_lines(const char *config, const char *key, const char *expected)
 {
@@ -177,8 +220,8 @@ static void check_bars(const char *skin)
 	guint i;
 
 	// The keys of the scroll bars replace those of the source, the rest stays
-	config_line(config, "RightBorderGads = 24");
-	config_line(config, "BottomBorderGads = 20");
+	config_line(config, "RightBorderGads = 20");
+	config_line(config, "BottomBorderGads = 17");
 	config_line(config, "ScrollArrows = No");
 	config_line(config, "ContainerTop = 0 1");
 	config_line(config, "ContainerVertTile = 1 1");
@@ -219,12 +262,13 @@ static void check_bars(const char *skin)
 	pixel(hknob, "pressed horizontal slider", 2, BOTTOM + BOTTOM / 2, 0xd01010);
 	pixel(hknob, "inactive horizontal slider", 2, 2 * BOTTOM + BOTTOM / 2, 0x808080);
 
-	// The corner as the size gadget: normal, selected, inactive, unused
+	// The corner with the resize grip as the size gadget: normal, selected,
+	// inactive, unused
 	g_assert_false(exists(skin, "System/Size"));
 	g_autoptr(GdkPixbuf) corner = image(skin, "System/size/default", 4 * RIGHT, BOTTOM);
-	pixel(corner, "corner", RIGHT / 2, BOTTOM / 2, 0x20f020);
-	pixel(corner, "selected corner", RIGHT + RIGHT / 2, BOTTOM / 2, 0x20f020);
-	pixel(corner, "inactive corner", 2 * RIGHT + RIGHT / 2, BOTTOM / 2, 0x109010);
+	grip(corner, "corner", 0, 0x20f020);
+	grip(corner, "selected corner", 1, 0x20f020);
+	grip(corner, "inactive corner", 2, 0x109010);
 
 	// Without steppers the arrows of the source stay, as other files do
 	for (i = 0; i < G_N_ELEMENTS(kept); i++)

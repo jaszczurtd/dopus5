@@ -285,10 +285,12 @@ has `dopus-dialog --scrollbar-theme` draw the bar, its slider (normal,
 pressed, in an inactive window) and the corner between the two bars as GTK
 draws a scroll bar that does not overlay the content, into a copy of the
 AxRT skin in `~/.cache/dopus5/skins`; the runtime takes that copy from
-`AXRT_THEME`. The bars keep the width of the borders and fill them, the
-slider is never shorter than the theme allows, and arrows show only with a
-theme that has stepper buttons. The size gadget is the corner between the
-bars. The bar between the panels of a dual lister looks the same. A new
+`AXRT_THEME`. The bars are a little thinner than the borders of the AxRT
+skin (20 pixels instead of 24), the borders take their width and the bars
+fill them, the slider is never shorter than the theme allows, and arrows
+show only with a theme that has stepper buttons. The size gadget is the
+corner between the bars with the resize grip GTK draws in the colours of
+the theme. The bar between the panels of a dual lister looks the same. A new
 theme applies at the next start. With an `AXRT_THEME` of its
 caller, or when the copy fails, `run-dopus` leaves the skin of AxRT.
 
@@ -324,6 +326,10 @@ A name longer than its column breaks into rows (**Name rows** on the Lister
 Display page of the Environment), a name with no space or punctuation at
 the end of the column. **Sizes in units** on the same page shows the Size
 column in KB, MB, GB and TB of 1024 bytes (2.6MB, 1.5GB) instead of bytes.
+**Show hidden files and folders**, also there and off by default, shows
+names starting with a dot. Their text and icons have 30 percent of their
+colour, in name and icon listers; a selected one has full colour. On Linux
+this setting replaces the Hidden filter of a lister format.
 
 Many windows open as dialogs of the desktop, drawn by `dopus-dialog`, a GTK
 3 helper in the run directory: the Environment editor (**Other pages...**
@@ -655,7 +661,8 @@ pager, while an Intuition menu stays a dock.
 - `tests/scrollbar-theme.c`: a host program that runs
   `dopus-dialog --scrollbar-theme` on a fixture skin with two GTK themes of
   its own, one with stepper buttons: the images of each state of the bar,
-  the slider, the corner and the arrows, the tiles and keys it writes into
+  the slider, the corner with its resize grip and the arrows, the
+  thickness of the bars, the tiles and keys it writes into
   `System/Config` (the shortest slider too), the case of the names of the
   source skin, the files it keeps, the cache of skins and its failures.
 - GUI tests (`tests/gui-*.sh`) on a fresh run directory: copy with dates,
@@ -670,8 +677,9 @@ pager, while an Intuition menu stays a dock.
   finds it in the directory of the run, and opens it and a file a Linux
   program wrote there with the recording `xdg-open`.
   `gui-scrollbars.sh` starts DOpus through `run-dopus` with a GTK theme in
-  colours of its own: the bars fill the right and bottom borders without
-  arrows, the corner is the junction of the theme, and the knob is as long
+  colours of its own: the bars fill the right and bottom borders, 20
+  pixels thick, without arrows, the corner is the junction of the theme
+  with the stripes of the resize grip, and the knob is as long
   as the shortest slider of the theme, takes its pressed colour while held,
   follows a drag, moves a page on a click into the bar and takes the
   backdrop colour in an inactive window; the bar between the panels of a
@@ -712,13 +720,37 @@ pager, while an Intuition menu stays a dock.
   source, the other as the destination. It also moves into a drawer and
   back while files on both sides change in ways the list does not show
   (access time, the same mode again): the list is drawn once each way.
+  `gui-resize.sh` drags the size gadget of a lister: the title shows both
+  dimensions while the button is down and the usual title after the
+  release, also for a lister without a path and while the button is held
+  in another lister; without a window manager the outline of the drag
+  leaves no pixels on the title bar. Under a window manager it drags the
+  size gadget of a lister of `ROOT:usr/bin` out, in and out again and dumps
+  the screen on the way: no column or row of the window may be all white
+  or all black, and the bottom of the window may hold no more black lines
+  than at rest, so the border of the path field stays only at its current
+  place (`tests/xwdlines.c`); the title has to come back within two
+  seconds of the release. Then it stops DOpus (`SIGSTOP`) and has the
+  window manager resize the window, so the screen shows what the X server
+  does alone: the old part of the window keeps its pixels and the new
+  strip has one colour, not white. 60 more sizes queue up while DOpus is
+  stopped; after `SIGCONT` input.device has to handle them in less than 10
+  ticks of CPU time (not under sanitizers or Valgrind), as Intuition
+  handles only the last size of a window.
   `gui-shell.sh` loads a button bank of `tests/bank.py` with AmigaDOS
   instructions and checks the shell lines they make: names and paths with
   characters of the shell, `{s}`, `{d}`, `{o-}`, a terminal with wait for
   close, CD destination, output to a file. `gui-filereq.sh` checks
   opening and cancelling the chooser from the Environment editor, Copy
   to a folder in the home directory, and open, save and folder requests
-  with paths containing spaces. `gui-info.sh` runs Get sizes from the
+  with paths containing spaces. `gui-hidden.sh` turns on Show hidden files
+  and folders in the GTK Environment editor while the lister shows the
+  drawer above; back in the drawer, kept in the buffer cache, it shows names
+  with a dot, their text exactly 30 percent of the colour of the entries
+  beside them, their icons within rounding of it (`tests/xwdlines.c` counts
+  the colours of a row), a selected one in the colours of a selected file,
+  and an icon lister with Show All draws the hidden folder and its label
+  the same way; off again, both open listers leave them out. `gui-info.sh` runs Get sizes from the
   pop-up menu of a drawer of 40000 files; the bar of the progress window,
   measured in window dumps (`tests/xwdlines.c`), has to fill step by step.
   Then it opens Information on a drawer, reads the fields of the dialog

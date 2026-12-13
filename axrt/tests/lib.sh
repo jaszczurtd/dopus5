@@ -231,6 +231,33 @@ screen_menu_on_selection() {
 # then Use
 env_editor() { gtk_window_named Environment; }
 no_env_editor() { [[ -z $(env_editor) ]]; }
+# gtk_env_editor: the Environment editor in GTK (of the dialog helper)
+gtk_env_editor() {
+    local window
+    window=$(env_editor) && xprop -id "$window" WM_CLASS | grep -q '"dopus-dialog"' && printf '%s\n' "$window"
+}
+# gtk_env_open: Settings/Environment... in GTK, focused, sets X, Y, WIDTH
+# and HEIGHT of it and clicks its first page in the list (Lister Display).
+# gtk_env_keys <key...>: opens it so, then the keys (names of xdotool), the
+# last of which closes it
+gtk_env_open() {
+    local editor
+    screen_menu 158 186 96
+    wait_until "$(scaled 20)" gtk_env_editor > /dev/null || return 1
+    pause 2
+    editor=$(gtk_env_editor)
+    wait_until "$(scaled 5)" focus_gtk_window "$editor" || return 1
+    eval "$(window_shell "$editor")"
+    xd mousemove $((X + 50)) $((Y + 24)) click 1; pause 0.5
+}
+gtk_env_keys() {
+    local key
+    gtk_env_open || return 1
+    for key in "$@"; do
+        xd key "$key"; pause 1
+    done
+    wait_until "$(scaled 20)" no_env_editor
+}
 # axrt_window_named <name>: the window of DOpus (not of the GTK helper) with
 # that title
 axrt_window_named() {

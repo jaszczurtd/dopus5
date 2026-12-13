@@ -1731,6 +1731,25 @@ void button_field_shrink(StringData *sdata, struct Gadget *gadget, struct Window
 {
 	short shrink = 0;
 
+#ifdef DOPUS_AXRT
+	// The border is drawn around the shrunk box. Intuition erases the bounds
+	// of a relative gadget before a resize, and without them only the inside:
+	// a drag of the window size left a field border at every step. Intuition
+	// places the right and bottom edges one pixel before button_render()
+	// does, as for the box below.
+	if (DOPUS_ATOMIC_LOAD(gadget->Flags) & GFLG_EXTENDED)
+	{
+		struct ExtGadget *ext = (struct ExtGadget *)gadget;
+		UWORD flags = DOPUS_ATOMIC_LOAD(gadget->Flags);
+
+		ext->BoundsLeftEdge = sdata->border.Left + ((flags & GFLG_RELRIGHT) ? 1 : 0);
+		ext->BoundsTopEdge = sdata->border.Top + ((flags & GFLG_RELBOTTOM) ? 1 : 0);
+		ext->BoundsWidth = sdata->border.Width;
+		ext->BoundsHeight = sdata->border.Height;
+		ext->MoreFlags |= GMORE_BOUNDS;
+	}
+#endif
+
 	// Not got font yet?
 	if (!sdata->string_font)
 	{

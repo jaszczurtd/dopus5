@@ -154,6 +154,7 @@ void lister_free(Lister *lister)
 	{
 #ifdef DOPUS_AXRT
 		FreeVec(lister->session_panel);
+		FreeVec(lister->dim_icon);
 #endif
 		FreeMemHandle(lister->progress_memory);
 		backdrop_free(lister->backdrop_info);

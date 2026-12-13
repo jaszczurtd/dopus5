@@ -355,27 +355,39 @@ static BOOL lister_size_gadget_active(struct Window *window)
 	return FALSE;
 }
 
+// Size changes from a drag (the frame of the window manager, the size gadget
+// or the border) and the refreshes they cause become one full redraw at the
+// resize timer: the window manager resizes up to 25 times a second, and
+// redrawing the lister for each step fell behind the window and left the
+// positions of the path field between them.
 static BOOL lister_queue_host_resize(Lister *lister, ULONG type)
 {
-	if (type == IDCMP_REFRESHWINDOW && lister->host_resize_pending)
-	{
-		lister->host_resize_refresh = TRUE;
-		return TRUE;
-	}
+	BOOL refresh = type == IDCMP_REFRESHWINDOW;
 
-	if (type != IDCMP_NEWSIZE || !lister->host_resize_timer)
+	if (!lister->host_resize_timer)
 		return FALSE;
-
-	BOOL host_frame = lister_host_frame(lister);
-	if (!host_frame && !lister->resize_pointer && !lister_size_gadget_active(lister->window))
+	// While the button is down the next full redraw covers the damage too
+	if (refresh ? !lister->host_resize_pending && !lister->resize_pointer
+				: type != IDCMP_NEWSIZE || (!lister_host_frame(lister) && !lister->resize_pointer &&
+											!lister_size_gadget_active(lister->window)))
 		return FALSE;
 
 	// Keep the deadline of the first event so continuous dragging still updates the display.
 	if (!TimerActive(lister->host_resize_timer))
 		StartTimer(lister->host_resize_timer, 0, 40000);
-	if (!host_frame || (lister->flags & LISTERF_VIEW_ICONS) ||
-		(lister->more_flags & (LISTERF_TITLEBARRED | LISTERF_MODE_CHANGED)))
+	// Icons are drawn by the refresh of the damage, so the icon view keeps it
+	if ((lister->flags & LISTERF_VIEW_ICONS) || (lister->more_flags & (LISTERF_TITLEBARRED | LISTERF_MODE_CHANGED)))
 		return FALSE;
+	if (refresh)
+	{
+		// Clear the damage now and leave the drawing to the full redraw: a
+		// layer still waiting for its refresh slowed down every later step
+		// of the drag in Intuition, and the redraw with it, for seconds
+		BeginRefresh(lister->window);
+		EndRefresh(lister->window, TRUE);
+		lister_dual_finish_frame_refresh(lister);
+		lister->host_resize_refresh = TRUE;
+	}
 	lister->host_resize_pending = TRUE;
 	return TRUE;
 }
@@ -394,14 +406,8 @@ static void lister_redraw_host_resize(Lister *lister)
 	{
 		lister_refresh_callback(IDCMP_NEWSIZE, 0, lister);
 		if (refresh)
-			lister_refresh_callback(IDCMP_REFRESHWINDOW, 0, lister);
+			lister_refresh(lister, LREFRESH_FULL);
 		return;
-	}
-
-	if (refresh)
-	{
-		BeginRefresh(window);
-		EndRefresh(window, TRUE);
 	}
 
 	StoreWindowDims(window, &lister->dimensions);
@@ -1469,6 +1475,22 @@ IPC_EntryCode(lister_code)
 						}
 					}
 
+#ifdef DOPUS_AXRT
+					// Hidden files shown or hidden: the buffer filtered anew, also
+					// without a window; in icon view its icons come again
+					if (flags & REFRESHF_HIDDEN)
+					{
+						lister_resort(lister, 0);
+						if (lister->window && (lister->flags & LISTERF_VIEW_ICONS))
+						{
+							backdrop_free_list(lister->backdrop_info);
+							flags |= REFRESHF_CLEAR_ICONS;
+						}
+						else
+							flags &= ~REFRESHF_HIDDEN;
+					}
+#endif
+
 					// Window open?
 					if (lister->window)
 					{
@@ -1479,6 +1501,10 @@ IPC_EntryCode(lister_code)
 							lister_refresh_display(lister, flags);
 					}
 					lister_dual_active_side(lister);
+#ifdef DOPUS_AXRT
+					if (flags & REFRESHF_HIDDEN)
+						function_launch_quick(FUNCTION_GET_ICONS, 0, lister);
+#endif
 
 					// Change directory?
 					if (flags & REFRESHF_CD)

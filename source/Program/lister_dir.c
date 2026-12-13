@@ -153,7 +153,14 @@ BOOL lister_resort(Lister *lister, short type)
 		return 0;
 
 	// See if we need to resort
-	if (!type && !(type = resort_test(&buffer->buf_ListFormat, &lister->format)))
+	if (!type)
+		type = resort_test(&buffer->buf_ListFormat, &lister->format);
+#ifdef DOPUS_AXRT
+	// Hidden files and folders shown or hidden since the last rejects
+	if (buffer->buf_ShowHidden != environment_show_hidden())
+		type |= RESORT_REJECTS;
+#endif
+	if (!type)
 	{
 		buffer->buf_ListFormat = lister->format;
 		return 0;
@@ -222,6 +229,10 @@ BOOL lister_resort(Lister *lister, short type)
 		buffer_replace_rejects(buffer, 1);
 		buffer_do_rejects(buffer);
 	}
+#ifdef DOPUS_AXRT
+	// Also when no entry was tested
+	buffer->buf_ShowHidden = environment_show_hidden();
+#endif
 
 	// Unlock buffer
 	buffer_unlock(buffer);

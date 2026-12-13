@@ -185,6 +185,7 @@ enum {
 #define BDOF_SHOW_PENDING (1 << 23)   // LISTER_SHOW_ICON will draw it first
 #ifdef DOPUS_AXRT
 	#define BDOF_LISTER_PINNED (1 << 24)  // Snapshot or user-placed lister icon
+	#define BDOF_HIDDEN_FILE (1 << 25)	  // Icon of a hidden file in a lister, drawn dimmed
 #endif
 
 #define BDOF_TEMP_FLAG (1 << 26)	 // A temporary flag

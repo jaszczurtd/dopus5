@@ -378,6 +378,15 @@ void main_handle_reset(ULONG *flags, APTR data)
 		places_sync();
 		places_refresh_device_lists();
 	}
+
+	// Hidden files and folders shown or hidden: every lister filters its
+	// entries again (Program/lister_proc.c)
+	if (flags[1] & CONFIG_CHANGE_LINUX_HIDDEN)
+		IPC_ListCommand(&GUI->lister_list,
+						LISTER_REFRESH_WINDOW,
+						REFRESHF_HIDDEN | REFRESHF_RESORT | REFRESHF_FULL | REFRESHF_SLIDERS | REFRESHF_STATUS,
+						0,
+						0);
 #endif
 
 	// MUFS flag changed?

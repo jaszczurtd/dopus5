@@ -719,12 +719,21 @@ static void backdrop_fill_frame(struct RastPort *rp,
 #endif
 
 // Draw an object
+#ifdef DOPUS_AXRT
+static void backdrop_draw_plain(BackdropInfo *info,
+								BackdropObject *object,
+								UWORD flags,
+								struct RastPort *rp,
+								short left,
+								short top)
+#else
 void backdrop_draw_object(BackdropInfo *info,
 						  BackdropObject *object,
 						  UWORD flags,
 						  struct RastPort *rp,
 						  short left,
 						  short top)
+#endif
 {
 	UBYTE fpen = 1, bpen = 0, drawmode = JAM2, opus_drawmode = JAM2;
 	UWORD *imagedata = 0;
@@ -1230,6 +1239,91 @@ void backdrop_draw_object(BackdropInfo *info,
 		}
 	}
 }
+
+#ifdef DOPUS_AXRT
+// The window area an object drawn at left/top covers: its image and the
+// label under it, within the icon area of the window; FALSE when none
+static BOOL backdrop_object_area(BackdropInfo *info,
+								 BackdropObject *object,
+								 short left,
+								 short top,
+								 struct Rectangle *area)
+{
+	struct Rectangle rect;
+	short width, height, centre;
+
+	// The size backdrop_draw_plain() takes too
+	if (GetIconRectangle(&info->rp, object->icon, NULL, &rect, ICONDRAWA_Borderless, TRUE, TAG_DONE))
+	{
+		object->pos.Width = rect.MaxX - rect.MinX + 1;
+		object->pos.Height = rect.MaxY - rect.MinY + 1;
+	}
+	backdrop_image_rect(info, object, left, top, &rect);
+	backdrop_icon_size(info, object, &width, &height);
+	centre = rect.MinX + (RECTWIDTH(&rect) >> 1);
+
+	// The label is centred under the image; two pixels more around for
+	// shadow and outline labels
+	area->MinX = (rect.MinX < centre - (width >> 1) ? rect.MinX : centre - (width >> 1)) - 2;
+	area->MaxX = (rect.MaxX > centre + (width >> 1) ? rect.MaxX : centre + (width >> 1)) + 2;
+	area->MinY = rect.MinY - 2;
+	area->MaxY = (rect.MaxY > rect.MinY + height ? rect.MaxY : rect.MinY + height) + 2;
+	if (area->MaxX < info->size.MinX || area->MinX > info->size.MaxX || area->MaxY < info->size.MinY ||
+		area->MinY > info->size.MaxY)
+		return FALSE;
+	if (area->MinX < info->size.MinX)
+		area->MinX = info->size.MinX;
+	if (area->MinY < info->size.MinY)
+		area->MinY = info->size.MinY;
+	if (area->MaxX > info->size.MaxX)
+		area->MaxX = info->size.MaxX;
+	if (area->MaxY > info->size.MaxY)
+		area->MaxY = info->size.MaxY;
+	return TRUE;
+}
+
+// Draw an object; the icon of a hidden file in a lister, not selected, at
+// HIDDEN_ALPHA percent over what is under it (read before and after it is
+// drawn, as DrawIconState() has no transparency of its own)
+void backdrop_draw_object(BackdropInfo *info,
+						  BackdropObject *object,
+						  UWORD flags,
+						  struct RastPort *rp,
+						  short left,
+						  short top)
+{
+	struct Rectangle area;
+	ULONG *under = 0, *over, count = 0, a;
+	UBYTE *o, *u;
+	short width = 0, height = 0;
+
+	if ((object->flags & BDOF_HIDDEN_FILE) && object->icon && !object->state && (flags & BRENDERF_REAL) &&
+		!(flags & BRENDERF_CLEAR) && info->window && rp == &info->rp &&
+		backdrop_object_area(info, object, left, top, &area))
+	{
+		width = RECTWIDTH(&area);
+		height = RECTHEIGHT(&area);
+		count = (ULONG)width * height;
+		if ((under = AllocVec(count * 2 * sizeof(ULONG), MEMF_ANY)))
+			ReadPixelArray(under, 0, 0, width * sizeof(ULONG), rp, area.MinX, area.MinY, width, height, RECTFMT_ARGB);
+	}
+
+	backdrop_draw_plain(info, object, flags, rp, left, top);
+	if (!under)
+		return;
+
+	over = under + count;
+	ReadPixelArray(over, 0, 0, width * sizeof(ULONG), rp, area.MinX, area.MinY, width, height, RECTFMT_ARGB);
+
+	// Pixels are A, R, G, B in memory order: an opaque mix of each colour
+	o = (UBYTE *)over;
+	u = (UBYTE *)under;
+	for (a = 0; a < count * sizeof(ULONG); a++)
+		o[a] = (a % sizeof(ULONG)) ? hidden_mix(o[a], u[a]) : 0xff;
+	WritePixelArray(over, 0, 0, width * sizeof(ULONG), rp, area.MinX, area.MinY, width, height, RECTFMT_ARGB);
+	FreeVec(under);
+}
+#endif
 
 // Convert an image to a bitmap
 void backdrop_image_bitmap(BackdropInfo *info, struct Image *image, UWORD *imagedata, struct BitMap *bitmap)

@@ -262,6 +262,10 @@ typedef struct
 
 #ifdef DOPUS_AXRT
 	#define LISTER_FILE_ICONS 32
+	// Hidden files and folders are drawn at this percentage of their colour
+	#define HIDDEN_ALPHA 30
+	// An 8-bit channel at HIDDEN_ALPHA percent of c over the background b
+	#define hidden_mix(c, b) (((c) * HIDDEN_ALPHA + (b) * (100 - HIDDEN_ALPHA) + 50) / 100)
 
 // The icon of a MIME type at a size, NULL when the theme has none
 typedef struct
@@ -556,6 +560,12 @@ typedef struct ListerWindow
 	ListerFileIcon file_icons[LISTER_FILE_ICONS];
 	short file_icon_count;
 	short file_icon_size;  // Size of the file icons in the Name column, 0 for none
+	// Hidden entries: their text and Name column icon at 30 percent
+	// (Program/lister_show.c)
+	BOOL dim_row;		  // The entry drawn now is one
+	ULONG dim_text[2];	  // Its text and background, A8R8G8B8
+	ULONG *dim_icon;	  // ARGB of the last icon drawn dimmed
+	ULONG dim_icon_size;  // Pixels allocated for it
 #endif
 } Lister;
 
@@ -680,6 +690,9 @@ extern UWORD lister_popup_data[];
 #define REFRESHF_SORTSEL (1 << 13)
 #define REFRESHF_COLOUR (1 << 14)
 #define REFRESHF_INVALID_PATH (1 << 15)	 // Discard entries after an unrepresentable rename
+#ifdef DOPUS_AXRT
+	#define REFRESHF_HIDDEN (1 << 16)  // Hidden files shown or hidden: icon view gets its icons again
+#endif
 
 enum { PP_PARENT = 1, PP_ROOT, PP_DEVICE_LIST, PP_BUFFER_LIST, PP_REREAD_DIR, PP_BASE };
 

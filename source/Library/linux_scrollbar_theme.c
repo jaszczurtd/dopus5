@@ -21,13 +21,15 @@ modify it under the terms of the AROS Public License version 1.1.
 
    This draws those images as GTK draws a scroll bar that does not overlay
    the content (the CSS nodes scrollbar, contents, trough, slider and button
-   of GtkScrollbar, junction of GtkScrolledWindow), as thick as the right
-   and bottom borders with gadgets of the source skin (RightBorderGads,
-   BottomBorderGads): the scroll bars fill those borders, the size gadget is
-   the corner between them and the windows keep their layout. Arrows are
-   drawn only for a theme with stepper buttons; otherwise the arrows of the
-   source skin stay, as the decorator needs them for arrows inside windows,
-   and System/Config tells DOpus to leave them out of its scroll bars. */
+   of GtkScrollbar, junction of GtkScrolledWindow), a little thinner than
+   the right and bottom borders with gadgets of the source skin
+   (RightBorderGads, BottomBorderGads), and gives those borders the
+   thickness of the bars: the scroll bars fill the borders and the size
+   gadget is the corner between them, the junction with the resize grip of
+   GTK. Arrows are drawn only for a theme with stepper buttons; otherwise
+   the arrows of the source skin stay, as the decorator needs them for
+   arrows inside windows, and System/Config tells DOpus to leave them out of
+   its scroll bars. */
 
 #define _XOPEN_SOURCE 700
 #include "linux_scrollbar_theme.h"
@@ -42,11 +44,20 @@ modify it under the terms of the AROS Public License version 1.1.
 #include <time.h>
 
 /* Changed with the drawing, so that a new version makes a new skin */
-#define SKIN_VERSION "2"
+#define SKIN_VERSION "3"
+
+/* The thickness of the bars, in percent of the borders with gadgets of the
+   source skin (24 pixels in pixblue give bars of 20) */
+#define BAR_PERCENT 85
 
 /* The length of a bar drawn, in thicknesses; the slider covers its middle
    half, so the ends of the slider and of the bar stay apart */
 #define BAR_LENGTH 8
+
+/* The resize grip in the corner: its side and its distance from the right
+   and bottom edges, in tenths of the inside of the junction */
+#define GRIP_TENTHS 7
+#define GRIP_INSET_TENTHS 1
 
 /* A temporary directory of another generator this old is left over */
 #define STALE_SECONDS 600
@@ -337,6 +348,34 @@ static void draw_scrollbar(struct Skin *skin, gboolean vertical)
 	cairo_surface_destroy(empty[1]);
 }
 
+/* The resize grip of GTK (its stripes in shades of the background of the
+   junction) at the bottom right of <inside>, the content box of the
+   junction, and clipped to it; the frame of the junction is not drawn again
+   around the grip. The stripes reach a pixel beyond their square, so the
+   square keeps a pixel more from the edges */
+static void draw_grip(GtkStyleContext *junction, cairo_t *cr, const GdkRectangle *inside)
+{
+	static const char plain[] = "* { border-style: none; border-image: none; box-shadow: none; }";
+	int size = MIN(inside->width, inside->height), side = size * GRIP_TENTHS / 10,
+		inset = size * GRIP_INSET_TENTHS / 10 + 1;
+	GtkCssProvider *provider;
+
+	if (side < 1)
+		return;
+	provider = gtk_css_provider_new();
+	gtk_css_provider_load_from_data(provider, plain, -1, NULL);
+	gtk_style_context_add_provider(junction, GTK_STYLE_PROVIDER(provider), GTK_STYLE_PROVIDER_PRIORITY_USER + 1);
+	gtk_style_context_add_class(junction, GTK_STYLE_CLASS_GRIP);
+	gtk_style_context_set_junction_sides(junction, GTK_JUNCTION_CORNER_BOTTOMRIGHT);
+	cairo_save(cr);
+	cairo_rectangle(cr, inside->x, inside->y, inside->width, inside->height);
+	cairo_clip(cr);
+	gtk_render_handle(
+		junction, cr, inside->x + inside->width - inset - side, inside->y + inside->height - inset - side, side, side);
+	cairo_restore(cr);
+	g_object_unref(provider);
+}
+
 /* The corner between the two scroll bars, where the size gadget is */
 static void draw_corner(struct Skin *skin)
 {
@@ -356,6 +395,7 @@ static void draw_corner(struct Skin *skin)
 		cairo_rectangle(cr, box.x, box.y, box.width, box.height);
 		cairo_clip(cr);
 		draw_node(junction, cr, &box);
+		draw_grip(junction, cr, &box);
 		cairo_restore(cr);
 		g_object_unref(junction);
 		g_object_unref(scrolled);
@@ -795,12 +835,14 @@ int scrollbar_theme_main(int argc, char **argv)
 	}
 	for (i = 0; i < 2; i++)
 	{
-		skin.thickness[i] = config_number(source_config, i ? "RightBorderGads" : "BottomBorderGads");
-		if (skin.thickness[i] < 8 || skin.thickness[i] > 64)
+		int border = config_number(source_config, i ? "RightBorderGads" : "BottomBorderGads");
+
+		if (border < 8 || border > 64)
 		{
 			g_printerr("dopus-dialog: no border with gadgets in the skin %s\n", source);
 			goto done;
 		}
+		skin.thickness[i] = (border * BAR_PERCENT + 50) / 100;
 	}
 
 	// Its scroll bar parts in the GTK theme

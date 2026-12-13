@@ -24,6 +24,7 @@ For more information on Directory Opus for Windows please see:
 #include "dopus.h"
 #include "misc.h"
 #ifdef DOPUS_AXRT
+	#include <graphics/rpattr.h>
 	#include "linux_mime.h"
 #endif
 
@@ -55,6 +56,10 @@ static void lister_draw_entry(Lister *lister,
 							  short sub,
 							  long index);
 static void setdispcol(DirEntry *entry, Lister *lister, long index);
+#ifdef DOPUS_AXRT
+static BOOL lister_entry_dimmed(const DirEntry *entry);
+static void lister_dim_text(Lister *lister, struct RastPort *rp);
+#endif
 static void builddisplayrow(DirEntry *, char *, size_t, Lister *, DirBuffer *, short, BOOL, short *, char *);
 static struct RastPort *lister_row_bitmap(Lister *, short, short);
 static BOOL builddisplaystring_prop(DirEntry *, Lister *, short, short, BOOL, short, char *);
@@ -691,6 +696,27 @@ static void setdispcol(DirEntry *entry, Lister *lister, long index)
 			SetBPen(&lister->text_area.rast, bpen);
 	}
 
+#ifdef DOPUS_AXRT
+	// A hidden file or folder not selected: its text at HIDDEN_ALPHA percent
+	// over the background, in direct colours (the 256 pens of a screen
+	// seldom have one free)
+	if ((lister->dim_row = lister_entry_dimmed(entry) && GUI->screen_pointer))
+	{
+		ULONG fg[3], bg[3];
+		short a;
+
+		GetRGB32(GUI->screen_pointer->ViewPort.ColorMap, fpen, 1, fg);
+		GetRGB32(GUI->screen_pointer->ViewPort.ColorMap, bpen, 1, bg);
+		lister->dim_text[0] = lister->dim_text[1] = 0xff000000;
+		for (a = 0; a < 3; a++)
+		{
+			lister->dim_text[0] |= hidden_mix(fg[a] >> 24, bg[a] >> 24) << (16 - a * 8);
+			lister->dim_text[1] |= (bg[a] >> 24) << (16 - a * 8);
+		}
+	}
+	lister_dim_text(lister, &lister->text_area.rast);
+#endif
+
 	// Bold set?
 	if (lister->text_area.rast.AlgoStyle & FSF_BOLD)
 	{
@@ -781,6 +807,25 @@ void getdispcol(DirEntry *entry, Lister *lister, long index, short *fpen, short 
 		(environment->env->env_flags & ENVF_STRIPED_ROWS))
 		*bpen = lister_colour_pen(lister, ENVCOL_STRIPE, 1);
 }
+
+#ifdef DOPUS_AXRT
+// Is an entry a hidden file or folder that is not selected (drawn at
+// HIDDEN_ALPHA percent)?
+static BOOL lister_entry_dimmed(const DirEntry *entry)
+{
+	return (BOOL)(entry->de_Node.dn_Succ && ENTRYTYPE(entry->de_Node.dn_Type) != ENTRY_DEVICE &&
+				  (entry->de_Protection & FIBF_HIDDEN) && !(entry->de_Flags & ENTF_SELECTED));
+}
+
+// Draw the text of rp in the colours of a hidden entry when one is drawn
+// (after its pens are set: SetAPen() and the like end the direct colours)
+static void lister_dim_text(Lister *lister, struct RastPort *rp)
+{
+	if (lister->dim_row)
+		SetRPAttrs(
+			rp, RPTAG_PenMode, FALSE, RPTAG_FgColor, lister->dim_text[0], RPTAG_BgColor, lister->dim_text[1], TAG_END);
+}
+#endif
 
 #ifdef DOPUS_AXRT
 // The rows of a name in a name column width pixels wide (a proportional font
@@ -1721,26 +1766,50 @@ static struct RastPort *lister_row_bitmap(Lister *lister, short width, short mar
 		SetAPen(rp, lister->text_area.rast.FgPen);
 		SetBPen(rp, lister->text_area.rast.BgPen);
 	}
+#ifdef DOPUS_AXRT
+	lister_dim_text(lister, rp);
+#endif
 	SetSoftStyle(rp, lister->text_area.rast.AlgoStyle & FSF_BOLD, FSF_BOLD);
 	return rp;
 }
 
 #ifdef DOPUS_AXRT
-static void lister_draw_name_icon(struct RastPort *rp, const struct MimeIconPixels *icon, short x, short y, short row)
+// The icon of the Name column; dim: at HIDDEN_ALPHA percent, through a copy
+// with the alpha scaled, as WritePixelArrayAlpha() of AxRT leaves out its
+// global alpha
+static void lister_draw_name_icon(Lister *lister,
+								  struct RastPort *rp,
+								  const struct MimeIconPixels *icon,
+								  short x,
+								  short y,
+								  short row,
+								  BOOL dim)
 {
 	short height = icon->height < row ? icon->height : row;
+	ULONG *argb = icon->argb, count = icon->width * icon->height, a;
+
+	if (dim)
+	{
+		if (lister->dim_icon_size < count)
+		{
+			FreeVec(lister->dim_icon);
+			lister->dim_icon_size = (lister->dim_icon = AllocVec(count * sizeof(ULONG), MEMF_ANY)) ? count : 0;
+		}
+		if (lister->dim_icon)
+		{
+			// Pixels are A, R, G, B in memory order: the alpha is each first byte
+			UBYTE *alpha = (UBYTE *)lister->dim_icon;
+
+			CopyMem(icon->argb, lister->dim_icon, count * sizeof(ULONG));
+			for (a = 0; a < count; a++, alpha += sizeof(ULONG))
+				*alpha = (*alpha * HIDDEN_ALPHA + 50) / 100;
+			argb = lister->dim_icon;
+		}
+	}
 
 	SetDrMd(rp, JAM1);
-	WritePixelArrayAlpha(icon->argb,
-						 0,
-						 0,
-						 icon->width * sizeof(ULONG),
-						 rp,
-						 x + 1,
-						 y + (row - height) / 2,
-						 icon->width,
-						 height,
-						 0xffffffff);
+	WritePixelArrayAlpha(
+		argb, 0, 0, icon->width * sizeof(ULONG), rp, x + 1, y + (row - height) / 2, icon->width, height, 0xffffffff);
 	SetDrMd(rp, JAM2);
 }
 #endif
@@ -1782,7 +1851,8 @@ static BOOL builddisplaystring_prop(DirEntry *entry,
 #ifdef DOPUS_AXRT
 		name_offset = lister_drive_name_offset(lister, entry, &tab_origin);
 		if (name_offset)
-			lister_draw_name_icon(rp, lister_device_icon(lister, entry), PEXTRA, margin, lister->row_height);
+			lister_draw_name_icon(
+				lister, rp, lister_device_icon(lister, entry), PEXTRA, margin, lister->row_height, FALSE);
 		lister_text_encoding(rp, src_ptr);
 #endif
 		Move(rp, PEXTRA + name_offset, margin + rp->TxBaseline + lister_row_text_top(lister));
@@ -1841,7 +1911,8 @@ static BOOL builddisplaystring_prop(DirEntry *entry,
 					icon = entry->de_Node.dn_Type >= ENTRY_DIRECTORY ? lister->folder_icon
 																	 : lister_file_icon(lister, entry);
 				if (icon)
-					lister_draw_name_icon(rp, icon, pos, margin, lister->row_height);
+					lister_draw_name_icon(
+						lister, rp, icon, pos, margin, lister->row_height, lister_entry_dimmed(entry));
 				text_x += padding;
 				field_width -= padding;
 			}

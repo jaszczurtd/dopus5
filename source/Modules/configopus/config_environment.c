@@ -1466,6 +1466,10 @@ apply:
 		// Sizes in units or in bytes: the Size column is drawn again
 		if ((data->config->env_lister_flags ^ env->env->env_lister_flags) & ENVLF_SIZE_UNITS)
 			change_flags[0] |= CONFIG_CHANGE_LIST_DISPLAY;
+
+		// Hidden files shown or hidden: the listers filter their entries again
+		if ((data->config->env_lister_flags ^ env->env->env_lister_flags) & ENVLF_SHOW_HIDDEN)
+			change_flags[1] |= CONFIG_CHANGE_LINUX_HIDDEN;
 	#endif
 
 		if (lister_spacing_pixels(data->config->env_lister_spacing) !=

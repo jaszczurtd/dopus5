@@ -1,4 +1,4 @@
-/* xwdlines <file.xwd> <x> <y> <w> <h> [all] [pos|cols|bar]: prints the number
+/* xwdlines <file.xwd> <x> <y> <w> <h> [all] [pos|cols|bar|hist|flat|rules]: prints the number
    of text lines in a rectangle of an X window dump with 32 bits per pixel. A
    pixel row holds text when one of its pixels differs from white and from the
    most common colour of the rectangle (the lister background); with "all"
@@ -9,7 +9,14 @@
    of GTK is, in percent: the row with the most pixels of the accent colour
    (blue in the GTK themes) holds the bar, and its trough is the run of
    pixels on that row that differ from the most common colour (the window
-   background). Built and run on the host by run-tests.sh. */
+   background). With "hist" it prints each colour of the rectangle as
+   "<rrggbb> <pixels>", the most common first. With "flat" it prints
+   "<columns> <rows>", how many columns and rows of the rectangle are all
+   white or all black: the colours of a window the X server clears and of a
+   pixmap nobody drew into, which no drawn lister has across its whole
+   window. With "rules" it prints "<top> <bottom>" of each run of rows that
+   hold a black line at least half as wide as the rectangle (the border of a
+   string field). Built and run on the host by run-tests.sh. */
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -42,6 +49,22 @@ static int cmp_u32(const void *a, const void *b)
 	return (x > y) - (x < y);
 }
 
+// A colour and its pixels, for "hist"
+struct Count
+{
+	uint32_t colour;
+	long pixels;
+};
+
+static int cmp_count(const void *a, const void *b)
+{
+	const struct Count *x = a, *y = b;
+
+	if (x->pixels != y->pixels)
+		return (x->pixels < y->pixels) - (x->pixels > y->pixels);
+	return (x->colour > y->colour) - (x->colour < y->colour);
+}
+
 static int channel_diff(uint32_t a, uint32_t b)
 {
 	int max = 0, i;
@@ -63,7 +86,7 @@ int main(int argc, char **argv)
 	uint32_t *rgb, *sorted, header_size, width, height, order, bpp, bpl, rmask, gmask, bmask, ncolors;
 	uint32_t common = 0;
 	long size, x0, y0, w, h, x, y, best = 0, run = 0, lines = 0, i;
-	int rs, gs, bs, in_line = 0, white_ink = 0, positions = 0, columns = 0, bar = 0;
+	int rs, gs, bs, in_line = 0, white_ink = 0, positions = 0, columns = 0, bar = 0, hist = 0, flat = 0, rules = 0;
 	long top = 0;
 	FILE *file;
 
@@ -77,12 +100,18 @@ int main(int argc, char **argv)
 			columns = positions = 1;
 		else if (!strcmp(argv[i], "bar"))
 			bar = 1;
+		else if (!strcmp(argv[i], "hist"))
+			hist = 1;
+		else if (!strcmp(argv[i], "flat"))
+			flat = 1;
+		else if (!strcmp(argv[i], "rules"))
+			rules = 1;
 		else
 			argc = 0;
 	}
 	if (argc < 6)
 	{
-		fprintf(stderr, "usage: xwdlines <file.xwd> <x> <y> <w> <h> [all] [pos|cols|bar]\n");
+		fprintf(stderr, "usage: xwdlines <file.xwd> <x> <y> <w> <h> [all] [pos|cols|bar|hist|flat|rules]\n");
 		return 2;
 	}
 	if (!(file = fopen(argv[1], "rb")) || fseek(file, 0, SEEK_END) || (size = ftell(file)) < 100 ||
@@ -138,6 +167,61 @@ int main(int argc, char **argv)
 		}
 	}
 
+	// Columns and rows all white or all black
+	if (flat)
+	{
+		long flat_columns = 0, flat_rows = 0;
+
+		for (x = 0; x < w; x++)
+		{
+			uint32_t first = rgb[x];
+
+			for (y = 1; y < h && rgb[y * w + x] == first; y++)
+				;
+			flat_columns += y == h && (first == 0xffffff || first == 0);
+		}
+		for (y = 0; y < h; y++)
+		{
+			uint32_t first = rgb[y * w];
+
+			for (x = 1; x < w && rgb[y * w + x] == first; x++)
+				;
+			flat_rows += x == w && (first == 0xffffff || first == 0);
+		}
+		printf("%ld %ld\n", flat_columns, flat_rows);
+		free(sorted);
+		free(rgb);
+		free(data);
+		return 0;
+	}
+
+	// Runs of rows with a long black line
+	if (rules)
+	{
+		for (y = 0; y < h; y++)
+		{
+			long longest = 0, black = 0;
+
+			for (x = 0; x < w; x++)
+			{
+				black = rgb[y * w + x] == 0 ? black + 1 : 0;
+				if (black > longest)
+					longest = black;
+			}
+			if (2 * longest >= w && !in_line)
+				top = y0 + y;
+			if (2 * longest < w && in_line)
+				printf("%ld %ld\n", top, y0 + y - 1);
+			in_line = 2 * longest >= w;
+		}
+		if (in_line)
+			printf("%ld %ld\n", top, y0 + h - 1);
+		free(sorted);
+		free(rgb);
+		free(data);
+		return 0;
+	}
+
 	// Most common colour
 	memcpy(sorted, rgb, w * h * sizeof(*rgb));
 	qsort(sorted, w * h, sizeof(*sorted), cmp_u32);
@@ -149,6 +233,34 @@ int main(int argc, char **argv)
 			best = run;
 			common = sorted[i];
 		}
+	}
+
+	// The colours and their pixels, the most common first
+	if (hist)
+	{
+		struct Count *counts = malloc(w * h * sizeof(*counts));
+		long n = 0;
+
+		if (!counts)
+			return 2;
+		for (i = 0; i < w * h; i++)
+		{
+			if (i && sorted[i] == sorted[i - 1])
+				counts[n - 1].pixels++;
+			else
+			{
+				counts[n].colour = sorted[i];
+				counts[n++].pixels = 1;
+			}
+		}
+		qsort(counts, n, sizeof(*counts), cmp_count);
+		for (i = 0; i < n; i++)
+			printf("%06x %ld\n", counts[i].colour, counts[i].pixels);
+		free(counts);
+		free(sorted);
+		free(rgb);
+		free(data);
+		return 0;
 	}
 
 	// A progress bar: the filled part of the row with the most accent pixels

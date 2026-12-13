@@ -230,6 +230,12 @@ void lister_get_icons(FunctionHandle *handle, Lister *lister, char *add_name, sh
 			if (stricmp(ptr, ".info") == 0)
 				ok = 0;
 
+#ifdef DOPUS_AXRT
+			// Hidden files stay out of Show All while the environment hides them
+			else if (!add_name && (entry->de_Protection & FIBF_HIDDEN) && !environment_show_hidden())
+				ok = 0;
+#endif
+
 			// Name supplied?
 			else if (add_name)
 			{
@@ -325,6 +331,10 @@ void lister_get_icons(FunctionHandle *handle, Lister *lister, char *add_name, sh
 							// Fill out date and size
 							object->date = fent->de_Date;
 							object->size = fent->de_Size;
+#ifdef DOPUS_AXRT
+							if (fent->de_Protection & FIBF_HIDDEN)
+								object->flags |= BDOF_HIDDEN_FILE;
+#endif
 
 							// Link?
 							if (fent->de_Flags & ENTF_LINK)
@@ -349,6 +359,10 @@ void lister_get_icons(FunctionHandle *handle, Lister *lister, char *add_name, sh
 							// Fill out date and size
 							object->date = fib->fib_Date;
 							object->size = GETFIBSIZE(fib);
+#ifdef DOPUS_AXRT
+							if (fib->fib_Protection & FIBF_HIDDEN)
+								object->flags |= BDOF_HIDDEN_FILE;
+#endif
 
 							// Link?
 							if (fib->fib_DirEntryType == ST_SOFTLINK || fib->fib_DirEntryType == ST_LINKDIR ||
@@ -379,8 +393,13 @@ void lister_get_icons(FunctionHandle *handle, Lister *lister, char *add_name, sh
 #endif
 						backdrop_get_icon(info, object, icon_flags);
 
-						// If no icon, or it's a disk, remove it again
-						if (!object->icon || object->icon->do_Type == WBDISK)
+						// If no icon, or it's a disk, remove it again (also a hidden
+						// file added while the environment hides them)
+						if (!object->icon || object->icon->do_Type == WBDISK
+#ifdef DOPUS_AXRT
+							|| ((object->flags & BDOF_HIDDEN_FILE) && !environment_show_hidden())
+#endif
+						)
 						{
 							backdrop_remove_object(info, object);
 							object = 0;

@@ -34,6 +34,8 @@ void environment_font(short which, char *name, short len, UBYTE *size);
 #ifdef DOPUS_AXRT
 BOOL environment_desktop_font(char *name, short len, UWORD *size);
 void environment_linux_vars(Cfg_Environment *env);
+	// Do listers show hidden files and folders (Environment, Lister Display)?
+	#define environment_show_hidden() ((BOOL)((environment->env->env_lister_flags & ENVLF_SHOW_HIDDEN) != 0))
 #endif
 void environment_free(Cfg_Environment *env);
 BOOL environment_open(Cfg_Environment *env, char *name, BOOL, APTR);

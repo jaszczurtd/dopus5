@@ -124,7 +124,9 @@ ObjectDef listformat_objects[] =
 		 GAD_LISTER_REJECT_ICONS,
 		 lister_relative_taglist},
 
-		// Hidden bit
+#ifndef DOPUS_AXRT
+		// Hidden bit (on Linux the environment shows or hides hidden files,
+		// Program/buffers.c)
 		{OD_GADGET,
 		 CHECKBOX_KIND,
 		 {POS_RIGHT_JUSTIFY, 7, 0, 1},
@@ -133,6 +135,7 @@ ObjectDef listformat_objects[] =
 		 PLACETEXT_LEFT,
 		 GAD_LISTER_HIDDEN_BIT,
 		 lister_relative_taglist},
+#endif
 
 		// Fuel gauge
 		{OD_GADGET,
@@ -319,7 +322,8 @@ ObjectDef listformat_objects[] =
 				   GAD_LISTER_REJECT_ICONS,
 				   lister_relative_taglist},
 
-				  // Hidden bit
+#ifndef DOPUS_AXRT
+				  // Hidden bit (not on Linux, as above)
 				  {OD_GADGET,
 				   CHECKBOX_KIND,
 				   {POS_RIGHT_JUSTIFY, 7, 0, 1},
@@ -328,6 +332,7 @@ ObjectDef listformat_objects[] =
 				   PLACETEXT_LEFT,
 				   GAD_LISTER_HIDDEN_BIT,
 				   lister_relative_taglist},
+#endif
 
 				  // Show filter
 				  {OD_GADGET,

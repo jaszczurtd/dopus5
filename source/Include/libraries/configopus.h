@@ -57,6 +57,7 @@
 #ifdef DOPUS_AXRT
 	#define CONFIG_CHANGE_LINUX_FRAMES (1 << 10)  // Reopen the desktop windows with the new frames
 	#define CONFIG_CHANGE_LINUX_PLACES (1 << 11)  // The places or media of the device list changed
+	#define CONFIG_CHANGE_LINUX_HIDDEN (1 << 12)  // Hidden files and folders shown or hidden
 #endif
 
 // Messages for the button editor

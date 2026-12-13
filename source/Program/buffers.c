@@ -1078,6 +1078,18 @@ void free_file_memory(DirEntry *entry)
 // See if a file is rejected by the buffer format
 BOOL buffer_test_file(DirEntry *entry, DirBuffer *buffer)
 {
+#ifdef DOPUS_AXRT
+	// Hidden files and folders (names with a dot, or the H bit) show as the
+	// environment says, whatever the format; the buffer records it for
+	// lister_resort(), written only when it changes (a directory is read by
+	// another process than its lister's)
+	BOOL show = environment_show_hidden();
+
+	if (buffer->buf_ShowHidden != show)
+		buffer->buf_ShowHidden = show;
+	if (!show && (entry->de_Protection & FIBF_HIDDEN))
+		return 1;
+#else
 	// Hidden bit?
 	if (buffer->buf_ListFormat.flags & LFORMATF_HIDDEN_BIT)
 	{
@@ -1085,6 +1097,7 @@ BOOL buffer_test_file(DirEntry *entry, DirBuffer *buffer)
 		if (entry->de_Protection & 128)
 			return 1;
 	}
+#endif
 
 	// If this is a directory, return ok
 	if (entry->de_Node.dn_Type >= ENTRY_DIRECTORY)

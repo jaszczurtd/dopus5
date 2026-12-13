@@ -34,6 +34,7 @@ static const struct
 	{MSG_LINUX_FOLDER_ICONS, "Fold_er, file and drive icons"},
 	{MSG_LINUX_ICON_SPACING, "Icon to name spacin_g (px)"},
 	{MSG_LINUX_DOPUS_FRAMES, "(DOpus frames only)"},
+	{MSG_LINUX_SHOW_HIDDEN, "Sho_w hidden files and folders"},
 	{MSG_LINUX_OTHER_SETTINGS, "_Other pages..."},
 	{MSG_LINUX_MAIN_BUSY, "Main priority when busy"},
 	{MSG_LINUX_DESKTOP_LAYOUT, "Desktop picture layout"},
