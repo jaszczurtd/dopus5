@@ -34,7 +34,9 @@
 #
 # The %fetch rules of the AxRT build download the sources of its ports into
 # $WORK/portssources once. Seed zlib from the AROS source cache so the AROS
-# patch applies even if Chromium changes its moving lkgr branch.
+# patch applies even if Chromium changes its moving lkgr branch, and xz from
+# its release on GitHub: its only origin in the AxRT build, tukaani.org, only
+# redirects there and at times does not answer GitHub runners.
 # --ports-sources fills $WORK/portssources from a directory with the files of
 # a build that worked (its logs/portssources.sha256 lists them) before the
 # build; files already there stay.
@@ -45,6 +47,8 @@ CONTRIB_REPO=https://github.com/aros-development-team/contrib.git
 CONTRIB_SHA=a164e1ce270da2e4fda9480d61f7e73f7a11efb6
 ZLIB_CACHE=https://raw.githubusercontent.com/aros-development-team/external-sources/d4b2569b8374ce07aec4498dcf279b79e395225c/zlib.tar.gz
 ZLIB_SHA256=9298ad1c8498a60cd10f97b5724955fcac4f0343ecdc1ec80ceecfe43cd92cc5
+XZ_URL=https://github.com/tukaani-project/xz/releases/download/v5.8.1/xz-5.8.1.tar.gz
+XZ_SHA256=507825b599356c10dca1cd720c9d0d0c9d5400b9de300af00e4d1ea150795543
 
 # Ubuntu 24.04 / Linux Mint 22 package names: the AxRT INSTALL.md list,
 # what the AxRT fetch script unpacks and patches with (a plain Ubuntu lacks
@@ -94,6 +98,20 @@ LOGS=$WORK/logs
 start=$SECONDS
 
 step() { printf '\n==== [%s, +%ds] %s\n' "$(date +%H:%M:%S)" $((SECONDS - start)) "$*"; }
+
+# seed_port <file> <url> <sha256>: a port source in $WORK/portssources, unless
+# it is there already
+seed_port() {
+    [[ ! -f $WORK/portssources/$1 ]] || return 0
+    (
+        cd "$WORK/portssources"
+        archive=$(mktemp "$1.XXXXXX")
+        trap 'rm -f -- "$archive"' EXIT
+        curl -fLsS --retry 2 -o "$archive" "$2"
+        printf '%s  %s\n' "$3" "$archive" | sha256sum -c -
+        mv -- "$archive" "$1"
+    )
+}
 
 # fetch_commit <dir> <repo> <sha> [sparse path]
 fetch_commit() {
@@ -209,16 +227,8 @@ build_runtime() {
     if [[ -n $ports_sources ]]; then
         cp -a --update=none "$ports_sources/." "$WORK/portssources/"
     fi
-    if [[ ! -f $WORK/portssources/zlib.tar.gz ]]; then
-        (
-            cd "$WORK/portssources"
-            archive=$(mktemp zlib.XXXXXX)
-            trap 'rm -f -- "$archive"' EXIT
-            curl -fLsS --retry 2 -o "$archive" "$ZLIB_CACHE"
-            printf '%s  %s\n' "$ZLIB_SHA256" "$archive" | sha256sum -c -
-            mv -- "$archive" zlib.tar.gz
-        )
-    fi
+    seed_port zlib.tar.gz "$ZLIB_CACHE" "$ZLIB_SHA256"
+    seed_port xz-5.8.1.tar.gz "$XZ_URL" "$XZ_SHA256"
     # errexit does not apply inside a subshell that is the left side of ||, so the
     # steps are chained with &&.
     # Workaround: the AxRT rule that copies axrt.ld into Development/lib does not
