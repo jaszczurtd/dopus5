@@ -159,6 +159,32 @@ step "xadopus extract lha" $r
 
 # The factory double-click action browses an LHA in its source lister.
 double_row() { xd mousemove "$LIST_X" "$1" click --repeat 2 --delay 100 1; }
+# left_rows: a checksum of the top rows of the left lister. parent
+# [<command...>]: the Parent button once the screen stays the same for a
+# second, until the command succeeds (without one: until the top rows
+# change), at most three clicks. xadopus goes to the parent with "lister
+# read", which a lister still locked by Copy drops: Copy unlocks it
+# asynchronously, after its file is there
+left_rows() {
+    local X Y WIDTH HEIGHT WINDOW
+    eval "$(window_shell "$left")"
+    screen_part $((X + 6)) $((Y + 95)) $((WIDTH - 40)) 60 | md5sum
+}
+rows_changed() { [[ $(left_rows) != "$1" ]]; }
+parent() {
+    local try rows
+    for try in 1 2 3; do
+        wait_screen "$(scaled 10)" 1
+        rows=$(left_rows)
+        click "754 116"
+        if (($#)); then
+            wait_until "$(scaled 5)" "$@" && return 0
+        else
+            wait_until "$(scaled 5)" rows_changed "$rows" && return 0
+        fi
+    done
+    return 1
+}
 if goto_dir right "$M/xad-picked" && goto_dir left "$L"; then
     before=$(windows_now)
     read -r left _ <<< "$(lister_window left)"
@@ -180,11 +206,8 @@ if goto_dir right "$M/xad-picked" && goto_dir left "$L"; then
         step "Copy extracts only the selected file from the LHA subdirectory" $r
 
         # Parent from the subdirectory and from the archive root.
-        wait_screen "$(scaled 10)" 1
-        click "754 116"; pause 1
-        click "754 116"
         left_archive() { [[ $(xd getwindowname "$left") == ROOT:*lha && $(windows_now) == "$before" ]]; }
-        r=1; wait_until "$(scaled 15)" left_archive && r=0
+        r=1; parent && parent left_archive && r=0
         step "Parent leaves the LHA and returns to the original directory" $r
     else
         # Keep this test isolated from the separate-lister ZIP case below.
@@ -294,10 +317,10 @@ for format in zip 7z tar tar.gz gz xz rar rar5; do
     r=1; wait_until "$(scaled 15)" picked_format_member && r=0
     step "$format: Copy extracts only the selected file" $r
 
-    case $format in gz|xz) ;; *) click "754 116"; pause 1 ;; esac
-    click "754 116"
     returned_from_format() { [[ $(xd getwindowname "$left") == ROOT:*"src-$format" ]]; }
-    r=1; wait_until "$(scaled 10)" returned_from_format && r=0
+    r=0
+    case $format in gz|xz) ;; *) parent || r=1 ;; esac
+    ((r == 0)) && parent returned_from_format || r=1
     step "$format: Parent returns to the containing directory" $r
 done
 

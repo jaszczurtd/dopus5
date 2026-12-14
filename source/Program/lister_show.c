@@ -697,12 +697,12 @@ static void setdispcol(DirEntry *entry, Lister *lister, long index)
 	}
 
 #ifdef DOPUS_AXRT
-	// A hidden file or folder not selected: its text at HIDDEN_ALPHA percent
-	// over the background, in direct colours (the 256 pens of a screen
-	// seldom have one free)
+	// A hidden file or folder not selected: its text at the opacity of the
+	// environment over the background, in direct colours (the 256 pens of a
+	// screen seldom have one free)
 	if ((lister->dim_row = lister_entry_dimmed(entry) && GUI->screen_pointer))
 	{
-		ULONG fg[3], bg[3];
+		ULONG fg[3], bg[3], opacity = environment_hidden_opacity();
 		short a;
 
 		GetRGB32(GUI->screen_pointer->ViewPort.ColorMap, fpen, 1, fg);
@@ -710,7 +710,7 @@ static void setdispcol(DirEntry *entry, Lister *lister, long index)
 		lister->dim_text[0] = lister->dim_text[1] = 0xff000000;
 		for (a = 0; a < 3; a++)
 		{
-			lister->dim_text[0] |= hidden_mix(fg[a] >> 24, bg[a] >> 24) << (16 - a * 8);
+			lister->dim_text[0] |= hidden_mix(fg[a] >> 24, bg[a] >> 24, opacity) << (16 - a * 8);
 			lister->dim_text[1] |= (bg[a] >> 24) << (16 - a * 8);
 		}
 	}
@@ -809,8 +809,8 @@ void getdispcol(DirEntry *entry, Lister *lister, long index, short *fpen, short 
 }
 
 #ifdef DOPUS_AXRT
-// Is an entry a hidden file or folder that is not selected (drawn at
-// HIDDEN_ALPHA percent)?
+// Is an entry a hidden file or folder that is not selected (drawn at the
+// opacity of the environment)?
 static BOOL lister_entry_dimmed(const DirEntry *entry)
 {
 	return (BOOL)(entry->de_Node.dn_Succ && ENTRYTYPE(entry->de_Node.dn_Type) != ENTRY_DEVICE &&
@@ -1700,7 +1700,16 @@ void lister_refresh_display(Lister *lister, ULONG flags)
 
 			// Refresh icons?
 			else if (flags & REFRESHF_ICONS)
-				backdrop_show_objects(lister->backdrop_info, BDSF_RECALC);
+			{
+				ULONG draw = BDSF_RECALC;
+#ifdef DOPUS_AXRT
+				// lister_init_lister_area() skips icon view. A full redraw
+				// must blend hidden labels against the original background.
+				if (flags & REFRESHF_FULL)
+					draw |= BDSF_CLEAR;
+#endif
+				backdrop_show_objects(lister->backdrop_info, draw);
+			}
 		}
 	}
 
@@ -1774,9 +1783,9 @@ static struct RastPort *lister_row_bitmap(Lister *lister, short width, short mar
 }
 
 #ifdef DOPUS_AXRT
-// The icon of the Name column; dim: at HIDDEN_ALPHA percent, through a copy
-// with the alpha scaled, as WritePixelArrayAlpha() of AxRT leaves out its
-// global alpha
+// The icon of the Name column; dim: at the opacity of the environment,
+// through a copy with the alpha scaled, as WritePixelArrayAlpha() of AxRT
+// leaves out its global alpha
 static void lister_draw_name_icon(Lister *lister,
 								  struct RastPort *rp,
 								  const struct MimeIconPixels *icon,
@@ -1799,10 +1808,11 @@ static void lister_draw_name_icon(Lister *lister,
 		{
 			// Pixels are A, R, G, B in memory order: the alpha is each first byte
 			UBYTE *alpha = (UBYTE *)lister->dim_icon;
+			ULONG opacity = environment_hidden_opacity();
 
 			CopyMem(icon->argb, lister->dim_icon, count * sizeof(ULONG));
 			for (a = 0; a < count; a++, alpha += sizeof(ULONG))
-				*alpha = (*alpha * HIDDEN_ALPHA + 50) / 100;
+				*alpha = (*alpha * opacity + 50) / 100;
 			argb = lister->dim_icon;
 		}
 	}

@@ -387,6 +387,12 @@ void main_handle_reset(ULONG *flags, APTR data)
 						REFRESHF_HIDDEN | REFRESHF_RESORT | REFRESHF_FULL | REFRESHF_SLIDERS | REFRESHF_STATUS,
 						0,
 						0);
+
+	// Only their opacity changed: every lister draws its entries again, in
+	// icon view its icons as they are over a cleared area, so the selection
+	// and the positions stay (lister_refresh_display())
+	else if (flags[1] & CONFIG_CHANGE_LINUX_HIDDEN_OPACITY)
+		IPC_ListCommand(&GUI->lister_list, LISTER_REFRESH_WINDOW, REFRESHF_FULL | REFRESHF_ICONS, 0, 0);
 #endif
 
 	// MUFS flag changed?

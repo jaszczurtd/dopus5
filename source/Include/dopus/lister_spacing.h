@@ -23,4 +23,12 @@ static inline unsigned int lister_icon_spacing_pixels(unsigned int stored)
 	return stored && stored <= LISTER_ICON_SPACING_MAX + 1 ? stored - 1 : 6;
 }
 
+/* Linux: opacity of hidden files and folders in percent, stored + 1 */
+#define LISTER_HIDDEN_OPACITY_DEFAULT 30
+
+static inline unsigned int lister_hidden_opacity(unsigned int stored)
+{
+	return stored && stored <= 101 ? stored - 1 : LISTER_HIDDEN_OPACITY_DEFAULT;
+}
+
 #endif

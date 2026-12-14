@@ -368,17 +368,10 @@ label_sum() (
         md5sum
 )
 icon_label_lines() {
-    local editor WINDOW X Y WIDTH HEIGHT
-    screen_menu 158 186 96
-    wait_until "$(scaled 20)" env_editor >/dev/null || return 1
-    editor=$(env_editor)
-    xprop -id "$editor" WM_CLASS | grep -q '"dopus-dialog"' || return 1
-    focus_gtk_window "$editor" || return 1
-    eval "$(window_shell "$editor")"
-    xd mousemove $((X + 50)) $((Y + 24)) click 1
-    xd key Home
-    for _ in {1..8}; do xd key Down; done # Icon Layout
-    pause 0.5
+    local WINDOW X Y WIDTH HEIGHT
+    gtk_env_open || return 1
+    xd key Down Down # Icons
+    gtk_env_tab 1    # Icon Layout
     xd key alt+l ctrl+a; xd type "$1"
     xd key "$2"
     wait_until "$(scaled 20)" no_env_editor && wait_screen "$(scaled 10)" 1

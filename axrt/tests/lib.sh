@@ -237,9 +237,11 @@ gtk_env_editor() {
     window=$(env_editor) && xprop -id "$window" WM_CLASS | grep -q '"dopus-dialog"' && printf '%s\n' "$window"
 }
 # gtk_env_open: Settings/Environment... in GTK, focused, sets X, Y, WIDTH
-# and HEIGHT of it and clicks its first page in the list (Lister Display).
-# gtk_env_keys <key...>: opens it so, then the keys (names of xdotool), the
-# last of which closes it
+# and HEIGHT of it and clicks its first group in the list (Lister, on its
+# first tab Lister Display). gtk_env_keys <key...>: opens it so, then the
+# keys (names of xdotool), the last of which closes it. gtk_env_tab <n>:
+# from the first tab of the group shown, its tab n (0 the first), with
+# Ctrl+Page Down (Tab in the list of groups goes to the next group)
 gtk_env_open() {
     local editor
     screen_menu 158 186 96
@@ -249,6 +251,11 @@ gtk_env_open() {
     wait_until "$(scaled 5)" focus_gtk_window "$editor" || return 1
     eval "$(window_shell "$editor")"
     xd mousemove $((X + 50)) $((Y + 24)) click 1; pause 0.5
+}
+gtk_env_tab() {
+    local n
+    for ((n = 0; n < $1; n++)); do xd key ctrl+Next; pause 0.3; done
+    pause 1
 }
 gtk_env_keys() {
     local key

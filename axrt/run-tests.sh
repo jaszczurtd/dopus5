@@ -86,6 +86,7 @@ sdk=$axrt_work/alt-runtimelinux-x86_64-d/bin/runtimelinux-x86_64/AROS/Developmen
 tools=(gcc python3 xdotool xwd xwininfo)
 want memcheck && tools+=(valgrind)
 want probes && tools+=(xlogo xprop)
+want gui && tools+=(xprop)
 [[ -z $display ]] && tools+=(Xvfb)
 [[ -n $wm ]] && tools+=("$wm" xprop xlogo wmctrl)
 [[ -n $deb ]] && tools+=(dpkg-deb)
@@ -1068,6 +1069,14 @@ if want gui; then
     # the frame of the window manager: needs the window manager
     [[ -n $wm ]] && frames_host
     if start_dopus "$log" "${mount_ns[@]}" "${start_cmd[@]}"; then
+        # A fresh Xvfb has no window manager to create the property atoms.
+        # XChangeProperty with None logs BadAtom and leaves the window bare.
+        read -r first_lister _ <<< "$(lister_window left)"
+        props=
+        [[ -n $first_lister ]] && props=$(xprop -id "$first_lister" _NET_WM_WINDOW_TYPE _MOTIF_WM_HINTS 2>/dev/null)
+        [[ $props == *"_NET_WM_WINDOW_TYPE_NORMAL"* && $props == *"_MOTIF_WM_HINTS("* ]] &&
+            ! grep -q 'BadAtom' "$log"
+        record "gui: X11 lister type and Motif hints" $?
         gui_test "$log" gui-scenario.sh
         gui_test "$log" gui-replace.sh
         gui_test "$log" gui-dialog.sh

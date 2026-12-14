@@ -17,10 +17,12 @@ read -r -a g <<< "$(lister_window left)" || true
 shot=$TEST_WORK/devlist.xwd
 want=$(places_count)
 # Count text below the toolbar, beyond the icon gutter. Two solid drive
-# icons on consecutive rows would otherwise be counted as one line.
+# icons on consecutive rows would otherwise be counted as one line. A band
+# of one or two pixel rows is the line above the list (pen 0, which a lister
+# background of pen 0 hid), not a row.
 devlist_rows() { # <window> <height>
     xwd -id "$1" -silent > "$shot" || return 1
-    bands=$("$XWDLINES" "$shot" $((ROW_STEP + 13)) 75 100 $(($2 - 140)) pos) || return 1
+    bands=$("$XWDLINES" "$shot" $((ROW_STEP + 13)) 75 100 $(($2 - 140)) pos | awk '$2 - $1 > 1') || return 1
     rows=$(awk 'NF { n++ } END { print n+0 }' <<< "$bands")
     [[ $rows == "$want" ]]
 }

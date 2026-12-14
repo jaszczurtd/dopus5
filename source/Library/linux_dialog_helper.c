@@ -68,8 +68,28 @@ struct FormField
 	char *font_description; /* font field: the font it started with (Pango) */
 	GtkWidget *input, *container, *browse, *entry, *dir_entry;
 	GtkWidget *grid; /* the grid of its page and its row there, shared by */
-	int row;		 /* the fields of a row with a pen */
+	int row;		 /* the fields of a row with a pen or beside a check box */
+	GtkWidget *beside; /* beside a check box: the box of its label and input */
 };
+
+/* An entry of the list of pages of a form ("group", then "tab" for each of
+   its pages): a notebook with a tab for each page, or the page alone */
+struct FormGroup
+{
+	char *name;
+	GPtrArray *pages; /* the names of its pages */
+	GPtrArray *slots; /* the scrolled window of each page in the form */
+	GtkWidget *entry; /* its child of the stack of pages */
+};
+
+static void free_form_group(gpointer data)
+{
+	struct FormGroup *group = data;
+	g_free(group->name);
+	g_ptr_array_unref(group->pages);
+	g_ptr_array_unref(group->slots);
+	g_free(group);
+}
 
 static struct
 {
@@ -101,7 +121,7 @@ static struct
 	} pens[DIALOG_FORM_PENS_MAX];
 	unsigned int pen_count;
 	char *form_page, *form_label, *form_value;
-	GPtrArray *form_tabs;
+	GPtrArray *form_groups; /* struct FormGroup, the entries of the list of pages */
 	GPtrArray *form_choices, *form_defaults, *form_reserved;
 	int form_cancel, form_changes_only, form_toggle, form_pen_field, preferences_window;
 	unsigned int form_focus;
@@ -354,13 +374,27 @@ static gboolean read_request(void)
 			g_free(req.font_dir);
 			req.font_dir = g_strdup(decoded);
 		}
+		else if (!strcmp(line, "group"))
+		{
+			if (!req.form_groups)
+				req.form_groups = g_ptr_array_new_with_free_func(free_form_group);
+			if (req.form_groups->len >= DIALOG_FORM_FIELDS_MAX)
+				return FALSE;
+			struct FormGroup *group = g_new0(struct FormGroup, 1);
+			group->name = g_strdup(value);
+			group->pages = g_ptr_array_new_with_free_func(g_free);
+			group->slots = g_ptr_array_new();
+			g_ptr_array_add(req.form_groups, group);
+		}
 		else if (!strcmp(line, "tab"))
 		{
-			if (!req.form_tabs)
-				req.form_tabs = g_ptr_array_new_with_free_func(g_free);
-			if (req.form_tabs->len >= DIALOG_FORM_FIELDS_MAX)
+			// a page of the last group
+			if (!req.form_groups || !req.form_groups->len)
 				return FALSE;
-			g_ptr_array_add(req.form_tabs, g_strdup(value));
+			struct FormGroup *group = g_ptr_array_index(req.form_groups, req.form_groups->len - 1);
+			if (group->pages->len >= DIALOG_FORM_FIELDS_MAX)
+				return FALSE;
+			g_ptr_array_add(group->pages, g_strdup(value));
 		}
 		else if (!strcmp(line, "label"))
 		{
@@ -2798,19 +2832,92 @@ static void form_action_clicked(GtkButton *button, gpointer response)
 	gtk_dialog_response(GTK_DIALOG(dialog), GPOINTER_TO_INT(response));
 }
 
-static GtkWidget *form_notebook(GtkStack *stack)
+/* The entries of the groups of pages in the stack, in their order: a
+   notebook with a scrolled window for each page, or the scrolled window of
+   a group of one page */
+static void form_groups(GtkStack *stack)
 {
-	GtkWidget *book = gtk_notebook_new();
-	for (guint i = 0; i < req.form_tabs->len; ++i)
+	for (guint g = 0; req.form_groups && g < req.form_groups->len; ++g)
 	{
-		char *name = to_utf8(g_ptr_array_index(req.form_tabs, i));
-		GtkWidget *scroll = gtk_scrolled_window_new(NULL, NULL);
-		gtk_notebook_append_page(GTK_NOTEBOOK(book), scroll, gtk_label_new(name));
-		if (i == 0)
-			gtk_stack_add_titled(stack, book, name, name);
+		struct FormGroup *group = g_ptr_array_index(req.form_groups, g);
+		char *name = to_utf8(group->name);
+		if (!group->pages->len)
+		{
+			g_free(name);
+			continue;
+		}
+		group->entry = group->pages->len == 1 ? gtk_scrolled_window_new(NULL, NULL) : gtk_notebook_new();
+		if (GTK_IS_NOTEBOOK(group->entry))
+			gtk_notebook_set_scrollable(GTK_NOTEBOOK(group->entry), TRUE);
+		for (guint i = 0; i < group->pages->len; ++i)
+		{
+			GtkWidget *scroll = group->entry;
+			if (GTK_IS_NOTEBOOK(group->entry))
+			{
+				char *page = to_utf8(g_ptr_array_index(group->pages, i));
+				scroll = gtk_scrolled_window_new(NULL, NULL);
+				gtk_notebook_append_page(GTK_NOTEBOOK(group->entry), scroll, gtk_label_new(page));
+				g_free(page);
+			}
+			g_ptr_array_add(group->slots, scroll);
+		}
+		gtk_stack_add_titled(stack, group->entry, name, name);
 		g_free(name);
 	}
-	return book;
+}
+
+/* The scrolled window of a page in a group, NULL for a page in none */
+static GtkWidget *form_group_slot(const char *page)
+{
+	for (guint g = 0; req.form_groups && g < req.form_groups->len; ++g)
+	{
+		struct FormGroup *group = g_ptr_array_index(req.form_groups, g);
+		for (guint i = 0; i < group->slots->len; ++i)
+			if (!strcmp(g_ptr_array_index(group->pages, i), page))
+				return g_ptr_array_index(group->slots, i);
+	}
+	return NULL;
+}
+
+/* The name of the group of a page, the page itself for a page in none */
+static const char *form_group_name(const char *page)
+{
+	for (guint g = 0; req.form_groups && g < req.form_groups->len; ++g)
+	{
+		struct FormGroup *group = g_ptr_array_index(req.form_groups, g);
+		for (guint i = 0; i < group->pages->len; ++i)
+			if (!strcmp(g_ptr_array_index(group->pages, i), page))
+				return group->name;
+	}
+	return page;
+}
+
+/* A page of a group that no field went to (Startup without run-dopus)
+   leaves its notebook, and a group without pages the stack */
+static void drop_empty_slots(GtkStack *stack)
+{
+	for (guint g = 0; req.form_groups && g < req.form_groups->len; ++g)
+	{
+		struct FormGroup *group = g_ptr_array_index(req.form_groups, g);
+		gboolean empty = TRUE;
+		if (!group->entry)
+			continue;
+		for (guint i = 0; i < group->slots->len; ++i)
+		{
+			GtkWidget *scroll = g_ptr_array_index(group->slots, i);
+			if (gtk_bin_get_child(GTK_BIN(scroll)))
+				empty = FALSE;
+			else if (GTK_IS_NOTEBOOK(group->entry))
+				gtk_notebook_remove_page(GTK_NOTEBOOK(group->entry),
+										 gtk_notebook_page_num(GTK_NOTEBOOK(group->entry), scroll));
+		}
+		if (empty)
+		{
+			gtk_container_remove(GTK_CONTAINER(stack), group->entry);
+			group->entry = NULL;
+		}
+		g_ptr_array_set_size(group->slots, 0);
+	}
 }
 
 static void configure_preferences_window(GtkWindow *window)
@@ -2850,6 +2957,19 @@ static gboolean starts_pen_row(unsigned int i)
 		   swatch->pen_field == (int)i + 1 && swatch->require_toggle == (int)i + 3 &&
 		   pen->require_toggle == -swatch->require_toggle && !strcmp(pen->page, swatch->page) &&
 		   !strcmp(pen->page, custom->page);
+}
+
+/* A field the form puts on the row of the check box before it
+   (DIALOG_TEXT_BESIDE): a number or a choice that needs that check box, on
+   its page */
+static gboolean beside_check(unsigned int i)
+{
+	if (!i || i >= req.field_count || !(req.fields[i].text_options & DIALOG_TEXT_BESIDE))
+		return FALSE;
+
+	const struct FormField *field = req.fields + i, *check = field - 1;
+	return (field->kind == DIALOG_FIELD_NUMBER || field->kind == DIALOG_FIELD_COMBO) &&
+		   check->kind == DIALOG_FIELD_CHECK && field->require_toggle == (int)i && !strcmp(field->page, check->page);
 }
 
 static void wrap_pen_label(GtkWidget *label)
@@ -2912,7 +3032,8 @@ static void search_form(GtkSearchEntry *entry, gpointer data)
 
 	(void)data;
 	for (unsigned int i = 0; i < req.field_count; ++i)
-		shown[i] = !*needle || form_text_has(req.fields[i].page, needle) || form_text_has(req.fields[i].label, needle);
+		shown[i] = !*needle || form_text_has(form_group_name(req.fields[i].page), needle) ||
+				   form_text_has(req.fields[i].page, needle) || form_text_has(req.fields[i].label, needle);
 	g_free(needle);
 	for (unsigned int i = 0; i < req.field_count; ++i)
 	{
@@ -2949,17 +3070,34 @@ static gboolean form_search_key(GtkWidget *widget, GdkEventKey *event, gpointer 
 	return TRUE;
 }
 
+/* Ctrl+Page Down and Ctrl+Page Up: the next or the previous tab of the group
+   shown, also from the list of pages (Tab there goes to the next entry) */
+static gboolean form_tab_key(GtkWidget *widget, GdkEventKey *event, gpointer data)
+{
+	GtkWidget *shown = gtk_stack_get_visible_child(GTK_STACK(form_stack));
+	(void)widget;
+	(void)data;
+	if ((event->state & gtk_accelerator_get_default_mod_mask()) != GDK_CONTROL_MASK ||
+		(event->keyval != GDK_KEY_Page_Down && event->keyval != GDK_KEY_Page_Up) || !GTK_IS_NOTEBOOK(shown))
+		return FALSE;
+	if (event->keyval == GDK_KEY_Page_Down)
+		gtk_notebook_next_page(GTK_NOTEBOOK(shown));
+	else
+		gtk_notebook_prev_page(GTK_NOTEBOOK(shown));
+	return TRUE;
+}
+
 static GtkWidget *build_form(const char *title)
 {
 	GtkWidget *root = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
 	GtkWidget *stack = gtk_stack_new();
 	GtkWidget *page_list = gtk_stack_sidebar_new();
 	GtkWidget *grid = NULL, *scroll = NULL;
-	GtkWidget *notebook = NULL;
 	GtkWidget *message = NULL;
 	const char *page = NULL;
 	int row = 0, column = 0;
 	gboolean pen_row = FALSE;
+	GtkWidget *line = NULL; /* the row of a check box with a field beside it */
 
 	dialog = gtk_dialog_new();
 	form_stack = stack;
@@ -3000,12 +3138,14 @@ static GtkWidget *build_form(const char *title)
 		gtk_box_pack_end(GTK_BOX(side), search, FALSE, FALSE, 0);
 		g_signal_connect(search, "search-changed", G_CALLBACK(search_form), NULL);
 		g_signal_connect(dialog, "key-press-event", G_CALLBACK(form_search_key), search);
+		g_signal_connect(dialog, "key-press-event", G_CALLBACK(form_tab_key), NULL);
 	}
 	gtk_box_pack_start(GTK_BOX(root), side, FALSE, TRUE, 0);
 	gtk_widget_set_no_show_all(side, !paged);
 	gtk_box_pack_start(GTK_BOX(root), stack, TRUE, TRUE, 0);
 
 	take_form_keys();
+	form_groups(GTK_STACK(stack));
 	for (unsigned int i = 0; i < req.field_count; ++i)
 	{
 		struct FormField *field = req.fields + i;
@@ -3024,14 +3164,7 @@ static GtkWidget *build_form(const char *title)
 			gtk_container_set_border_width(GTK_CONTAINER(grid), 16);
 			if (paged)
 				gtk_widget_set_valign(grid, GTK_ALIGN_START);
-			guint tab;
-			if (req.form_tabs && g_ptr_array_find_with_equal_func(req.form_tabs, page, g_str_equal, &tab))
-			{
-				if (!notebook)
-					notebook = form_notebook(GTK_STACK(stack));
-				scroll = gtk_notebook_get_nth_page(GTK_NOTEBOOK(notebook), tab);
-			}
-			else
+			if (!(scroll = form_group_slot(page)))
 			{
 				char *name = to_utf8(page);
 				scroll = paged ? gtk_scrolled_window_new(NULL, NULL) : grid;
@@ -3060,7 +3193,15 @@ static GtkWidget *build_form(const char *title)
 				wrap_pen_label(gtk_bin_get_child(GTK_BIN(field->input)));
 			field->number = field->number != 0;
 			gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(field->input), field->number);
-			gtk_grid_attach(GTK_GRID(grid), field->input, column, row, pen_row ? 1 : 2, 1);
+			if (!pen_row && beside_check(i + 1))
+			{
+				// One box for the row, which the search shows or hides whole
+				line = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 24);
+				gtk_box_pack_start(GTK_BOX(line), field->input, FALSE, FALSE, 0);
+				gtk_grid_attach(GTK_GRID(grid), line, column, row, 2, 1);
+			}
+			else
+				gtk_grid_attach(GTK_GRID(grid), field->input, column, row, pen_row ? 1 : 2, 1);
 		}
 		else
 		{
@@ -3068,7 +3209,8 @@ static GtkWidget *build_form(const char *title)
 			if (pen_row)
 				wrap_pen_label(label);
 			gtk_widget_set_halign(label, GTK_ALIGN_START);
-			gtk_grid_attach(GTK_GRID(grid), label, column, row, 1, 1);
+			if (!line)
+				gtk_grid_attach(GTK_GRID(grid), label, column, row, 1, 1);
 			if (field->kind == DIALOG_FIELD_NUMBER)
 			{
 				field->number = CLAMP(field->number, field->minimum, field->maximum);
@@ -3142,7 +3284,16 @@ static GtkWidget *build_form(const char *title)
 			}
 			gtk_label_set_mnemonic_widget(GTK_LABEL(label), field->input);
 			atk_object_set_name(gtk_widget_get_accessible(field->input), gtk_label_get_text(GTK_LABEL(label)));
-			gtk_grid_attach(GTK_GRID(grid), field->input, column + 1, row, 1, 1);
+			if (line)
+			{
+				field->beside = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+				gtk_box_pack_start(GTK_BOX(field->beside), label, FALSE, FALSE, 0);
+				gtk_box_pack_start(GTK_BOX(field->beside), field->input, FALSE, FALSE, 0);
+				gtk_box_pack_start(GTK_BOX(line), field->beside, FALSE, FALSE, 0);
+				field->row = row - 1;
+			}
+			else
+				gtk_grid_attach(GTK_GRID(grid), field->input, column + 1, row, 1, 1);
 			if (field->kind == DIALOG_FIELD_FILE || field->kind == DIALOG_FIELD_DIRECTORY)
 			{
 				if (field->text_options & DIALOG_TEXT_DROP_PATH)
@@ -3166,7 +3317,9 @@ static GtkWidget *build_form(const char *title)
 				g_signal_connect(field->browse, "clicked", G_CALLBACK(browse_form_path), field);
 			}
 		}
-		if (pen_row && field->kind != DIALOG_FIELD_CHECK)
+		if (field->beside)
+			line = NULL;  // on the row of the check box, which went on already
+		else if (pen_row && field->kind != DIALOG_FIELD_CHECK)
 			column += 2;
 		else
 		{
@@ -3175,6 +3328,7 @@ static GtkWidget *build_form(const char *title)
 		}
 		g_free(caption);
 	}
+	drop_empty_slots(GTK_STACK(stack));
 	for (unsigned int i = 0; i < req.field_count; ++i)
 	{
 		struct FormField *field = req.fields + i;
@@ -3185,7 +3339,8 @@ static GtkWidget *build_form(const char *title)
 		if (GTK_IS_TOGGLE_BUTTON(toggle))
 		{
 			GBindingFlags flags = G_BINDING_SYNC_CREATE | (condition < 0 ? G_BINDING_INVERT_BOOLEAN : 0);
-			g_object_bind_property(toggle, "active", field->input, "sensitive", flags);
+			// beside a check box its label goes grey with it
+			g_object_bind_property(toggle, "active", field->beside ? field->beside : field->input, "sensitive", flags);
 			if (field->browse)
 				g_object_bind_property(toggle, "active", field->browse, "sensitive", flags);
 		}
@@ -3677,8 +3832,8 @@ int main(int argc, char **argv)
 	g_free(req.keyfinder);
 	g_free(req.viewer_search);
 	g_free(req.form_page);
-	if (req.form_tabs)
-		g_ptr_array_unref(req.form_tabs);
+	if (req.form_groups)
+		g_ptr_array_unref(req.form_groups);
 	g_free(req.form_label);
 	g_free(req.form_value);
 	if (req.form_choices)

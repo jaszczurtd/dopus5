@@ -1467,9 +1467,15 @@ apply:
 		if ((data->config->env_lister_flags ^ env->env->env_lister_flags) & ENVLF_SIZE_UNITS)
 			change_flags[0] |= CONFIG_CHANGE_LIST_DISPLAY;
 
-		// Hidden files shown or hidden: the listers filter their entries again
+		// Hidden files shown or hidden: the listers filter their entries
+		// again. Shown at another opacity: they only draw them anew, so the
+		// selection stays
 		if ((data->config->env_lister_flags ^ env->env->env_lister_flags) & ENVLF_SHOW_HIDDEN)
 			change_flags[1] |= CONFIG_CHANGE_LINUX_HIDDEN;
+		else if ((data->config->env_lister_flags & ENVLF_SHOW_HIDDEN) &&
+				 lister_hidden_opacity(data->config->env_hidden_opacity) !=
+					 lister_hidden_opacity(env->env->env_hidden_opacity))
+			change_flags[1] |= CONFIG_CHANGE_LINUX_HIDDEN_OPACITY;
 	#endif
 
 		if (lister_spacing_pixels(data->config->env_lister_spacing) !=

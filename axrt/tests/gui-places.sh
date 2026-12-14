@@ -46,8 +46,9 @@ VOLUMES=2
 
 # row_tops: "<top> <bottom>" of each row of the device list in the left
 # lister, from the column of the names (gui-devlist.sh): the icons of drives
-# and assigns fill their rows and touch. devlist_show shows it there until
-# its rows stay:
+# and assigns fill their rows and touch. A band of one or two pixel rows is
+# the line above the list (pen 0, which a lister background of pen 0 hid),
+# not a row. devlist_show shows it there until its rows stay:
 # DeviceList in a lister that shows the device list already opens another
 # lister, and an open device list reads the places again by itself after
 # Use (Program/linux_places.c)
@@ -55,7 +56,7 @@ row_tops() {
     local g
     read -r -a g <<< "$(lister_window left)" || return 1
     xwd -root -silent > "$shot" &&
-        "$XWDLINES" "$shot" $((g[1] + ROW_STEP + 13)) $((g[2] + 75)) 100 $((g[4] - 140)) pos
+        "$XWDLINES" "$shot" $((g[1] + ROW_STEP + 13)) $((g[2] + 75)) 100 $((g[4] - 140)) pos | awk '$2 - $1 > 1'
 }
 devlist_show() {
     showing left "Device List" || dopus_cmd "+DeviceList"
@@ -106,23 +107,15 @@ strip() { screen_part 0 0 205 75 | md5sum; }
 is() { [[ $(strip) == "$1" ]]; }
 isnt() { [[ $(strip) != "$1" ]]; }
 
-# places_page: Settings/Environment... in GTK, the Device List page (the
-# fourth from the end of the page list); its first tab edits the places
+# places_page: Settings/Environment... in GTK, the group Devices and Places
+# (the fifth of the list); its first tab, Device List, edits the places
 gtk_env_editor() {
     local window
     window=$(env_editor) && xprop -id "$window" WM_CLASS | grep -q '"dopus-dialog"' && printf '%s\n' "$window"
 }
 places_page() {
-    local editor
-    screen_menu 158 186 96
-    wait_until "$(scaled 20)" gtk_env_editor > /dev/null || return 1
-    pause 2
-    editor=$(gtk_env_editor)
-    wait_until "$(scaled 5)" focus_gtk_window "$editor" || return 1
-    eval "$(window_shell "$editor")"
-    xd mousemove $((X + 50)) $((Y + 24)) click 1; pause 0.5
-    xd key End; pause 0.5
-    for _ in 1 2 3; do xd key Up; pause 0.3; done
+    gtk_env_open || return 1
+    for _ in 1 2 3 4; do xd key Down; pause 0.3; done
     pause 1
 }
 # place_row <Home|End>: the first or the last row of the place list (the
@@ -134,10 +127,11 @@ close_editor() {
     wait_until "$(scaled 20)" no_env_editor || return 1
     pause 3
 }
-# DOpusTestPlace: is the first checkbox on the Hidden disks and media tab.
+# DOpusTestPlace: is the first checkbox on the Hidden disks and media tab
+# (the second of the group).
 toggle_desktop_medium() {
     places_page || return 1
-    xd mousemove $((X + 300)) $((Y + 22)) click 1; pause 0.5
+    gtk_env_tab 1
     xd mousemove $((X + 240)) $((Y + 71)) click 1; pause 0.5
     close_editor "$1"
 }

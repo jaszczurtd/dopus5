@@ -5,6 +5,12 @@ Directory Opus 5 is released under the AROS Public License version 1.1; see
 components under their own licenses. Binary distributors should include this
 file, or equivalent notices, with releases that enable those components.
 
+## Linux Opus JPEG support
+
+The Linux packages include the build system's libjpeg-turbo shared library
+for the AxRuntime JPEG datatype. The library's copyright and license notices
+are in `lib/jpeg/copyright` beside the library in the Linux Opus directory.
+
 ## FTP SFTP Support
 
 When the FTP module is built with `sftp=yes`, SFTP support is implemented with

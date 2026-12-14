@@ -18,6 +18,7 @@ enum {
 	VALUE_ROW_SPACING,
 	VALUE_ICON_SPACING,
 	VALUE_NAME_ROWS,
+	VALUE_HIDDEN_OPACITY,
 	VALUE_INVERTED,
 	VALUE_EDIT_BUTTONS,
 	VALUE_TERMINAL,
@@ -161,7 +162,8 @@ static const UWORD picture_precision[] = {
 	(ENVBF_PRECISION_NONE | ENVBF_PRECISION_GUI | ENVBF_PRECISION_ICON | ENVBF_PRECISION_IMAGE | ENVBF_PRECISION_EXACT)
 
 static const struct EnvField env_fields[] = {
-	CHECK(MSG_ENVIRONMENT_SUB_LISTER_DISPLAY, MSG_LINUX_DESKTOP_FONTS, env_flags, ENVF_LINUX_FONTS),
+	CHECK(MSG_LINUX_FONTS_FRAMES, MSG_LINUX_DESKTOP_FONTS, env_flags, ENVF_LINUX_FONTS),
+	CHECK(MSG_LINUX_FONTS_FRAMES, MSG_LINUX_DESKTOP_FRAMES, env_flags, ENVF_LINUX_FRAMES),
 	{MSG_ENVIRONMENT_SUB_LISTER_DISPLAY,
 	 MSG_ENVIRONMENT_SCREENMODE_FONT,
 	 MEMBER(font_name[FONT_DIRS]),
@@ -184,7 +186,6 @@ static const struct EnvField env_fields[] = {
 	 0,
 	 NULL},
 	CHECK(MSG_ENVIRONMENT_SUB_LISTER_DISPLAY, MSG_ENVIRONMENT_HIDE_PADLOCK, lister_options, LISTEROPTF_NO_PADLOCK),
-	CHECK(MSG_ENVIRONMENT_SUB_LISTER_DISPLAY, MSG_LINUX_DESKTOP_FRAMES, env_flags, ENVF_LINUX_FRAMES),
 	CHECK(MSG_ENVIRONMENT_SUB_LISTER_DISPLAY, MSG_ENVIRONMENT_DUAL_DEFAULT, lister_options, LISTEROPTF_DUAL_DEFAULT),
 	CHECK(MSG_ENVIRONMENT_SUB_LISTER_DISPLAY, MSG_ENVIRONMENT_STRIPED_ROWS, env_flags, ENVF_STRIPED_ROWS),
 	{MSG_ENVIRONMENT_SUB_LISTER_DISPLAY,
@@ -207,6 +208,16 @@ static const struct EnvField env_fields[] = {
 	 NULL},
 	CHECK(MSG_ENVIRONMENT_SUB_LISTER_DISPLAY, MSG_LINUX_SIZE_UNITS, env_lister_flags, ENVLF_SIZE_UNITS),
 	CHECK(MSG_ENVIRONMENT_SUB_LISTER_DISPLAY, MSG_LINUX_SHOW_HIDDEN, env_lister_flags, ENVLF_SHOW_HIDDEN),
+	// On the row of the option, available while it is on
+	{MSG_ENVIRONMENT_SUB_LISTER_DISPLAY,
+	 MSG_LINUX_HIDDEN_OPACITY,
+	 MEMBER(env_hidden_opacity),
+	 DIALOG_FIELD_NUMBER,
+	 0,
+	 100,
+	 VALUE_HIDDEN_OPACITY,
+	 0,
+	 NULL},
 
 	INVERTED(MSG_ENVIRONMENT_SUB_PICTURES,
 			 MSG_ENVIRONMENT_OPTIONS_ENABLE_PATTERN,
@@ -700,7 +711,8 @@ static BOOL read_field(CFG_ENVR *config, const struct EnvField *field, char *val
 		if ((number != 0) != (field->encoding == VALUE_INVERTED))
 			encoded |= field->bit;
 	}
-	else if (field->encoding == VALUE_ROW_SPACING || field->encoding == VALUE_ICON_SPACING)
+	else if (field->encoding == VALUE_ROW_SPACING || field->encoding == VALUE_ICON_SPACING ||
+			 field->encoding == VALUE_HIDDEN_OPACITY)
 		++encoded;
 	else if ((field->encoding == VALUE_COLOUR_PEN || field->encoding == VALUE_ICON_PEN) && number >= 4)
 		encoded = number < 8 ? number + 248 : number - 4;
@@ -826,7 +838,7 @@ static DialogHost *open_form(const char *program,
 							 GetString(locale, MSG_CANCEL),
 							 GetString(locale, MSG_LINUX_OTHER_SETTINGS)};
 	struct EnvForm *form_data = AllocVec(sizeof(*form_data), MEMF_CLEAR);
-	int linux_fonts = 0, backgrounds = 0, desktop_popup = 0, frames = 0;
+	int linux_fonts = 0, backgrounds = 0, desktop_popup = 0, frames = 0, show_hidden = 0;
 	int path_count = 0, place_count, default_count;
 	const Att_Node *node;
 	const char **paths = NULL;
@@ -849,11 +861,6 @@ static DialogHost *open_form(const char *program,
 		for (node = (Att_Node *)path_list->list.lh_Head; node->node.ln_Succ; node = (Att_Node *)node->node.ln_Succ)
 			paths[position++] = node->node.ln_Name;
 	}
-
-	// Frames of the Linux Desktop, which comes after Hide Padlock
-	for (unsigned int i = 0; i < FIELD_COUNT; ++i)
-		if (env_fields[i].label == MSG_LINUX_DESKTOP_FRAMES)
-			frames = i + 1;
 
 	for (unsigned int i = 0; i < FIELD_COUNT; ++i)
 	{
@@ -883,6 +890,8 @@ static DialogHost *open_form(const char *program,
 		}
 		if (field->label == MSG_LINUX_DESKTOP_FONTS)
 			linux_fonts = i + 1;
+		else if (field->label == MSG_LINUX_DESKTOP_FRAMES)
+			frames = i + 1;
 		else if (field->label == MSG_ENVIRONMENT_SCREENMODE_FONT)
 			out->require_toggle = -linux_fonts;
 		else if (field->label == MSG_ENVIRONMENT_OPTIONS_ENABLE_PATTERN)
@@ -893,6 +902,13 @@ static DialogHost *open_form(const char *program,
 			desktop_popup = i + 1;
 		else if (field->label == MSG_ENVIRONMENT_DESKTOP_DEFAULT)
 			out->require_toggle = desktop_popup;
+		else if (field->label == MSG_LINUX_SHOW_HIDDEN)
+			show_hidden = i + 1;
+		else if (field->label == MSG_LINUX_HIDDEN_OPACITY)
+		{
+			out->require_toggle = show_hidden;
+			out->text_options = DIALOG_TEXT_BESIDE;
+		}
 		else if (field->label == MSG_ENVIRONMENT_HIDE_PADLOCK || field->label == MSG_ENVIRONMENT_VOSTY_ZOOM)
 		{
 			// Only the frames DOpus draws have the padlock and zoom to the
@@ -995,6 +1011,8 @@ static DialogHost *open_form(const char *program,
 				number = lister_spacing_pixels(number);
 			else if (field->encoding == VALUE_ICON_SPACING)
 				number = lister_icon_spacing_pixels(number);
+			else if (field->encoding == VALUE_HIDDEN_OPACITY)
+				number = lister_hidden_opacity(number);
 			else if ((field->encoding == VALUE_COLOUR_PEN || field->encoding == VALUE_ICON_PEN) && number >= 4)
 				number = number >= 252 ? number - 248 : number <= LAST_PEN - 4 ? number + 4 : 0;
 			else if (field->encoding == VALUE_NAME_ROWS && !number)
@@ -1027,8 +1045,40 @@ static DialogHost *open_form(const char *program,
 	for (unsigned int i = 0; i < extra_count; ++i)
 		add_extra_field(form_data, EXTRA_FIELDS_START + i, &edits[i]);
 	env_pens(form_data, config, screen, pen_table);
-	const char *tabs[] = {
+	// The list of pages: groups of pages with the names of the pages on tabs
+	const char *lister[] = {GetString(locale, MSG_ENVIRONMENT_SUB_LISTER_DISPLAY),
+							GetString(locale, MSG_ENVIRONMENT_SUB_LISTER_OPTIONS),
+							GetString(locale, MSG_ENVIRONMENT_SUB_LISTER_DEFAULT),
+							GetString(locale, MSG_ENVIRONMENT_SUB_LISTER_COLOURS),
+							GetString(locale, MSG_SETTINGS_SUB_DIRECTORIES),
+							NULL};
+	const char *appearance[] = {
+		GetString(locale, MSG_LINUX_FONTS_FRAMES), GetString(locale, MSG_ENVIRONMENT_SUB_PALETTE), NULL};
+	const char *icons[] = {GetString(locale, MSG_ENVIRONMENT_SUB_ICONS),
+						   GetString(locale, MSG_ENVIRONMENT_SUB_ICON_LAYOUT),
+						   GetString(locale, MSG_ENVIRONMENT_SUB_ICON_COLOURS),
+						   NULL};
+	const char *desktop[] = {
+		GetString(locale, MSG_ENVIRONMENT_SUB_DESKTOP), GetString(locale, MSG_ENVIRONMENT_SUB_PICTURES), NULL};
+	const char *devices[] = {
 		GetString(locale, MSG_LINUX_DEVICE_LIST), GetString(locale, MSG_ENVIRONMENT_HIDDEN_DRIVES), NULL};
+	const char *files[] = {GetString(locale, MSG_SETTINGS_SUB_COPY), GetString(locale, MSG_SETTINGS_SUB_DELETE), NULL};
+	const char *programs[] = {
+		GetString(locale, MSG_ENVIRONMENT_SUB_LAUNCHING), GetString(locale, MSG_SETTINGS_SUB_PATHLIST), NULL};
+	const char *session[] = {GetString(locale, MSG_LINUX_STARTUP),
+							 GetString(locale, MSG_SETTINGS_SUB_HIDE),
+							 GetString(locale, MSG_SETTINGS_SUB_SOUNDLIST),
+							 GetString(locale, MSG_SETTINGS_SUB_PRI),
+							 NULL};
+	const struct DialogPageGroup groups[] = {{GetString(locale, MSG_LINUX_GROUP_LISTER), lister},
+											 {GetString(locale, MSG_LINUX_GROUP_APPEARANCE), appearance},
+											 {GetString(locale, MSG_LINUX_GROUP_ICONS), icons},
+											 {GetString(locale, MSG_ENVIRONMENT_SUB_DESKTOP), desktop},
+											 {GetString(locale, MSG_LINUX_GROUP_DEVICES), devices},
+											 {GetString(locale, MSG_LINUX_GROUP_FILES), files},
+											 {GetString(locale, MSG_LINUX_GROUP_PROGRAMS), programs},
+											 {GetString(locale, MSG_LINUX_GROUP_SESSION), session},
+											 {NULL, NULL}};
 	const struct DialogForm form = {
 		.title = GetString(locale, MSG_ENVIRONMENT_TITLE),
 		.buttons = buttons,
@@ -1041,7 +1091,7 @@ static DialogHost *open_form(const char *program,
 		.changes_only = TRUE,
 		.pens = form_data->pens,
 		.pen_count = LAST_PEN + 1,
-		.tabs = tabs,
+		.groups = groups,
 		.preferences_window = TRUE,
 		// The fonts the font fields make
 		.font_directory = config_native_font_directory(

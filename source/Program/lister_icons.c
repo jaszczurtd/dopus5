@@ -133,9 +133,10 @@ void lister_get_icons(FunctionHandle *handle, Lister *lister, char *add_name, sh
 	struct MsgPort *icon_reply_port = 0;
 	long icons_pending = 0;
 #ifdef DOPUS_AXRT
-	BOOL place_visible = FALSE;
+	BOOL place_visible = FALSE, in_root = FALSE;
 	UBYTE *name_filter = NULL;
 	UBYTE *sidecar_names = NULL;
+	BPTR parent;
 #endif
 
 	// Initialise positions
@@ -198,6 +199,13 @@ void lister_get_icons(FunctionHandle *handle, Lister *lister, char *add_name, sh
 		sidecar_names = name_filter + LISTER_NAME_FILTER_BYTES;
 		lister_note_sidecars(sidecar_names, &buffer->entry_list);
 		lister_note_sidecars(sidecar_names, &buffer->reject_list);
+
+		// A root, as the read of the directory found it (DWF_ROOT, in the
+		// flags of the buffer, which the lister changes meanwhile)
+		if ((parent = ParentDir(lock)))
+			UnLock(parent);
+		else
+			in_root = TRUE;
 	}
 #endif
 
@@ -386,7 +394,7 @@ void lister_get_icons(FunctionHandle *handle, Lister *lister, char *add_name, sh
 							{
 								icon_flags |= GETICON_SKIP_SIDECAR;
 								if (fent && fent->de_Node.dn_Type == ST_USERDIR && !(fent->de_Flags & ENTF_LINK) &&
-									!(buffer->flags & DWF_ROOT))
+									!in_root)
 									icon_flags |= GETICON_KNOWN_DRAWER;
 							}
 						}

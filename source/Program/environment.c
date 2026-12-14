@@ -415,6 +415,21 @@ static BOOL environment_has_old_aros_workbench_look(CFG_ENVR *cfg)
 }
 
 	#ifdef DOPUS_AXRT
+// The pens of the titles, devices and volumes of basedata.lha, whose
+// environments the Linux packages copied for a new user until they got
+// colours of their own (axrt/envcolours.py)
+static BOOL environment_has_basedata_colours(CFG_ENVR *cfg)
+{
+	static const UBYTE basedata[8] = {2, 3, 2, 1, 2, 0, 3, 0};
+	const UBYTE *pens[4] = {cfg->source_col, cfg->dest_col, cfg->devices_col, cfg->volumes_col};
+	short i;
+
+	for (i = 0; i < 8; i++)
+		if (pens[i / 2][i % 2] != basedata[i])
+			return FALSE;
+	return TRUE;
+}
+
 // Long icon labels break into lines under the icon, at spaces and
 // punctuation and, failing those, inside a word, as in the icon view of a
 // Linux file manager (Environment, Desktop: split and force split labels)
@@ -559,6 +574,7 @@ static void environment_linux_icon_fonts(Cfg_Environment *env)
 static void environment_harmonise_default_look(Cfg_Environment *env, char *name, BOOL first)
 {
 	CFG_ENVR *cfg;
+	BOOL old_look;
 
 	if (!environment_is_factory_path(env, name, first))
 		return;
@@ -569,10 +585,11 @@ static void environment_harmonise_default_look(Cfg_Environment *env, char *name,
 	// look turned off and saved) stays at the next load
 	if (cfg->env_flags & ENVF_LOOK_HARMONISED)
 		return;
-	cfg->env_flags |= ENVF_LOOK_HARMONISED;
 
-	if (!environment_has_old_aros_default_look(cfg) && !environment_has_old_aros_workbench_look(cfg) &&
-		(cfg->display_options & DISPOPTF_ICON_POS) && (cfg->display_options & DISPOPTF_REALTIME_SCROLL) &&
+	// The old Workbench profile has no env_flags, including the marker.
+	old_look = environment_has_old_aros_default_look(cfg) || environment_has_old_aros_workbench_look(cfg);
+	cfg->env_flags |= ENVF_LOOK_HARMONISED;
+	if (!old_look && (cfg->display_options & DISPOPTF_ICON_POS) && (cfg->display_options & DISPOPTF_REALTIME_SCROLL) &&
 		(cfg->display_options & DISPOPTF_THIN_BORDERS) && (cfg->env_flags & ENVF_BACKDROP) &&
 		(cfg->desktop_flags & DESKTOPF_NO_BORDERS) &&
 		((cfg->lister_options & (LISTEROPTF_2XCLICK | LISTEROPTF_TITLES | LISTEROPTF_POPUP | LISTEROPTF_EDIT_BOTH)) ==
@@ -590,6 +607,13 @@ static void environment_harmonise_default_look(Cfg_Environment *env, char *name,
 	cfg->desktop_flags |= DESKTOPF_NO_BORDERS;
 	cfg->lister_options |= LISTEROPTF_2XCLICK | LISTEROPTF_TITLES | LISTEROPTF_POPUP | LISTEROPTF_EDIT_BOTH;
 
+	#ifdef DOPUS_AXRT
+	// The environments of the Linux package have colours of their own; the
+	// old factory environments of AROS and a copy of an earlier package,
+	// never saved, get these colours as before
+	if (!old_look && !environment_has_basedata_colours(cfg))
+		return;
+	#endif
 	cfg->source_col[0] = 1;
 	cfg->source_col[1] = 253;
 	cfg->dest_col[0] = 2;

@@ -204,6 +204,17 @@ enum DialogTextOption {
 	DIALOG_TEXT_INTEGER = 256,
 	DIALOG_TEXT_DROP_PATH = 512,
 	DIALOG_TEXT_ACCEPT_PATH = 1024,
+	/* Any field after a check box it needs (require_toggle): on the row of
+	   the check box, beside it */
+	DIALOG_TEXT_BESIDE = 2048,
+};
+
+/* An entry of the list of pages of a form: its pages are the tabs of a
+   notebook there; a group of one page shows the page without tabs */
+struct DialogPageGroup
+{
+	const char *name;
+	const char *const *pages; /* in tab order, terminated by NULL */
 };
 
 struct DialogForm
@@ -219,9 +230,10 @@ struct DialogForm
 	unsigned int inactive_buttons;	   /* button indices as a bit mask; always inactive with action_choice 0 */
 	const struct DialogPen *pens;
 	int pen_count;
-	/* Optional page names in tab order, terminated by NULL. The first
-	   page also names their shared entry in the sidebar. */
-	const char *const *tabs;
+	/* Optional groups of pages in the order of the list, terminated by a
+	   group without a name. A page in no group comes after them, where its
+	   first field is; a page without fields leaves its group */
+	const struct DialogPageGroup *groups;
 	int preferences_window; /* Start larger and show scrollbars wherever settings overflow. */
 	const char *font_directory; /* Host directory of the fonts the font fields make */
 };

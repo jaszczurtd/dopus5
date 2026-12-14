@@ -52,6 +52,17 @@ modify it under the terms of the AROS Public License version 1.1.
 	#define MSG_LINUX_ICON_SPACING 29030
 	#define MSG_LINUX_DOPUS_FRAMES 29031  // Environment: an option of the frames DOpus draws
 	#define MSG_LINUX_SHOW_HIDDEN 29032	  // Environment, Lister Display: files and folders with a dot
+	#define MSG_LINUX_HIDDEN_OPACITY 29033	// Environment, Lister Display: beside Show hidden files and folders
+	// Environment: the page of the fonts and frames of the desktop, and the
+	// groups of the list of pages (config_environment_native.c)
+	#define MSG_LINUX_FONTS_FRAMES 29034
+	#define MSG_LINUX_GROUP_LISTER 29035
+	#define MSG_LINUX_GROUP_APPEARANCE 29036
+	#define MSG_LINUX_GROUP_ICONS 29037
+	#define MSG_LINUX_GROUP_DEVICES 29038
+	#define MSG_LINUX_GROUP_FILES 29039
+	#define MSG_LINUX_GROUP_PROGRAMS 29040
+	#define MSG_LINUX_GROUP_SESSION 29041
 #endif
 
 #endif

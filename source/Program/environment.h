@@ -36,6 +36,9 @@ BOOL environment_desktop_font(char *name, short len, UWORD *size);
 void environment_linux_vars(Cfg_Environment *env);
 	// Do listers show hidden files and folders (Environment, Lister Display)?
 	#define environment_show_hidden() ((BOOL)((environment->env->env_lister_flags & ENVLF_SHOW_HIDDEN) != 0))
+	// Opacity of hidden files and folders in listers, 0-100 percent
+	// (Environment, Lister Display)
+	#define environment_hidden_opacity() lister_hidden_opacity(environment->env->env_hidden_opacity)
 #endif
 void environment_free(Cfg_Environment *env);
 BOOL environment_open(Cfg_Environment *env, char *name, BOOL, APTR);

@@ -176,6 +176,19 @@ The package installs the program, the runtime and the default settings in
 manual page; apt brings the libraries it needs (GTK 3, libarchive, X11,
 pango). The binaries keep their symbols, so stack traces stay readable.
 
+The X11 driver opens `libXxf86vm.so.1` at startup. The Debian package
+requires `libxxf86vm1` explicitly. For a portable installation, make sure
+the system provides this library too.
+
+Both packages carry the build system's JPEG library and its notices in
+`lib/jpeg/`. Only `jpeg.datatype` searches that directory. A build from
+Mint with `libjpeg.so.8` can therefore open JPEGs on Debian with
+`libjpeg.so.62`. Rebuild the packages to pick up libjpeg updates.
+
+`prepare-run.sh` checks that the ELF stack in `exec.library` is read/write.
+If the check fails, rebuild AxRuntime from the current submodule. An older
+build can request an executable stack, which prevents startup on glibc 2.41.
+
 The installation is read-only, while DOpus and the runtime write into the
 directory they run from. So on its first start `linux-opus` makes the
 user's run directory, `${XDG_DATA_HOME:-$HOME/.local/share}/dopus5`:
@@ -199,8 +212,8 @@ The installation asks whether Linux Opus starts when a user logs in (no
 by default, and without a question in a non-interactive installation). Yes
 puts the menu entry into `/etc/xdg/autostart`, which starts it in the
 session of every user; `sudo dpkg-reconfigure linux-opus` asks again. A
-user decides for themselves with **Start at login** on the Startup page of
-the Environment editor in GTK. The option writes the user's entry,
+user decides for themselves with **Start at login** on the Startup tab of
+Session in the Environment editor in GTK. The option writes the user's entry,
 `~/.config/autostart/linux-opus.desktop`, which wins over that of the
 system: a copy of the menu entry when it is on, a copy with `Hidden=true`
 when it is off and the system starts Linux Opus, and no entry when neither
@@ -264,7 +277,7 @@ The entry names the run directory by its absolute path; `run-dopus` writes
 it again when the directory has moved, so turn the option off and on after
 moving it. The option needs `run-dopus`,
 which tells DOpus the entry: DOpus started some other way leaves the
-Startup page out.
+Startup tab out.
 
 DOpus writes with the fonts of the Linux desktop. Before the runtime
 starts, `run-dopus` runs `linuxfonts.py`: it reads the interface font and
@@ -295,8 +308,8 @@ theme applies at the next start. With an `AXRT_THEME` of its
 caller, or when the copy fails, `run-dopus` leaves the skin of AxRT.
 
 The file list, the icons, the button banks and the Start menus follow
-**Fonts of the Linux Desktop** on the Lister Display page of the
-Environment editor. A new configuration has it on (DOpus turns it on once
+**Fonts of the Linux Desktop** on the Fonts and Frames tab of Appearance in
+the Environment editor. A new configuration has it on (DOpus turns it on once
 for an environment): they write with the screen font, Linux Desktop, and
 the fonts the configuration names for them wait for the option to go off.
 A change applies after Use or Save, to the Start menus when they open
@@ -327,9 +340,12 @@ Display page of the Environment), a name with no space or punctuation at
 the end of the column. **Sizes in units** on the same page shows the Size
 column in KB, MB, GB and TB of 1024 bytes (2.6MB, 1.5GB) instead of bytes.
 **Show hidden files and folders**, also there and off by default, shows
-names starting with a dot. Their text and icons have 30 percent of their
-colour, in name and icon listers; a selected one has full colour. On Linux
-this setting replaces the Hidden filter of a lister format.
+names starting with a dot. Their text and icons have the **Opacity (%)**
+beside the option, 30 percent of their colour by default, in name and icon
+listers; at 0 only the background shows, and a selected one has full
+colour. Another opacity only draws the listers again, so their selection
+stays. On Linux this setting replaces the Hidden filter of a lister
+format.
 
 Many windows open as dialogs of the desktop, drawn by `dopus-dialog`, a GTK
 3 helper in the run directory: the Environment editor (**Other pages...**
@@ -364,11 +380,16 @@ Its Actions menu can snapshot the window or remove selected shortcuts.
 **Arrange Icons** brings up the classic group layout for manual placement.
 
 The Environment editor opens at 900 by 700 pixels, or smaller to fit within
-90% of the monitor's work area. The page list and the settings each show a
-scrollbar whenever their contents extend beyond the window. The scrollbar
-stays visible while the pointer is elsewhere. The search field under the
-page list (**Ctrl+F**) of this and other dialogs with pages keeps the pages
-and settings whose names contain the typed text.
+90% of the monitor's work area. Its page list holds groups: Lister,
+Appearance, Icons, Desktop, Devices and Places, Files, Programs and
+Session show their pages as tabs, Locale and Miscellaneous come last on
+their own. **Ctrl+Page Down** and **Ctrl+Page Up** switch the tabs of the
+group shown, also from the page list. The page list and the settings each
+show a scrollbar whenever their contents extend beyond the window. The
+scrollbar stays visible while the pointer is elsewhere. The search field
+under the page list (**Ctrl+F**) of this and other dialogs with pages keeps
+the pages and settings whose names, or the name of their group, contain
+the typed text.
 
 Listers, the functions that work in them and the windows these open always
 run at priority 19, the highest in DOpus. The Priority page of the
@@ -748,16 +769,18 @@ pager, while an Intuition menu stays a dock.
   drawer above; back in the drawer, kept in the buffer cache, it shows names
   with a dot, their text exactly 30 percent of the colour of the entries
   beside them, their icons within rounding of it (`tests/xwdlines.c` counts
-  the colours of a row), a selected one in the colours of a selected file,
+  the colours of a row); Opacity (%) 70 and Use draws them at 70 percent,
+  0 in the background colour, then 30 again; a selected one has the colours
+  of a selected file,
   and an icon lister with Show All draws the hidden folder and its label
-  the same way; off again, both open listers leave them out. `gui-info.sh` runs Get sizes from the
+  the same way, its selected icon staying selected at another opacity; off again, both open listers leave them out. `gui-info.sh` runs Get sizes from the
   pop-up menu of a drawer of 40000 files; the bar of the progress window,
   measured in window dumps (`tests/xwdlines.c`), has to fill step by step.
   Then it opens Information on a drawer, reads the fields of the dialog
   through the clipboard, gives others read only access there and checks the
   mode of the drawer; a drawer with an icon of its own has to keep the icon
   information.
-  `gui-places.sh` drives the Device List page with its keys: a place added
+  `gui-places.sh` drives the Device List tab with its keys: a place added
   there (its directory typed with `//` and `.`) appears last in the device
   list after Use and opens its directory, moved up it comes before the
   place above it, and HOME removed goes from the list. Save writes the
@@ -771,9 +794,11 @@ pager, while an Intuition menu stays a dock.
   device list shows; Defaults and Save at the end leave no list of its
   own.
   `gui-environment.sh`, last, sets a terminal of its own and keep open off
-  on the Terminal page of the Environment editor, checks that Execute
-  Command's Terminal button uses it, compares the colours of the Lister
-  Colours page in GTK with the background the lister draws (a colour
+  on the Terminal tab of the Environment editor, checks that Execute
+  Command's Terminal button uses it, checks the groups and tabs the editor
+  gets, the white lister background of the package's colours and Striped
+  Rows in `f3f3f3`, compares the colours of the Lister
+  Colours tab in GTK with the background the lister draws (a colour
   follows its pen number; custom on shows the custom colour, which Use
   with custom off keeps), opens Information on a file, turns
   Fonts of the Linux Desktop on and off again on the Lister Display page
@@ -952,8 +977,8 @@ Places where AxRT needs different code than AROS, guarded by `DOPUS_AXRT`:
   volume (`ROOT:...`). The assigns are non-binding (`AssignPath()`): an
   assign to a lock keeps its directory open in emul-handler, and the
   kernel would refuse to unmount the medium while DOpus runs. In the GTK
-  Environment editor, select Device List and open its Hidden disks and media
-  tab to hide disk icons on the desktop. Shift-right-clicking a selected
+  Environment editor, select Devices and Places and open its Hidden disks and
+  media tab to hide disk icons on the desktop. Shift-right-clicking a selected
   disk icon also hides it.
   On the first tab, Device List, you can edit assign names and directories
   in place and reorder them by dragging or with the move buttons
@@ -1133,7 +1158,14 @@ Places where AxRT needs different code than AROS, guarded by `DOPUS_AXRT`:
   `axrt/linuxconfig.py`, which `prepare-run.sh` runs, gives the stock
   banks and filetypes Linux counterparts of the Amiga programs they call:
   Ed becomes the desktop's text editor, MultiView `xdg-open`, Version
-  `file`, newshell `Linux TERMINAL`.
+  `file`, newshell `Linux TERMINAL`. `axrt/envcolours.py`, which it runs
+  too, gives the environments `default` and `workbench` the colours of the
+  package: black text on a white lister background, the user pens and the
+  colour of Striped Rows (`f3f3f3`). `environment.c` leaves those colours
+  as they are and gives its own colours only to an environment with the
+  colours of `basedata.lha`, which an earlier package copied for a new
+  user, and to the old factory environment of AROS. `run-dopus.sh` copies the environment of the package only when the
+  user has none, so an update keeps the user's colours.
 - `Program/about.c`, `Modules/about/about.c`, `Modules/about/about_data.c`,
   `Include/dopus/version.h`: the About window names the program Linux Opus
   (`[Linux-x86_64]`), the author of the Linux port, AxRuntime as the base

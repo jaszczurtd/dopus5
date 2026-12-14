@@ -445,9 +445,13 @@ DialogHost *dialoghost_form(const char *program, const struct DialogForm *form)
 				 form->inactive_buttons);
 		text_item(&req, "inactive-actions", condition);
 	}
-	if (form->tabs)
-		for (const char *const *tab = form->tabs; *tab; ++tab)
-			text_item(&req, "tab", *tab);
+	if (form->groups)
+		for (const struct DialogPageGroup *group = form->groups; group->name; ++group)
+		{
+			text_item(&req, "group", group->name);
+			for (const char *const *page = group->pages; *page; ++page)
+				text_item(&req, "tab", *page);
+		}
 	text_path(&req, "font-dir", form->font_directory);
 	for (int i = 0; i < form->button_count; ++i)
 		text_item(&req, "button", form->buttons[i]);

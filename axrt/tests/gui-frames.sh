@@ -29,6 +29,23 @@ left_framed() { local w; w=$(left_lister); [[ -n $w ]] && framed "$w"; }
 left_plain() { local w; w=$(left_lister); [[ -n $w ]] && ! framed "$w"; }
 gone() { ! windows_now | grep -qx "$1"; }
 
+# bank_button <n>: clicks button n (from 0: All, None, Copy ... Delete is 5)
+# of the Vertical bank. With the option on the bank is a GTK panel
+# (Library/linux_dialog_panel.c): its 27 buttons share its height below the
+# header, in rows of the same height
+BANK_BUTTONS=27
+bank_button() {
+    local panel row X Y WIDTH HEIGHT WINDOW SCREEN
+    panel=$(named_dialog '^Vertical$')
+    if [[ -n $panel ]] && xprop -id "$panel" WM_WINDOW_ROLE | grep -q '"dopus-button-bank"'; then
+        eval "$(window_shell "$panel")"
+        row=$((HEIGHT / BANK_BUTTONS))
+        xd mousemove "$((X + WIDTH / 2))" "$((Y + HEIGHT - (BANK_BUTTONS - $1) * row + row / 2))" click 1
+    else
+        click "754 $((68 + 12 * $1))"
+    fi
+}
+
 # A Delete asks first, in a dialog of the desktop; closed from the window
 # manager it cancels
 F=$TEST_WORK/frames; rm -rf "$F"; mkdir -p "$F"; echo a > "$F/keep.txt"
@@ -251,8 +268,8 @@ step "dragging the frame smaller redraws both scrollbars at their new positions"
 # helper of the library, Library/linux_dialog.c), transient for its lister;
 # closed from the window manager it cancels like the requester above
 goto_dir left "$F"
-click "$BUTTON_ALL"; pause 0.5
-click "$BUTTON_DELETE"
+bank_button 0; pause 0.5
+bank_button 5
 r=1; t=1; dlg=; parent=
 if wait_until "$(scaled 20)" has_dialog; then
     pause 1
@@ -265,7 +282,7 @@ fi
 step "with the option on, a requester is a dialog of the desktop over its lister" $t "(transient for ${parent:-?}, lister $lw)"
 step "the dialog closed from the window manager is cancelled (the file stays)" $r
 has_dialog && { xd key Escape; wait_until "$(scaled 5)" no_dialog; }
-click "$BUTTON_NONE"; pause 0.5
+bank_button 1; pause 0.5
 
 # A second lister on the right (double click on the screen background,
 # here: it would cover the editor), closed from the window manager

@@ -32,11 +32,39 @@ for file in "$runtime/Development/lib/libaxrt-4.0.so" "$runtime/Libs/xadmaster.l
     "$repo/archive/basedata.lha" "$bin/DirectoryOpus" "$bin/dopus5.library"; do
     [[ -f $file ]] || { echo "missing: $file" >&2; exit 1; }
 done
+# A stale runtime can build and run here but fail on glibc 2.41 at the
+# first dlopen. Check the ELF header before creating the run directory.
+exec_lib=$runtime/boot/runtimelinux/Libs/exec.library
+if ! readelf -lW "$exec_lib" | awk '$1 == "GNU_STACK" { ok = ($(NF-1) == "RW") } END { exit !ok }'; then
+    echo "prepare-run: rebuild AxRuntime with a non-executable stack in $exec_lib" >&2
+    exit 1
+fi
 # Keep user settings and existing installations out of the staging operation.
 [[ ! -e $output && ! -L $output ]] || { echo "output already exists: $output" >&2; exit 1; }
 mkdir -p "$output"
 rsync -a --exclude Development "$runtime/" "$output/AXRTSYS/"
 mkdir "$output/USERSYS" "$output/lib"
+# jpeg.datatype uses the libjpeg ABI selected by its build headers. Mint
+# and Debian ship different ABIs. Keep the matching library private to
+# this datatype so GTK and other programs still use their system libraries.
+jpeg=$output/AXRTSYS/Classes/DataTypes/jpeg.datatype
+soname=$(patchelf --print-needed "$jpeg" | grep -E '^libjpeg\.so\.[0-9]+$') ||
+    { echo "prepare-run: missing JPEG dependency of $jpeg" >&2; exit 1; }
+library=$(gcc -print-file-name="$soname")
+[[ $library == /* && -f $library && $(patchelf --print-soname "$library") == "$soname" ]] ||
+    { echo "prepare-run: cannot locate $soname" >&2; exit 1; }
+library=$(realpath -e "$library")
+owner=$(dpkg-query -S "$library")
+mkdir "$output/lib/jpeg"
+cp -L "$library" "$output/lib/jpeg/$soname"
+cp "/usr/share/doc/${owner%%:*}/copyright" "$output/lib/jpeg/copyright"
+patchelf --set-rpath '$ORIGIN/../../../lib/jpeg' "$jpeg"
+resolved=$(env -u LD_LIBRARY_PATH ldd "$jpeg" |
+    sed -n 's/^[[:space:]]*libjpeg\.so\.[0-9]* => \(.*\) (0x[0-9a-fA-F]*)$/\1/p')
+if [[ ! $resolved -ef $output/lib/jpeg/$soname ]]; then
+    echo "prepare-run: $jpeg cannot find its private $soname" >&2
+    exit 1
+fi
 bash -e "$work/AROS/arch/all-runtimelinux/boot/deb/libaxrt/buildusersys.sh" \
     "$runtime" "$work/AROS" "$output/USERSYS"
 [[ -d $output/USERSYS/Locale ]] || { echo "AxRuntime needs the USERSYS fixes" >&2; exit 1; }
@@ -108,6 +136,10 @@ python3 "$repo/axrt/usermenu.py" "$output/DOpus5/Buttons/User Menu" > /dev/null
 # their Linux counterparts, also in the filetypes waiting in storage
 # (linuxconfig.py)
 python3 "$repo/axrt/linuxconfig.py" "$output/DOpus5/Buttons/"* "$output/DOpus5/Filetypes/"* "$storage/"* > /dev/null
+# The colours of the Linux package in its environments (envcolours.py)
+for env_file in default workbench; do
+    python3 -B "$repo/axrt/envcolours.py" "$output/DOpus5/Environment/$env_file"
+done
 # Render the shared AmigaGuide with the Linux-specific changes applied to a
 # temporary copy. The bundle contains only the generated HTML for Linux.
 (

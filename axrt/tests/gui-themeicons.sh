@@ -211,10 +211,14 @@ wait_screen "$(scaled 20)" 1
 
 # a lister of its own (ScanDir NEW), iconified by its gadget left of the
 # zoom gadget: folder of the theme on the desktop; a double-click opens the
-# lister again, its close gadget ends it
+# lister again, its close gadget ends it. The listers show directories with
+# folder of the theme too: the double-click aims at the middle of the pixels
+# of folder the icon adds, from the counts before and after
 OPEN_BEFORE=$(windows_now)
 new_lister() { [[ -n $(new_windows "$OPEN_BEFORE") ]]; }
-folders=$(theme_pixels folder)
+# folder_sums: "<pixels> <sum of x> <sum of y>" of folder on the screen
+folder_sums() { theme_counts | awk '$1 == "folder" { print $2, ($3 == "-" ? 0 : $2 * $3), ($4 == "-" ? 0 : $2 * $4) }'; }
+read -r folders sx0 sy0 <<< "$(folder_sums)"
 dopus_cmd "+ScanDir $(aros_path "$TEST_WORK")/ NEW"
 r=1; back=1; nl=
 if wait_until "$(scaled 20)" new_lister; then
@@ -225,17 +229,24 @@ if wait_until "$(scaled 20)" new_lister; then
     if wait_until "$(scaled 20)" at_least folder $((${folders:-0} + ICON / 2)); then
         r=0
         pause 1
-        read -r fx fy <<< "$(theme_centre folder)"
+        fx= fy=
+        read -r n sx sy <<< "$(folder_sums)"
+        if ((${n:-0} > ${folders:-0})); then
+            fx=$(((sx - ${sx0:-0}) / (n - ${folders:-0})))
+            fy=$(((sy - ${sy0:-0}) / (n - ${folders:-0})))
+        fi
         OPEN_BEFORE=$(windows_now)
         [[ -n $fx ]] && xd mousemove "$fx" "$fy" click --repeat 2 --delay 120 1
         if wait_until "$(scaled 20)" new_lister; then
             nl=$(new_windows "$OPEN_BEFORE" | head -n 1)
             pause 2
-            below folder $((${folders:-0} + ICON / 4)) && back=0
             eval "$(window_shell "$nl")"
             xd mousemove $((X + 15)) $((Y + 15)) click 1
             gone() { ! windows_now | grep -qx "$nl"; }
-            wait_until "$(scaled 10)" gone || back=1
+            # the icon is gone once the lister (its directories show folder
+            # too) closed and the count is back to the one before
+            wait_until "$(scaled 10)" gone &&
+                wait_until "$(scaled 10)" below folder $((${folders:-0} + ICON / 4)) && back=0
         fi
     fi
 fi

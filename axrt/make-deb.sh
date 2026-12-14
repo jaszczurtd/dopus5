@@ -249,6 +249,11 @@ License: APL-1.1
 Comment: AxRuntime is built from AROS. Some of its parts are under the GNU
  GPL or LGPL; their texts are in /usr/share/doc/$name/axruntime/.
 
+Files: usr/lib/$name/lib/jpeg/*
+Copyright: See /usr/lib/$name/lib/jpeg/copyright
+License: libjpeg-turbo
+ See /usr/lib/$name/lib/jpeg/copyright for individual licenses and notices.
+
 License: APL-1.1
 EOF
     sed -e 's/[[:space:]]*$//' -e 's/^$/./' -e 's/^/ /' "$repo/COPYING"
@@ -285,19 +290,21 @@ while IFS= read -r -d '' file; do
 done < <(find "$pkg/usr" -type f -print0)
 ((${#elves[@]})) || { echo "no ELF files in the package" >&2; exit 1; }
 printf 'Source: %s\n\nPackage: %s\nArchitecture: amd64\n' "$name" "$name" > "$stage/debian/control"
-(cd "$stage" && dpkg-shlibdeps -O --ignore-missing-info -l"$lib/lib" "${elves[@]}") \
+(cd "$stage" && dpkg-shlibdeps -O --ignore-missing-info -l"$lib/lib" -l"$lib/lib/jpeg" "${elves[@]}") \
     > "$stage/shlibs" 2> "$stage/shlibs.log" ||
     { cat "$stage/shlibs.log" >&2; echo "make-deb.sh: dpkg-shlibdeps failed" >&2; exit 1; }
 shlibs=$(sed -n 's/^shlibs:Depends=//p' "$stage/shlibs")
 [[ -n $shlibs ]] || { echo "make-deb.sh: no shared library dependencies found" >&2; exit 1; }
 
+# The X11 driver opens libXxf86vm.so.1 at startup through HostLib_Open.
+# There is no DT_NEEDED entry for dpkg-shlibdeps to find.
 cat > "$pkg/DEBIAN/control" << EOF
 Package: $name
 Version: $version
 Architecture: amd64
 Maintainer: $maintainer
 Installed-Size: $(du -sk "$pkg/usr" | cut -f1)
-Depends: $shlibs, ffmpegthumbnailer, python3, debconf (>= 0.5) | debconf-2.0
+Depends: $shlibs, libxxf86vm1, ffmpegthumbnailer, python3, debconf (>= 0.5) | debconf-2.0
 Recommends: python3-gi, xdg-utils, libglib2.0-bin
 Section: utils
 Priority: optional
@@ -380,10 +387,14 @@ dpkg-deb --root-owner-group -Zxz --build "$pkg" "$package" > /dev/null
 (cd "$out" && sha256sum "${package##*/}" > "${package##*/}.sha256")
 
 phase="check"
+depends=$(dpkg-deb --field "$package" Depends)
 [[ $(dpkg-deb --field "$package" Package) == "$name" && $(dpkg-deb --field "$package" Version) == "$version" &&
-    -n $(dpkg-deb --field "$package" Depends) ]] || { echo "make-deb: wrong control fields" >&2; exit 1; }
+    -n $depends ]] || { echo "make-deb: wrong control fields" >&2; exit 1; }
+[[ ", $depends, " == *", libxxf86vm1, "* && ", $depends" != *", libjpeg"* ]] ||
+    { echo "make-deb: unexpected XFree86 or JPEG dependency in $depends" >&2; exit 1; }
 contents=$(dpkg-deb --contents "$package")
 for entry in "./usr/bin/$name -> ../lib/$name/run-dopus" "./usr/lib/$name/DOpus5/DirectoryOpus" \
+    "./usr/lib/$name/lib/jpeg/copyright" "./usr/lib/$name/lib/jpeg/libjpeg.so." \
     "./usr/lib/$name/lib/libaxrt-4.0.so" "./usr/lib/$name/AXRTSYS/AROS.boot" "./usr/share/applications/$name.desktop"; do
     grep -qF -- " $entry" <<< "$contents" || { echo "make-deb: no $entry in the package" >&2; exit 1; }
 done

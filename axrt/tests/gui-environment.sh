@@ -13,11 +13,14 @@
 # writes nothing. On the Lister Colours page of that editor a colour shows
 # the colour of its pen as the lister draws it and follows the pen number;
 # custom on shows the custom colour, which Use with custom off keeps.
-# Fonts of the Linux Desktop (Lister Display)
+# Fonts of the Linux Desktop (Lister Display of the classic editor)
 # turned on and off change the font of the button bank at once and tell the
 # next start (dopus/LinuxFonts). An option of the look the AROS port applies,
 # turned off, stays off after LoadEnvironment (the look is applied once per
-# environment, ENVF_LOOK_HARMONISED). Settings/Save
+# environment, ENVF_LOOK_HARMONISED). The environments of the package have
+# colours of their own (axrt/envcolours.py), which that look leaves; the
+# environment of an earlier package, never saved, and the old factory
+# environment of AROS get its colours as before. Settings/Save
 # Environment writes the environment of the run directory, which has the
 # WBPattern prefs off from the first start (Program/environment.c: the
 # runtime has neither the prefs file nor its editor; with the option on,
@@ -102,11 +105,12 @@ step "Execute Command's Terminal button runs the terminal of the settings, which
     "($(head -n 1 "$TERM_LOG" 2>/dev/null | cut -c1-60); $(tr '\n' ' ' < "$TERM_OUT" 2>/dev/null))"
 
 # Start at login (Library/linux_autostart_host.c). startup_page <key>:
-# Settings/Environment... in GTK, the Startup page (the last one: a click on
-# the first page of the list, then End), Alt+L (Start at login), then the
-# key that closes the editor
+# Settings/Environment... in GTK, the Startup tab (the first of Session, the
+# third group from the end of the list: a click on the first group, then
+# End, Up and Up), Alt+L (Start at login), then the key that closes the
+# editor
 AUTOSTART=$XDG_CONFIG_HOME/autostart/${DOPUS_AUTOSTART_ENTRY##*/}
-startup_page() { gtk_env_keys End alt+l "$1"; }
+startup_page() { gtk_env_keys End Up Up alt+l "$1"; }
 rm -f "$AUTOSTART"
 # DOpus writes the autostart entry after the GTK helper closes.
 r=1
@@ -125,29 +129,38 @@ step "Start at login on and Cancel write nothing" $r
 # icons) and no list of the drives hidden while no disk is in them (the
 # desktop shows no DOS devices): the request DOpus sends to the dialog
 # helper, which a wrapper of the helper copies to a file, names the drives
-# hidden on the desktop, but none of those. The helper keeps its process
-# (exec) and gets the request through tee
+# hidden on the desktop, but none of those.
+# capture_request <file>: the request of the editor opened from the Settings
+# menu and closed with Escape. The helper keeps its process (exec) and gets
+# the request through tee
 HELPER=$(realpath -m "$TEST_WORK/../run/DOpus5")/dopus-dialog
 REQUEST=$TEST_WORK/environment-request.txt
-r=1
-if [[ -x $HELPER ]] && mv "$HELPER" "$HELPER.real"; then
-    printf '#!/bin/bash\nexec "%s.real" "$@" < <(exec tee "%s")\n' "$HELPER" "$REQUEST" > "$HELPER"
+capture_request() {
+    local r=1
+    [[ -x $HELPER ]] && mv "$HELPER" "$HELPER.real" || return 1
+    printf '#!/bin/bash\nexec "%s.real" "$@" < <(exec tee "%s")\n' "$HELPER" "$1" > "$HELPER"
     chmod +x "$HELPER"
     screen_menu 158 186 96
     if wait_until "$(scaled 20)" gtk_env_editor > /dev/null; then
         pause 2
         wait_until "$(scaled 5)" focus_gtk_window "$(gtk_env_editor)" && xd key Escape
-        wait_until "$(scaled 20)" no_env_editor && grep -q '^label Hide ' "$REQUEST" &&
-            ! grep -Eq '^label (M_aximum Filename Length|Cache icon images|Hide when there is no recognised disk)' \
-                "$REQUEST" && r=0
+        wait_until "$(scaled 20)" no_env_editor && r=0
     fi
     mv "$HELPER.real" "$HELPER"
-fi
+    return $r
+}
+r=1
+capture_request "$REQUEST" && grep -q '^label Hide ' "$REQUEST" &&
+    ! grep -Eq '^label (M_aximum Filename Length|Cache icon images|Hide when there is no recognised disk)' \
+        "$REQUEST" && r=0
 alive || r=1
 step "Environment in GTK: no Maximum Filename Length, Cache icon images or drives hidden without a disk" $r \
     "($(grep -c '^label' "$REQUEST" 2>/dev/null) fields)"
-# field_of <label>: the lines of a field of that request after its label
-field_of() { awk -v l="label $1" '$0 == l { on = 1; next } on { print } on && /^field / { exit }' "$REQUEST"; }
+# field_of <label> [<request>]: the lines of a field of that request (or of
+# the first one) after its label
+field_of() {
+    awk -v l="label $1" '$0 == l { on = 1; next } on { print } on && /^field / { exit }' "${2:-$REQUEST}"
+}
 # The font of the listers is one font field (12), off while the fonts of
 # the Linux desktop (the first field) are on, and no field of its size
 r=1
@@ -174,6 +187,36 @@ if [[ -n $frames ]] &&
 fi
 step "Environment in GTK: Hide Padlock and Window Zooms to Title Bar off with the frames of the desktop" $r \
     "(frames field ${frames:-?}: $(grep -A1 -E '^label .*(Padlock|Zooms)' "$REQUEST" | tr '\n' ' '))"
+# The list of pages: groups in this order with the pages as tabs (Locale
+# and Miscellaneous in none, after them), and the fonts and frames of the
+# desktop on a page of their own
+PAGE_GROUPS='Lister: Lister Display, Lister Options, Lister Default, Lister Colours, Directories;'
+PAGE_GROUPS+=' Appearance: Fonts and Frames, Palette; Icons: Icon Settings, Icon Layout, Icon Display;'
+PAGE_GROUPS+=' Desktop: Desktop, Backgrounds; Devices and Places: Device List, Hidden disks and media;'
+PAGE_GROUPS+=' Files: Copy, Delete; Programs: Terminal, Path List;'
+PAGE_GROUPS+=' Session: Startup, Hide Method, Sound Events, Priority;'
+groups_sent=$(awk '/^group / { printf "%s%s:", n++ ? "; " : "", substr($0, 7); t = 0 }
+    /^tab / { printf "%s %s", t++ ? "," : "", substr($0, 5) } END { if (n) print ";" }' "$REQUEST")
+fonts_frames=$(awk '/^page / { on = $0 == "page Fonts and Frames" } on && /^label / { printf "%s|", substr($0, 7) }' \
+    "$REQUEST")
+r=1
+[[ $groups_sent == "$PAGE_GROUPS" && $fonts_frames == 'Fonts of the _Linux Desktop|F_rames of the Linux Desktop|' ]] && r=0
+step "Environment in GTK: the pages in groups, the fonts and frames of the desktop on a page of their own" $r \
+    "(${groups_sent:-no groups}; Fonts and Frames: ${fonts_frames:-none})"
+# The colours of the package (axrt/envcolours.py) in the editor, where they
+# differ from the colours DOpus gave the environment of basedata.lha: the
+# pens of Files Background (2, white), Directories Foreground (1), Devices
+# Foreground (6) and Assigns Foreground (1), the custom background of
+# Alternate Rows (on, f3f3f3) and user pen 8 (pen 15 of the editor, white).
+# number_of <label> [<request>]: the value of that field of the request
+number_of() { field_of "$1" "$2" | awk '/^field / { print $5 }'; }
+colours_sent="$(number_of 'Files Background pen') $(number_of 'Directories Foreground pen')"
+colours_sent+=" $(number_of 'Devices Foreground pen') $(number_of 'Assigns Foreground pen')"
+colours_sent+=" $(number_of 'Alternate Rows Background custom')"
+colours_sent+=" $(printf %06x "$(number_of 'Alternate Rows Background')" 2> /dev/null)"
+colours_sent+=" $(awk '/^pen / && n++ == 15 { print $2 }' "$REQUEST")"
+r=1; [[ $colours_sent == '2 1 6 1 1 f3f3f3 ffffff' ]] && r=0
+step "Environment in GTK: the editor gets the colours of the package" $r "($colours_sent)"
 
 # The Lister Colours page of the Environment editor in GTK
 # (Modules/configopus/config_environment_native.c, the pens of
@@ -182,14 +225,9 @@ step "Environment in GTK: Hide Padlock and Window Zooms to Title Bar off with th
 # the pen number; with the switch on, its custom colour (black in the default
 # environment). Use with the switch off again keeps the custom colour. Points
 # from the top left corner of the editor. lc_page: Settings/Environment...,
-# the Lister Colours page (the fifth from the end of the page list)
-FG_PEN=(308 43) FG_SWATCH=(662 43) BG_CUSTOM=(708 101) BG_SWATCH=(662 101)
-lc_page() {
-    gtk_env_open || return 1
-    xd key End; pause 0.5
-    for _ in 1 2 3 4; do xd key Up; pause 0.3; done
-    pause 1
-}
+# the Lister Colours tab (the fourth of the group Lister)
+FG_PEN=(330 81) FG_SWATCH=(672 81) BG_CUSTOM=(716 139) BG_SWATCH=(672 139)
+lc_page() { gtk_env_open && gtk_env_tab 3; }
 lc_click() { xd mousemove $((X + $1)) $((Y + $2)) click 1; pause 0.5; }
 lc_pixel() { pixel $((X + $1)) $((Y + $2)); }
 lc_scroll() {
@@ -213,6 +251,43 @@ empty_headings() {
 }
 wait_until "$(scaled 10)" empty_headings
 step "the empty lister still shows Name, Size, Date and Access" "$?"
+
+# The colours of the package (axrt/envcolours.py): the lister background is
+# pen 2, white; with Striped Rows on (Alt+P on Lister Display) every other
+# row has the custom colour f3f3f3, which a pen of the screen draws (as
+# f0f0f0: near_stripe allows 4 in each channel). row_colour <row>: the most
+# common colour of the right part of that row of the left lister (no text
+# there, from 4 pixels above ROW1, below the line under the column titles)
+r=1; [[ $background == ffffff ]] && r=0
+step "the lister draws the white background of the colours of the package" $r "($background)"
+SR=$TEST_WORK/stripes; rm -rf "$SR"; mkdir -p "$SR"
+for f in a b c d; do echo x > "$SR/$f.txt"; done
+row_colour() {
+    local shot=$TEST_WORK/stripes.xwd
+    xwd -root -silent > "$shot" || return 1
+    "$XWDLINES" "$shot" $((g[1] + g[3] - 60)) $((ROW1 - 4 + ($1 - 1) * ROW_STEP)) 30 "$ROW_STEP" hist | awk 'NR == 1 { print $1 }'
+}
+near_stripe() {
+    local i d
+    [[ $1 =~ ^[0-9a-f]{6}$ && $1 != ffffff ]] || return 1
+    for i in 0 2 4; do
+        d=$((16#${1:i:2} - 16#f3))
+        ((d >= -4 && d <= 4)) || return 1
+    done
+}
+r=1
+if goto_dir left "$SR" && gtk_env_keys alt+p alt+u && wait_screen "$(scaled 20)" 2; then
+    rows_seen=$(row_colour 1),$(row_colour 2),$(row_colour 3)
+    IFS=, read -r s1 s2 s3 <<< "$rows_seen"
+    if [[ $s1 == ffffff && $s3 == ffffff ]] && near_stripe "$s2"; then
+        r=0
+    elif [[ $s2 == ffffff ]] && near_stripe "$s1" && [[ $s3 == "$s1" ]]; then
+        r=0
+    fi
+    gtk_env_keys alt+p alt+u
+fi
+step "Striped Rows: every other row in f3f3f3 of the colours of the package" $r "(rows 1 to 3: ${rows_seen:-?})"
+goto_dir left "$C"
 r=1; editor_open=1; layout=1
 if lc_page; then
     editor_open=0
@@ -229,13 +304,14 @@ step "Lister Colours: Files Background shows the lister's background colour, Fil
     "(lister $background, swatches ${fg:-?} ${bg:-?})"
 r=1
 if [[ $editor_open == 0 ]]; then
-    lc_click "${FG_PEN[@]}"; xd key Down; pause 0.5
-    down=$(lc_pixel "${FG_SWATCH[@]}")
-    xd key Up; pause 0.5
+    # pen 2 is the background of the files in the colours of the package
+    lc_click "${FG_PEN[@]}"; xd key Up; pause 0.5
     up=$(lc_pixel "${FG_SWATCH[@]}")
-    [[ $down == "$background" && $up == "$fg" ]] && r=0
+    xd key Down; pause 0.5
+    down=$(lc_pixel "${FG_SWATCH[@]}")
+    [[ $up == "$background" && $down == "$fg" ]] && r=0
 fi
-step "Lister Colours: a colour follows its pen number" $r "(pen 0 ${down:-?}, pen 1 again ${up:-?})"
+step "Lister Colours: a colour follows its pen number" $r "(pen 2 ${up:-?}, pen 1 again ${down:-?})"
 r=1
 if [[ $editor_open == 0 ]]; then
     lc_click "${BG_CUSTOM[@]}"
@@ -498,33 +574,139 @@ r=1; [[ $cache == 1 ]] && r=0
 step "Environment in GTK: Save keeps Cache icon images, which the editor does not show, as the file had it" $r \
     "(cache off in the file after Save: ${cache:-not saved})"
 
-# The search field of the editor in GTK (under the list of pages, Ctrl+F):
-# "keep open" leaves the page with Keep open after a command, so its key
-# (Alt+K, which a hidden page does not take) turns it over, and Save
-# writes it (ENVF_TERMINAL_CLOSE, bit 30 of env_flags at offset 2110)
-r=1 flags=$(envr "$ENV_FILE" 2110 4) saved_flags=
-screen_menu 158 186 96
-if [[ -n $flags ]] && wait_until "$(scaled 20)" gtk_env_editor > /dev/null; then
-    pause 2
-    if focus_gtk_window "$(gtk_env_editor)"; then
-        xd key ctrl+f; pause 0.3
-        xd type 'keep open'; pause 1
-        xd key alt+k; pause 0.5
-        before=$(stat -c %Y "$ENV_FILE" 2>/dev/null)
-        sleep 1.1
-        xd key alt+s
-        wait_until "$(scaled 20)" no_env_editor && wait_until "$(scaled 20)" saved &&
-            saved_flags=$(envr "$ENV_FILE" 2110 4)
-        [[ -n $saved_flags ]] && (((16#$flags ^ 16#$saved_flags) == 1 << 30)) && r=0
+# The environments that got the colours of DOpus before the package had
+# colours of its own keep them: the default of an earlier package
+# (basedata.lha, which the start of DOpus copied for a new user and the user
+# never saved) and the old factory environment of AROS (basedata.lha with no
+# backdrop, none of the options of the look and the pens 2/3, 1/0, 1/0 and
+# 3/0, environment_has_old_aros_default_look()). The Foreground and
+# Background pens of Source, Destination, Devices and Assigns are then
+# 1 5 2 4 1 2 3 2 in the editor.
+# The old Workbench profile has no flags and optionally uses WBPattern.
+# earlier_colours <basedata|aros|workbench|wbpattern>
+OLD_DIR=$TEST_WORK/earlier-environment
+OLD_REQUEST=$TEST_WORK/earlier-environment-request.txt
+BASEDATA=$(dirname "${BASH_SOURCE[0]}")/../../archive/basedata.lha
+earlier_colours() {
+    local part colours='' file=default display=410d f
+    case $1 in
+        workbench) file=workbench display=0000 ;;
+        wbpattern) file=workbench display=0100 ;;
+    esac
+    f=$OLD_DIR/$file
+    rm -rf "$OLD_DIR" && mkdir -p "$OLD_DIR" || return 1
+    bsdtar -xOf "$BASEDATA" "DOpus5/Environment/$file" > "$f" 2> /dev/null && [[ -s $f ]] || return 1
+    if [[ $1 != basedata ]]; then
+        # display_options, lister_options, env_flags, desktop_flags, then
+        # the pens of Source and Destination and of Devices and Volumes
+        { envr "$f" 1128 2 "$display" && envr "$f" 2100 2 0000 && envr "$f" 2110 4 00000000 &&
+            envr "$f" 2134 4 00000000 && envr "$f" 304 4 02030100 && envr "$f" 2118 4 01000300; } > /dev/null ||
+            return 1
     fi
-fi
-if [[ -n $(gtk_env_editor) ]] && focus_gtk_window "$(gtk_env_editor)"; then
-    xd key Escape Escape
-    wait_until "$(scaled 20)" no_env_editor
-fi
-restore_environment
-alive || r=1
+    dopus_cmd "+LoadEnvironment $(aros_path "$f")"
+    wait_screen "$(scaled 30)" 2
+    capture_request "$OLD_REQUEST" || return 1
+    for part in Source Destination Devices Assigns; do
+        colours+="$(number_of "$part Foreground pen" "$OLD_REQUEST") $(number_of "$part Background pen" "$OLD_REQUEST") "
+    done
+    echo "${colours% }"
+}
+for kind in basedata aros workbench wbpattern; do
+    r=1
+    old_colours=$(earlier_colours "$kind") && [[ $old_colours == '1 5 2 4 1 2 3 2' ]] && r=0
+    restore_environment
+    alive || r=1
+    case $kind in
+        basedata) what="the default of an earlier package, never saved," ;;
+        aros) what="the old factory environment of AROS" ;;
+        workbench) what="the old Workbench environment" ;;
+        wbpattern) what="the old Workbench environment with WBPattern" ;;
+    esac
+    step "$what keeps the colours DOpus gave it" $r "(${old_colours:-no request})"
+done
+
+# Give even the malformed chunk fixtures a correct outer FORM length.
+bad_environment() {
+    bsdtar -xOf "$BASEDATA" DOpus5/Environment/default > "$1" 2> /dev/null || return 1
+    python3 - "$1" "$2" <<'PY'
+from pathlib import Path
+import struct
+import sys
+
+path, case = Path(sys.argv[1]), sys.argv[2]
+data = path.read_bytes()
+assert data[12:16] == b"ENVR"
+size = struct.unpack_from(">I", data, 16)[0]
+extra = {
+    "duplicate": data[12:20 + size],
+    "short-header": b"JUNK",
+    "short-body": b"JUNK" + struct.pack(">I", 4) + b"ab",
+    "no-padding": b"JUNK" + struct.pack(">I", 1) + b"a",
+}
+if case in extra:
+    data += extra[case]
+    data = data[:4] + struct.pack(">I", len(data) - 8) + data[8:]
+elif case == "magic":
+    data = b"JUNK" + data[4:]
+elif case == "type":
+    data = data[:8] + b"OPUS" + data[12:]
+elif case == "length":
+    data = data[:4] + struct.pack(">I", 4) + data[8:]
+path.write_bytes(data)
+PY
+}
+r=0 codes=
+mkdir -p "$OLD_DIR"
+for bad in magic type length duplicate short-header short-body no-padding; do
+    f=$OLD_DIR/bad
+    if bad_environment "$f" "$bad"; then
+        sum=$(sha256sum < "$f")
+        python3 -B "$(dirname "${BASH_SOURCE[0]}")/../envcolours.py" "$f" 2> /dev/null
+        code=$?
+        codes+=" $bad=$code"
+        [[ $code == 2 && $(sha256sum < "$f") == "$sum" ]] || r=1
+    else
+        r=1
+    fi
+done
+step "envcolours.py leaves a file other than an environment of the current schema as it was" $r \
+    "(exit status${codes:- none})"
+
+# The search field of the editor in GTK (under the list of pages, Ctrl+F):
+# "keep open" leaves the page with Keep open after a command, and the name
+# of its group, "programs", its tabs, so its key (Alt+K, which a hidden page
+# does not take) turns it over, and Save writes it (ENVF_TERMINAL_CLOSE, bit
+# 30 of env_flags at offset 2110). search_keep_open <text>: so, r 0 when
+# Save wrote the bit turned over
+search_keep_open() {
+    r=1 flags=$(envr "$ENV_FILE" 2110 4) saved_flags=
+    screen_menu 158 186 96
+    if [[ -n $flags ]] && wait_until "$(scaled 20)" gtk_env_editor > /dev/null; then
+        pause 2
+        if focus_gtk_window "$(gtk_env_editor)"; then
+            xd key ctrl+f; pause 0.3
+            xd type "$1"; pause 1
+            xd key alt+k; pause 0.5
+            before=$(stat -c %Y "$ENV_FILE" 2>/dev/null)
+            sleep 1.1
+            xd key alt+s
+            wait_until "$(scaled 20)" no_env_editor && wait_until "$(scaled 20)" saved &&
+                saved_flags=$(envr "$ENV_FILE" 2110 4)
+            [[ -n $saved_flags ]] && (((16#$flags ^ 16#$saved_flags) == 1 << 30)) && r=0
+        fi
+    fi
+    if [[ -n $(gtk_env_editor) ]] && focus_gtk_window "$(gtk_env_editor)"; then
+        xd key Escape Escape
+        wait_until "$(scaled 20)" no_env_editor
+    fi
+    restore_environment
+    alive || r=1
+}
+search_keep_open 'keep open'
 step "Environment in GTK: the search finds Keep open after a command on its page" $r \
+    "(env_flags $flags -> ${saved_flags:-not saved})"
+search_keep_open programs
+step "Environment in GTK: the search for the group Programs shows its tab Terminal" $r \
     "(env_flags $flags -> ${saved_flags:-not saved})"
 
 # The listers have the highest priority (LISTER_PRI_LINUX), whatever the

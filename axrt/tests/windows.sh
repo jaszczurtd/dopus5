@@ -119,14 +119,16 @@ new_windows() { comm -13 <(printf '%s\n' "$1") <(windows_now); }
 
 # dialog_window: an open dialog of the desktop (dopus-dialog, the helper of
 # Library/linux_dialog.c), as its X window id; no_dialog: none. The helper
-# is a GTK program: its X class is dopus-dialog
+# is a GTK program: its X class is dopus-dialog. Its progress windows are not
+# dialogs, nor are the button banks and icon groups it shows with Frames of
+# the Linux Desktop on (Library/linux_dialog_panel.c)
 dialog_window() {
     local id
     for id in $(xd search --onlyvisible --classname '^dopus-dialog$' 2>/dev/null); do
-        if [[ $(xprop -id "$id" -notype WM_WINDOW_ROLE 2>/dev/null) != 'WM_WINDOW_ROLE = "dopus-progress"' ]]; then
-            echo "$id"
-            return 0
-        fi
+        case $(xprop -id "$id" -notype WM_WINDOW_ROLE 2>/dev/null) in
+            *'"dopus-progress"' | *'"dopus-button-bank"' | *'"dopus-icon-group"') ;;
+            *) echo "$id"; return 0 ;;
+        esac
     done
     return 1
 }

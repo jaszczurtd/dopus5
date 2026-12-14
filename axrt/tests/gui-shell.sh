@@ -146,8 +146,9 @@ pause 2
 r=1; [[ ! -e $S/variable.txt ]] && r=0
 step "a variable that expands beyond the limit is refused as a whole" $r
 
-# GTK Environment, Terminal page, Max. line length. Use applies the value
-# only to this session. Restore the original limit before the next test.
+# GTK Environment, Terminal tab (the first of the group Programs, the
+# seventh of the list), Max. line length. Use applies the value only to
+# this session. Restore the original limit before the next test.
 set_line_limit() {
     local editor
     screen_menu 158 186 96
@@ -155,7 +156,7 @@ set_line_limit() {
     editor=$(env_editor)
     wait_until "$(scaled 5)" focus_gtk_window "$editor" || { echo "Environment did not gain focus"; return 1; }
     xd mousemove --window "$editor" 46 25 click 1 key Home
-    xd key --repeat 11 --delay 100 Down
+    xd key --repeat 6 --delay 100 Down
     pause 0.6
     xd key alt+l ctrl+a ctrl+c
     pause 0.3

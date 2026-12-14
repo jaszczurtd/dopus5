@@ -532,7 +532,10 @@ typedef struct
 #endif
 
 	UBYTE env_icon_spacing;	 // Pixels after a lister name icon + 1, zero for default
-	UBYTE env_lister_pad[3];
+	// Linux port: opacity of hidden files and folders in percent + 1, zero
+	// for the default (Program/environment.h)
+	UBYTE env_hidden_opacity;
+	UBYTE env_lister_pad[2];
 	ULONG pad[11];	// Save recompilation
 
 	char env_BackgroundPic[4][256];	 // Background pictures

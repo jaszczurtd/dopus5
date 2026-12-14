@@ -376,6 +376,7 @@ void LIBFUNC L_DefaultEnvironment(REG(a0, CFG_ENVR *env))
 	env->env_name_rows = 3;
 	env->env_icon_label_rows = 3;
 	env->env_icon_spacing = 0;
+	env->env_hidden_opacity = 0;  // 30 percent
 #endif
 
 	// Title bar clock format

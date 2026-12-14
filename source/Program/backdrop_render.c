@@ -22,6 +22,9 @@ For more information on Directory Opus for Windows please see:
 */
 
 #include "dopus.h"
+#ifdef DOPUS_AXRT
+	#include <dopus/lister_spacing.h>
+#endif
 
 #if defined(__MORPHOS__)
 	/* MOS-only alpha blit / tint API lives in cybergraphics.library; P96 has no equivalent. */
@@ -1283,8 +1286,8 @@ static BOOL backdrop_object_area(BackdropInfo *info,
 }
 
 // Draw an object; the icon of a hidden file in a lister, not selected, at
-// HIDDEN_ALPHA percent over what is under it (read before and after it is
-// drawn, as DrawIconState() has no transparency of its own)
+// environment_hidden_opacity() percent over what is under it (read before
+// and after it is drawn, as DrawIconState() has no transparency of its own)
 void backdrop_draw_object(BackdropInfo *info,
 						  BackdropObject *object,
 						  UWORD flags,
@@ -1293,7 +1296,7 @@ void backdrop_draw_object(BackdropInfo *info,
 						  short top)
 {
 	struct Rectangle area;
-	ULONG *under = 0, *over, count = 0, a;
+	ULONG *under = 0, *over, count = 0, a, opacity = environment_hidden_opacity();
 	UBYTE *o, *u;
 	short width = 0, height = 0;
 
@@ -1319,7 +1322,7 @@ void backdrop_draw_object(BackdropInfo *info,
 	o = (UBYTE *)over;
 	u = (UBYTE *)under;
 	for (a = 0; a < count * sizeof(ULONG); a++)
-		o[a] = (a % sizeof(ULONG)) ? hidden_mix(o[a], u[a]) : 0xff;
+		o[a] = (a % sizeof(ULONG)) ? hidden_mix(o[a], u[a], opacity) : 0xff;
 	WritePixelArray(over, 0, 0, width * sizeof(ULONG), rp, area.MinX, area.MinY, width, height, RECTFMT_ARGB);
 	FreeVec(under);
 }
