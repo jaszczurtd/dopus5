@@ -26,6 +26,13 @@ Each Linux user runs one instance at a time. The installed launcher, the
 portable launcher and a direct start of `DirectoryOpus` share one lock, so
 close the running copy before you start another profile or version.
 
+When a start gets stuck in the runtime, before Directory Opus itself runs,
+the runtime writes a report after a minute to
+`~/.local/state/axrt/start-DirectoryOpus.txt` (to `$XDG_STATE_HOME/axrt`
+when that variable is set) and leaves the program running. Attach that
+file to a bug report. `AXRT_START_WATCHDOG=<ms>` in the environment changes
+the wait, and 0 turns the report off ([Diagnostics](TESTING.md#diagnostics)).
+
 ### Settings and layout
 
 `run-dopus` loads and saves the default Environment in

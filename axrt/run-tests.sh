@@ -194,6 +194,8 @@ fi
 # the window manager reads its GSettings schemas from the system data dirs
 host_data_dirs=${XDG_DATA_DIRS:-/usr/local/share:/usr/share}
 export HOME=$work/home XDG_CONFIG_HOME=$work/home/.config XDG_CACHE_HOME=$work/home/.cache
+# also where the start watchdog of AxRT saves its report
+export XDG_STATE_HOME=$work/home/.local/state
 export DOPUS_PORTABLE=1
 unset DOPUS_ENVIRONMENT_DIR
 export XDG_DATA_HOME=$work/home/.local/share XDG_DATA_DIRS=$work/xdg
@@ -310,20 +312,25 @@ fi
 
 # start_dopus <log> <command...>: starts DOpus from the run directory and
 # waits until its lister window is on the screen (left of the middle; the
-# start-up picture comes first); sets dopus_pid
+# start-up picture comes first); sets dopus_pid. The start watchdog of AxRT
+# reports a start still in the runtime after half of START_LIMIT; a DOpus
+# without a lister at the limit leaves the stacks of its threads in
+# <log>-hang.txt (tests/hang-dump.sh).
 start_dopus() {
-    local log=$1 i
+    local log=$1 i limit=${START_LIMIT:-120}
     # These independent GUI cases start with the Environment's saved layout.
     # The session test below exercises restarts against its own profile.
     rm -f -- "$run/DOpus5/Environment/.sessions/default"
     shift
-    (cd "$run" && LD_LIBRARY_PATH=$run/lib AXRT_WINDOW_ICON=$run/window-icon.argb AXRT_FORBID_DIAG=1000 exec "$@") > "$log" 2>&1 < /dev/null &
+    (cd "$run" && LD_LIBRARY_PATH=$run/lib AXRT_WINDOW_ICON=$run/window-icon.argb AXRT_FORBID_DIAG=1000 \
+        AXRT_START_WATCHDOG=$((limit * 500)) exec "$@") > "$log" 2>&1 < /dev/null &
     dopus_pid=$!
-    for ((i = 0; i < ${START_LIMIT:-120}; i++)); do
+    for ((i = 0; i < limit; i++)); do
         running "$dopus_pid" || return 1
         lister_window left > /dev/null && { sleep "${START_SETTLE:-5}"; return 0; }
         sleep 1
     done
+    bash "$tests/hang-dump.sh" "$dopus_pid" "${log%.log}-hang.txt"
     return 1
 }
 
@@ -585,7 +592,8 @@ if want probes; then
             record "probe $name (build)" 1
             continue
         fi
-        [[ $name == windowbox || $name == frames || $name == dialogs || $name == mounts ]] && continue # below
+        [[ $name == windowbox || $name == frames || $name == dialogs || $name == mounts || $name == startwatchdog ]] &&
+            continue # below
         (cd "$run" && LD_LIBRARY_PATH=$run/lib META_DIR=ROOT:${TEST_WORK#/}/meta \
             ICON_A=ROOT:${TEST_WORK#/}/icons/a ICON_B=ROOT:${TEST_WORK#/}/icons/b PICTURES_DIR=ROOT:${PICTURES#/} \
             DOPUS_DIR=ROOT:${run#/}/DOpus5 \
@@ -595,6 +603,49 @@ if want probes; then
         record "probe $name" $status
         echo "$([[ $status == 0 ]] && echo PASS || echo FAIL) probe $name"
     done
+    # The start watchdog of AxRT (104). A Package-Startup that waits keeps the
+    # program process in its preparations past AXRT_START_WATCHDOG: the report
+    # names that phase, the exec state and the threads with their stacks, on
+    # stderr and in $XDG_STATE_HOME/axrt, and the program still runs. Once the
+    # program runs its own code, a longer run gives no report.
+    if [[ -x $work/probes/startwatchdog ]]; then
+        wd_dir=$work/watchdog wd_state=$TEST_WORK/watchdog-state
+        rm -rf -- "$wd_dir" "$wd_state"
+        mkdir -p "$wd_dir/S"
+        cp "$work/probes/startwatchdog" "$wd_dir/"
+        printf 'Wait 5\n' > "$wd_dir/S/Package-Startup"
+        log=$logs/probe-startwatchdog.log
+        (cd "$run" && LD_LIBRARY_PATH=$run/lib AXRT_START_WATCHDOG=2500 XDG_STATE_HOME=$wd_state \
+            timeout 180 "$wd_dir/startwatchdog") > "$log" 2>&1 < /dev/null
+        status=$?
+        report=$wd_state/axrt/start-startwatchdog.txt
+        r=1
+        if ((status == 0)) && grep -q '^result: PASS' "$log" &&
+            grep -Eq '^<<WARNING>>: AxRT start watchdog: startwatchdog \(pid [0-9]+\) has not started after 2[5-9][0-9]{2} ms$' "$log" &&
+            grep -q '^  phase: the program process prepares the program' "$log" &&
+            grep -q '^  exec: Forbid(): ' "$log" &&
+            grep -Eq '^  exec: waiting tasks: [1-9]' "$log" &&
+            grep -Eq '^    thread [0-9]+ "AxRT watchdog" R, .*\(this report\)$' "$log" &&
+            grep -Eq '^      stack \(frame chain\): .*\.library\+0x' "$log" &&
+            grep -qxF "<<WARNING>>: AxRT start watchdog: end of report, also in $report" "$log" &&
+            [[ $(grep -c 'AxRT start watchdog: .* has not started' "$log") == 1 ]] &&
+            head -n 1 "$report" | grep -q 'AxRT start watchdog: startwatchdog (pid' &&
+            tail -n 1 "$report" | grep -qF 'end of report, also in'; then
+            r=0
+        fi
+        record "probe startwatchdog: AxRT reports a start that takes longer than AXRT_START_WATCHDOG" $r
+        echo "$([[ $r == 0 ]] && echo PASS || echo FAIL) probe startwatchdog (report)"
+        log=$logs/probe-startwatchdog-quiet.log
+        (cd "$run" && LD_LIBRARY_PATH=$run/lib AXRT_START_WATCHDOG=2500 XDG_STATE_HOME=$wd_state/quiet \
+            STARTWATCHDOG_RUN=4 timeout 180 "$work/probes/startwatchdog") > "$log" 2>&1 < /dev/null
+        status=$?
+        r=1
+        ((status == 0)) && grep -q '^result: PASS' "$log" && ! grep -q 'AxRT start watchdog' "$log" &&
+            [[ ! -e $wd_state/quiet ]] && r=0
+        record "probe startwatchdog: no report once the program runs its own code" $r
+        echo "$([[ $r == 0 ]] && echo PASS || echo FAIL) probe startwatchdog (quiet)"
+        rm -rf -- "$wd_dir"
+    fi
     # windowbox_probe <log name>: probes/windowbox.c keeps its window open
     # until xdotool has measured it; prints the X window as "<w>x<h> at <x>,<y>"
     # (or none), followed by ", probe FAIL" when the probe itself failed
@@ -1182,6 +1233,7 @@ if want quit; then
         if running "$dopus_pid"; then
             hung=$((hung + 1))
             cp "$logs/dopus-quit.log" "$logs/dopus-quit-hung-$n.log"
+            bash "$tests/hang-dump.sh" "$dopus_pid" "$logs/dopus-quit-hung-$n-hang.txt"
             kill -KILL "$dopus_pid" 2>/dev/null
         fi
         wait "$dopus_pid" 2>/dev/null

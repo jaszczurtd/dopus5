@@ -67,7 +67,10 @@ launch() {
     stage=$label
     "$bundle/run-dopus" "$@" > "$TEST_WORK/lister-session/$label.log" 2>&1 &
     DOPUS_PID=$!
-    wait_until "$(scaled 40)" named_window '^Vertical$' >/dev/null
+    if ! wait_until "$(scaled 40)" named_window '^Vertical$' >/dev/null; then
+        bash "$tests/hang-dump.sh" "$DOPUS_PID" "$TEST_WORK/lister-session/$label-hang.txt"
+        return 1
+    fi
     pause 1
 }
 size_is() {

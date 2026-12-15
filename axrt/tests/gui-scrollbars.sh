@@ -53,6 +53,7 @@ wait_until "$(scaled 60)" lister_window left && pause 3 && r=0
 step "run-dopus starts DOpus with a GTK theme of the fixture" $r
 if [[ $r != 0 ]]; then
     cat "$work/dopus.log"
+    bash "$tests/hang-dump.sh" "$DOPUS_PID" "$work/dopus-hang.txt"
     exit 1
 fi
 r=1

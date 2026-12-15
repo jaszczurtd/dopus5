@@ -11,7 +11,8 @@ the overview below helps you pick the right one.
 `axrt/run-tests.sh` tests an existing build, from `build-all.sh` or the
 incremental make ([Build and packages](BUILD.md)). `build-all.sh --test`
 installs the extra packages (`xvfb`, `xdotool`, `x11-apps`, `x11-utils`,
-`procps`, `shared-mime-info`) and runs the tests after the build;
+`procps`, `shared-mime-info`, `librsvg2-common`, `elfutils`) and runs the
+tests after the build;
 `DOPUS_GUI_TESTS` limits it to a list of GUI tests.
 
 ```sh
@@ -58,10 +59,10 @@ failing GUI step leaves a screenshot in `logs/shots`.
   runtime behaviour that DOpus relies on: exec lists, messages, signals and
   `Forbid()`, timers, file metadata and 64-bit positions, change
   notifications, datatypes, the clipboard, `RAM:`, `ChangeWindowBox()`, the
-  modules of the run directory and more. `run-tests.sh` builds every `.c`
-  file there as a probe; shared code lives in `probe.h`. The part also
-  builds and runs the host tests, plain Linux programs that check the
-  `*_host.c` code in fixtures: starting programs (`launch-host.c`), the
+  modules of the run directory, the start watchdog and more. `run-tests.sh`
+  builds every `.c` file there as a probe; shared code lives in `probe.h`.
+  The part also builds and runs the host tests, plain Linux programs that
+  check the `*_host.c` code in fixtures: starting programs (`launch-host.c`), the
   desktop's applications (`apps-host.c`), sound playback (`play-host.c`),
   start at login (`autostart-host.c`), the Information window
   (`icon-info-host.c`), the scroll bar skin (`scrollbar-theme.c`) and
@@ -185,6 +186,24 @@ duplicated tokens per area, keeps XML reports in `.build/cpd` and exits with
   down.
 - `AXRT_FORBID_DIAG=<ms>` (a change of the fork) prints `Forbid()` sections
   held or waited for longer than that, with the calling address.
+- `AXRT_START_WATCHDOG=<ms>` (a change of the fork; default 60000, 0 turns
+  it off) watches the start of every AxRT program. When the program has not
+  reached its own code after that time, the runtime writes a report to
+  stderr and to `$XDG_STATE_HOME/axrt/start-<program>.txt`
+  (`~/.local/state/axrt` without `XDG_STATE_HOME`), and the program keeps
+  running. The report names how far the start got: the kickstart module
+  being loaded or initialised, the DOS boot, or the preparations before the
+  program. It lists the holder of the `Forbid()` lock, every task with the
+  signals or the semaphore it waits for, and every thread with its system
+  call and the code addresses on its stack, as module+offset for
+  `addr2line`. Those addresses come from a frame pointer walk over the
+  stack, so a stale value can now and then show up as a frame.
+- `run-tests.sh` sets the watchdog to half of the start limit. When DOpus
+  shows no lister in time, `tests/hang-dump.sh` writes the state of its
+  threads, their stacks from `eu-stack` and the memory map to
+  `<log>-hang.txt`, and copies the watchdog report next to it. On Ubuntu a
+  process may trace only its own descendants (`kernel.yama.ptrace_scope=1`),
+  so the script runs `eu-stack` through `sudo` when sudo asks no password.
 - Helgrind sees the runtime's semaphores and spinlocks through annotations
   when the runtime was built with `valgrind/helgrind.h` (`valgrind` is in the
   package list of `build-all.sh`).
