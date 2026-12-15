@@ -343,7 +343,12 @@ struct opusftp_globals
 	// Global for all Opuses
 	IPCData *og_opus_ipc;  // IPC of Opus itself
 	IPCData *og_main_ipc;  // IPC of main FTP process
+#ifdef DOPUS_AXRT
+	struct SignalSemaphore og_main_launch_lock;
+	struct ListLock og_main_processes;
+#else
 	int og_ftp_launched;   // flag to stop duplicate running of module
+#endif
 	int og_noreq;		   // TRUE to suppress ALL listers
 
 	struct ListLock og_listerlist;	// List of connected FTP listers
@@ -369,6 +374,7 @@ struct opusftp_globals
 
 	ListFormat og_opus_format;	// holder for current opus default lister format
 
+	struct SignalSemaphore og_last_site_semaphore;
 	struct site_entry og_last_site;	 // last site for connect msg
 	BOOL og_valid_site;
 };

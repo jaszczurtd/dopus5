@@ -343,12 +343,20 @@ static int disk_error(struct opusftp_globals *ogp, struct Window *win, LONG err,
  *
  */
 
-static BOOL do_filereq(struct Window *win, char *path, int title, ULONG flags)
+static BOOL do_filereq(struct display_globals *dg, struct Window *win, char *path, int title, ULONG flags)
 {
 	BOOL ok;
 
 	char *ptr = 0;
 	char file[40];
+
+#ifdef DOPUS_AXRT
+	if (!win && dg->dg_native_file)
+	{
+		stccpy(path, (char *)dg->dg_native_file, 256);
+		return TRUE;
+	}
+#endif
 
 	if (!win)
 		return (FALSE);
@@ -435,7 +443,7 @@ BOOL export_sites(struct display_globals *dg, struct Window *win)
 		// Clear loop flag
 		loop = 0;
 
-		if (do_filereq(win, path, MSG_FTP_SAVE_SITES, FRF_DOSAVEMODE))
+		if (do_filereq(dg, win, path, MSG_FTP_SAVE_SITES, FRF_DOSAVEMODE))
 		{
 			LONG err = 0;
 			// Save TRUE == ok
@@ -893,7 +901,7 @@ BOOL save_sites(struct display_globals *dg, struct Window *win, short gadgetid)
 		loop = 0;
 
 		if (gadgetid == MENU_FTP_SAVEAS || !path[0])
-			ok = do_filereq(win, path, MSG_FTP_SAVE_SITES, FRF_DOSAVEMODE);
+			ok = do_filereq(dg, win, path, MSG_FTP_SAVE_SITES, FRF_DOSAVEMODE);
 
 		// Ok to save?
 		if (ok)
@@ -964,7 +972,8 @@ BOOL save_options(struct window_params *wp, int opt_type, short gadgetid)
 		loop = 0;
 
 		if (gadgetid == MENU_ENV_SAVEAS || !path[0])
-			ok = do_filereq(wp->wp_win,
+			ok = do_filereq(dg,
+							wp->wp_win,
 							path,
 							opt_type == WT_OPT ? MSG_ENV_SAVE_OPTIONS : MSG_ENV_SAVE_DEFAULT_OPTIONS,
 							FRF_DOSAVEMODE);
@@ -1031,7 +1040,7 @@ Att_List *read_sites(struct window_params *wp, short gadgetid)
 		loop = 0;
 
 		// Ok to read?
-		if (do_filereq(wp->wp_win, path, MSG_FTP_READ_SITES, 0))
+		if (do_filereq(dg, wp->wp_win, path, MSG_FTP_READ_SITES, 0))
 		{
 			LONG err = 0;
 
@@ -1094,7 +1103,7 @@ struct ftp_config *read_options(struct window_params *wp, int opt_type)
 
 		// Ok to read?
 		if (do_filereq(
-				wp->wp_win, path, opt_type == WT_OPT ? MSG_ENV_READ_OPTIONS : MSG_ENV_READ_DEFAULT_OPTIONS, 0))
+				dg, wp->wp_win, path, opt_type == WT_OPT ? MSG_ENV_READ_OPTIONS : MSG_ENV_READ_DEFAULT_OPTIONS, 0))
 		{
 			LONG err = 0;
 
@@ -1423,24 +1432,33 @@ Att_List *import_sites(struct window_params *wp, short gadgetid)
 	else
 		strcpy(path, "DOpus5:System/");
 
-	// Display file requester
-	if (AslRequestTags(DATA(wp->wp_win)->request,
-					   ASLFR_Window,
-					   wp->wp_win,
-					   ASLFR_TitleText,
-					   GetString(locale, MSG_FTP_IMPORT_SITES),
-					   ASLFR_InitialFile,
-					   (gadgetid == MENU_FTP_IMPORT_AMFTP) ? path : "",
-					   ASLFR_InitialDrawer,
-					   (gadgetid == MENU_FTP_IMPORT_AMFTP) ? "" : path,
-					   ASLFR_Flags1,
-					   FRF_PRIVATEIDCMP,
-					   TAG_END))
+	BOOL chosen;
+#ifdef DOPUS_AXRT
+	if (wp->wp_native)
+		chosen = do_filereq(dg, NULL, path, MSG_FTP_IMPORT_SITES, 0);
+	else
+#endif
 	{
-		// Get new path
-		strcpy(path, DATA(wp->wp_win)->request->fr_Drawer);
-		AddPart(path, DATA(wp->wp_win)->request->fr_File, 256);
-
+		chosen = AslRequestTags(DATA(wp->wp_win)->request,
+								ASLFR_Window,
+								wp->wp_win,
+								ASLFR_TitleText,
+								GetString(locale, MSG_FTP_IMPORT_SITES),
+								ASLFR_InitialFile,
+								gadgetid == MENU_FTP_IMPORT_AMFTP ? path : "",
+								ASLFR_InitialDrawer,
+								gadgetid == MENU_FTP_IMPORT_AMFTP ? "" : path,
+								ASLFR_Flags1,
+								FRF_PRIVATEIDCMP,
+								TAG_END);
+		if (chosen)
+		{
+			strcpy(path, DATA(wp->wp_win)->request->fr_Drawer);
+			AddPart(path, DATA(wp->wp_win)->request->fr_File, sizeof(path));
+		}
+	}
+	if (chosen)
+	{
 		if (gadgetid == MENU_FTP_IMPORT)
 			sitelist = do_import_sites(dg->dg_og, path);
 		else if (gadgetid == MENU_FTP_IMPORT_AMFTP)
@@ -1676,6 +1694,16 @@ VOID copy_site_entry(struct opusftp_globals *og, struct site_entry *to, struct s
 
 	if (!to->se_preserve_format)
 		get_site_format(og, to);
+}
+
+BOOL get_last_site(struct opusftp_globals *og, struct site_entry *site)
+{
+	ObtainSemaphoreShared(&og->og_last_site_semaphore);
+	BOOL valid = og->og_valid_site;
+	if (valid)
+		copy_site_entry(og, site, &og->og_last_site);
+	ReleaseSemaphore(&og->og_last_site_semaphore);
+	return valid;
 }
 
 /*************************** read AMFTP profiles **********************/

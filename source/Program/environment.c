@@ -806,7 +806,7 @@ BOOL environment_open(Cfg_Environment *env, char *name, BOOL first, APTR prog)
 		// Free user menu, get new one
 		GetSemaphore(&GUI->user_menu_lock, SEMF_EXCLUSIVE, 0);
 		CloseButtonBank(GUI->user_menu);
-		GUI->user_menu = OpenButtonBank(env->user_menu_path);
+		GUI->user_menu = display_open_user_menu(env->user_menu_path);
 		FreeSemaphore(&GUI->user_menu_lock);
 
 		// Bump progress

@@ -14,7 +14,7 @@ static DialogHost *open_panel(const char *title,
 							  int flags,
 							  int font_pixels)
 {
-	char program[512], fonts[4];
+	char program[512];
 	struct DialogPanel request = {
 		.title = title,
 		.kind = kind,
@@ -25,7 +25,7 @@ static DialogHost *open_panel(const char *title,
 		.top = box->Top,
 		.width = box->Width,
 		.height = box->Height,
-		.latin2 = GetVar("dopus/LinuxFonts", fonts, sizeof(fonts), GVF_GLOBAL_ONLY) > 0 && fonts[0] == '1',
+		.latin2 = linux_fonts_on(),
 	};
 	return linux_dialog_program(program, sizeof(program)) ? dialoghost_panel(program, &request) : NULL;
 }

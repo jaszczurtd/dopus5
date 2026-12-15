@@ -362,6 +362,22 @@ static void text_path(Text *req, const char *key, const char *path)
 	free(hex);
 }
 
+int dialoghost_save_clipboard_image(const char *program, const char *directory)
+{
+	Text req = {0};
+	int saved = 0;
+	if (!dialoghost_usable(program))
+		return 0;
+	text_path(&req, "clipboard-image", directory);
+	text_add(&req, "show\n", 5);
+	DialogHost *dialog = start(program, &req);
+	free(req.data);
+
+	int event = dialoghost_poll(dialog, 15000, &saved);
+	dialoghost_stop(dialog);
+	return event == DIALOGHOST_CODE && saved == 1;
+}
+
 DialogHost *dialoghost_keyfinder(const char *program, const char *title, const char *key, const char *found, int latin2)
 {
 	Text req = {0};
@@ -377,14 +393,39 @@ DialogHost *dialoghost_keyfinder(const char *program, const char *title, const c
 	return d;
 }
 
-int dialoghost_keyfinder_text(DialogHost *dialog, enum KeyFinderText part, const char *text)
+/* One line "<key> <hex of text>" to a helper that is up */
+static int send_text(DialogHost *dialog, const char *key, const char *text)
 {
-	static const char *const names[] = {"key", "found", "instruction"};
 	Text request = {0};
-	text_path(&request, names[part], text);
+	text_path(&request, key, text);
 	int sent = !request.failed && send_all(dialog->fd, request.data, request.len);
 	free(request.data);
 	return sent;
+}
+
+int dialoghost_keyfinder_text(DialogHost *dialog, enum KeyFinderText part, const char *text)
+{
+	static const char *const names[] = {"key", "found", "instruction"};
+	return send_text(dialog, names[part], text);
+}
+
+DialogHost *dialoghost_console(const char *program, const char *title, const char *text, int latin2)
+{
+	Text req = {0};
+	DialogHost *d;
+	if (!dialoghost_usable(program))
+		return NULL;
+	common_request(&req, title, 0, 0, latin2);
+	text_path(&req, "console", text);
+	text_add(&req, "show\n", 5);
+	d = start(program, &req);
+	free(req.data);
+	return d;
+}
+
+int dialoghost_console_text(DialogHost *dialog, const char *text)
+{
+	return send_text(dialog, "console-text", text);
 }
 
 DialogHost *dialoghost_choose(const char *program, const struct DialogChooser *choice)
@@ -679,6 +720,8 @@ static int take_line(DialogHost *d, int *value, char *path, unsigned long capaci
 	}
 	else if (path && !strncmp(d->buf, "lookup ", 7))
 		event = chooser_decode(path, d->buf + 7, capacity) ? DIALOGHOST_LOOKUP : DIALOGHOST_GONE;
+	else if (path && !strncmp(d->buf, "line ", 5))
+		event = chooser_decode(path, d->buf + 5, capacity) ? DIALOGHOST_LINE : DIALOGHOST_GONE;
 	else if (!strncmp(d->buf, "button ", 7))
 	{
 		*value = atoi(d->buf + 7);

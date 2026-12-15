@@ -26,4 +26,6 @@ For more information on Directory Opus for Windows please see:
 
 #include "ftp_addrsupp_protos.h"
 
+BOOL get_last_site(struct opusftp_globals *og, struct site_entry *site);
+
 #endif

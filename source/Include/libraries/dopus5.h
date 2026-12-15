@@ -250,6 +250,9 @@ typedef struct
 #define BTNWF_RIGHT_BELOW (1 << 16)		 // Border right or below
 #define BTNWF_FIX_MENU (1 << 17)		 // Menus have been fixed
 #define BTNWF_ACTIVE_POPUP (1 << 18)	 // Active popups
+#ifdef DOPUS_AXRT
+	#define BTNWF_AXRT_PASTE_MENU (1UL << 30)  // Paste from Clipboard has been added to the User Menu
+#endif
 
 // BUTN - Button definition
 typedef struct

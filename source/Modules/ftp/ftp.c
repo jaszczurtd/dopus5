@@ -262,11 +262,21 @@ int ftp_pasv(struct ftp_info *info)
 	return reply;
 }
 
+static void ftp_ipv4_to_octets(struct in_addr addr, unsigned int octets[4])
+{
+	unsigned long value = ntohl(addr.s_addr);
+
+	octets[0] = (value >> 24) & 255;
+	octets[1] = (value >> 16) & 255;
+	octets[2] = (value >> 8) & 255;
+	octets[3] = value & 255;
+}
+
 // Send PORT command
 int ftp_port(struct ftp_info *info, unsigned long flags, struct sockaddr_in *addr)
 {
 	int reply;
-	int ip1, ip2, ip3, ip4, p1, p2, port;
+	unsigned int ip[4], port;
 
 	if (!addr)
 		return 0;
@@ -274,14 +284,10 @@ int ftp_port(struct ftp_info *info, unsigned long flags, struct sockaddr_in *add
 	if (!(flags & PORT_QUIET))
 		*info->fi_serverr = 0;
 
-	if (sscanf(Inet_NtoA(addr->sin_addr.s_addr), "%d.%d.%d.%d", &ip1, &ip2, &ip3, &ip4) != 4)
-		return 0;
-
+	ftp_ipv4_to_octets(addr->sin_addr, ip);
 	port = ntohs(addr->sin_port);
-	p1 = port / 256;
-	p2 = port % 256;
 
-	reply = _ftpa(info, flags, "PORT %d,%d,%d,%d,%d,%d", ip1, ip2, ip3, ip4, p1, p2);
+	reply = _ftpa(info, flags, "PORT %u,%u,%u,%u,%u,%u", ip[0], ip[1], ip[2], ip[3], port / 256, port % 256);
 
 	if (!(flags & PORT_QUIET) && reply / 100 != COMPLETE)
 		stccpy(info->fi_serverr, info->fi_iobuf, IOBUFSIZE + 1);
@@ -722,16 +728,6 @@ static void ftp_log_data_mode(struct opusftp_globals *ogp, struct ftp_info *info
 
 	if (ogp && ogp->og_oc.oc_log_debug)
 		logprintf("-- Data connection: %s\n", mode);
-}
-
-static void ftp_ipv4_to_octets(struct in_addr addr, unsigned int octets[4])
-{
-	unsigned long value = ntohl(addr.s_addr);
-
-	octets[0] = (value >> 24) & 255;
-	octets[1] = (value >> 16) & 255;
-	octets[2] = (value >> 8) & 255;
-	octets[3] = value & 255;
 }
 
 static void ftp_ipv4_to_string(struct in_addr addr, char *buffer)

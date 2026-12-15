@@ -269,8 +269,18 @@ DOPUS_FUNC(function_rename)
 							break;
 						}
 
+						LONG error = IoErr();
+#ifdef DOPUS_AXRT
+						// The file has already been renamed. Its optional .info may
+						// have disappeared since the lister collected the pair.
+						if ((entry->flags & FUNCENTF_ICON) && error == ERROR_OBJECT_NOT_FOUND)
+						{
+							ret = 1;
+							break;
+						}
+#endif
 						// Display error
-						if (!(ret = function_error(handle, entry->name, MSG_RENAMING, IoErr())) || ret == -1)
+						if (!(ret = function_error(handle, entry->name, MSG_RENAMING, error)) || ret == -1)
 							break;
 
 						if (asked)

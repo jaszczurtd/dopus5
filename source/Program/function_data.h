@@ -124,6 +124,7 @@ enum {
 	FUNC_MAKEFILE,
 #ifdef DOPUS_AXRT
 	FUNC_LINUX,
+	FUNC_PASTE_CLIPBOARD,
 #endif
 };
 

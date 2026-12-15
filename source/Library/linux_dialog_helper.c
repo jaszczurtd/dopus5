@@ -46,6 +46,7 @@ modify it under the terms of the AROS Public License version 1.1.
 #include "linux_filechooser_protocol.h"
 #include "linux_dialog_viewer.h"
 #include "linux_dialog_panel.h"
+#include "linux_dialog_console.h"
 #include "linux_font_writer.h"
 #include "linux_scrollbar_theme.h"
 
@@ -111,6 +112,7 @@ static struct
 	struct DialogViewer viewer;
 	struct DialogPanel panel;
 	char viewer_path[CHOOSER_PATH_BYTES];
+	char clipboard_directory[CHOOSER_PATH_BYTES];
 	char *viewer_search;
 	unsigned int logo_width, logo_height, logo_frames;
 	GPtrArray *logo;
@@ -131,6 +133,7 @@ static struct
 	int chooser, multiple, reject_icons, editable, filter;
 	unsigned int path_capacity;
 	char *accept_label, *cancel_label, *keyfinder;
+	char *console;	/* the text a CLI console shows first */
 	char *font_dir; /* where the font fields write the fonts they make */
 	char pattern[CHOOSER_PATTERN_BYTES];
 	char folder[CHOOSER_PATH_BYTES], initial[CHOOSER_PATH_BYTES];
@@ -279,8 +282,8 @@ static gboolean read_request(void)
 			value = line + strlen(line);
 		if (!strcmp(line, "show"))
 			return req.chooser || req.progress || req.keyfinder || req.clock || req.panel.kind ||
-				   (req.viewer.mode && req.viewer_path[0]) || req.count > 0 ||
-				   (req.about && req.logo && req.logo->len == req.logo_frames);
+				   req.clipboard_directory[0] || req.console || (req.viewer.mode && req.viewer_path[0]) ||
+				   req.count > 0 || (req.about && req.logo && req.logo->len == req.logo_frames);
 		if (!strcmp(line, "pid"))
 			req.pid = strtol(value, 0, 10);
 		else if (!strcmp(line, "parent"))
@@ -309,6 +312,19 @@ static gboolean read_request(void)
 			req.progress_center = atoi(value) != 0;
 		else if (!strcmp(line, "clock"))
 			req.clock = sscanf(value, "%d %d", &req.clock_left, &req.clock_top) == 2;
+		else if (!strcmp(line, "clipboard-image"))
+		{
+			if (!chooser_decode(req.clipboard_directory, value, sizeof(req.clipboard_directory)))
+				return FALSE;
+		}
+		else if (!strcmp(line, "console"))
+		{
+			char decoded[CHOOSER_PATH_BYTES];
+			if (!chooser_decode(decoded, value, sizeof(decoded)))
+				return FALSE;
+			g_free(req.console);
+			req.console = g_strdup(decoded);
+		}
 		else if (!strcmp(line, "viewer"))
 		{
 			if (sscanf(value,
@@ -1009,6 +1025,8 @@ static gboolean on_input(GIOChannel *ch, GIOCondition cond, gpointer data)
 		}
 		else if (req.keyfinder)
 			finder_update(line);
+		else if (req.console && g_str_has_prefix(line, "console-text "))
+			dialog_console_write(line + strlen("console-text "), to_utf8);
 		else if (req.panel.kind && g_str_has_prefix(line, "panel-"))
 			dialog_panel_update(dialog, line, to_utf8);
 		g_free(line);
@@ -3700,6 +3718,47 @@ static int write_font(int argc, char **argv)
 	return 0;
 }
 
+/* The image in the clipboard as a new file of directory: Clipboard.png,
+   else Clipboard-2.png and so on; never replaces a file */
+static gboolean save_clipboard_image(const char *directory)
+{
+	GtkClipboard *clipboard = gtk_clipboard_get(GDK_SELECTION_CLIPBOARD);
+	GdkPixbuf *pixbuf = gtk_clipboard_wait_for_image(clipboard);
+	if (!pixbuf)
+		return FALSE;
+
+	GFile *folder = g_file_new_for_path(directory);
+	gboolean saved = FALSE;
+	for (unsigned int index = 1; index < 10000; ++index)
+	{
+		char name[32];
+		if (index == 1)
+			g_strlcpy(name, "Clipboard.png", sizeof(name));
+		else
+			g_snprintf(name, sizeof(name), "Clipboard-%u.png", index);
+		GFile *file = g_file_get_child(folder, name);
+		GError *error = NULL;
+		GFileOutputStream *stream = g_file_create(file, G_FILE_CREATE_NONE, NULL, &error);
+		if (stream)
+		{
+			saved = gdk_pixbuf_save_to_stream(pixbuf, G_OUTPUT_STREAM(stream), "png", NULL, NULL, NULL);
+			if (!g_output_stream_close(G_OUTPUT_STREAM(stream), NULL, NULL))
+				saved = FALSE;
+			if (!saved)
+				g_file_delete(file, NULL, NULL);
+			g_object_unref(stream);
+		}
+		gboolean exists = g_error_matches(error, G_IO_ERROR, G_IO_ERROR_EXISTS);
+		g_clear_error(&error);
+		g_object_unref(file);
+		if (!exists)
+			break;
+	}
+	g_object_unref(folder);
+	g_object_unref(pixbuf);
+	return saved;
+}
+
 int main(int argc, char **argv)
 {
 	GIOChannel *input;
@@ -3732,6 +3791,12 @@ int main(int argc, char **argv)
 	g_set_prgname("dopus-dialog");
 	if (!gtk_init_check(&argc, &argv))
 		return 1;
+	if (req.clipboard_directory[0])
+	{
+		gboolean saved = save_clipboard_image(req.clipboard_directory);
+		printf("code %d\n", saved);
+		return saved ? 0 : 1;
+	}
 	load_app_icon(argv[0]);
 
 	title = to_utf8(req.title);
@@ -3743,6 +3808,14 @@ int main(int argc, char **argv)
 	else if (req.keyfinder)
 	{
 		build_keyfinder(title);
+		text = NULL;
+	}
+	else if (req.console)
+	{
+		char *shown = to_utf8(req.console);
+		dialog = dialog_console_build(title, shown);
+		g_free(shown);
+		g_signal_connect(dialog, "response", G_CALLBACK(on_response), NULL);
 		text = NULL;
 	}
 	else if (req.progress)
@@ -3866,6 +3939,7 @@ int main(int argc, char **argv)
 			g_ptr_array_unref(req.fields[i].reserved);
 	}
 	g_free(req.keyfinder);
+	g_free(req.console);
 	g_free(req.viewer_search);
 	g_free(req.form_page);
 	if (req.form_groups)

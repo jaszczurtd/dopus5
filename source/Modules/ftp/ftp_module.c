@@ -55,6 +55,29 @@ void dopus_ftp(void);
 
 struct opusftp_globals og;
 
+#ifdef DOPUS_AXRT
+static void mod_lock_launch(void)
+{
+	static BOOL initialized;
+	Forbid();
+	if (!initialized)
+	{
+		InitSemaphore(&og.og_main_launch_lock);
+		InitListLock(&og.og_main_processes, 0);
+		initialized = TRUE;
+	}
+	Permit();
+	ObtainSemaphore(&og.og_main_launch_lock);
+}
+
+static struct MsgPort *mod_find_ftp_port(void)
+{
+	Forbid();
+	struct MsgPort *port = FindPort(PORTNAME);
+	Permit();
+	return port;
+}
+#else
 static IPCData *mod_ipc_from_port(struct MsgPort *port)
 {
 	struct Task *task;
@@ -92,6 +115,25 @@ static struct MsgPort *mod_find_ftp_port(void)
 	return ftpport;
 }
 
+#endif
+
+static IPTR mod_command(ULONG command, IPTR flags, APTR data, APTR data_free)
+{
+#ifdef DOPUS_AXRT
+	IPCData *ipc = DOPUS_ATOMIC_LOAD(og.og_main_ipc);
+	IPTR result =
+		ipc ? IPC_SafeCommand(ipc, command, flags, data, data_free, REPLY_NO_PORT, &og.og_main_processes) : (IPTR)-1;
+	if (result == (IPTR)-1)
+	{
+		FreeVec(data_free);
+		return 0;
+	}
+	return result == IPC_ABORT ? 0 : result;
+#else
+	return IPC_Command(og.og_main_ipc, command, flags, data, data_free, REPLY_NO_PORT);
+#endif
+}
+
 //
 //	Setup global variables and launch main task
 //	Must be done only once for the life of the module
@@ -102,12 +144,14 @@ static int mod_init(EXT_FUNC(func_callback), IPCData *opus_ipc, IPCData *functio
 	DOpusCallbackInfo *hooks;
 	int okay = FALSE;
 
-	og.og_main_ipc = NULL;
+	DOPUS_ATOMIC_STORE(og.og_main_ipc, NULL);
 
 	// Setup global constants
 	og.og_opus_ipc = opus_ipc;	// ** GJP IMPORTANT Must be set
 
+#ifndef DOPUS_AXRT
 	og.og_ftp_launched = TRUE;
+#endif
 	og.og_noreq = FALSE;
 
 	// Setup global variables
@@ -143,21 +187,31 @@ static int mod_init(EXT_FUNC(func_callback), IPCData *opus_ipc, IPCData *functio
 		mldata->mld_func_callback = func_callback;	// Opus's old callback hook
 		mldata->mld_og = &og;						// Global info
 
-		// Launch a new task - returns TRUE if CreateNewProc() succeeds
-		if (IPC_Launch(NULL,						  // List to add task to (optional, but useful)
-					   &og.og_main_ipc,				  // IPCData ** to store task IPC pointer in (optional)
-					   "dopus_ftp",					  // Name
-					   IPC_NATIVE(dopus_ftp),  // Code
-					   STACK_DEFAULT,				  // Stack size
-					   (IPTR)mldata,				  // Data passed to task
-					   (struct Library *)DOSBase))	  // Needs pointer to dos.library
-		{
-			if (mldata->mld_okay)
-				okay = 1;
-		}
-
+#ifdef DOPUS_AXRT
+		IPCData *ipc = NULL;
+		okay = IPC_Launch(&og.og_main_processes,
+						  &ipc,
+						  "dopus_ftp",
+						  IPC_NATIVE(dopus_ftp),
+						  STACK_DEFAULT,
+						  (IPTR)mldata,
+						  (struct Library *)DOSBase);
+		if (okay)
+			DOPUS_ATOMIC_STORE(og.og_main_ipc, ipc);
+#else
+		okay = IPC_Launch(NULL,
+						  &og.og_main_ipc,
+						  "dopus_ftp",
+						  IPC_NATIVE(dopus_ftp),
+						  STACK_DEFAULT,
+						  (IPTR)mldata,
+						  (struct Library *)DOSBase);
+#endif
 		if (!okay)
+		{
+			DOPUS_ATOMIC_STORE(og.og_main_ipc, NULL);
 			FreeVec(mldata);
+		}
 	}
 
 	return okay;
@@ -176,7 +230,7 @@ static int mod_addrbook(IPCData *function_ipc, char *args, int arglen)
 		am->am_function_handle = IPCDATA(function_ipc);
 		stccpy(am->am_opus, og.og_opusname, PORTNAMELEN + 1);
 
-		okay = IPC_Command(og.og_main_ipc, IPC_ADDRBOOK, 0, am, 0, REPLY_NO_PORT);
+		okay = mod_command(IPC_ADDRBOOK, 0, am, 0);
 
 		FreeVec(am);
 	}
@@ -350,7 +404,7 @@ static int mod_connect(IPCData *function_ipc, char *args, int arglen)
 			}
 
 			if (valid)
-				okay = IPC_Command(og.og_main_ipc, IPC_CONNECT, flags, 0, cm, REPLY_NO_PORT);
+				okay = mod_command(IPC_CONNECT, flags, 0, cm);
 			else
 				FreeVec(cm);
 		}
@@ -388,7 +442,7 @@ static int mod_setvar(IPCData *function_ipc, char *args, int arglen)
 			strcpy(fm->fm_names, args);
 		}
 
-		okay = IPC_Command(og.og_main_ipc, IPC_SETVAR, 0, fm, 0, REPLY_NO_PORT);
+		okay = mod_command(IPC_SETVAR, 0, fm, 0);
 
 		FreeVec(fm);
 	}
@@ -410,7 +464,7 @@ static int mod_ftpadd(IPCData *function_ipc, char *args, int arglen)
 	{
 		fm->fm_function_handle = IPCDATA(function_ipc);
 
-		okay = IPC_Command(og.og_main_ipc, IPC_ADD, 0, fm, 0, REPLY_NO_PORT);
+		okay = mod_command(IPC_ADD, 0, fm, 0);
 
 		FreeVec(fm);
 	}
@@ -460,7 +514,7 @@ static int mod_ftpcommand(IPCData *function_ipc, char *args, int arglen)
 				sprintf(fm->fm_names, "%s", (char *)fa->FA_Arguments[COMMAND_OPT_COMMAND]);
 			}
 
-			okay = IPC_Command(og.og_main_ipc, IPC_FTPCOMMAND, fm->fm_names ? CMD_HAS_ARGS : 0, fm, 0, REPLY_NO_PORT);
+			okay = mod_command(IPC_FTPCOMMAND, fm->fm_names ? CMD_HAS_ARGS : 0, fm, 0);
 
 			FreeVec(fm);
 		}
@@ -497,7 +551,7 @@ static int mod_options(IPCData *function_ipc, char *args, int arglen)
 		if ((sm = AllocVec(sizeof(*sm), MEMF_CLEAR)))
 		{
 			sm->cm_function_handle = IPCDATA(function_ipc);
-			okay = IPC_Command(og.og_main_ipc, IPC_OPTIONS, isdefault, sm, 0, REPLY_NO_PORT);
+			okay = mod_command(IPC_OPTIONS, isdefault, sm, 0);
 
 			FreeVec(sm);
 		}
@@ -529,8 +583,12 @@ static int mod_quit(IPCData *function_ipc, char *args, int arglen)
 
 	if ((fa = ParseArgs(QUIT_TEMPLATE, args)))
 	{
+#ifdef DOPUS_AXRT
+		okay = mod_command(IPC_QUIT, fa->FA_Arguments[OPT_FORCE], NULL, NULL);
+#else
 		IPC_Quit(og.og_main_ipc, fa->FA_Arguments[OPT_FORCE], TRUE);
 		okay = TRUE;
+#endif
 
 		DisposeArgs(fa);
 	}
@@ -586,7 +644,9 @@ int LIBFUNC L_Module_Entry(REG(a0, char *args),
 
 	// Screen may be different because of mode change or hide/show
 	// Screen pointer should not be global to support multiple Opuses
+#ifndef DOPUS_AXRT
 	og.og_screen = screen;
+#endif
 
 	/*if	((DOpusBase = OpenLibrary( "DOpus5:Libs/dopus5.library", VERSION_DOPUSLIB )))
 		{
@@ -618,6 +678,19 @@ int LIBFUNC L_Module_Entry(REG(a0, char *args),
 		args[arglen - 1] = 0;
 	}
 
+#ifdef DOPUS_AXRT
+	mod_lock_launch();
+	ftpport = mod_find_ftp_port();
+	if (DOPUS_ATOMIC_LOAD(og.og_main_ipc))
+		okay = TRUE;
+	else if (mod_id != MID_QUIT)
+	{
+		og.og_screen = screen;
+		REFCALL(func_callback, EXTCMD_GET_PORT, IPCDATA(function_ipc), og.og_opusname);
+		okay = mod_init(func_callback, opus_ipc, function_ipc);
+	}
+	ReleaseSemaphore(&og.og_main_launch_lock);
+#else
 	ftpport = mod_find_ftp_port();
 
 	// Get Opus's ARexx port name
@@ -662,6 +735,8 @@ int LIBFUNC L_Module_Entry(REG(a0, char *args),
 		if (!og.og_main_ipc || og.og_main_ipc->flags & IPCF_INVALID)
 			okay = FALSE;
 	}
+
+#endif
 
 	// If OpusFTP process already existed or launched successfully, send a command to it
 	if (okay)

@@ -23,7 +23,8 @@ int xdndhost_drop(int x, int y, const char *const *paths, int count);
 
 typedef void (*ClipboardFile)(const char *path, int directory, int link, void *data);
 
-/* Reads local file URIs from the X11 clipboard. Returns 1 for cut, 0 for copy. */
+/* Reads local file URIs from the X11 clipboard. Returns 1 for cut, 0 for copy,
+   or -1 if the clipboard contains no file list. */
 int xdndhost_clipboard_files(ClipboardFile add, void *data);
 
 #endif

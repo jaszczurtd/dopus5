@@ -2629,7 +2629,7 @@ program: Replaced hard-coded oudated minimum module version with LIB_VERSION.
 2014-05-12 11:42:42  Tree
 
 [r1029] by bszili
-program: Always replace the DOPUS5: assign with PROGDIR: to avoid using libs/modules from existing 5.82 installations. 
+program: Always replace the DOPUS5: assign with PROGDIR: to avoid using libs/modules from existing 5.82 installations.
 2014-05-12 04:50:39  Tree
 
 [r1028] by kas1e
@@ -2649,7 +2649,7 @@ ftp.module: Saving the FTP options now works on AROS.
 2014-05-11 15:41:01  Tree
 
 [r1024] by bszili
-ftp.module: Changed to module ID prefix from ID to MID to prevent ID_OPTIONS from redefined to the FOPT chunk type. 
+ftp.module: Changed to module ID prefix from ID to MID to prevent ID_OPTIONS from redefined to the FOPT chunk type.
 2014-05-11 08:56:11  Tree
 
 [r1023] by bszili
@@ -3710,7 +3710,7 @@ Fixed some warnings, removed the excessive debug output by the pattern backfill 
 2013-10-21 15:40:30	 Tree
 
 [r789] by  kas1e
-Get rid of putreg/getreg() in all the code together with removing related fields in some structs. Currrently just commented out in case 
+Get rid of putreg/getreg() in all the code together with removing related fields in some structs. Currrently just commented out in case
 anything will go wrong (like for example somewhere some struct can be used with hadcore shifting which wasn't noticed).
 2013-10-21 10:07:00	 Tree
 
@@ -4590,7 +4590,7 @@ xadopus.module: the lister handle is an unsigned long.
 2013-09-22 07:12:18	 Tree
 
 [r621] by  paraxenic
-Removed audio.device sound play 
+Removed audio.device sound play
 #ifdefed out inovamusic.library MOD play for all platforms except OS3.
 Fixed datatype sound play completion notification.
 Added code to calculate play time for datatypes sound play.

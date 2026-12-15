@@ -28,7 +28,7 @@ For more information on Directory Opus for Windows please see:
 
 #define isws(x) ((x) == ' ' || (x) == '\t' || (x) == '\n')
 
-static void exchange_words(char *string, int word_start, int word_len, char *new_word);
+static BOOL exchange_words(char *string, int word_start, int word_len, char *new_word);
 static void reformat_input(struct eliza_data *);
 static char *find_keyword(struct eliza_data *);
 static char *conjugate(char *found, struct eliza_data *);
@@ -366,12 +366,22 @@ void free_eliza(struct eliza_data *data)
 	FreeVec(data->last_response);
 }
 
+// Replies go where the caller of Eliza wants them
+static void eliza_print(struct eliza_data *data, const char *text)
+{
+	if (data && data->print)
+		data->print(data->print_data, text);
+	else
+		print_string((char *)text);
+}
+
 /**************************************************************
  function exchange_words
  Given a string, position and length of a word to swap out, and
- a new word to swap in, this function does the swap
+ a new word to swap in, this function does the swap; FALSE
+ when the result would not fit in MAX_BUFFER (string is unchanged)
  **************************************************************/
-static void exchange_words(char *string, int word_start, int word_len, char *new_word)
+static BOOL exchange_words(char *string, int word_start, int word_len, char *new_word)
 {
 	/* This function makes the assumption that all the values given to
 	 * it are valid.
@@ -379,11 +389,15 @@ static void exchange_words(char *string, int word_start, int word_len, char *new
 
 	char temp_storage[MAX_BUFFER];
 
+	if (strlen(string) - word_len + strlen(new_word) >= sizeof(temp_storage))
+		return FALSE;
+
 	strncpy(temp_storage, string, word_start);
 	temp_storage[word_start] = '\0';
 	strcat(temp_storage, new_word);
 	strcat(temp_storage, string + word_start + word_len);
 	strcpy(string, temp_storage);
+	return TRUE;
 }
 
 /**************************************************************
@@ -424,14 +438,15 @@ static void reformat_input(struct eliza_data *data)
 
 	memmove(data->input_string, data->input_string + loop, strlen(data->input_string) - loop + 1);
 
-	loop = strlen(data->input_string) - 1;
+	// From the end: an input of punctuation only is empty now
+	loop = strlen(data->input_string);
 
-	while (isws(data->input_string[loop]) && data->input_string[loop] != '\0')
+	while (loop > 0 && isws(data->input_string[loop - 1]))
 	{
 		loop--;
 	}
 
-	data->input_string[loop + 1] = '\0';
+	data->input_string[loop] = '\0';
 }
 
 /**************************************************************
@@ -471,7 +486,7 @@ static char *conjugate(char *found, struct eliza_data *data)
 {
 	static char tail[MAX_BUFFER];
 	char *tail_ptr;
-	char string_pos;
+	size_t string_pos;
 	int word;
 
 	/* Extract the end of the input string */
@@ -490,7 +505,9 @@ static char *conjugate(char *found, struct eliza_data *data)
 			/* Search through the string for phrases character by character */
 			if (strnicmp(wordin[word], tail_ptr, strlen(wordin[word])) == 0)
 			{
-				exchange_words(tail, string_pos, strlen(wordin[word]), wordout[word]);
+				// A tail that would grow too long keeps the rest as it is
+				if (!exchange_words(tail, string_pos, strlen(wordin[word]), wordout[word]))
+					return tail;
 				string_pos = string_pos + strlen(wordout[word]) - 2;
 				break;
 			}
@@ -518,21 +535,21 @@ static void response(char *tail, struct eliza_data *data)
 
 	if (output[strlen(output) - 1] != '*')
 	{
-		print_string(output);
-		print_string("\n");
+		eliza_print(data, output);
+		eliza_print(data, "\n");
 		return;
 	}
 
 	if (strcmp(tail, "  ") == 0)
 	{
-		print_string("You will have to elaborate more for me to help you.\n");
+		eliza_print(data, "You will have to elaborate more for me to help you.\n");
 		return;
 	}
 
 	output[strlen(output) - 1] = '\0';
-	print_string(output);
-	print_string(tail);
-	print_string("\n");
+	eliza_print(data, output);
+	eliza_print(data, tail);
+	eliza_print(data, "\n");
 }
 
 /**************************************************************/
@@ -548,13 +565,13 @@ short eliza_line(struct eliza_data *data, char *line)
 	/* See if the user told Eliza to shutup (thereby quitting the program */
 	if (strstri(data->input_string, "shut"))
 	{
-		print_string("Ok. If you feel that way I'll shut up....\n");
+		eliza_print(data, "Ok. If you feel that way I'll shut up....\n");
 		return 0;
 	}
 
 	if (stricmp(data->input_string, data->last_input_string) == 0)
 	{
-		print_string("Please don't repeat yourself!\n");
+		eliza_print(data, "Please don't repeat yourself!\n");
 		return 1;
 	}
 
@@ -574,4 +591,31 @@ short eliza_line(struct eliza_data *data, char *line)
 
 	response(tail, data);
 	return 1;
+}
+
+BOOL eliza_cli_line(struct eliza_data *data, short *state, char *line)
+{
+	// Fun
+	if (stricmp(line, "joshua") == 0)
+		eliza_print(data, "Greetings Professor Falken.\n");
+
+	// In eliza mode? Pass the line to Eliza
+	else if (*state == ELIZA_TALKING)
+	{
+		// Not in eliza any more?
+		if (!eliza_line(data, line))
+			*state = ELIZA_ASLEEP;
+	}
+
+	// Otherwise, go into Eliza?
+	else if (*state == ELIZA_ASLEEP && stricmp(line, ELIZA_CLI_WAKE) == 0)
+	{
+		eliza_print(data, "How can I help you?\n\n");
+		*state = ELIZA_TALKING;
+	}
+
+	// Not for us
+	else
+		return FALSE;
+	return TRUE;
 }

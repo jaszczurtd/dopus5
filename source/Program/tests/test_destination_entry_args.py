@@ -31,7 +31,7 @@ class DestinationEntryArgumentTests(unittest.TestCase):
         self.assertIn("struct List dest_entry_list;", function_launch_h)
         self.assertIn("FunctionEntry *dest_current_entry;", function_launch_h)
         self.assertIn("PathNode *dest_entry_path;", function_launch_h)
-        self.assertIn("char dest_last_filename[512];", function_launch_h)
+        self.assertIn("char dest_last_filename[DOPUS_PATH_BUFFER(512)];", function_launch_h)
         self.assertIn("int function_build_dest_list(FunctionHandle *function, PathNode **, InstructionParsed *);",
                       function_launch_h)
         self.assertIn("FunctionEntry *function_get_dest_entry(FunctionHandle *handle);", function_launch_h)
@@ -119,7 +119,7 @@ class DestinationEntryArgumentTests(unittest.TestCase):
         string_data_h = read_configopus_source("string_data.h")
         configopus_cd = read_configopus_source("configopus.cd")
         guide = read_repo_file("documents", "DOpus5.guide")
-        changelog = read_repo_file("ChangeLog")
+        changelog = read_repo_file("doc", "ChangeLog")
 
         for token in ("{df}", "{dF}", "{do}", "{dO}", "{df!}", "{dF!}", "{do!}", "{dO!}"):
             self.assertIn(token, string_data_h)

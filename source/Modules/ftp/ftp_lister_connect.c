@@ -1448,12 +1448,10 @@ void lister_disconnect(struct opusftp_globals *og, struct msg_loop_data *mld)
 
 	D(bug("lister_disconnect()\n"));
 
-	// save site entry
-
+	ObtainSemaphore(&og->og_last_site_semaphore);
 	copy_site_entry(og, &og->og_last_site, &ftpnode->fn_site);
-
-	// set marker
 	og->og_valid_site = TRUE;
+	ReleaseSemaphore(&og->og_last_site_semaphore);
 
 	handle = ftpnode->fn_handle;
 

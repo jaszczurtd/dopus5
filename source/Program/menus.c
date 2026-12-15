@@ -24,29 +24,112 @@ For more information on Directory Opus for Windows please see:
 #include "dopus.h"
 
 #ifdef DOPUS_AXRT
-static short add_paste_menu(MenuData *data, short count)
+	#include "linux_xdnd.h"
+
+static Cfg_Button *new_user_menu_button(Cfg_ButtonBank *bank, const char *label)
 {
+	Cfg_Button *button = NewButtonWithFunc(bank->memory, (char *)label, FTYPE_LEFT_BUTTON);
+	if (button && !function_label((Cfg_ButtonFunction *)button->function_list.mlh_Head))
+	{
+		FreeButton(button);
+		return NULL;
+	}
+	return button;
+}
+
+// Loads the User Menu bank. On Linux a bank without the PasteClipboard
+// command gets it as the last entry of the User Menu, after a separator, as
+// an ordinary entry that User Menus shows and can remove. The bank keeps
+// BTNWF_AXRT_PASTE_MENU, so an entry removed and saved does not come back.
+Cfg_ButtonBank *display_open_user_menu(const char *path)
+{
+	Cfg_ButtonBank *bank = OpenButtonBank((char *)path);
+	Cfg_Button *button, *after = NULL;
 	const char *user_title = GetString(&locale, MSG_USER_MENU);
-	short start = 0, end;
+	BOOL user_section = TRUE;
 
-	if (!count)
-		data[count++] = (MenuData){NM_TITLE, MENU_USER_MENU, MSG_USER_MENU, 0};
+	if (!bank && !(bank = NewButtonBank(1, 0)))
+		return NULL;
+	if (bank->window.flags & BTNWF_AXRT_PASTE_MENU)
+		return bank;
 
-	// Prefer User Menu when the bank defines several top-level menus.
-	for (short i = 0; i < count; ++i)
-		if (data[i].type == NM_TITLE &&
-			(!(data[i].flags & MENUFLAG_TEXT_STRING) || !stricmp((const char *)data[i].name, user_title) ||
-			 !stricmp((const char *)data[i].name, "User Menu")))
+	for (button = (Cfg_Button *)bank->buttons.lh_Head; button->node.ln_Succ;
+		 button = (Cfg_Button *)button->node.ln_Succ)
+	{
+		Cfg_ButtonFunction *first =
+			(Cfg_ButtonFunction *)FindFunctionType((struct List *)&button->function_list, FTYPE_LEFT_BUTTON);
+
+		if (button->button.flags & BUTNF_TITLE)
 		{
-			start = i;
-			break;
+			const char *label = first ? function_label(first) : NULL;
+			user_section = label && (!stricmp(label, user_title) || !stricmp(label, "User Menu"));
 		}
+		if (user_section && (!after || after->node.ln_Succ == &button->node))
+			after = button;
 
-	for (end = start + 1; end < count && data[end].type != NM_TITLE; ++end)
-		;
-	memmove(data + end + 1, data + end, (count - end) * sizeof(*data));
-	data[end] = (MenuData){NM_ITEM, MENU_PASTE_CLIPBOARD, MSG_PASTE_CLIPBOARD, 0};
-	return count + 1;
+		for (Cfg_ButtonFunction *func = (Cfg_ButtonFunction *)button->function_list.mlh_Head; func->node.ln_Succ;
+			 func = (Cfg_ButtonFunction *)func->node.ln_Succ)
+		{
+			for (Cfg_Instruction *ins = (Cfg_Instruction *)func->instructions.mlh_Head; ins->node.mln_Succ;
+				 ins = (Cfg_Instruction *)ins->node.mln_Succ)
+				if (ins->type == INST_COMMAND && ins->string && !stricmp(ins->string, DOPUS_PASTE_COMMAND))
+				{
+					bank->window.flags |= BTNWF_AXRT_PASTE_MENU;
+					return bank;
+				}
+		}
+	}
+
+	Cfg_Button *title = NULL, *separator = NULL;
+	Cfg_Button *paste = new_user_menu_button(bank, GetString(&locale, MSG_PASTE_CLIPBOARD));
+	Cfg_Instruction *ins;
+	if (!paste)
+		return bank;
+
+	if (!after && !IsListEmpty(&bank->buttons) && !(title = new_user_menu_button(bank, user_title)))
+		goto failed;
+	if (after && !(after->button.flags & BUTNF_TITLE))
+	{
+		Cfg_ButtonFunction *last =
+			(Cfg_ButtonFunction *)FindFunctionType((struct List *)&after->function_list, FTYPE_LEFT_BUTTON);
+		const char *label = last ? function_label(last) : NULL;
+		if ((!label || strncmp(label, "---", 3)) && !(separator = new_user_menu_button(bank, "---")))
+			goto failed;
+	}
+	if (!(ins = NewInstruction(bank->memory, INST_COMMAND, DOPUS_PASTE_COMMAND)))
+		goto failed;
+	Cfg_ButtonFunction *func = (Cfg_ButtonFunction *)paste->function_list.mlh_Head;
+	AddTail((struct List *)&func->instructions, (struct Node *)ins);
+
+	if (title)
+	{
+		title->button.flags |= BUTNF_TITLE;
+		AddTail(&bank->buttons, &title->node);
+	}
+	if (separator)
+	{
+		Insert(&bank->buttons, &separator->node, &after->node);
+		after = separator;
+	}
+	if (after)
+		Insert(&bank->buttons, &paste->node, &after->node);
+	else
+		AddTail(&bank->buttons, &paste->node);
+	bank->window.flags |= BTNWF_AXRT_PASTE_MENU;
+	return bank;
+
+failed:
+	FreeButton(paste);
+	if (title)
+		FreeButton(title);
+	if (separator)
+		FreeButton(separator);
+	return bank;
+}
+#else
+Cfg_ButtonBank *display_open_user_menu(const char *path)
+{
+	return OpenButtonBank((char *)path);
 }
 #endif
 
@@ -111,10 +194,6 @@ void display_build_user_menu(void)
 			}
 		}
 	}
-
-#ifdef DOPUS_AXRT
-	count += count ? 1 : 2;
-#endif
 
 	// Showing Tools menu?
 	if (environment->env->display_options & DISPOPTF_SHOW_TOOLS &&
@@ -277,10 +356,6 @@ void display_build_user_menu(void)
 				}
 			}
 		}
-
-#ifdef DOPUS_AXRT
-		num = add_paste_menu(GUI->user_menu_data, num);
-#endif
 
 		// Tool menu?
 		if (tool_count > 0)

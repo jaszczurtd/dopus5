@@ -7,6 +7,7 @@
 #include <dopus/lister_spacing.h>
 #include "../../Library/linux_dialog.h"
 #include "../../Library/linux_dialog_host.h"
+#include <dopus/linux_frames.h>
 #include <Program/linux_places.h>
 
 #include <stddef.h>
@@ -1117,7 +1118,7 @@ BOOL config_env_native(config_env_data *data,
 					   unsigned long *result,
 					   IPCMessage **quit_msg)
 {
-	char program[DOPUS_PATH_SIZE], fonts[4];
+	char program[DOPUS_PATH_SIZE];
 	char *field_value;
 	CFG_ENVR *pending;
 	struct EnvEdit *edits;
@@ -1128,7 +1129,7 @@ BOOL config_env_native(config_env_data *data,
 	Att_List *paths = NULL, *places = NULL, *receiving = NULL;
 	int idle = 0;
 	BOOL handled = FALSE, shown = FALSE, done = FALSE;
-	BOOL latin2 = GetVar("dopus/LinuxFonts", fonts, sizeof(fonts), GVF_GLOBAL_ONLY) > 0 && fonts[0] == '1';
+	BOOL latin2 = linux_fonts_on();
 
 	if (!data->path_list || env_fields[PATH_FIELD].kind != DIALOG_FIELD_PATH_LIST ||
 		env_fields[PLACE_FIELD].kind != DIALOG_FIELD_PLACE_LIST || !linux_dialog_program(program, sizeof(program)))

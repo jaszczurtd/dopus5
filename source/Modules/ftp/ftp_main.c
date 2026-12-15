@@ -2999,8 +2999,6 @@ IPC_StartupCode(dopus_ftp_init, struct modlaunch_data *, mldata)
 	// Store IPC pointer
 	mldata->mld_ftp_ipc = ipc;
 
-	mldata->mld_okay = TRUE;
-
 	return 1;
 }
 
@@ -3156,10 +3154,14 @@ void dopus_ftp(void)
 			// Fix pointer to global info
 			og = mldata->mld_og;
 
+#ifdef DOPUS_AXRT
+			// Startup replies once the IPC ports exist. Wait until the launcher
+			// has published that IPC before other FTP processes use it.
+			ObtainSemaphore(&og->og_main_launch_lock);
+			ReleaseSemaphore(&og->og_main_launch_lock);
+#endif
 			og->og_func_callback = mldata->mld_func_callback;
 
-			// IPC for "dopus_ftp" process
-			og->og_main_ipc = mldata->mld_ftp_ipc;
 			med.med_ipc = mldata->mld_ftp_ipc;
 
 			// Module_Entry already queried the launcher for the Opus ARexx port.
@@ -3199,6 +3201,7 @@ void dopus_ftp(void)
 
 					// init addressbook memory semaphore
 					InitSemaphore(&og->og_SiteList_semaphore);
+					InitSemaphore(&og->og_last_site_semaphore);
 
 					// Trap some internal Opus commands
 					addtraps(med.med_opus);
@@ -3294,11 +3297,13 @@ void dopus_ftp(void)
 						}
 					}
 
+#ifndef DOPUS_AXRT
 					if (med.med_quitmsg)
 					{
 						med.med_quitmsg->command = TRUE;
 						IPC_Reply(med.med_quitmsg);
 					}
+#endif
 
 					// Reply to arexx quit command
 					if (med.med_rxquitmsg)
@@ -3332,15 +3337,43 @@ void dopus_ftp(void)
 
 			cleanup_config(med.med_log_fp);
 
+#ifdef DOPUS_AXRT
+			ObtainSemaphore(&og->og_main_launch_lock);
+			DOPUS_ATOMIC_STORE(og->og_main_ipc, NULL);
+
+			// Remove the recipient after its last sender has left SafeCommand.
+			// IPC_Free can then invalidate it without racing the sender's flags check.
+			ObtainSemaphore(&og->og_main_processes.lock);
+			Remove((struct Node *)mldata->mld_ftp_ipc);
+			mldata->mld_ftp_ipc->flags &= ~IPCF_LISTED;
+			ReleaseSemaphore(&og->og_main_processes.lock);
+#endif
 			IPC_Flush(mldata->mld_ftp_ipc);
+#ifdef DOPUS_AXRT
+			if (med.med_quitmsg)
+			{
+				med.med_quitmsg->command = TRUE;
+				IPC_Reply(med.med_quitmsg);
+			}
+#endif
 			IPC_Free(mldata->mld_ftp_ipc);
 			FreeVec(mldata);
-
-			// so we do not re-start prog
-			// og_ftp_launched is initialised by mod_init and
-			// cleared when process quits mod_quit
+#ifdef DOPUS_AXRT
+			ReleaseSemaphore(&og->og_main_launch_lock);
+#else
 			og->og_ftp_launched = FALSE;
+#endif
 		}
+#ifdef DOPUS_AXRT
+		else
+		{
+			// A partial startup can leave a port whose signal belongs to us.
+			struct Task *task = FindTask(NULL);
+			IPCData *failed = task->tc_UserData;
+			task->tc_UserData = NULL;
+			IPC_Free(failed);
+		}
+#endif
 
 		// Don't close via the global pointer
 		// because A4 might not be valid !!

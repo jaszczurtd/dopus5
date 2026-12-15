@@ -59,10 +59,16 @@ For more information on Directory Opus for Windows please see:
 #include "ftp_addressbook.h"
 #include "ftp_addrsupp.h"
 #include "ftp_addrformat.h"
+#ifdef DOPUS_AXRT
+	#include "ftp_arexx.h"
+#endif
 #include "ftp_ipc.h"
 #include "ftp_protocol.h"
 #include "ftp_recursive.h"
 #include "ftp_util.h"
+#ifdef DOPUS_AXRT
+	#include "ftp_native.h"
+#endif
 
 #define FTP_ADDRBOOK_MIN_SAVED_WIDTH 320
 #define FTP_ADDRBOOK_MIN_SAVED_HEIGHT 140
@@ -350,6 +356,17 @@ static void end_connect(struct window_params *, BOOL);
 static void end_options(struct window_params *, BOOL);
 static void end_small_site_list(struct window_params *, BOOL);
 static void display_edit_gadgets(struct display_globals *dg, struct window_params *wp);
+static BOOL send_connect(struct display_globals *dg, int selection, IPTR handle);
+#ifdef DOPUS_AXRT
+static void native_suspend(struct window_params *wp)
+{
+	if (wp->wp_native && wp->wp_native->dialog)
+	{
+		dialoghost_stop(wp->wp_native->dialog);
+		wp->wp_native->dialog = NULL;
+	}
+}
+#endif
 
 /*********************** code ***********************************/
 
@@ -452,21 +469,31 @@ static struct window_params *my_window(struct display_globals *dg, struct Window
  *
  *	WARNING: RECURSIVE FUNCTION
  */
+static void format_command(struct window_params *wp, ULONG command)
+{
+	ObtainSemaphore(&wp->wp_extask_guard);
+	if (wp->wp_extask_ipc)
+		IPC_Command(wp->wp_extask_ipc, command, 0, NULL, NULL, 0);
+	ReleaseSemaphore(&wp->wp_extask_guard);
+}
+
 static VOID myWindowToFront(struct window_params *wp, BOOL activate)
 {
-	// bring designated window to front
-	WindowToFront(wp->wp_win);
-
-	// activate it if required
-	if (activate)
-		ActivateWindow(wp->wp_win);
-
-	// if sub task then activate this one
-	if (wp->wp_extask_ipc)
+#ifdef DOPUS_AXRT
+	if (wp->wp_native)
 	{
-		// then bring it to front
-		IPC_Command(wp->wp_extask_ipc, IPC_ACTIVATE, 0, 0, 0, 0);
+		if (wp->wp_native->dialog)
+			dialoghost_activate(wp->wp_native->dialog);
 	}
+#endif
+	if (wp->wp_win)
+	{
+		WindowToFront(wp->wp_win);
+		if (activate)
+			ActivateWindow(wp->wp_win);
+	}
+
+	format_command(wp, IPC_ACTIVATE);
 
 	// then work on children
 	if (wp->wp_children)
@@ -823,43 +850,7 @@ static int address_drag_to_editor(struct display_globals *dg, IPCData *ipc, int 
 
 static int address_drag_to_lister(struct display_globals *dg, IPCData *ipc)
 {
-	Att_Node *node;
-	struct site_entry *e;
-	int ok = 0;
-	struct connect_msg *cm;
-
-	if ((node = Att_FindNode(dg->dg_og->og_SiteList, dg->dg_drag_item)))
-	{
-		e = (struct site_entry *)node->data;
-
-		// no need to get_blank_connectmsg() since we overwrite anyway
-		if ((cm = AllocVec(sizeof(struct connect_msg), MEMF_CLEAR)))
-		{
-			copy_site_entry(dg->dg_og, &cm->cm_site, e);
-			cm->cm_protocol = site_protocol(e);
-			cm->cm_site.se_protocol = cm->cm_protocol;
-
-			// if anon the blank user and password
-			if (site_protocol(e) != FTP_PROTOCOL_SFTP && e->se_anon)
-			{
-				*cm->cm_site.se_user = 0;
-				*cm->cm_site.se_pass = 0;
-			}
-
-			stccpy(cm->cm_opus, dg->dg_opusport, PORTNAMELEN);
-
-			cm->cm_handle = (IPTR)IPCDATA(ipc);
-
-			// send IPC_CONNECT to MAIN proccess so it can open new connection
-			// in curent lister we dropped onto.
-
-			IPC_Command(dg->dg_og->og_main_ipc, IPC_CONNECT, CONN_OPT_PROTOCOL, 0, cm, 0);
-
-			ok = 1;
-		}
-	}
-
-	return (ok);
+	return send_connect(dg, dg->dg_drag_item, (IPTR)IPCDATA(ipc));
 }
 
 /****************************************************************
@@ -1027,7 +1018,7 @@ static void set_ftp_menu(struct window_params *wp, BOOL state)
 {
 	struct MenuItem *item;
 
-	if (wp)
+	if (wp && wp->wp_win)
 	{
 		if ((item = FindMenuItem(wp->wp_win->MenuStrip, MENU_FTP_SAVEAS)))
 			set_menu_state(item, state);
@@ -1315,49 +1306,30 @@ static void set_new_config(struct display_globals *dg, struct window_params *wp)
 	}
 }
 
-static void send_connect(struct display_globals *dg, int selection, struct window_params *wp)
+static BOOL send_connect(struct display_globals *dg, int selection, IPTR handle)
 {
-	struct site_entry *e;
-	struct connect_msg *cm;
-	Att_Node *node;
+	struct opusftp_globals *og = dg->dg_og;
+	Att_Node *node = Att_FindNode(og->og_SiteList, selection);
+	if (!node || !og->og_main_ipc || !og->og_screen)
+		return FALSE;
 
-	if (dg->dg_og->og_main_ipc)
-	{
-		// Should be passed the screen pointer (multiple Opuses)
-		if (dg->dg_og->og_screen)
-		{
-			if ((node = Att_FindNode(dg->dg_og->og_SiteList, selection)))
-			{
-				e = (struct site_entry *)node->data;
+	struct connect_msg *cm = AllocVec(sizeof(*cm), MEMF_CLEAR);
+	if (!cm)
+		return FALSE;
 
-				/*
-				 *	Send connect msg to main
-				 *	In the future the requester will stay open and can send connect messages
-				 *	at any time
-				 */
+	struct site_entry *site = (struct site_entry *)node->data;
+	copy_site_entry(og, &cm->cm_site, site);
+	cm->cm_protocol = site_protocol(site);
+	cm->cm_site.se_protocol = cm->cm_protocol;
+	cm->cm_handle = handle;
+	if (cm->cm_protocol != FTP_PROTOCOL_SFTP && site->se_anon)
+		cm->cm_site.se_user[0] = cm->cm_site.se_pass[0] = 0;
+	stccpy(cm->cm_opus, dg->dg_opusport, sizeof(cm->cm_opus));
 
-				// no need to get_blank_connectmsg() since we overwrite anyway
-
-				if ((cm = AllocVec(sizeof(struct connect_msg), MEMF_CLEAR)))
-				{
-					copy_site_entry(dg->dg_og, &cm->cm_site, e);
-					cm->cm_protocol = site_protocol(e);
-					cm->cm_site.se_protocol = cm->cm_protocol;
-
-					// if anon the blank user and password
-					if (site_protocol(e) != FTP_PROTOCOL_SFTP && e->se_anon)
-					{
-						*cm->cm_site.se_user = 0;
-						*cm->cm_site.se_pass = 0;
-					}
-
-					stccpy(cm->cm_opus, dg->dg_opusport, PORTNAMELEN);
-
-					IPC_Command(dg->dg_og->og_main_ipc, IPC_CONNECT, CONN_OPT_PROTOCOL, 0, cm, 0);
-				}
-			}
-		}
-	}
+	if (IPC_Command(og->og_main_ipc, IPC_CONNECT, CONN_OPT_PROTOCOL, NULL, cm, NULL))
+		return TRUE;
+	FreeVec(cm);
+	return FALSE;
 }
 
 /*********************************************************
@@ -1423,17 +1395,10 @@ static ObjectDef *find_ObjectDef(ObjectDef *obj, UWORD id)
  */
 static void close_conwin_by_type(struct window_params *wp, BOOL success)
 {
-	// does window have a spawned process or requester?
-	if (wp->wp_extask_ipc)
-	{
-		// then send it a quit message
-		IPC_Command(wp->wp_extask_ipc, IPC_QUIT, 0, 0, 0, REPLY_NO_PORT);
-
-		// wait until subtask has completed
-		ObtainSemaphore(&wp->wp_extask_semaphore);
-
-		ReleaseSemaphore(&wp->wp_extask_semaphore);
-	}
+	// Stop the format editor before releasing its options or parent.
+	format_command(wp, IPC_QUIT);
+	ObtainSemaphore(&wp->wp_extask_semaphore);
+	ReleaseSemaphore(&wp->wp_extask_semaphore);
 
 	switch (wp->wp_type)
 	{
@@ -1497,8 +1462,16 @@ static void close_configwin(struct window_params *wp)
 		wp->wp_children = NULL;
 	}
 
-	// Close sub-window
-	CloseConfigWindow(wp->wp_win);
+#ifdef DOPUS_AXRT
+	native_suspend(wp);
+	if (wp->wp_native)
+	{
+		free(wp->wp_native->sites);
+		free(wp->wp_native);
+	}
+#endif
+	if (wp->wp_win)
+		CloseConfigWindow(wp->wp_win);
 
 	// remove us from the main window dg list
 	Att_RemNode(wp->wp_node);
@@ -1533,7 +1506,7 @@ static void close_a_child(struct window_params *wp)
 		Att_RemNode(node);
 
 	// Remove busy pointer from parent
-	if (parentwp->wp_type != WT_ADR)
+	if (parentwp->wp_type != WT_ADR && parentwp->wp_win)
 		ClearWindowBusy(parentwp->wp_win);
 
 	// close actual config window itself
@@ -1668,6 +1641,7 @@ static struct window_params *open_configwin(struct display_globals *dg,
 						// such as format requester task. Stops closure of
 						// window until external proceses completed.
 
+						InitSemaphore(&wp->wp_extask_guard);
 						InitSemaphore(&wp->wp_extask_semaphore);
 
 						// set back pointer in userdata structure
@@ -2724,7 +2698,7 @@ static VOID change_site_list_entry(struct display_globals *dg, struct site_entry
 		e->se_env = &dg->dg_og->og_oc.oc_env;
 
 	// if addressbook i visible then detach list
-	if (dg->dg_addrwp)
+	if (dg->dg_addrwp && dg->dg_addrwp->wp_win)
 		SetGadgetChoices(dg->dg_addrwp->wp_objlist, GAD_FTP_SITES, (APTR)~0);
 
 	// found previous entry then remember where to replace node
@@ -2748,7 +2722,11 @@ static VOID change_site_list_entry(struct display_globals *dg, struct site_entry
 	}
 
 	// reattach the list if visible and show it
-	if (dg->dg_addrwp)
+#ifdef DOPUS_AXRT
+	if (dg->dg_addrwp && dg->dg_addrwp->wp_native && dg->dg_addrwp->wp_native->file_action < 0)
+		native_suspend(dg->dg_addrwp);
+#endif
+	if (dg->dg_addrwp && dg->dg_addrwp->wp_win)
 	{
 		SetGadgetChoices(dg->dg_addrwp->wp_objlist, GAD_FTP_SITES, dg->dg_og->og_SiteList);
 		SetGadgetValue(dg->dg_addrwp->wp_objlist, GAD_FTP_SITES, dg->dg_selected);
@@ -2850,8 +2828,9 @@ static VOID update_sitelist(struct display_globals *dg, struct site_entry *copy,
 		// is it currently being displayed?
 		if (oldwp)
 		{
-			WindowToFront(oldwp->wp_win);
-			display_edit_gadgets(dg, oldwp);
+			myWindowToFront(oldwp, FALSE);
+			if (oldwp->wp_win)
+				display_edit_gadgets(dg, oldwp);
 			DisplayBeep(dg->dg_og->og_screen);
 		}
 		else
@@ -2892,6 +2871,18 @@ static void end_small_site_list(struct window_params *wp, BOOL flag)
 
 	parentwp = wp->wp_parentwp;
 
+#ifdef DOPUS_AXRT
+	if (wp->wp_native)
+	{
+		struct FtpNative *native = wp->wp_native;
+		int hit = flag ? atoi(native->answers[0]) : -1;
+		if (hit >= 0 && hit < native->site_count)
+			copy_site_entry(dg->dg_og, parentwp->wp_se_copy, &native->sites[hit]);
+		close_child(wp);
+		return;
+	}
+#endif
+
 	if (flag)
 	{
 		Att_Node *node;
@@ -2909,7 +2900,8 @@ static void end_small_site_list(struct window_params *wp, BOOL flag)
 	{
 		// update caller site entry and refresh
 		copy_site_entry(dg->dg_og, parentwp->wp_se_copy, e);
-		display_connect_gadgets(dg, parentwp);
+		if (parentwp->wp_win)
+			display_connect_gadgets(dg, parentwp);
 	}
 }
 
@@ -2934,7 +2926,7 @@ static void end_connect(struct window_params *wp, BOOL flag)
 	// save ptr for we free wp before using this ptr
 	imsg = wp->wp_imsg;
 
-	if (flag)
+	if (flag && wp->wp_win)
 	{
 		ObjectList *objlist = wp->wp_objlist;
 		int connection;
@@ -2978,18 +2970,15 @@ static void end_connect(struct window_params *wp, BOOL flag)
 
 		if (!*copy->se_user && site_protocol(copy) != FTP_PROTOCOL_SFTP)
 			copy->se_anon = TRUE;
+	}
 
-		if (imsg)
-		{
-			struct connect_msg *cm;
+	if (flag && imsg)
+	{
+		struct connect_msg *cm = (struct connect_msg *)imsg->data;
 
-			cm = (struct connect_msg *)imsg->data;
-
-			// copy site back to connect message
-			copy_site_entry(dg->dg_og, &cm->cm_site, copy);
-			cm->cm_protocol = site_protocol(copy);
-			cm->cm_site.se_protocol = cm->cm_protocol;
-		}
+		copy_site_entry(dg->dg_og, &cm->cm_site, copy);
+		cm->cm_protocol = site_protocol(copy);
+		cm->cm_site.se_protocol = cm->cm_protocol;
 	}
 
 	// free allocated site entry
@@ -3032,7 +3021,7 @@ static BOOL end_edit(struct window_params *wp, BOOL flag)
 
 	// if TRUE then user selected OK. Get data from gadgets
 
-	if (flag)
+	if (flag && wp->wp_win)
 	{
 		ObjectList *objlist = wp->wp_objlist;
 		int connection;
@@ -3084,7 +3073,10 @@ static BOOL end_edit(struct window_params *wp, BOOL flag)
 
 		if (!*copy->se_user && site_protocol(copy) != FTP_PROTOCOL_SFTP)
 			copy->se_anon = TRUE;
+	}
 
+	if (flag)
+	{
 		// check if we actually changed the entry
 		// if edit entry and unchanged then skip and just discard copy
 		// otherwise detach and replace.
@@ -3167,7 +3159,8 @@ static void end_options(struct window_params *wp, BOOL flag)
 
 	if (flag)  // user selected OK
 	{
-		store_options_gadgets(wp);
+		if (wp->wp_win)
+			store_options_gadgets(wp);
 
 		if (default_opt)
 		{
@@ -3203,7 +3196,15 @@ static void end_options(struct window_params *wp, BOOL flag)
 			if (wp->wp_parentwp)
 			{
 				// if changed options then copy back just env
-				*(&wp->wp_parentwp->wp_se_copy->se_env_private) = *(&wp->wp_se_copy->se_env_private);
+				struct site_entry *parent = wp->wp_parentwp->wp_se_copy;
+				parent->se_env_private = wp->wp_se_copy->se_env_private;
+#ifdef DOPUS_AXRT
+				if (wp->wp_native)
+				{
+					parent->se_has_custom_env = wp->wp_se_copy->se_has_custom_env;
+					parent->se_env = parent->se_has_custom_env ? &parent->se_env_private : &ogp->og_oc.oc_env;
+				}
+#endif
 			}
 		}
 	}
@@ -3214,7 +3215,7 @@ static void end_options(struct window_params *wp, BOOL flag)
 	// is a child window from main addressbook
 	if (wp->wp_parentwp)
 	{
-		if (!default_opt)
+		if (!default_opt && wp->wp_win)
 		{
 			SetGadgetValue(wp->wp_parentwp->wp_objlist, GAD_EDIT_CUSTOM_OPTIONS, wp->wp_se_copy->se_has_custom_env);
 			DisableObject(wp->wp_parentwp->wp_objlist, GAD_EDIT_SET_CUSTOM_OPTIONS, !wp->wp_se_copy->se_has_custom_env);
@@ -3271,27 +3272,26 @@ static void delete_entry(struct display_globals *dg)
 			return;
 		}
 
-		// detach list
-		SetGadgetChoices(dg->dg_addrwp->wp_objlist, GAD_FTP_SITES, (APTR)~0);
+		if (dg->dg_addrwp->wp_win)
+			SetGadgetChoices(dg->dg_addrwp->wp_objlist, GAD_FTP_SITES, (APTR)~0);
 
 		// free the node data then remove the node
 		FreeVec((APTR)node->data);
 		Att_RemNode(node);
 
-		// add list
-		SetGadgetChoices(dg->dg_addrwp->wp_objlist, GAD_FTP_SITES, dg->dg_og->og_SiteList);
+		if (dg->dg_addrwp->wp_win)
+			SetGadgetChoices(dg->dg_addrwp->wp_objlist, GAD_FTP_SITES, dg->dg_og->og_SiteList);
 
 		// check if we have run off the end of the list ?
 		if (dg->dg_selected >= (count = Att_NodeCount(dg->dg_og->og_SiteList)))
 			dg->dg_selected = count - 1;
 
-		SetGadgetValue(dg->dg_addrwp->wp_objlist, GAD_FTP_SITES, dg->dg_selected);
-
-		// mark as changed site details
 		SetFlag(dg->dg_config_changed, CHANGED_ADR);
-
-		// redisplay the gadgets
-		display_main_gadgets(dg, dg->dg_selected);
+		if (dg->dg_addrwp->wp_win)
+		{
+			SetGadgetValue(dg->dg_addrwp->wp_objlist, GAD_FTP_SITES, dg->dg_selected);
+			display_main_gadgets(dg, dg->dg_selected);
+		}
 	}
 }
 
@@ -3328,8 +3328,8 @@ static void close_addrbook(struct window_params *wp, BOOL flag)
 			}
 		}
 
-		// Store window position
-		store_window_pos(wp->wp_win);
+		if (wp->wp_win)
+			store_window_pos(wp->wp_win);
 
 		close_configwin(wp);
 
@@ -3648,6 +3648,581 @@ static BOOL store_dir(struct display_globals *dg, struct subproc_data *data, IPC
 #define GOT_NO_SELECTION (-1)
 #define GOT_QUIT_EVENT (-2)
 
+#ifdef DOPUS_AXRT
+static struct window_params *native_window(struct display_globals *dg, struct window_params *parent, WORD type)
+{
+	if (!dg->dg_native_timer)
+		return NULL;
+
+	struct window_params *wp = AllocVec(sizeof(*wp), MEMF_CLEAR);
+	if (!wp)
+		return NULL;
+	wp->wp_native = calloc(1, sizeof(*wp->wp_native));
+	wp->wp_children = Att_NewList(LISTF_POOL);
+	if (wp->wp_native && wp->wp_children)
+		wp->wp_node = Att_NewNode(dg->dg_wp_list, NULL, (IPTR)wp, 0);
+	if (!wp->wp_node || (parent && !Att_NewNode(parent->wp_children, NULL, (IPTR)wp, 0)))
+	{
+		if (wp->wp_node)
+			Att_RemNode(wp->wp_node);
+		if (wp->wp_children)
+			Att_RemList(wp->wp_children, 0);
+		free(wp->wp_native);
+		FreeVec(wp);
+		return NULL;
+	}
+	wp->wp_dg = dg;
+	wp->wp_parentwp = parent;
+	wp->wp_type = type;
+	wp->wp_native->file_action = -1;
+	InitSemaphore(&wp->wp_extask_guard);
+	InitSemaphore(&wp->wp_extask_semaphore);
+	if (!dg->dg_native_timer->active)
+		StartTimer(dg->dg_native_timer, 0, 40000);
+	return wp;
+}
+
+static BOOL native_present(struct window_params *wp, const char *message)
+{
+	struct display_globals *dg = wp->wp_dg;
+	switch (wp->wp_type)
+	{
+	case WT_ADR:
+		return ftp_native_book(
+			wp, dg->dg_selected, FALSE, ((struct globals *)dg->dg_ipc->userdata)->g_socketbase != NULL);
+	case WT_ADRLIST:
+		if (make_sitelist_available(dg))
+			return ftp_native_book(wp, wp->wp_itemnumber, TRUE, TRUE);
+		return FALSE;
+	case WT_OPT:
+	case WT_DEFOPT:
+		return ftp_native_options(wp);
+	default:
+		return ftp_native_site(wp, connection_cycle_value(site_connection(wp->wp_se_copy)), message);
+	}
+}
+
+static struct window_params *native_site_window(struct display_globals *dg,
+												struct window_params *parent,
+												Att_Node *node,
+												struct site_entry *site,
+												WORD type)
+{
+	struct site_entry *copy = AllocVec(sizeof(*copy), MEMF_CLEAR);
+	if (!copy)
+		return NULL;
+
+	struct window_params *wp = native_window(dg, parent, type);
+	if (!wp)
+	{
+		FreeVec(copy);
+		return NULL;
+	}
+
+	if (site)
+		copy_site_entry(dg->dg_og, copy, site);
+	else
+	{
+		copy->se_env = &dg->dg_og->og_oc.oc_env;
+		copy->se_protocol = FTP_PROTOCOL_FTP;
+	}
+	if (site_protocol(copy) == FTP_PROTOCOL_SFTP)
+		copy->se_anon = FALSE;
+	else if (!*copy->se_user)
+		copy->se_anon = TRUE;
+	if (type == WT_ADD && copy->se_anon)
+		copy->se_user[0] = copy->se_pass[0] = 0;
+	wp->wp_se_copy = copy;
+	wp->wp_se_real = node ? site : NULL;
+	wp->wp_sitenode = node;
+	if (type != WT_CON)
+		++dg->dg_edit_count;
+	if (native_present(wp, NULL))
+		return wp;
+	close_conwin_by_type(wp, FALSE);
+	return NULL;
+}
+
+static struct window_params *native_options_window(struct display_globals *dg,
+												   struct window_params *parent,
+												   struct site_entry *site,
+												   WORD type)
+{
+	struct site_entry *copy = AllocVec(sizeof(*copy), MEMF_CLEAR);
+	if (!copy)
+		return NULL;
+	struct window_params *wp = native_window(dg, parent, type);
+	if (!wp)
+	{
+		FreeVec(copy);
+		return NULL;
+	}
+	wp->wp_se_copy = copy;
+	wp->wp_se_real = site;
+	if (type == WT_DEFOPT)
+	{
+		dg->dg_oc = dg->dg_og->og_oc;
+		dg->dg_log_open = dg->dg_og->og_log_open;
+		dg->dg_defoptions = wp;
+	}
+	else
+	{
+		copy_site_entry(dg->dg_og, copy, site);
+		if (!copy->se_has_custom_env)
+			create_dummy_env(dg, copy);
+	}
+	if (native_present(wp, NULL))
+		return wp;
+	close_conwin_by_type(wp, FALSE);
+	return NULL;
+}
+
+static struct window_params *native_open(struct display_globals *dg, IPCMessage *imsg)
+{
+	if (!imsg->data)
+		return NULL;
+
+	struct connect_msg *cm = (struct connect_msg *)imsg->data;
+	switch (imsg->command)
+	{
+	case IPC_CONNECTVISUAL:
+	case IPC_ADD:
+		return native_site_window(dg, NULL, NULL, &cm->cm_site, imsg->command == IPC_ADD ? WT_ADD : WT_CON);
+	case IPC_OPTIONS:
+		return native_options_window(dg, NULL, imsg->flags ? &cm->cm_site : NULL, imsg->flags ? WT_OPT : WT_DEFOPT);
+	case IPC_ADDRBOOK: {
+		struct window_params *wp = native_window(dg, NULL, WT_ADR);
+		if (!wp)
+			return NULL;
+		ObtainSemaphoreShared(&dg->dg_og->og_SiteList_semaphore);
+		dg->dg_selected = 0;
+		if (make_sitelist_available(dg) && native_present(wp, NULL))
+		{
+			struct addrbook_msg *am = (struct addrbook_msg *)imsg->data;
+			stccpy(dg->dg_opusport, am->am_opus, sizeof(dg->dg_opusport));
+			dg->dg_addrwp = wp;
+			dg->dg_og->og_addrbook_open = TRUE;
+			return wp;
+		}
+		ReleaseSemaphore(&dg->dg_og->og_SiteList_semaphore);
+		close_configwin(wp);
+		break;
+	}
+	}
+	return NULL;
+}
+
+static void native_choose_file(struct window_params *wp, int action, const char *path, int title, BOOL save)
+{
+	wp->wp_native->dialog = ftp_native_file(path, title, save);
+	if (wp->wp_native->dialog)
+		wp->wp_native->file_action = action;
+}
+
+static void native_book_command(struct window_params *wp, int command, Att_Node *node)
+{
+	struct display_globals *dg = wp->wp_dg;
+	Att_List *sites = dg->dg_og->og_SiteList;
+	Att_List *incoming;
+	if (!dg->dg_native_file && command <= BOOK_EXPORT)
+	{
+		switch (command)
+		{
+		case BOOK_OPEN:
+		case BOOK_SAVE_AS:
+			native_choose_file(wp,
+							   command,
+							   FTP_ADDR_NAME,
+							   command == BOOK_OPEN ? MSG_FTP_READ_SITES : MSG_FTP_SAVE_SITES,
+							   command == BOOK_SAVE_AS);
+			break;
+		case BOOK_IMPORT:
+		case BOOK_IMPORT_AMFTP:
+			native_choose_file(
+				wp, command, command == BOOK_IMPORT ? "" : ".AmFTPProfiles", MSG_FTP_IMPORT_SITES, FALSE);
+			break;
+		case BOOK_EXPORT:
+			native_choose_file(wp, command, "", MSG_FTP_SAVE_SITES, TRUE);
+			break;
+		}
+		return;
+	}
+
+	switch (command)
+	{
+	case BOOK_OPEN:
+		if (!dg->dg_edit_count && (incoming = read_sites(wp, MENU_FTP_OPEN)))
+		{
+			Att_RemList(sites, REMLIST_FREEDATA);
+			dg->dg_og->og_SiteList = incoming;
+			dg->dg_selected = 0;
+			ClearFlag(dg->dg_config_changed, CHANGED_ADR);
+		}
+		break;
+	case BOOK_SAVE_NOW:
+		if (save_sites(dg, NULL, MENU_FTP_SAVE))
+			ClearFlag(dg->dg_config_changed, CHANGED_ADR);
+		break;
+	case BOOK_SAVE_AS:
+		save_sites(dg, NULL, MENU_FTP_SAVEAS);
+		break;
+	case BOOK_IMPORT:
+	case BOOK_IMPORT_AMFTP:
+		incoming = import_sites(wp, command == BOOK_IMPORT ? MENU_FTP_IMPORT : MENU_FTP_IMPORT_AMFTP);
+		if (incoming)
+		{
+			add_to_main_list(dg, incoming);
+			dg->dg_selected = 0;
+			SetFlag(dg->dg_config_changed, CHANGED_ADR);
+		}
+		break;
+	case BOOK_EXPORT:
+		export_sites(dg, NULL);
+		break;
+	case BOOK_SORT:
+		sort_list(sites);
+		dg->dg_selected = node ? Att_FindNodeNumber(sites, node) : 0;
+		SetFlag(dg->dg_config_changed, CHANGED_ADR);
+		break;
+	case BOOK_UP:
+	case BOOK_DOWN: {
+		int offset = command == BOOK_UP ? -1 : 1;
+		Att_Node *other = Att_FindNode(sites, dg->dg_selected + offset);
+		if (node && other)
+		{
+			// Att_PosNode inserts before the reference node.
+			Att_PosNode(sites, node, offset < 0 ? other : (Att_Node *)other->node.ln_Succ);
+			dg->dg_selected += offset;
+			SetFlag(dg->dg_config_changed, CHANGED_ADR);
+		}
+		break;
+	}
+	case BOOK_COPY:
+		if (node)
+			native_site_window(dg, wp, NULL, (struct site_entry *)node->data, WT_NEW);
+		break;
+	case BOOK_CONNECT_SOURCE:
+		if (node && ((struct globals *)dg->dg_ipc->userdata)->g_socketbase)
+		{
+			IPTR handle = rexx_lst_query_src1(dg->dg_opusport);
+			if (!handle || !send_connect(dg, dg->dg_selected, handle))
+				DisplayBeep(dg->dg_og->og_screen);
+		}
+		break;
+	}
+}
+
+static void native_book_response(struct window_params *wp, int action)
+{
+	struct display_globals *dg = wp->wp_dg;
+	if (action > BOOK_CANCEL)
+		dg->dg_selected = atoi(wp->wp_native->answers[0]);
+	Att_Node *node = Att_FindNode(dg->dg_og->og_SiteList, dg->dg_selected);
+	switch (action)
+	{
+	case BOOK_CONNECT:
+		if (!node || !((struct globals *)dg->dg_ipc->userdata)->g_socketbase)
+			break;
+		if (!send_connect(dg, dg->dg_selected, 0))
+			break;
+		if (!dg->dg_og->og_oc.oc_addr_auto)
+			break;
+		// Auto-close uses the same save path as Save & Close.
+		/* fall through */
+	case BOOK_SAVE:
+		if (FlagIsSet(dg->dg_config_changed, CHANGED_ADR))
+		{
+			if (!save_sites(dg, NULL, GAD_FTP_SAVE))
+				break;
+			ClearFlag(dg->dg_config_changed, CHANGED_ADR);
+		}
+		close_addrbook(wp, TRUE);
+		break;
+	case BOOK_NEW:
+		native_site_window(dg, wp, NULL, NULL, WT_NEW);
+		break;
+	case BOOK_EDIT:
+		if (node)
+		{
+			struct site_entry *site = (struct site_entry *)node->data;
+			struct window_params *editor = entry_in_use(dg, site);
+			if (editor)
+				myWindowToFront(editor, TRUE);
+			else
+				native_site_window(dg, wp, node, site, WT_EDIT);
+		}
+		break;
+	case BOOK_DELETE:
+		delete_entry(dg);
+		break;
+	case BOOK_OPTIONS:
+		if (dg->dg_defoptions)
+			myWindowToFront(dg->dg_defoptions, TRUE);
+		else
+			native_options_window(dg, wp, NULL, WT_DEFOPT);
+		break;
+	case BOOK_ACTION:
+		native_book_command(wp, atoi(wp->wp_native->answers[1]), node);
+		break;
+	default:
+		// Close editors before restoring the saved list they refer to.
+		close_addrbook(wp, FALSE);
+		if (FlagIsSet(dg->dg_config_changed, CHANGED_ADR))
+		{
+			free_address_book(dg->dg_og);
+			make_sitelist_available(dg);
+			ClearFlag(dg->dg_config_changed, CHANGED_ADR);
+		}
+		break;
+	}
+}
+
+static BOOL native_store_site(struct window_params *wp)
+{
+	struct display_globals *dg = wp->wp_dg;
+	struct site_entry *site = wp->wp_se_copy;
+	struct FtpNative *native = wp->wp_native;
+	const struct site_entry *shown = &native->shown_site;
+	char(*value)[FTP_NATIVE_VALUE_BYTES] = native->answers;
+	int protocol = atoi(value[SITE_PROTOCOL]);
+	int port = atoi(value[SITE_PORT]);
+	BOOL protocol_changed = protocol != native->connection;
+	BOOL port_changed = port != shown->se_port;
+	int connection = protocol_changed ? connection_from_cycle_value(protocol) : site_connection(site);
+
+	// An FTP lister might remember a directory while this form is open.
+	// Keep changes made by the lister wherever the user left a field alone.
+	if (wp->wp_type != WT_CON && (atoi(value[SITE_CUSTOM]) != 0) != (shown->se_has_custom_env != 0))
+	{
+		if (atoi(value[SITE_CUSTOM]))
+			site_make_custom_env(dg, site);
+		else
+		{
+			site->se_has_custom_env = FALSE;
+			site->se_env = &dg->dg_og->og_oc.oc_env;
+		}
+	}
+	if (protocol_changed || port_changed || site_connection(site) != connection)
+		set_site_connection(dg, site, connection, port_changed ? port : site->se_port);
+	if (strcmp(value[SITE_HOST], shown->se_host))
+		set_site_host_from_text(dg, site, value[SITE_HOST], site->se_port);
+	if (port_changed && port > 0)
+		site->se_port = port;
+	if (site->se_port <= 0)
+		site->se_port = ftp_protocol_default_port(site_protocol(site));
+
+	struct
+	{
+		char *destination;
+		const char *initial;
+		size_t capacity;
+		int field;
+	} texts[] = {
+		{site->se_name, shown->se_name, sizeof(site->se_name), SITE_NAME},
+		{site->se_user, shown->se_user, sizeof(site->se_user), SITE_USER},
+		{site->se_pass, shown->se_pass, sizeof(site->se_pass), SITE_PASS},
+		{site->se_path, shown->se_path, sizeof(site->se_path), SITE_PATH},
+	};
+	for (size_t i = 0; i < sizeof(texts) / sizeof(*texts); ++i)
+	{
+		char *answer = value[texts[i].field];
+		if (strcmp(answer, texts[i].initial))
+			stccpy(texts[i].destination, answer, texts[i].capacity);
+	}
+
+	BOOL anonymous = atoi(value[SITE_ANON]) != 0;
+	if (anonymous != (shown->se_anon != 0))
+		site->se_anon = anonymous;
+	site->se_anon = site_protocol(site) != FTP_PROTOCOL_SFTP && (site->se_anon || !*site->se_user);
+	return *site->se_host && strcmp(site->se_host, "Shrubbery");
+}
+
+static void native_site_response(struct window_params *wp, int action)
+{
+	struct display_globals *dg = wp->wp_dg;
+	if (action <= SITE_CANCEL)
+	{
+		close_conwin_by_type(wp, FALSE);
+		return;
+	}
+	BOOL valid = native_store_site(wp);
+	if (action == SITE_ACCEPT)
+	{
+		if (!valid)
+		{
+			if (!native_present(wp, GetString(locale, MSG_BADSITE)))
+				close_conwin_by_type(wp, FALSE);
+			return;
+		}
+		struct site_entry *site = wp->wp_se_copy;
+		if (!*site->se_name)
+			sitename_from_host(site->se_name, site->se_host);
+		if (wp->wp_type != WT_CON && site->se_anon)
+			site->se_user[0] = site->se_pass[0] = 0;
+		close_conwin_by_type(wp, TRUE);
+	}
+	else if (action == SITE_LAST)
+	{
+		if (!get_last_site(dg->dg_og, wp->wp_se_copy))
+			DisplayBeep(dg->dg_og->og_screen);
+	}
+	else if (wp->wp_type == WT_CON)
+	{
+		ObtainSemaphoreShared(&dg->dg_og->og_SiteList_semaphore);
+		struct site_entry lookup = *wp->wp_se_copy;
+		int selection = get_site_entry(dg->dg_og, &lookup, dg->dg_ipc) - 1;
+		struct window_params *child = native_window(dg, wp, WT_ADRLIST);
+		if (child)
+		{
+			child->wp_itemnumber = selection;
+			if (!native_present(child, NULL))
+				close_child(child);
+		}
+		ReleaseSemaphore(&dg->dg_og->og_SiteList_semaphore);
+	}
+	else
+		native_options_window(dg, wp, wp->wp_se_copy, WT_OPT);
+}
+
+static void native_options_response(struct window_params *wp, int action)
+{
+	struct display_globals *dg = wp->wp_dg;
+	BOOL defaults = wp->wp_type == WT_DEFOPT;
+	if (action > OPTIONS_CANCEL && !dg->dg_native_file)
+		ftp_native_store_options(wp);
+	if (!dg->dg_native_file && (action == OPTIONS_OPEN || action == OPTIONS_SAVE_AS))
+	{
+		BOOL save = action == OPTIONS_SAVE_AS;
+		int title = save ? (defaults ? MSG_ENV_SAVE_DEFAULT_OPTIONS : MSG_ENV_SAVE_OPTIONS)
+						 : (defaults ? MSG_ENV_READ_DEFAULT_OPTIONS : MSG_ENV_READ_OPTIONS);
+		native_choose_file(wp, action, defaults ? FTP_OPTIONS_NAME : "", title, save);
+		return;
+	}
+
+	switch (action)
+	{
+	case OPTIONS_FORMAT:
+		get_listformat(wp);
+		break;
+	case OPTIONS_DEFAULTS:
+		reset_default_options(wp);
+		break;
+	case OPTIONS_RESTORE:
+		if (defaults)
+			restore_options(wp);
+		else if (wp->wp_parentwp && !wp->wp_parentwp->wp_se_real)
+			reset_default_options(wp);
+		else
+		{
+			if (wp->wp_parentwp)
+				wp->wp_se_real = wp->wp_parentwp->wp_se_real;
+			restore_options(wp);
+		}
+		break;
+	case OPTIONS_OPEN: {
+		struct ftp_config *config = read_options(wp, wp->wp_type);
+		if (config)
+		{
+			if (defaults)
+				dg->dg_oc = *config;
+			else
+				wp->wp_se_copy->se_env_private = config->oc_env;
+			FreeVec(config);
+		}
+		break;
+	}
+	case OPTIONS_SAVE_AS:
+		save_options(wp, wp->wp_type, MENU_ENV_SAVEAS);
+		break;
+	default:
+		close_conwin_by_type(wp, action == OPTIONS_SAVE);
+		break;
+	}
+}
+
+static BOOL native_file_response(struct window_params *wp)
+{
+	struct display_globals *dg = wp->wp_dg;
+	struct FtpNative *native = wp->wp_native;
+	char host_path[252], path[256];
+	int value, action = native->file_action;
+	int event = dialoghost_read(native->dialog, 0, &value, host_path, sizeof(host_path));
+	if (event == DIALOGHOST_NONE || event == DIALOGHOST_SHOWN)
+		return FALSE;
+
+	native_suspend(wp);
+	native->file_action = -1;
+	if (event == DIALOGHOST_PATH && host_path[0] == '/')
+	{
+		snprintf(path, sizeof(path), "ROOT:%s", host_path + 1);
+		dg->dg_native_file = path;
+		if (wp->wp_type == WT_ADR)
+			native_book_command(wp, action, NULL);
+		else
+			native_options_response(wp, action);
+		dg->dg_native_file = NULL;
+	}
+	return TRUE;
+}
+
+static BOOL native_poll(struct display_globals *dg)
+{
+	BOOL active = FALSE;
+	for (Att_Node *node = (Att_Node *)dg->dg_wp_list->list.lh_Head; node->node.ln_Succ;
+		 node = (Att_Node *)node->node.ln_Succ)
+	{
+		struct window_params *wp = (struct window_params *)node->data;
+		if (!wp->wp_native)
+			continue;
+
+		active = TRUE;
+		if (!wp->wp_native->dialog)
+		{
+			if (IsListEmpty(&wp->wp_children->list) && AttemptSemaphore(&wp->wp_extask_semaphore))
+			{
+				ReleaseSemaphore(&wp->wp_extask_semaphore);
+				if (!native_present(wp, NULL))
+				{
+					close_conwin_by_type(wp, FALSE);
+					break;
+				}
+			}
+			continue;
+		}
+		if (wp->wp_native->file_action >= 0)
+		{
+			if (native_file_response(wp))
+				break;
+			continue;
+		}
+		int action = ftp_native_poll(wp);
+		if (action == LINUX_DIALOG_CONTINUE)
+			continue;
+
+		native_suspend(wp);
+		switch (wp->wp_type)
+		{
+		case WT_ADR:
+			native_book_response(wp, action);
+			break;
+		case WT_ADRLIST:
+			end_small_site_list(wp, action > 0);
+			break;
+		case WT_OPT:
+		case WT_DEFOPT:
+			native_options_response(wp, action);
+			break;
+		default:
+			native_site_response(wp, action);
+			break;
+		}
+		// The response may remove this node or its children.
+		break;
+	}
+	return active;
+}
+#endif
+
 static void idle_loop(struct display_globals *dg, struct subproc_data *data, IPCMessage **loop_quitmsg)
 {
 	int selected = GOT_NO_SELECTION;
@@ -3659,6 +4234,10 @@ static void idle_loop(struct display_globals *dg, struct subproc_data *data, IPC
 	ogp = dg->dg_og;
 
 	mask = SIGBREAKF_CTRL_C | dg->win_sig | (1 << data->spd_ipc->command_port->mp_SigBit);
+#ifdef DOPUS_AXRT
+	if (dg->dg_native_timer)
+		mask |= 1UL << dg->dg_native_timer->port->mp_SigBit;
+#endif
 
 	D(bug("Idle\n"));
 
@@ -3713,15 +4292,19 @@ static void idle_loop(struct display_globals *dg, struct subproc_data *data, IPC
 
 					if (ogp->og_addrbook_open)
 					{
-						WindowToFront(dg->dg_addrwp->wp_win);
-						ActivateWindow(dg->dg_addrwp->wp_win);
+						myWindowToFront(dg->dg_addrwp, TRUE);
 						command_result = TRUE;
 					}
 					else
 					{
 						recheck_for_socketlib(data->spd_ogp, data->spd_ipc);
 
-						if ((tmpwp = show_addrbook(dg, data, imsg)))
+#ifdef DOPUS_AXRT
+						tmpwp = native_open(dg, imsg);
+						if (!tmpwp)
+#endif
+							tmpwp = show_addrbook(dg, data, imsg);
+						if (tmpwp)
 						{
 							tmpwp->wp_imsg = imsg;
 							imsg = NULL;
@@ -3735,7 +4318,12 @@ static void idle_loop(struct display_globals *dg, struct subproc_data *data, IPC
 					// save calling message and only reply when closed
 					// to maintain synchronicity of messages
 
-					if ((tmpwp = show_connect(dg, data, imsg)))	 // if ok
+#ifdef DOPUS_AXRT
+					tmpwp = native_open(dg, imsg);
+					if (!tmpwp)
+#endif
+						tmpwp = show_connect(dg, data, imsg);
+					if (tmpwp)	// if ok
 					{
 						tmpwp->wp_imsg = imsg;
 						imsg = NULL;
@@ -3756,7 +4344,12 @@ static void idle_loop(struct display_globals *dg, struct subproc_data *data, IPC
 					}
 					else
 					{
-						if ((tmpwp = show_ftp_options(dg, data, imsg)))	 // if ok
+#ifdef DOPUS_AXRT
+						tmpwp = native_open(dg, imsg);
+						if (!tmpwp)
+#endif
+							tmpwp = show_ftp_options(dg, data, imsg);
+						if (tmpwp)	// if ok
 						{
 							tmpwp->wp_imsg = imsg;
 							imsg = NULL;
@@ -3770,7 +4363,12 @@ static void idle_loop(struct display_globals *dg, struct subproc_data *data, IPC
 					// save calling message and only reply when closed
 					// to maintain synchronicity of messages
 
-					if ((tmpwp = add_entry(dg, data, imsg)))  // if ok
+#ifdef DOPUS_AXRT
+					tmpwp = native_open(dg, imsg);
+					if (!tmpwp)
+#endif
+						tmpwp = add_entry(dg, data, imsg);
+					if (tmpwp)	// if ok
 					{
 						tmpwp->wp_imsg = imsg;
 						imsg = NULL;
@@ -3807,7 +4405,8 @@ static void idle_loop(struct display_globals *dg, struct subproc_data *data, IPC
 					break;
 
 				case IPC_GOODBYE:  // from format module
-					if ((tmpwp = (struct window_params *)imsg->data))
+					if (Att_FindNodeData(dg->dg_wp_list, (IPTR)imsg->data) &&
+						(tmpwp = (struct window_params *)imsg->data)->wp_win)
 						display_options_gadgets(tmpwp);
 					break;
 
@@ -3833,6 +4432,10 @@ static void idle_loop(struct display_globals *dg, struct subproc_data *data, IPC
 		if (signals & SIGBREAKF_CTRL_C)
 			quit_flag = GOT_QUIT_EVENT;
 
+#ifdef DOPUS_AXRT
+		if (!quit_flag && dg->dg_native_timer && CheckTimer(dg->dg_native_timer) && native_poll(dg))
+			StartTimer(dg->dg_native_timer, 0, 40000);
+#endif
 		// Get window messages
 		if (signals & dg->win_sig)
 		{
@@ -3962,7 +4565,7 @@ static void idle_loop(struct display_globals *dg, struct subproc_data *data, IPC
 												// is shift down?
 												BOOL qual = get_qualified();
 
-												send_connect(dg, selected, wp);
+												send_connect(dg, selected, 0);
 
 												if (!qual && ogp->og_oc.oc_addr_auto)
 													quit_flag = GAD_FTP_SAVE;
@@ -4078,7 +4681,7 @@ static void idle_loop(struct display_globals *dg, struct subproc_data *data, IPC
 							// is shift down?
 							BOOL qual = get_qualified();
 
-							send_connect(dg, selected, wp);
+							send_connect(dg, selected, 0);
 
 							if (!qual && ogp->og_oc.oc_addr_auto)
 								quit_flag = GAD_FTP_SAVE;
@@ -4568,9 +5171,8 @@ static void idle_loop(struct display_globals *dg, struct subproc_data *data, IPC
 						active = wp->wp_se_copy->se_active_gadget;
 
 						// Put last site in GUI
-						if (dg->dg_og->og_valid_site)
+						if (get_last_site(dg->dg_og, wp->wp_se_copy))
 						{
-							copy_site_entry(dg->dg_og, wp->wp_se_copy, &dg->dg_og->og_last_site);
 							wp->wp_se_copy->se_active_gadget = active;
 
 							display_connect_gadgets(dg, wp);
@@ -4687,6 +5289,10 @@ static void cleanup_globals(struct display_globals *dg)
 			DeletePort(dg->idcmp_port);
 		}
 
+#ifdef DOPUS_AXRT
+		if (dg->dg_native_timer)
+			FreeTimer(dg->dg_native_timer);
+#endif
 		// free the last node for dg window
 		if (dg->dg_wp_list)
 			Att_RemList(dg->dg_wp_list, 0);
@@ -4730,6 +5336,9 @@ static struct display_globals *init_globals(struct subproc_data *data)
 			if ((dg->idcmp_port = (struct MsgPort *)CreatePort(NULL, 0)))
 			{
 				dg->win_sig = 1L << dg->idcmp_port->mp_SigBit;
+#ifdef DOPUS_AXRT
+				dg->dg_native_timer = AllocTimer(UNIT_VBLANK, NULL);
+#endif
 				return (dg);
 			}
 		}
@@ -4828,14 +5437,13 @@ void addressbook(void)
 			cleanup_globals(dg);
 		}
 
-		// if there is one then
-		// Reply to the quit message (might want to do some cleanup first)
+		// The owner can restart FTP once the address book says goodbye.
+		// Release the shared site list before that happens.
+		addressbook_cleanup(data->spd_ogp, data->spd_ipc);
 		if (loop_quitmsg)
 			IPC_Reply(loop_quitmsg);
-
 		IPC_Flush(data->spd_ipc);
 		IPC_Goodbye(data->spd_ipc, data->spd_owner_ipc, 0);
-		addressbook_cleanup(data->spd_ogp, data->spd_ipc);
 
 		IPC_Free(data->spd_ipc);
 		FreeVec(data);

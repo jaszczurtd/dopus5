@@ -2,16 +2,14 @@
 #include "config_lib.h"
 #include "config_native.h"
 #include <dopus/linux_mounts.h>
+#include <dopus/linux_frames.h>
 
 void config_native_font_text(char *text, size_t size, const char *name, unsigned int font_size)
 {
-	char fonts[4];
-
 	// While the fonts of the desktop are on, DOpus draws in the desktop's font
 	// where no font is named or topaz.font, the font of AmigaOS that no font
 	// of Linux matches (environment_desktop_font())
-	if ((!*name || !stricmp(name, "topaz.font")) &&
-		GetVar("dopus/LinuxFonts", fonts, sizeof(fonts), GVF_GLOBAL_ONLY) > 0 && fonts[0] == '1')
+	if ((!*name || !stricmp(name, "topaz.font")) && linux_fonts_on())
 		name = LINUX_DESKTOP_FONT;
 	snprintf(text, size, "%s/%u", name, font_size);
 }

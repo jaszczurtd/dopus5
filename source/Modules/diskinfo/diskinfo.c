@@ -28,6 +28,7 @@ For more information on Directory Opus for Windows please see:
 	#include <dopus/linux_mounts.h>
 	#include "../../Library/linux_dialog.h"
 	#include "../../Library/linux_dialog_host.h"
+	#include <dopus/linux_frames.h>
 #endif
 
 #ifdef DOPUS_AXRT
@@ -69,17 +70,15 @@ static BOOL diskinfo_native(diskinfo_data *data, IPCData *ipc, IPCData *main_ipc
 										   .maximum = 100,
 										   .number = data->native_used_percent};
 	const char *buttons[] = {GetString(locale, MSG_OK), GetString(locale, MSG_CANCEL), "_Help"};
-	char fonts[4];
-	const struct DialogForm form = {
-		.title = data->title,
-		.buttons = buttons,
-		.fields = fields,
-		.button_count = main_ipc ? 3 : 2,
-		.field_count = count,
-		.default_button = 0,
-		.cancel_button = 1,
-		.changes_only = TRUE,
-		.latin2 = GetVar("dopus/LinuxFonts", fonts, sizeof(fonts), GVF_GLOBAL_ONLY) > 0 && fonts[0] == '1'};
+	const struct DialogForm form = {.title = data->title,
+									.buttons = buttons,
+									.fields = fields,
+									.button_count = main_ipc ? 3 : 2,
+									.field_count = count,
+									.default_button = 0,
+									.cancel_button = 1,
+									.changes_only = TRUE,
+									.latin2 = linux_fonts_on()};
 	BOOL handled = FALSE, reopen;
 	do
 	{

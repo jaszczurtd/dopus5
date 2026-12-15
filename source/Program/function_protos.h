@@ -50,6 +50,7 @@ DOPUS_FUNC(function_leaveout);
 DOPUS_FUNC(function_runprog);
 #ifdef DOPUS_AXRT
 DOPUS_FUNC(function_linux);
+DOPUS_FUNC(function_paste_clipboard);
 #endif
 DOPUS_FUNC(function_addicon);
 DOPUS_FUNC(function_search);

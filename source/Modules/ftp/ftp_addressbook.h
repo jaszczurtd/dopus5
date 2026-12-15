@@ -138,6 +138,10 @@ struct display_globals
 	WORD dg_edit_count;	 // number of sites being edited
 
 	TimerHandle *dg_timer;
+#ifdef DOPUS_AXRT
+	TimerHandle *dg_native_timer;
+	const char *dg_native_file;
+#endif
 
 	ULONG dg_old_winflags;	// Saved flags
 	ULONG dg_old_idcmp;		// Saved IDCMP
@@ -157,6 +161,9 @@ struct display_globals
 
 struct window_params
 {
+#ifdef DOPUS_AXRT
+	struct FtpNative *wp_native;
+#endif
 	Att_Node *wp_node;					   // ptr to node in dg_wp_list
 	struct window_params *wp_parentwp;	   // parent window_params
 	struct display_globals *wp_dg;		   // back pointer to global
@@ -185,6 +192,7 @@ struct window_params
 	IPCData *wp_extask_ipc;	 // ipc of any spawned format requesters
 							 // so we can kill it if we need to
 
+	struct SignalSemaphore wp_extask_guard;		 // guards the format IPC pointer
 	struct SignalSemaphore wp_extask_semaphore;	 // set for external tasks attached to any config window
 												 // to allow orderly aborts of main process
 };

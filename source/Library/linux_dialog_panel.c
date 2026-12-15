@@ -15,7 +15,7 @@ typedef struct
 	unsigned int count, revision, foreground, background;
 	guint shape_idle;
 	int kind, columns, font_pixels;
-	gboolean button_colours, flat_buttons;
+	gboolean button_colours, flat_buttons, fitted;
 	char *icon, *file;
 } Panel;
 
@@ -461,23 +461,52 @@ static void bank_style(GtkWidget *button, Panel *p)
 	g_object_unref(provider);
 }
 
-static void bank_fit_initial_height(Panel *p)
+static void bank_fit(Panel *p)
 {
 	GtkWindow *window = GTK_WINDOW(p->window);
 	GdkDisplay *display = gtk_widget_get_display(p->window);
 	GdkRectangle workarea;
-	int x, y, width, height, wanted, header_height;
+	GtkRequisition grid, header;
+	int x, y, width, height;
 
 	gtk_window_get_position(window, &x, &y);
 	GdkMonitor *monitor = gdk_display_get_monitor_at_point(display, x, y);
 	if (!monitor)
 		return;
+
 	gdk_monitor_get_workarea(monitor, &workarea);
 	gtk_widget_show_all(p->grid);
-	gtk_widget_get_preferred_height(p->grid, NULL, &wanted);
-	gtk_widget_get_preferred_height(p->header, NULL, &header_height);
-	gtk_window_get_default_size(window, &width, &height);
-	gtk_window_set_default_size(window, width, MIN(MAX(height, wanted + header_height), workarea.height));
+	gtk_widget_get_preferred_size(p->grid, NULL, &grid);
+	gtk_widget_get_preferred_size(p->header, NULL, &header);
+	gboolean fits = MAX(grid.width, header.width) <= workarea.width && grid.height + header.height <= workarea.height;
+	GtkPolicyType policy = fits ? GTK_POLICY_NEVER : GTK_POLICY_AUTOMATIC;
+	gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(p->scroll), policy, policy);
+
+	gboolean mapped = gtk_widget_get_mapped(p->window);
+	if (mapped)
+		gtk_window_get_size(window, &width, &height);
+	else
+		gtk_window_get_default_size(window, &width, &height);
+
+	int wanted_width = MIN(MAX(width, MAX(grid.width, header.width)), workarea.width);
+	int wanted_height = MIN(MAX(height, grid.height + header.height), workarea.height);
+
+	if (!fits)
+		wanted_width = width;
+	if (!mapped)
+		gtk_window_set_default_size(window, wanted_width, wanted_height);
+	else if (fits && (wanted_width > width || wanted_height > height))
+		gtk_window_resize(window, wanted_width, wanted_height);
+
+	// A saved position near an edge must leave the entire bank accessible.
+	if (fits && (!p->fitted || wanted_width > width || wanted_height > height))
+	{
+		int left = CLAMP(x, workarea.x, workarea.x + workarea.width - wanted_width);
+		int top = CLAMP(y, workarea.y, workarea.y + workarea.height - wanted_height);
+		if (left != x || top != y)
+			gtk_window_move(window, left, top);
+	}
+	p->fitted = fits;
 }
 
 GtkWidget *dialog_panel_build(const struct DialogPanel *request)
@@ -588,8 +617,7 @@ void dialog_panel_update(GtkWidget *window, const char *line, char *(*utf8)(cons
 		if (!p->model)
 		{
 			gtk_widget_show_all(p->header);
-			if (!gtk_widget_get_mapped(window))
-				bank_fit_initial_height(p);
+			bank_fit(p);
 			bank_queue_shape(p);
 		}
 		gtk_widget_show_all(window);

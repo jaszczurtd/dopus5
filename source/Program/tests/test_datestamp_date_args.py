@@ -37,7 +37,7 @@ class DateStampDateArgumentTests(unittest.TestCase):
 
         self.assertIn("*arg == '\"'", helper)
         self.assertIn("*arg == '\\''", helper)
-        self.assertRegex(helper, r"while \(\*arg && isspace\(\*arg\)\)")
+        self.assertRegex(helper, r"while \(\*arg && isspace\(\(unsigned char\)\*arg\)\)")
         self.assertRegex(helper, r"return \(end == arg\);")
 
 

@@ -10,6 +10,7 @@
 #include "linux_launch.h"
 #include "linux_filechooser.h"
 #include "../Library/linux_dialog_host.h"
+#include <dopus/linux_frames.h>
 #include "../Library/linux_filechooser_protocol.h"
 #include <dopus/linux_filechooser.h>
 #include <dopus/path_size.h>
@@ -151,7 +152,6 @@ static BOOL chooser_paths(const struct AxrtFileChooser *request, char *program, 
 int session_filechooser(const struct AxrtFileChooser *request)
 {
 	struct ChooserBuffers *buffers;
-	char var[4];
 	struct Selection selection = {0};
 	struct DialogChooser choice = {0};
 	DialogHost *dialog;
@@ -174,7 +174,7 @@ int session_filechooser(const struct AxrtFileChooser *request)
 	choice.initial = buffers->initial;
 	choice.pattern = buffers->pattern;
 	choice.parent = (IPTR)request->window;
-	choice.latin2 = GetVar("dopus/LinuxFonts", var, sizeof(var), GVF_GLOBAL_ONLY) > 0 && var[0] == '1';
+	choice.latin2 = linux_fonts_on();
 	choice.mode = (request->flags2 & FRF_DRAWERSONLY)  ? DIALOG_CHOOSER_FOLDER
 				  : (request->flags1 & FRF_DOSAVEMODE) ? DIALOG_CHOOSER_SAVE
 													   : DIALOG_CHOOSER_OPEN;

@@ -28,6 +28,7 @@ For more information on Directory Opus for Windows please see:
 	#include "../Library/linux_dialog.h"
 	#include "../Library/linux_dialog_host.h"
 	#include "../Library/linux_window_host.h"
+	#include <dopus/linux_frames.h>
 #endif
 
 // Match a key press against a function
@@ -330,10 +331,10 @@ static BOOL keyfinder_result(DialogHost *dialog, IX *ix, Att_List *lines)
 static BOOL keyfinder_native(IPCData *ipc, Att_List *lines)
 {
 	IX ix;
-	char program[512], fonts[4], key[321];
+	char program[512], key[321];
 	if (!linux_dialog_program(program, sizeof(program)))
 		return FALSE;
-	BOOL latin2 = GetVar("dopus/LinuxFonts", fonts, sizeof(fonts), GVF_GLOBAL_ONLY) > 0 && fonts[0] == '1';
+	BOOL latin2 = linux_fonts_on();
 	DialogHost *dialog = dialoghost_keyfinder(program,
 											  GetString(&locale, MSG_KEYFINDER_TITLE),
 											  GetString(&locale, MSG_KEYFINDER_KEY),

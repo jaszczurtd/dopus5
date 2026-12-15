@@ -25,6 +25,7 @@ For more information on Directory Opus for Windows please see:
 #ifdef DOPUS_AXRT
 	#include "../../Library/linux_dialog.h"
 	#include "../../Library/linux_dialog_host.h"
+	#include <dopus/linux_frames.h>
 #endif
 
 //#define MAKE_MESSAGE
@@ -103,16 +104,14 @@ static BOOL show_linux_about(struct List *files, IPCData *ipc)
 	}
 	*dest = 0;
 	get_message(&data);
-	char fonts[4];
-	const struct DialogAbout about = {
-		"About Linux Opus",
-		info,
-		data.message,
-		(const unsigned char *)logo_image,
-		logo_width,
-		logo_height,
-		logo_frames,
-		GetVar("dopus/LinuxFonts", fonts, sizeof(fonts), GVF_GLOBAL_ONLY) > 0 && fonts[0] == '1'};
+	const struct DialogAbout about = {"About Linux Opus",
+									  info,
+									  data.message,
+									  (const unsigned char *)logo_image,
+									  logo_width,
+									  logo_height,
+									  logo_frames,
+									  linux_fonts_on()};
 	dialog = dialoghost_about(program, &about);
 	if (!dialog)
 		done = TRUE;

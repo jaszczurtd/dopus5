@@ -5,6 +5,7 @@
 #include <proto/dopus5.h>
 #include "linux_dialog.h"
 #include "linux_dialog_host.h"
+#include <dopus/linux_frames.h>
 
 #define FORM_LABELS_MAX 16
 #define FORM_LABEL_SIZE 64
@@ -50,10 +51,10 @@ static DialogHost *form_message(const char *program, const struct DialogForm *fo
 
 DialogHost *linux_dialog_form_start(struct DialogForm *form, struct DialogFormRead *state)
 {
-	char program[512], fonts[4];
+	char program[512];
 	if (!linux_dialog_program(program, sizeof(program)))
 		return NULL;
-	form->latin2 = GetVar("dopus/LinuxFonts", fonts, sizeof(fonts), GVF_GLOBAL_ONLY) > 0 && fonts[0] == '1';
+	form->latin2 = linux_fonts_on();
 	*state = (struct DialogFormRead){.fields = form->field_count, .buttons = form->button_count};
 	return form->field_count ? dialoghost_form(program, form) : form_message(program, form);
 }

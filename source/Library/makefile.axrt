@@ -21,13 +21,14 @@ all : $(HELPER) $(DESTDIR)/dopus-thumbnail
 X11_KEYMAP := ../../third_party/AxRuntime/arch/all-hosted/hidd/x11
 RAW_KEYS := ../../third_party/AxRuntime/rom/devs/keyboard
 $(HELPER) : linux_dialog_helper.c linux_dialog_viewer.c linux_dialog_viewer.h linux_dialog_panel.c linux_dialog_panel.h linux_dialog_key.c linux_dialog_key.h linux_dialog_host.h linux_filechooser_protocol.h \
+            linux_dialog_console.c linux_dialog_console.h \
             linux_font_writer.c linux_font_writer.h \
             linux_scrollbar_theme.c linux_scrollbar_theme.h \
             $(X11_KEYMAP)/x11_keytable_default.c $(X11_KEYMAP)/x11_keytable-en_gb.c $(X11_KEYMAP)/x11_keytable.h \
             $(RAW_KEYS)/abstractkeycodes.h
 	@mkdir -p $(DESTDIR)
 	@echo ">>>>>Compiling $<"
-	@gcc -O2 -g -Wall -Wextra -I$(X11_KEYMAP) -I$(RAW_KEYS) -o $@ $< linux_dialog_key.c linux_dialog_viewer.c linux_dialog_panel.c linux_font_writer.c linux_scrollbar_theme.c \
+	@gcc -O2 -g -Wall -Wextra -I$(X11_KEYMAP) -I$(RAW_KEYS) -o $@ $< linux_dialog_key.c linux_dialog_viewer.c linux_dialog_panel.c linux_dialog_console.c linux_font_writer.c linux_scrollbar_theme.c \
 		$$(pkg-config --cflags --libs gtk+-3.0 x11 xext fontconfig) -lm
 
 $(DESTDIR)/dopus-thumbnail : linux_thumbnail.c

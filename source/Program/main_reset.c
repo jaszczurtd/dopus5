@@ -249,7 +249,7 @@ void main_handle_reset(ULONG *flags, APTR data)
 
 		// Load new menu
 		else
-			GUI->user_menu = OpenButtonBank(environment->user_menu_path);
+			GUI->user_menu = display_open_user_menu(environment->user_menu_path);
 
 		// Unlock menu
 		FreeSemaphore(&GUI->user_menu_lock);

@@ -278,7 +278,7 @@ endif
 	@$(COPY) ../documents/*.guide $(RELEASE_ROOT)/Help
 	@$(COPY) ../THIRD_PARTY_NOTICES.md $(RELEASE_ROOT)/Help
 ifeq ($(log), yes)
-	@$(COPY) ../ChangeLog $(RELEASE_ROOT)
+	@$(COPY) ../doc/ChangeLog $(RELEASE_ROOT)
 endif
 	@sed 's/@BUILD@/$(NAME)/' "../archive/installer/Install DOpus5" > "$(RELEASE_DIR)/Install DOpus5"
 	@$(COPY) "../archive/installer/Install DOpus5.info" $(RELEASE_DIR)

@@ -39,6 +39,7 @@ For more information on Directory Opus for Windows please see:
 	#include <dopus/linux_mounts.h>
 	#include "../../Library/linux_dialog.h"
 	#include "../../Library/linux_dialog_host.h"
+	#include <dopus/linux_frames.h>
 #endif
 
 #if defined(__MORPHOS__)
@@ -2207,7 +2208,7 @@ static short icon_info_native(icon_data *data, char *name, struct Node *next)
 {
 	enum { BUTTON_OK, BUTTON_SKIP, BUTTON_CANCEL };
 	const char *buttons[] = {"_OK", "_Skip", "_Cancel"};
-	char program[512], fonts[4], *host, *buf, *title;
+	char program[512], *host, *buf, *title;
 	struct DialogField fields[16];
 	struct IconHostInfo *info;
 	int count = 0, access, idle;
@@ -2263,7 +2264,7 @@ static short icon_info_native(icon_data *data, char *name, struct Node *next)
 			.choices = native_access};
 
 	snprintf(title, ICONHOST_PATH, "Information: %s", info->name);
-	latin2 = GetVar("dopus/LinuxFonts", fonts, sizeof(fonts), GVF_GLOBAL_ONLY) > 0 && fonts[0] == '1';
+	latin2 = linux_fonts_on();
 	{
 		// Skip only when another file follows; Cancel then stops them all
 		const char *shown_buttons[] = {buttons[BUTTON_OK], buttons[BUTTON_SKIP], buttons[BUTTON_CANCEL]};

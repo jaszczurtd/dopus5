@@ -97,7 +97,7 @@ DOPUS_FUNC(function_cli)
 	char ch;
 	CommandList *last_cmd = 0;
 	struct eliza_data *edata;
-	short eliza_state = 0;
+	short eliza_state = ELIZA_NONE;
 
 	// Output filename
 	cli_build_window_name(handle->temp_buffer, sizeof(handle->temp_buffer));
@@ -124,9 +124,7 @@ DOPUS_FUNC(function_cli)
 	}
 
 	// Output information
-	print_string(
-		"\nDirectory Opus 5 Command Line Interpreter v0.04\n"
-		"© Copyright 1998 by Jonathan Potter\n\n");
+	print_string(ELIZA_CLI_BANNER("©"));
 	print_string(GetString(&locale, MSG_CLI_TYPE_HELP));
 
 	// Output prompt string
@@ -134,7 +132,7 @@ DOPUS_FUNC(function_cli)
 
 	// Initialise Eliza
 	if ((edata = AllocVec(sizeof(struct eliza_data), MEMF_CLEAR)) && init_eliza(edata))
-		eliza_state = 1;
+		eliza_state = ELIZA_ASLEEP;
 
 	// Wait for characters
 	while (1)
@@ -226,28 +224,10 @@ DOPUS_FUNC(function_cli)
 				if (stricmp(handle->work_buffer, "quit") == 0)
 					break;
 
-				// Fun
-				if (stricmp(handle->work_buffer, "joshua") == 0)
+				// Fun, or Eliza (in eliza mode, or going into it)?
+				if (eliza_cli_line(edata, &eliza_state, handle->work_buffer))
 				{
-					print_string("Greetings Professor Falken.\n");
-				}
-
-				// In eliza mode?
-				else if (eliza_state == 2)
-				{
-					// Pass the line to Eliza
-					if (!eliza_line(edata, handle->work_buffer))
-					{
-						// Not in eliza any more
-						eliza_state = 1;
-					}
-				}
-
-				// Otherwise, go into Eliza?
-				else if (eliza_state == 1 && stricmp(handle->work_buffer, "help me eliza!") == 0)
-				{
-					print_string("How can I help you?\n\n");
-					eliza_state = 2;
+					// Answered
 				}
 
 				// Help?

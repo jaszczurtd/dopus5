@@ -1080,6 +1080,7 @@ if want gui; then
         gui_test "$log" gui-scenario.sh
         gui_test "$log" gui-replace.sh
         gui_test "$log" gui-dialog.sh
+        gui_test "$log" gui-rename.sh
         gui_test "$log" gui-stress.sh
         gui_test "$log" gui-mimeicons.sh
         gui_test "$log" gui-copy-stress.sh "$copy_rounds"
@@ -1092,6 +1093,7 @@ if want gui; then
         gui_test "$log" gui-images.sh
         gui_test "$log" gui-gone.sh
         gui_test "$log" gui-execute.sh
+        gui_test "$log" gui-eliza.sh
         gui_test "$log" gui-menus.sh
         gui_test "$log" gui-resize.sh
         gui_test "$log" gui-wrap.sh
@@ -1113,8 +1115,10 @@ if want gui; then
         # saves the environment
         gui_test "$log" gui-environment.sh
         gui_test "$log" gui-banks.sh
+        gui_test "$log" gui-ftp.sh
         gui_test "$log" gui-scripts.sh
         # closes the listers of the other tests: last
+        gui_test "$log" gui-clipboard.sh
         gui_test "$log" gui-dual.sh
         stop_dopus gui 120
     else

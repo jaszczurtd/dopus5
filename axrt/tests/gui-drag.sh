@@ -96,31 +96,6 @@ if [[ -n ${CLIPBOARD_PEER:-} ]]; then
     printf 'second\n' > "$P/in-two/subfolder/nested.txt"
     printf 'third\n' > "$P/in-two/to move.txt"
 
-    paste_last_item() (
-        local kind=$1 before menu WINDOW X Y WIDTH HEIGHT bottom=9
-        before=$(windows_now)
-        if [[ $kind == popup ]]; then
-            read -r WINDOW X Y WIDTH HEIGHT <<< "$(lister_window left)"
-            xd mousemove $((X + WIDTH / 2)) $((Y + HEIGHT / 2)); pause 0.3; xd mousedown 3
-        else
-            screen_menu 245
-            bottom=22
-        fi
-        trap 'xd mouseup 3' EXIT
-        menu_visible() {
-            # The screen menu opens a second window for the strip of titles.
-            for menu in $(new_windows "$before"); do
-                eval "$(window_shell "$menu")"
-                if [[ $kind == popup ]] || ((HEIGHT > 35)); then
-                    return 0
-                fi
-            done
-            return 1
-        }
-        wait_until "$(scaled 8)" menu_visible || return 1
-        xd mousemove $((X + WIDTH / 2)) $((Y + HEIGHT - bottom)); pause 0.5
-    )
-
     setpath left "$(aros_path "$P/context")/"
     wait_screen "$(scaled 15)" 1
     timeout 60 "$CLIPBOARD_PEER" write-type x-special/gnome-copied-files \

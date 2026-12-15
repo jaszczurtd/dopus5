@@ -271,6 +271,7 @@ enum {
 	MENU_LISTER_COPY_PATH,
 	MAINCMD_THUMBNAILS_READY,
 	MENU_PASTE_CLIPBOARD,
+	MENU_ELIZA,	 // Linux: the CLI's Eliza in a console (misc_proc)
 #endif
 
 	MENU_OPEN_WITH_BASE = 7900,

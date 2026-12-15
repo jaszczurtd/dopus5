@@ -114,7 +114,7 @@ covers the full matrix on PR.
 - One logical change per PR. Keep the diff focused and easy to review.
 - Reference the issue you're addressing in the PR body (e.g. "Resolves
   #42").
-- Add a `ChangeLog` entry at the top of the file in the existing format:
+- Add a `doc/ChangeLog` entry at the top of the file in the existing format:
 
   ```
   [dopus5 next] <short headline>

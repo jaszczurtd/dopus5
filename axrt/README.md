@@ -373,11 +373,19 @@ at the right end to edit that bank in the classic layout. Right-click the
 grip or press Shift+F10 to open the Actions menu. Bank buttons keep their
 configured colours and have raised edges that reverse when pressed.
 **Borderless buttons** removes the edges. Empty cells show the desktop.
+A compact bank grows to fit its labels and rows. If the full bank fits
+within the monitor work area, it opens without scrollbars.
 A button can run its function on several dropped files
 from one directory. Drop files from different directories separately.
 An icon group accepts local files as shortcuts and opens them with a double-click.
 Its Actions menu can snapshot the window or remove selected shortcuts.
 **Arrange Icons** brings up the classic group layout for manual placement.
+
+The FTP address book, connection and site forms, default and custom options,
+lister format, and permissions editor open in GTK. The **Address book action**
+list includes import, export, sorting, moving or duplicating a site, and
+connecting in the source lister. Dragging FTP sites onto the desktop or
+into editors is available in the classic address book.
 
 The Environment editor opens at 900 by 700 pixels, or smaller to fit within
 90% of the monitor's work area. Its page list holds groups: Lister,
@@ -506,6 +514,12 @@ For the main menu, activate an empty area of the DOpus backdrop and hold the
 right mouse button. Select **Opus > Execute Command** to run an internal
 command prefixed with `+`.
 
+Type `help me eliza!` in Execute Command and Eliza, the psychotherapist
+hidden in the CLI of Directory Opus 5, answers in a console window of her
+own. Type after the `>` prompt and press Enter. She stops talking when you
+tell her to shut up, `help me eliza!` wakes her again and `quit` closes the
+console.
+
 A double-click on a file that no DOpus filetype claims opens it the way a
 Linux file manager does: a Linux program, or a script starting with `#!`,
 that you may run starts as a Linux process in the file's drawer; anything
@@ -555,6 +569,12 @@ drag-and-drop filetype settings.
 After copying or cutting files in a Linux file manager, choose **Paste from
 Clipboard** at the bottom of the **User Menu** or the lister's background
 menu. Linux Opus copies or moves the files into the current lister's folder.
+An image on the clipboard, such as a screenshot copied in the desktop's
+screenshot tool, becomes a new PNG file there: `Clipboard.png`, then
+`Clipboard-2.png` and so on, never over an existing file. With no lister
+open, the User Menu pastes into the desktop folder. The entry is an
+ordinary one of the User Menu, after a separator: **Settings > User
+Menus** shows it, and once you remove it and save the menu it stays away.
 
 Hotkeys of the hotkey bank marked global work while another program has
 the focus, if they use Control, Alt or Amiga (the Super key); a key
@@ -814,12 +834,24 @@ pager, while an Intuition menu stays a dock.
   arrive unchanged, nothing may run from them), User Menu Pack tar.gz on
   the same files and NewShell. The terminal is a recording
   `x-terminal-emulator` first in `PATH` that runs the command it gets.
+  `gui-eliza.sh` types `help me eliza!` in Execute Command and talks to
+  Eliza in her console, reading its whole text through the clipboard: her
+  greeting, answers with the rest of a line, a keyword found after a line
+  of punctuation only, `joshua`, the end of eliza mode, a second Execute
+  Command that keeps one console, and `quit`.
   The icon test also checks that a long name breaks into lines under its
   icon.
   `gui-drag.sh` drags a file into the other lister, onto a
   Linux program's window and from a Linux program onto a lister; the Linux
   side is `tests/xdnd-peer.c`, a host program that acts as XDND target (an
   ordinary window, framed under a window manager) or source.
+  `gui-clipboard.sh`, before the last test, puts a PNG picture on the
+  clipboard with `tests/clipboard-peer.c` and pastes it with the lister's
+  background menu and the User Menu: the files must have its pixels and
+  alpha, the second one a new name. A copied file pastes through the User
+  Menu too, and with all listers closed the picture goes to the desktop
+  folder. Save As of the User Menus editor must write the entry last,
+  after a separator.
   `gui-hotkey.sh` presses a global hotkey while `xlogo` has the focus (the
   run directory gets one global hotkey: the first button of the default
   hotkey bank, Shift+Alt+R); `xev` on the `xlogo` window shows that a plain

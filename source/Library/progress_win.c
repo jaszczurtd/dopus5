@@ -243,10 +243,10 @@ static BOOL progress_host_draw(ProgressWindow *prog)
 
 static BOOL progress_host_open(ProgressWindow *prog)
 {
-	char program[512], fonts[4];
+	char program[512];
 	ULONG flags = DOPUS_ATOMIC_LOAD(prog->pw_Flags);
 	BOOL cancel = (prog->pw_SigTask || flags & PWF_ABORT) && !(flags & PWF_NOABORT);
-	BOOL latin2 = GetVar("dopus/LinuxFonts", fonts, sizeof(fonts), GVF_GLOBAL_ONLY) > 0 && fonts[0] == '1';
+	BOOL latin2 = linux_fonts_on();
 
 	if (prog->pw_Host)
 	{

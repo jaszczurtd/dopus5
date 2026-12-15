@@ -37,7 +37,7 @@ makefile.tests test", "smoke-tested under WinUAE 4.10.x", etc. -->
 ## Checklist
 
 - [ ] CI is green (or expected failures are explained).
-- [ ] `ChangeLog` updated with a `[dopus5 next]` entry.
+- [ ] `doc/ChangeLog` updated with a `[dopus5 next]` entry.
 - [ ] `documents/DOpus5.guide` updated and `@$VER` bumped if user-visible
       behaviour changed.
 - [ ] Relevant `*_REVISION` in `source/Include/dopus/version.h` bumped if

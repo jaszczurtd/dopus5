@@ -276,9 +276,88 @@ static void bcheck(ObjectList *objlist, short gadgetid)
 	}
 }
 
+#ifdef DOPUS_AXRT
+	#include "../../Library/linux_dialog.h"
+	#include "../../Library/linux_dialog_host.h"
+
+static int native_protection(struct protectgui_msg *pm)
+{
+	enum { NATIVE_PROTECT_ABORT, NATIVE_PROTECT_SKIP, NATIVE_PROTECT_APPLY, NATIVE_PROTECT_APPLY_ALL };
+	const char *const buttons[] = {"_Abort", "_Skip", "_OK", "Apply to _All"};
+	const char *const groups[] = {"Owner", "Group", "Other"};
+	const char *const names[] = {"Read", "Write", "Execute"};
+	const char *const all_choices[] = {"Use individual permissions", "Set for all", "Clear for all"};
+	const ULONG all_bits[] = {0444, 0222, 0111};
+	const char *const set[] = {"Leave set", "Set", "Clear"};
+	const char *const clear[] = {"Leave clear", "Set", "Clear"};
+	struct DialogField fields[12];
+	char answers[12][4];
+	char *values[12];
+	size_t capacities[12];
+
+	for (int i = 0; i < 12; ++i)
+	{
+		BOOL all_users = i >= 9;
+		ULONG bit = all_users ? all_bits[i % 3] : 0400 >> i;
+		fields[i] = (struct DialogField){
+			.page = all_users ? "All users" : groups[i / 3],
+			.label = names[i % 3],
+			.kind = DIALOG_FIELD_COMBO,
+			.maximum = 2,
+			.choices = all_users			  ? all_choices
+					   : pm->pm_current & bit ? set
+											  : clear,
+			.number = all_users					  ? 0
+					  : (pm->pm_set_mask & bit)	  ? 1
+					  : (pm->pm_clear_mask & bit) ? 2
+												  : 0,
+		};
+		values[i] = answers[i];
+		capacities[i] = sizeof(answers[i]);
+	}
+
+	struct DialogForm form = {
+		.title = GetString(locale, MSG_SELECT_PROTECTION_BITS),
+		.message = FilePart(pm->pm_name),
+		.parent = (IPTR)pm->pm_window,
+		.modal = pm->pm_window != NULL,
+		.buttons = buttons,
+		.button_count = sizeof(buttons) / sizeof(*buttons),
+		.default_button = NATIVE_PROTECT_APPLY,
+		.cancel_button = NATIVE_PROTECT_ABORT,
+		.fields = fields,
+		.field_count = sizeof(fields) / sizeof(*fields),
+	};
+	int action = linux_dialog_ipc_form(NULL, &form, values, capacities);
+	if (action < 0)
+		return action == LINUX_DIALOG_INTERRUPTED ? -1 : -2;
+	if (action == NATIVE_PROTECT_ABORT)
+		return -1;
+	if (action == NATIVE_PROTECT_SKIP)
+		return 0;
+
+	pm->pm_set_mask = pm->pm_clear_mask = 0;
+	for (int i = 0; i < 9; ++i)
+	{
+		char all_users = answers[9 + i % 3][0];
+		char change = all_users != '0' ? all_users : answers[i][0];
+		if (change == '1')
+			pm->pm_set_mask |= 0400 >> i;
+		else if (change == '2')
+			pm->pm_clear_mask |= 0400 >> i;
+	}
+	return action == NATIVE_PROTECT_APPLY_ALL ? 2 : 1;
+}
+#endif
+
 // Get protection
 int function_change_get_protect(struct opusftp_globals *og, struct protectgui_msg *pm)
 {
+#ifdef DOPUS_AXRT
+	int result = native_protection(pm);
+	if (result != -2)
+		return result;
+#endif
 	NewConfigWindow new_win;
 	struct Window *window;
 	ObjectList *objlist;

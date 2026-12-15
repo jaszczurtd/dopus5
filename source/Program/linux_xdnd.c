@@ -20,6 +20,8 @@ modify it under the terms of the AROS Public License version 1.1.
 #include "linux_launch.h"
 #include "linux_xdnd.h"
 #include "linux_xdnd_host.h"
+#include "../Library/linux_dialog.h"
+#include "../Library/linux_dialog_host.h"
 
 #define XDND_PATH_LEN 1024
 
@@ -157,7 +159,7 @@ typedef struct
 char *linux_paste_destination(Lister *lister)
 {
 	if (!lister)
-		return (environment->env->env_flags & ENVF_DESKTOP_FOLDER) ? environment->env->desktop_location : NULL;
+		return environment->env->desktop_location;
 
 	DirBuffer *buffer = lister->cur_buffer;
 	if (lister->flags & (LISTERF_BUSY | LISTERF_LOCK) || !(buffer->flags & DWF_VALID) ||
@@ -205,7 +207,20 @@ static void clipboard_add_file(const char *path, int directory, int link, void *
 	}
 }
 
-void linux_paste_files(Lister *lister)
+// An image in the clipboard (a screenshot) goes to dest as a new PNG file
+static BOOL paste_clipboard_image(const char *dest)
+{
+	char *paths = AllocVec(DOPUS_PATH_SIZE * 2, 0);
+	if (!paths)
+		return FALSE;
+	char *program = paths + DOPUS_PATH_SIZE;
+	BOOL saved = linux_host_path(dest, paths, DOPUS_PATH_SIZE) && linux_dialog_program(program, DOPUS_PATH_SIZE) &&
+				 dialoghost_save_clipboard_image(program, paths);
+	FreeVec(paths);
+	return saved;
+}
+
+void linux_paste_clipboard(Lister *lister)
 {
 	ClipboardPaste paste = {0};
 	char *dest = linux_paste_destination(lister);
@@ -233,10 +248,26 @@ void linux_paste_files(Lister *lister)
 									   NULL);
 			paste.args = NULL;
 		}
+		else if (move < 0 && (launched = paste_clipboard_image(dest)) && !lister &&
+				 environment->env->env_flags & ENVF_DESKTOP_FOLDER)
+			misc_startup("dopus_desktop_update", MENU_UPDATE_DESKTOP, GUI->window, 0, TRUE);
 	}
 	UnLock(paste.destination);
 	FreeVec(paste.name);
 	FreeArgArray(paste.args);
 	if (!launched)
 		DisplayBeep(GUI->screen_pointer);
+}
+
+DOPUS_FUNC(function_paste_clipboard)
+{
+	Lister *lister;
+	lock_listlock(&GUI->lister_list, FALSE);
+	lister = lister_view_target();
+	if (lister)
+		IPC_Command(lister->ipc, LISTER_DO_FUNCTION, 0, (APTR)MENU_PASTE_CLIPBOARD, 0, 0);
+	unlock_listlock(&GUI->lister_list);
+	if (!lister)
+		linux_paste_clipboard(NULL);
+	return 1;
 }

@@ -21,7 +21,7 @@ class DuplicateDatestampTests(unittest.TestCase):
 
         self.assertRegex(
             function_data_c,
-            r'(?s)FUNC_CLONE,\s*"Duplicate".*?function_copy,',
+            r'FUNC_CLONE,\s*"Duplicate",[^{}]*\{function_copy\},',
         )
 
         copy_setup = re.search(

@@ -807,7 +807,7 @@ int lister_do_function(Lister *lister, IPTR func)
 
 #ifdef DOPUS_AXRT
 	case MENU_PASTE_CLIPBOARD:
-		linux_paste_files(lister);
+		linux_paste_clipboard(lister);
 		break;
 #endif
 

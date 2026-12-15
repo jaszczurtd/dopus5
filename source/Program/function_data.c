@@ -22,6 +22,9 @@ For more information on Directory Opus for Windows please see:
 */
 
 #include "dopus.h"
+#ifdef DOPUS_AXRT
+	#include "linux_xdnd.h"
+#endif
 
 // List of Internal commands
 CommandList commandlist_internal[] = {
@@ -343,6 +346,10 @@ CommandList commandlist_internal[] = {
 	 {function_parent},
 	 0,
 	 0},
+
+#ifdef DOPUS_AXRT
+	{{0, 0}, FUNC_PASTE_CLIPBOARD, DOPUS_PASTE_COMMAND, MSG_PASTE_CLIPBOARD, 0, {function_paste_clipboard}, 0, 0},
+#endif
 
 	{{0, 0},
 	 FUNC_PLAY,

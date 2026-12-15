@@ -531,7 +531,7 @@ int xdndhost_clipboard_files(ClipboardFile add, void *data)
 	size_t type;
 
 	if (pthread_once(&x_once, x_load) != 0 || !x_loaded || !(display = x.OpenDisplay(NULL)))
-		return 0;
+		return -1;
 
 	Atom selection = x.InternAtom(display, "CLIPBOARD", False);
 	if (x.GetSelectionOwner(display, selection) != None)
@@ -549,7 +549,7 @@ int xdndhost_clipboard_files(ClipboardFile add, void *data)
 	}
 	x.CloseDisplay(display);
 	if (!list)
-		return 0;
+		return -1;
 
 	next = list;
 	if (type < sizeof(types) / sizeof(types[0]) - 1)

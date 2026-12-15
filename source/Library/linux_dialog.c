@@ -27,18 +27,12 @@ modify it under the terms of the AROS Public License version 1.1.
 #include "linux_dialog.h"
 #include "linux_dialog_host.h"
 #include "linux_filechooser_protocol.h"
+#include <dopus/linux_frames.h>
 
 #define DIALOG_POLL_MS 50
 // Time the helper gets to put the dialog on the screen
 #define DIALOG_SHOW_LIMIT_MS 5000
 #define DIALOG_MAX_BUTTONS 16
-
-static BOOL env_on(const char *name)
-{
-	char var[4];
-
-	return GetVar((STRPTR)name, var, sizeof(var), GVF_GLOBAL_ONLY) > 0 && var[0] == '1';
-}
 
 static BOOL dialog_suits(struct DOpusSimpleRequest *simple)
 {
@@ -88,7 +82,7 @@ BOOL linux_dialog_request(struct Window *parent, struct DOpusSimpleRequest *simp
 	// (an Intuition requester in it, as SetWindowBusy() puts there)
 	window = (parent && !(simple->flags & SRF_SCREEN_PARENT)) ? parent : 0;
 	modal = window && DOPUS_ATOMIC_LOAD(window->FirstRequest);
-	latin2 = env_on("dopus/LinuxFonts");
+	latin2 = linux_fonts_on();
 
 	// Waits for what the requester of Intuition waits for
 	if (simple->flags & SRF_IPC && simple->ipc)

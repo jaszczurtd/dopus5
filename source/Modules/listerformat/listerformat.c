@@ -53,10 +53,12 @@ static int native_lister_format(IPCData *ipc,
 								struct Window *parent,
 								ListFormat *format,
 								ListFormat *defaults,
-								BOOL save)
+								const ListFormat *ftp_defaults,
+								BOOL save,
+								BOOL ftp)
 {
 	enum { SORT = DISPLAY_LAST, SEPARATION, REVERSE, ICONS, HIDDEN, GAUGE, INHERIT, SHOW, HIDE, FIELDS };
-	enum { CANCEL, USE, SAVE, DEFAULTS, SET_DEFAULTS };
+	enum { CANCEL, USE, SAVE, DEFAULTS, SET_DEFAULTS, FTP_DEFAULTS };
 	static const short column_names[DISPLAY_LAST] = {
 		[DISPLAY_NAME] = MSG_LISTER_LIST_FILENAME,
 		[DISPLAY_SIZE] = MSG_LISTER_LIST_FILESIZE,
@@ -72,8 +74,26 @@ static int native_lister_format(IPCData *ipc,
 	static const ULONG flags[] = {LFORMATF_REJECT_ICONS, LFORMATF_HIDDEN_BIT, LFORMATF_GAUGE, LFORMATF_INHERIT};
 	static const char *const checks[] = {
 		"Hide .info files", "Respect the hidden bit", "Free space gauge", "Inherit format"};
-	const char *const buttons[] = {"_Cancel", "_Use", "_Save", "_Defaults", "Set as De_fault"};
-	const char *const small_buttons[] = {"_Cancel", "_Use", "_Defaults", "Set as De_fault"};
+	const char *buttons[6] = {"_Cancel", "_Use"};
+	int actions[6] = {CANCEL, USE};
+	int button_count = 2;
+	if (save)
+	{
+		buttons[button_count] = "_Save";
+		actions[button_count++] = SAVE;
+	}
+	if (defaults)
+	{
+		buttons[button_count] = "_Defaults";
+		actions[button_count++] = DEFAULTS;
+		buttons[button_count] = "Set as De_fault";
+		actions[button_count++] = SET_DEFAULTS;
+	}
+	if (ftp_defaults)
+	{
+		buttons[button_count] = "_FTP Defaults";
+		actions[button_count++] = FTP_DEFAULTS;
+	}
 	const char *sort_choices[DISPLAY_LAST];
 	const char *column_choices[DISPLAY_LAST + 1] = {"None"};
 	const char *const separation[] = {
@@ -94,8 +114,8 @@ static int native_lister_format(IPCData *ipc,
 		.modal = parent != NULL,
 		.default_button = USE,
 		.cancel_button = CANCEL,
-		.buttons = save ? buttons : small_buttons,
-		.button_count = (defaults ? 4 : 2) + save,
+		.buttons = buttons,
+		.button_count = button_count,
 	};
 	for (int i = 0; i < DISPLAY_LAST; ++i)
 	{
@@ -165,15 +185,24 @@ static int native_lister_format(IPCData *ipc,
 											.maximum = sizeof(hide) - 1,
 											.text = pending.hide_pattern};
 
+		if (ftp)
+		{
+			fields[GAUGE] = fields[SHOW];
+			fields[INHERIT] = fields[HIDE];
+			values[GAUGE] = show;
+			values[INHERIT] = hide;
+			capacities[GAUGE] = sizeof(show);
+			capacities[INHERIT] = sizeof(hide);
+			form.field_count = SHOW;
+		}
 		int action = linux_dialog_ipc_form(ipc, &form, values, capacities);
 		if (action <= CANCEL)
 			return action == -1 && !shown ? -1 : 0;
 		shown = TRUE;
-		if (!save && action >= SAVE)
-			++action;
-		if (action == DEFAULTS)
+		action = actions[action];
+		if (action == DEFAULTS || action == FTP_DEFAULTS)
 		{
-			pending = default_copy;
+			pending = action == DEFAULTS ? default_copy : *ftp_defaults;
 			continue;
 		}
 
@@ -196,7 +225,7 @@ static int native_lister_format(IPCData *ipc,
 		pending.sort.sort_flags &= ~SORT_REVERSE;
 		if (atoi(numbers[REVERSE]))
 			pending.sort.sort_flags |= SORT_REVERSE;
-		for (int i = ICONS; i <= INHERIT; ++i)
+		for (int i = ICONS; i <= (ftp ? HIDDEN : INHERIT); ++i)
 		{
 			pending.flags &= ~flags[i - ICONS];
 			if (atoi(numbers[i]))
@@ -255,9 +284,19 @@ ULONG LIBFUNC L_Module_Entry(REG(a0, struct List *files),
 #ifdef DOPUS_AXRT
 	if (mod_id < 2)
 	{
-		int result = native_lister_format(ipc, window, format, (ListFormat *)mod_data, mod_id == 1);
+		int result = native_lister_format(ipc, window, format, (ListFormat *)mod_data, NULL, mod_id == 1, FALSE);
 		if (result >= 0)
 			return result;
+	}
+	else
+	{
+		ftp_formats = (struct formats *)mod_data;
+		if (!ftp_formats)
+			return 0;
+		const ListFormat *ftp_defaults = mod_id == 3 ? ftp_formats->format_ftp : NULL;
+		int result = native_lister_format(ipc, window, format, ftp_formats->format_opus, ftp_defaults, FALSE, TRUE);
+		if (result >= 0 || !window)
+			return result >= 0 ? result : 0;
 	}
 #endif
 

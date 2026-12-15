@@ -2,6 +2,7 @@
 #include <X11/Xatom.h>
 #include <X11/Xlib.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 static int read_clipboard(Display *display, Window window, Atom clipboard, Atom utf8)
@@ -32,7 +33,8 @@ static int read_clipboard(Display *display, Window window, Atom clipboard, Atom 
 	return result;
 }
 
-static int own_clipboard(Display *display, Window window, Atom clipboard, Atom type, int text_mode, const char *text)
+static int
+own_clipboard(Display *display, Window window, Atom clipboard, Atom type, int text_mode, const void *bytes, int length)
 {
 	Atom targets = XInternAtom(display, "TARGETS", False);
 	Atom supported[] = {targets, type, XA_STRING};
@@ -66,14 +68,7 @@ static int own_clipboard(Display *display, Window window, Atom clipboard, Atom t
 							(const unsigned char *)supported,
 							text_mode ? 3 : 2);
 		else if (request->target == type || (text_mode && request->target == XA_STRING))
-			XChangeProperty(display,
-							request->requestor,
-							property,
-							request->target,
-							8,
-							PropModeReplace,
-							(const unsigned char *)text,
-							strlen(text));
+			XChangeProperty(display, request->requestor, property, request->target, 8, PropModeReplace, bytes, length);
 		else
 			property = None;
 
@@ -95,25 +90,49 @@ int main(int argc, char **argv)
 	Window window;
 	Atom clipboard, utf8;
 	int result;
+	unsigned char *image = NULL;
+	size_t length = 0;
+	int image_mode = argc == 3 && !strcmp(argv[1], "write-image");
 
 	if (!((argc == 2 && strcmp(argv[1], "read") == 0) || (argc == 3 && strcmp(argv[1], "write") == 0) ||
-		  (argc == 4 && strcmp(argv[1], "write-type") == 0)))
+		  (argc == 4 && strcmp(argv[1], "write-type") == 0) || image_mode))
 		return 2;
 	if (!(display = XOpenDisplay(NULL)))
 		return 1;
+	if (image_mode)
+	{
+		/* Keep the fixture within one X11 property request. */
+		const size_t limit = 64 * 1024;
+		FILE *file = fopen(argv[2], "rb");
+		if (file && (image = malloc(limit)))
+			length = fread(image, 1, limit, file);
+		int valid = length && length < limit && feof(file) && !ferror(file);
+		if (file)
+			fclose(file);
+		if (!valid)
+		{
+			free(image);
+			XCloseDisplay(display);
+			return 1;
+		}
+	}
 
 	window = XCreateSimpleWindow(display, DefaultRootWindow(display), 0, 0, 1, 1, 0, 0, 0);
 	clipboard = XInternAtom(display, "CLIPBOARD", False);
 	utf8 = XInternAtom(display, "UTF8_STRING", False);
 	if (argc == 2)
 		result = read_clipboard(display, window, clipboard, utf8);
+	else if (image_mode)
+		result = own_clipboard(display, window, clipboard, XInternAtom(display, "image/png", False), 0, image, length);
 	else
 		result = own_clipboard(display,
 							   window,
 							   clipboard,
 							   argc == 3 ? utf8 : XInternAtom(display, argv[2], False),
 							   argc == 3,
-							   argv[argc - 1]);
+							   argv[argc - 1],
+							   strlen(argv[argc - 1]));
+	free(image);
 	XCloseDisplay(display);
 	return result;
 }

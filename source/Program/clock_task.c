@@ -590,11 +590,10 @@ IPC_EntryCode(clock_proc)
 							break;
 						if (!imsg->flags && !window)
 						{
-							char program[512], fonts[4];
+							char program[512];
 							if (linux_dialog_program(program, sizeof(program)))
 							{
-								BOOL latin2 = GetVar("dopus/LinuxFonts", fonts, sizeof(fonts), GVF_GLOBAL_ONLY) > 0 &&
-											  fonts[0] == '1';
+								BOOL latin2 = linux_fonts_on();
 								clock_dialog = dialoghost_clock(
 									program, environment->env->clock_left, environment->env->clock_top, latin2);
 								if (clock_dialog)

@@ -28,6 +28,8 @@ For more information on Directory Opus for Windows please see:
 #include <dopus/status_window.h>
 #include "scripts.h"
 #ifdef DOPUS_AXRT
+	#include "eliza.h"
+	#include "linux_eliza.h"
 	#include "linux_launch.h"
 	#include "../Library/linux_dialog.h"
 	#include "../Library/linux_dialog_host.h"
@@ -231,6 +233,13 @@ IPC_EntryCode(misc_proc)
 			}
 
 #ifdef DOPUS_AXRT
+			// The line that wakes Eliza in the CLI opens her console
+			if (!no_cli && stricmp(buf, ELIZA_CLI_WAKE) == 0)
+			{
+				misc_startup("dopus_eliza", MENU_ELIZA, startup->window, 0, TRUE);
+				break;
+			}
+
 			// Terminal: the command, or without one the shell, in a terminal;
 			// a DOpus command ("+") runs as with OK
 			if (ret == 2 && buf[0] != '+')
@@ -274,6 +283,13 @@ IPC_EntryCode(misc_proc)
 			file_launch(buf, 0, (no_cli) ? "" : "ram:");
 			break;
 		}
+
+#ifdef DOPUS_AXRT
+		// Eliza of the CLI
+		case MENU_ELIZA:
+			linux_eliza(ipc);
+			break;
+#endif
 
 		// NewShell
 		case MENU_NEWSHELL: {

@@ -37,10 +37,15 @@ typedef struct DialogHost DialogHost;
 #define DIALOGHOST_RAWKEY 12 /* captured raw code (high word) and qualifiers (low word) */
 #define DIALOGHOST_POSITION 13 /* window coordinates in *value (left and top) */
 #define DIALOGHOST_GEOMETRY 14 /* left, top, width, height in path */
+#define DIALOGHOST_LINE 15	   /* a line entered in a console, in path */
 #define DIALOGHOST_GONE 4	 /* the helper ended without an answer */
 
 /* Is program (a host path) a file DOpus may run? */
 int dialoghost_usable(const char *program);
+
+/* Saves the image in the X11 clipboard as a new PNG file in directory (a
+   host path). 0 when the clipboard has no image or saving failed. */
+int dialoghost_save_clipboard_image(const char *program, const char *directory);
 
 /* Starts program for one dialog. title, message and labels (count buttons,
    left to right) are in the code page of DOpus's fonts (latin2: ISO-8859-2,
@@ -280,6 +285,13 @@ struct DialogAbout
 };
 
 DialogHost *dialoghost_about(const char *program, const struct DialogAbout *about);
+
+/* The console of the DOpus CLI, where Eliza talks: shows text (in the code
+   page of DOpus's fonts, or UTF-8) and gives each line entered as
+   DIALOGHOST_LINE (UTF-8, at most 255 bytes); closing it gives
+   DIALOGHOST_CODE. dialoghost_console_text() adds the answer. */
+DialogHost *dialoghost_console(const char *program, const char *title, const char *text, int latin2);
+int dialoghost_console_text(DialogHost *dialog, const char *text);
 
 /* Waits up to timeout_ms for news from the helper; returns DIALOGHOST_* */
 int dialoghost_poll(DialogHost *d, int timeout_ms, int *value);

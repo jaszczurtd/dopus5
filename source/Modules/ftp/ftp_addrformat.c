@@ -46,14 +46,14 @@ struct formats
 // Sub-process data used when launching new processes
 struct format_data
 {
-	struct opusftp_globals *fd_ogp;
-	IPCData *fd_ipc;
 	IPCData *fd_main_ipc;  // Main DOPUS ipc passed to listformat.module
 	IPCMessage *fd_imsg;   // from caller - if called bt IPC_CONFIGURE from a lister
 
 	struct Window *fd_win;	// window to open on, of caller
 
 	struct window_params *fd_wp;  // wp of calling config window
+	struct MsgPort *fd_ready_port;
+	struct Message *fd_ready_message;
 
 	struct formats fd_f;
 
@@ -91,31 +91,6 @@ ListFormat *get_opus_format(struct opusftp_globals *og)
 	return (&og->og_opus_format);
 }
 
-// Init code for process
-//#ifdef __amigaos4__
-// static ULONG ASM format_init( REG(a0, IPCData *ipc), REG(a2, int skip), REG(a1, struct format_data *data ))
-//#else
-IPC_StartupCode(format_init, struct format_data *, data)
-//#endif
-{
-	ULONG ok = FALSE;
-
-	if (data)
-	{
-		data->fd_ipc = ipc; /* 'ipc' points to this task's tc_UserData field */
-
-		// store back pointer so we can send this task a quit!
-		if (data->fd_imsg == NULL)	// NOT called from a lister but from my main code
-		{
-			if (data->fd_wp)
-				data->fd_wp->wp_extask_ipc = ipc;
-		}
-		ok = TRUE;
-	}
-
-	return (ok);
-}
-
 // Code for the spawned sub-task
 
 static void format_code(void)
@@ -135,76 +110,86 @@ static void format_code(void)
 		IDOpus = (struct DOpusIFace *)GetInterface(DOpusBase, "main", 1, NULL);
 		#endif*/
 
-	if (IPC_ProcStartup((IPTR *)&data, (APTR)&format_init))
+	IPCData *ipc = IPC_ProcStartup((IPTR *)&data, NULL);
+	if (!ipc)
 	{
-		struct window_params *wp = NULL;
+		// In a partial startup, only this task owns any created port's signal.
+		struct Task *task = FindTask(NULL);
+		ipc = task->tc_UserData;
+		task->tc_UserData = NULL;
+		IPC_Free(ipc);
+		return;
+	}
 
-		// if from our task then get semaphore for orderly abort from addressbook
-		if (!data->fd_imsg)
-		{
-			// safety
-			if ((wp = data->fd_wp))
-				ObtainSemaphore(&wp->wp_extask_semaphore);
-		}
+	struct window_params *wp = data->fd_wp;
+	if (wp)
+	{
+		ObtainSemaphore(&wp->wp_extask_semaphore);
+		ObtainSemaphore(&wp->wp_extask_guard);
+		wp->wp_extask_ipc = ipc;
+		ReleaseSemaphore(&wp->wp_extask_guard);
+		PutMsg(data->fd_ready_port, data->fd_ready_message);
+	}
 
-		// if we default ftp format and opus NOT the same then use big requester
-		if (CompareListFormat(data->fd_f.def_opus_format, data->fd_f.def_ftp_format))
-			function_no = 3;
+	// if we default ftp format and opus NOT the same then use big requester
+	if (CompareListFormat(data->fd_f.def_opus_format, data->fd_f.def_ftp_format))
+		function_no = 3;
 
-		// Get lister format module
-		if ((ModuleBase = OpenLibrary("DOpus5:Modules/listerformat.module", LIB_VERSION)) &&
-			GETINTERFACE(IModule, ModuleBase))
-		{
-			// Edit format
-			result = Module_Entry((struct List *)data->fd_f.current,
-								  (struct Screen *)data->fd_win,
-								  data->fd_ipc,
-								  data->fd_main_ipc,
-								  function_no,
-								  (IPTR)&data->fd_f);
+	// Get lister format module
+	if ((ModuleBase = OpenLibrary("DOpus5:Modules/listerformat.module", LIB_VERSION)) &&
+		GETINTERFACE(IModule, ModuleBase))
+	{
+		// Edit format
+		result = Module_Entry((struct List *)data->fd_f.current,
+							  (struct Screen *)data->fd_win,
+							  ipc,
+							  data->fd_main_ipc,
+							  function_no,
+							  (IPTR)&data->fd_f);
 #ifdef __amigaos4__
-			DropInterface((struct Interface *)IModule);
+		DropInterface((struct Interface *)IModule);
 #endif
-			CloseLibrary(ModuleBase);
-		}
-		else
-			CloseLibrary(ModuleBase);
+		CloseLibrary(ModuleBase);
+	}
+	else
+		CloseLibrary(ModuleBase);
 
-		if (result == 1)  // convert no change into cancel
-			result = 0;
+	if (result == 1)  // convert no change into cancel
+		result = 0;
 
-		// do we have a calling msg?
-		if (data->fd_imsg)
-		{
-			data->fd_imsg->command = result;
-			IPC_Reply(data->fd_imsg);
-		}
-		else
-		{
-			// No msg? Then must be called from addressbook or options
+	// do we have a calling msg?
+	if (data->fd_imsg)
+	{
+		data->fd_imsg->command = result;
+		IPC_Reply(data->fd_imsg);
+	}
+	else
+	{
+		// No msg? Then must be called from addressbook or options
 
+		if (data->fd_win)
 			ClearWindowBusy(data->fd_win);	// unblock calling window
 
-			// release the semaphore on the window data
-			if (wp)	 // safety
-			{
-				// adjust flag to reflect if we have custom or default formats
-				if (CompareListFormat(data->fd_f.current, data->fd_f.def_ftp_format))
-					data->fd_env->e_custom_format = TRUE;
-				else
-					data->fd_env->e_custom_format = FALSE;
+		// release the semaphore on the window data
+		if (wp)	 // safety
+		{
+			// adjust flag to reflect if we have custom or default formats
+			if (CompareListFormat(data->fd_f.current, data->fd_f.def_ftp_format))
+				data->fd_env->e_custom_format = TRUE;
+			else
+				data->fd_env->e_custom_format = FALSE;
 
-				//  Tell adr process we have changed format.
-				IPC_Command(wp->wp_dg->dg_ipc, IPC_GOODBYE, result, (APTR)wp, 0, 0);
-
-				ReleaseSemaphore(&wp->wp_extask_semaphore);
-				wp->wp_extask_ipc = NULL;
-			}
+			// The receiving task checks that the window is still registered.
+			IPC_Command(wp->wp_dg->dg_ipc, IPC_GOODBYE, result, (APTR)wp, 0, 0);
+			ObtainSemaphore(&wp->wp_extask_guard);
+			wp->wp_extask_ipc = NULL;
+			ReleaseSemaphore(&wp->wp_extask_guard);
+			ReleaseSemaphore(&wp->wp_extask_semaphore);
 		}
-
-		IPC_Free(data->fd_ipc);
-		FreeVec(data);
 	}
+
+	IPC_Free(ipc);
+	FreeVec(data);
 	/*#ifdef __amigaos4__
 	DropInterface((struct Interface *)IDOpus);
 	#endif
@@ -217,42 +202,46 @@ static BOOL do_list_format(struct opusftp_globals *og,
 						   struct Window *win,
 						   struct ftp_environment *env,
 						   struct formats *forms,
-						   IPCMessage *imsg)
+						   IPCMessage *imsg,
+						   struct window_params *wp)
 {
-	struct format_data *data;
-	IPCData *format_ipc = NULL;
-	BOOL result = 0;
+	struct MsgPort *ready_port = wp ? CreateMsgPort() : NULL;
+	if (wp && !ready_port)
+		return FALSE;
 
-	if ((data = AllocVec(sizeof(struct format_data), MEMF_CLEAR)))
+	struct Message ready = {.mn_Length = sizeof(ready)};
+	struct format_data *data = AllocVec(sizeof(*data), MEMF_CLEAR);
+	BOOL result = FALSE;
+	if (data)
 	{
-		data->fd_ogp = og;
-
 		data->fd_win = win;
 		data->fd_main_ipc = og->og_main_ipc;
-		*(&data->fd_f) = *forms;
-
+		data->fd_f = *forms;
 		data->fd_env = env;
+		data->fd_imsg = imsg;
+		data->fd_wp = wp;
+		data->fd_ready_port = ready_port;
+		data->fd_ready_message = ready_port ? &ready : NULL;
 
-		// imsg is valid for called from IPC_CONFIGURE
-		// but NULL if called from other parts of addressbook code
-
-		if (imsg)
-			data->fd_imsg = imsg;
-		else
-			data->fd_wp = FINDWP(win);
-
-		result = IPC_Launch(0,								 // List to add task to (optional, but useful)
-							&format_ipc,					 // IPCData ** to store task IPC pointer in (optional)
-							"dopus_ftp_format",				 // Name
-							IPC_NATIVE(format_code),	 // Code
-							STACK_DEFAULT,					 // Stack size
-							(IPTR)data,					 // Data passed to task
-							(struct Library *)DOSBase);		 // Needs pointer to dos.library
-
-		// failed? then dump
+		result = IPC_Launch(NULL,
+							NULL,
+							"dopus_ftp_format",
+							IPC_NATIVE(format_code),
+							STACK_DEFAULT,
+							(IPTR)data,
+							(struct Library *)DOSBase);
 		if (!result)
 			FreeVec(data);
+		else if (ready_port)
+		{
+			// A successful IPC startup only means the ports exist. Wait until
+			// the child also holds the parent window's lifetime semaphore.
+			WaitPort(ready_port);
+			GetMsg(ready_port);
+		}
 	}
+	if (ready_port)
+		DeleteMsgPort(ready_port);
 
 	return (result);
 }
@@ -318,9 +307,12 @@ BOOL get_listformat(struct window_params *wp)
 	forms.current = &env->e_listformat;
 
 	// Make window busy
-	SetWindowBusy(wp->wp_win);
+	if (wp->wp_win)
+		SetWindowBusy(wp->wp_win);
 
-	result = do_list_format(dg->dg_og, wp->wp_win, env, &forms, NULL);
+	result = do_list_format(dg->dg_og, wp->wp_win, env, &forms, NULL, wp);
+	if (!result && wp->wp_win)
+		ClearWindowBusy(wp->wp_win);
 
 	return (result);
 }
@@ -350,7 +342,7 @@ BOOL configure_format(struct display_globals *dg, struct subproc_data *data, IPC
 
 		forms.def_ftp_format = get_default_format(dg->dg_og);
 
-		result = do_list_format(dg->dg_og, cm->cm_window, env, &forms, imsg);
+		result = do_list_format(dg->dg_og, cm->cm_window, env, &forms, imsg, NULL);
 	}
 	return (result);
 }

@@ -28,6 +28,7 @@ For more information on Directory Opus for Windows please see:
 #ifdef DOPUS_AXRT
 	#include "linux_dialog.h"
 	#include "linux_dialog_host.h"
+	#include <dopus/linux_frames.h>
 #endif
 
 enum {
@@ -144,7 +145,7 @@ static BOOL native_selection_list(Att_List *list,
 								  short *selection)
 {
 	enum { PATH_CAPACITY = 256, SWITCH_LIMIT = sizeof(ULONG) * 8 };
-	char program[512], fonts[4];
+	char program[512];
 	Att_Node *node;
 	int count = 0, field_count = 0, switches = 0, received = 0, path_field = -1;
 	ULONG checked = 0;
@@ -213,7 +214,7 @@ static BOOL native_selection_list(Att_List *list,
 		.default_button = 0,
 		.cancel_button = 1,
 		.modal = parent && DOPUS_ATOMIC_LOAD(parent->FirstRequest),
-		.latin2 = GetVar("dopus/LinuxFonts", fonts, sizeof(fonts), GVF_GLOBAL_ONLY) > 0 && fonts[0] == '1',
+		.latin2 = linux_fonts_on(),
 	};
 	DialogHost *dialog = dialoghost_form(program, &form);
 	FreeVec(choices);

@@ -8,10 +8,11 @@
 #include "linux_dialog.h"
 #include "linux_filechooser_protocol.h"
 #include "linux_viewer.h"
+#include <dopus/linux_frames.h>
 
 int linux_viewer(IPCData *ipc, const char *name, struct DialogViewer *request)
 {
-	char program[512], fonts[4];
+	char program[512];
 	char *paths;
 	DialogHost *dialog = NULL;
 	int result = LINUX_VIEWER_UNAVAILABLE;
@@ -24,7 +25,7 @@ int linux_viewer(IPCData *ipc, const char *name, struct DialogViewer *request)
 			name, paths, CHOOSER_PATH_BYTES, paths + CHOOSER_PATH_BYTES, CHOOSER_PATH_BYTES, linux_mount_to_host))
 	{
 		request->path = paths + CHOOSER_PATH_BYTES;
-		request->latin2 = GetVar("dopus/LinuxFonts", fonts, sizeof(fonts), GVF_GLOBAL_ONLY) > 0 && fonts[0] == '1';
+		request->latin2 = linux_fonts_on();
 		dialog = dialoghost_viewer(program, request);
 		request->path = NULL;
 	}

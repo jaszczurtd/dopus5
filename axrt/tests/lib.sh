@@ -221,6 +221,34 @@ screen_menu_on_selection() {
     [[ -n ${2:-} ]] || return 0
     xd mousemove "$2" "$3"; sleep 0.3; xd mouseup 3
 }
+# paste_last_item <popup|menu>: the last item of a menu, where Paste from
+# Clipboard is: of the background menu of the left lister (popup) or of the
+# User Menu of the screen (menu). The right button goes down, the pointer
+# moves to the item and the button goes up on it.
+paste_last_item() (
+    local kind=$1 before menu lister WINDOW X Y WIDTH HEIGHT bottom=9
+    before=$(windows_now)
+    if [[ $kind == popup ]]; then
+        read -r -a lister <<< "$(lister_window left)"
+        xd mousemove $((lister[1] + lister[3] / 2)) $((lister[2] + lister[4] / 2)); pause 0.3; xd mousedown 3
+    else
+        screen_menu 245
+        bottom=22
+    fi
+    trap 'xd mouseup 3' EXIT
+    menu_visible() {
+        # The screen menu opens a second window for the strip of titles.
+        for menu in $(new_windows "$before"); do
+            eval "$(window_shell "$menu")"
+            if [[ $kind == popup ]] || ((HEIGHT > 35)); then
+                return 0
+            fi
+        done
+        return 1
+    }
+    wait_until "$(scaled 8)" menu_visible || return 1
+    xd mousemove $((X + WIDTH / 2)) $((Y + HEIGHT - bottom)); pause 0.5
+)
 
 # The Environment editor (Settings/Environment...): env_editor gives its X
 # window, open_env_editor opens it and sets X, Y, WIDTH and HEIGHT of it.
