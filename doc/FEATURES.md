@@ -51,7 +51,8 @@ The port is a work in progress. The lists below describe its current state.
 - XAD archives open in listers through xadopus, for browsing and
   extraction.
 - Text on the clipboard of AxRT programs is shared between them and with
-  the X11 clipboard.
+  the X11 clipboard,
+- Wine support (if Wine is installed - double click = run windows program).
 
 ## Limitations
 
@@ -71,9 +72,6 @@ The port is a work in progress. The lists below describe its current state.
   starts and with what volume, not the sound itself.
 - An ELF file that is neither an AxRT program nor a Linux program (a shared
   library, for example) does not start.
-- An AxRT program occasionally hangs at start-up before it opens its first
-  window (in one test loop, one start out of 24). The cause is not known
-  yet.
 
 The technical side of these limits is in
 [Current limitations](ARCHITECTURE.md#current-limitations) and
