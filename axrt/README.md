@@ -547,12 +547,14 @@ through `gio launch` and joins the Open With menu under its name.
 **Other...** opens the file requester in `ROOT:usr/bin/`; a Linux program
 chosen there starts as a Linux process.
 
-Files dragged from a lister or off the desktop onto the window of a Linux
-program go to it as a Linux file manager drops them (XDND, `text/uri-list`):
-a text editor opens them, a file manager copies them. Files dragged from a
-Linux file manager or browser onto a lister arrive like icons dropped from
-Workbench: the lister copies them, or moves them within one volume, as a
-drag between listers does (default filetype "All").
+Drag files between a lister and another X11 application, such as a Linux file
+manager. When dragging out of Linux Opus, hold **Shift** to request a move
+from the destination file manager. Incoming files follow the lister's
+drag-and-drop filetype settings.
+
+After copying or cutting files in a Linux file manager, choose **Paste from
+Clipboard** at the bottom of the **User Menu** or the lister's background
+menu. Linux Opus copies or moves the files into the current lister's folder.
 
 Hotkeys of the hotkey bank marked global work while another program has
 the focus, if they use Control, Alt or Amiga (the Super key); a key

@@ -29,6 +29,36 @@ open_helper() {
 }
 reply_is() { grep -Fxq "$1" "$work/replies"; }
 
+# The startup progress window gains rows after mapping. Measure the outside
+# of the frame, since centering the GTK client alone misses the title bar.
+progress_centered() {
+    local WINDOW X Y WIDTH HEIGHT display_width display_height left right top bottom dx dy
+    [[ -n $window ]] && eval "$(window_shell "$window")" && [[ -n ${HEIGHT:-} ]] || return 1
+    read -r display_width display_height <<< "$(xd getdisplaygeometry)"
+    read -r left right top bottom <<< "$(xprop -id "$window" -notype _NET_FRAME_EXTENTS 2>/dev/null |
+        sed -n 's/^.*= \([0-9]*\), \([0-9]*\), \([0-9]*\), \([0-9]*\)$/\1 \2 \3 \4/p')"
+    dx=$((2 * X + WIDTH - ${left:-0} + ${right:-0} - display_width))
+    dy=$((2 * Y + HEIGHT - ${top:-0} + ${bottom:-0} - display_height))
+    ((HEIGHT > $1 && dx >= -1 && dx <= 1 && dy >= -1 && dy <= 1))
+}
+
+r=1
+if open_helper 'Startup Progress' <<'PROGRESS'
+title Startup Progress
+progress 1
+progress-center 1
+show
+PROGRESS
+then
+    if wait_until 5 progress_centered 0; then
+        read -r initial_height <<< "$(xwininfo -id "$window" | awk '/^  Height:/ {print $2}')"
+        printf 'progress-state -1 40 537461727475702050726f6772657373 4c6f6164696e67   \n' >&8
+        wait_until 5 progress_centered "$initial_height" && r=0
+    fi
+fi
+step "startup progress stays centered on the screen when its rows appear" $r
+stop_helper
+
 r=1
 if open_helper 'Capture shortcuts' <<'FORM'
 title Capture shortcuts

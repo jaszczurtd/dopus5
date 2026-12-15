@@ -144,3 +144,99 @@ BOOL linux_drop_icons(BackdropInfo *info, short x, short y)
 
 	return droplist_drop(&list, x, y);
 }
+
+typedef struct
+{
+	struct ArgArray *args;
+	BPTR destination;
+	char *name;
+	char *first_dir;
+	BOOL failed;
+} ClipboardPaste;
+
+char *linux_paste_destination(Lister *lister)
+{
+	if (!lister)
+		return (environment->env->env_flags & ENVF_DESKTOP_FOLDER) ? environment->env->desktop_location : NULL;
+
+	DirBuffer *buffer = lister->cur_buffer;
+	if (lister->flags & (LISTERF_BUSY | LISTERF_LOCK) || !(buffer->flags & DWF_VALID) ||
+		buffer->more_flags & (DWF_DEVICE_LIST | DWF_CACHE_LIST) || buffer->buf_CustomHandler[0] || !buffer->buf_Path[0])
+		return NULL;
+	return buffer->buf_Path;
+}
+
+static void clipboard_add_file(const char *path, int directory, int link, void *data)
+{
+	ClipboardPaste *paste = data;
+	struct ArgArrayEntry *entry;
+	char *leaf;
+	size_t parent_len;
+	BPTR lock;
+
+	if (paste->failed || strchr(path, ':') || strlen(path) + sizeof("ROOT:") - 1 > FUNC_PATH_LEN)
+		return;
+
+	strcpy(paste->name, "ROOT:");
+	strcpy(paste->name + sizeof("ROOT:") - 1, path + 1);
+	leaf = (char *)FilePart(paste->name);
+	parent_len = leaf - paste->name;
+	char first = *leaf;
+	*leaf = 0;
+	lock = Lock(paste->name, ACCESS_READ);
+	*leaf = first;
+	if (!lock)
+		return;
+	BOOL same = SameLock(lock, paste->destination) == LOCK_SAME;
+	UnLock(lock);
+	if (same)
+		return;
+
+	if (!(entry = NewArgArrayEntry(paste->args, paste->name)))
+	{
+		paste->failed = TRUE;
+		return;
+	}
+	entry->ae_Flags = (directory ? AEF_DIR : 0) | (link ? AEF_LINK : 0);
+	if (++paste->args->aa_Count == 1)
+	{
+		memcpy(paste->first_dir, paste->name, parent_len);
+		paste->first_dir[parent_len] = 0;
+	}
+}
+
+void linux_paste_files(Lister *lister)
+{
+	ClipboardPaste paste = {0};
+	char *dest = linux_paste_destination(lister);
+	BOOL launched = FALSE;
+
+	if (dest && *dest && (paste.destination = Lock(dest, ACCESS_READ)) &&
+		(paste.name = AllocVec(FUNC_PATH_LEN * 2, 0)) && (paste.args = NewArgArray()))
+	{
+		paste.first_dir = paste.name + FUNC_PATH_LEN;
+		paste.args->aa_Flags = AAF_FIXED_PATHS;
+		int move = xdndhost_clipboard_files(clipboard_add_file, &paste);
+
+		if (paste.args->aa_Count && !paste.failed)
+		{
+			launched = function_launch(FUNCTION_RUN_FUNCTION_EXTERNAL,
+									   move ? def_function_move : def_function_copy,
+									   0,
+									   lister ? 0 : FUNCF_RESCAN_DESKTOP,
+									   NULL,
+									   lister,
+									   paste.first_dir,
+									   dest,
+									   paste.args,
+									   NULL,
+									   NULL);
+			paste.args = NULL;
+		}
+	}
+	UnLock(paste.destination);
+	FreeVec(paste.name);
+	FreeArgArray(paste.args);
+	if (!launched)
+		DisplayBeep(GUI->screen_pointer);
+}

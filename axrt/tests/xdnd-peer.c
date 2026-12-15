@@ -1,16 +1,18 @@
 /* xdnd-peer: the Linux side of drag and drop (XDND) for the GUI tests, a
    host program.
 
-     xdnd-peer target <x> <y> <width> <height> <out file>
-         a window at that root position that takes dropped files, like a
-         Linux program: writes the text/uri-list it gets to <out file>,
-         prints "ready" once the window is mapped and ends after the first
-         drop (status 0) or after 60 s (status 1); it stays above other
-         windows, so a drop at its position lands on it
-     xdnd-peer source <x> <y> <host path>...
-         drops the files on the window at root position x,y, like a Linux
-         file manager: status 0 when the target took them, 2 when it
-         refused, 3 when it finished without taking them, 4 on a timeout
+	 xdnd-peer target|preview <x> <y> <width> <height> <out file>
+		 a window at that root position that takes dropped files, like a
+		 Linux program: writes the text/uri-list it gets to <out file>,
+		 prints "ready" once the window is mapped and ends after the first
+		 drop (status 0) or after 60 s (status 1); it stays above other
+		 windows, so a drop at its position lands on it
+		 In preview mode the first position is refused until the URI list
+		 has been read, as in Caja's icon view.
+	 xdnd-peer source <x> <y> <host path>...
+		 drops the files on the window at root position x,y, like a Linux
+		 file manager: status 0 when the target took them, 2 when it
+		 refused, 3 when it finished without taking them, 4 on a timeout
 */
 #include <X11/Xatom.h>
 #include <X11/Xlib.h>
@@ -102,7 +104,7 @@ static int aware(Window w)
 	return version;
 }
 
-static int target(int x, int y, int width, int height, const char *out)
+static int target(int x, int y, int width, int height, const char *out, int preview)
 {
 	XSetWindowAttributes attr;
 	XSizeHints hints;
@@ -110,6 +112,7 @@ static int target(int x, int y, int width, int height, const char *out)
 	unsigned long version = XDND_VERSION;
 	long deadline = now_ms() + 60000;
 	XEvent ev;
+	int previewed = 0, dropped = 0;
 
 	// An ordinary window at the position asked for: under a window manager the
 	// source finds it inside the manager's frame
@@ -140,10 +143,17 @@ static int target(int x, int y, int width, int height, const char *out)
 		else if (ev.type == ClientMessage && ev.xclient.message_type == a_position)
 		{
 			source = (Window)ev.xclient.data.l[0];
-			send_message(source, a_status, (long)win, 1, 0, 0, (long)a_copy);
+			if (preview && !previewed)
+			{
+				XConvertSelection(dpy, a_selection, a_uri_list, a_data, win, (Time)ev.xclient.data.l[3]);
+				send_message(source, a_status, (long)win, 0, 0, 0, 0);
+			}
+			else
+				send_message(source, a_status, (long)win, 1, 0, 0, (long)a_copy);
 		}
 		else if (ev.type == ClientMessage && ev.xclient.message_type == a_drop)
 		{
+			dropped = 1;
 			source = (Window)ev.xclient.data.l[0];
 			XConvertSelection(dpy, a_selection, a_uri_list, a_data, win, (Time)ev.xclient.data.l[2]);
 			XFlush(dpy);
@@ -157,6 +167,11 @@ static int target(int x, int y, int width, int height, const char *out)
 			FILE *f;
 			int ok = 0;
 
+			if (!dropped)
+			{
+				previewed = 1;
+				continue;
+			}
 			if (XGetWindowProperty(dpy, win, a_data, 0, 1 << 20, True, AnyPropertyType, &type, &format, &count, &after,
 								   &data) == Success &&
 				data && format == 8 && (f = fopen(out, "w")))
@@ -174,6 +189,8 @@ static int target(int x, int y, int width, int height, const char *out)
 			send_message(source, a_finished, (long)win, 0, 0, 0, 0);
 			return 1;
 		}
+		else if (ev.type == ClientMessage && ev.xclient.message_type == a_leave)
+			return 1;
 	}
 	return 1;
 }
@@ -305,11 +322,12 @@ int main(int argc, char **argv)
 		return 1;
 	}
 	atoms();
-	if (argc == 7 && !strcmp(argv[1], "target"))
-		return target(atoi(argv[2]), atoi(argv[3]), atoi(argv[4]), atoi(argv[5]), argv[6]);
+	if (argc == 7 && (!strcmp(argv[1], "target") || !strcmp(argv[1], "preview")))
+		return target(atoi(argv[2]), atoi(argv[3]), atoi(argv[4]), atoi(argv[5]), argv[6], !strcmp(argv[1], "preview"));
 	if (argc >= 5 && !strcmp(argv[1], "source"))
 		return source(atoi(argv[2]), atoi(argv[3]), argv + 4, argc - 4);
-	fprintf(stderr, "usage: xdnd-peer target <x> <y> <width> <height> <out file>\n"
-					"       xdnd-peer source <x> <y> <host path>...\n");
+	fprintf(stderr,
+			"usage: xdnd-peer target|preview <x> <y> <width> <height> <out file>\n"
+			"       xdnd-peer source <x> <y> <host path>...\n");
 	return 2;
 }

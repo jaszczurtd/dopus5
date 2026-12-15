@@ -270,6 +270,7 @@ enum {
 	MENU_LISTER_LOCK_FORMAT,  // Linux: lock the format (the padlock of the title bar)
 	MENU_LISTER_COPY_PATH,
 	MAINCMD_THUMBNAILS_READY,
+	MENU_PASTE_CLIPBOARD,
 #endif
 
 	MENU_OPEN_WITH_BASE = 7900,

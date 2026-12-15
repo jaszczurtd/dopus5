@@ -505,7 +505,8 @@ BOOL backdrop_handle_button(BackdropInfo *info, struct IntuiMessage *msg, unsign
 					appwindow = backdrop_drop_appwindow(info, drop_window, x, y);
 #ifdef DOPUS_AXRT
 				else if (linux_drop)
-					appwindow = linux_drop_icons(info, x, y);
+					appwindow =
+						linux_drop_icons(info, x + info->window->WScreen->LeftEdge, y + info->window->WScreen->TopEdge);
 #endif
 
 				// Ok to reposition?

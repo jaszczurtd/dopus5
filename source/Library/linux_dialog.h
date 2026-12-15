@@ -16,6 +16,9 @@ modify it under the terms of the AROS Public License version 1.1.
 struct Window;
 struct DOpusSimpleRequest;
 
+// PW_Flags option to center a desktop progress window on the screen.
+#define PWF_CENTER_SCREEN (1 << 12)
+
 /* With desktop frames enabled, the dialog helper shows supported simple
    requesters. TRUE returns the requester's result in *answer. */
 BOOL linux_dialog_request(struct Window *parent, struct DOpusSimpleRequest *simple, short *answer);

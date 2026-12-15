@@ -24,6 +24,9 @@ For more information on Directory Opus for Windows please see:
 */
 
 #include "dopus.h"
+#ifdef DOPUS_AXRT
+	#include "linux_xdnd.h"
+#endif
 
 // Do a lister-specific function
 int lister_do_function(Lister *lister, IPTR func)
@@ -801,6 +804,12 @@ int lister_do_function(Lister *lister, IPTR func)
 			function_launch_quick(FUNCTION_RUN_FUNCTION, def_function_delete, lister);
 		}
 		break;
+
+#ifdef DOPUS_AXRT
+	case MENU_PASTE_CLIPBOARD:
+		linux_paste_files(lister);
+		break;
+#endif
 
 	// Makedir
 	case MENU_ICON_MAKEDIR:

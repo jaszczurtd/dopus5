@@ -260,7 +260,12 @@ struct DialogProgress
 	int file_percent, total_percent;
 };
 
-DialogHost *dialoghost_progress(const char *program, const char *title, unsigned long parent, int cancel, int latin2);
+DialogHost *dialoghost_progress(const char *program,
+								const char *title,
+								unsigned long parent,
+								int cancel,
+								int latin2,
+								int center_screen);
 int dialoghost_progress_update(DialogHost *dialog, const struct DialogProgress *progress);
 
 DialogHost *dialoghost_clock(const char *program, int left, int top, int latin2);

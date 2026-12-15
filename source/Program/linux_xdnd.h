@@ -19,6 +19,10 @@ BOOL linux_drop_entries(DirBuffer *buffer, DirEntry *entry, BOOL multi, short x,
 
 // The same for the selected icons of a desktop or an icon lister
 BOOL linux_drop_icons(BackdropInfo *info, short x, short y);
+
+/* NULL lister selects the Linux Opus desktop folder. */
+char *linux_paste_destination(Lister *lister);
+void linux_paste_files(Lister *lister);
 #endif
 
 #endif

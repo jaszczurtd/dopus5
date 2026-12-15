@@ -255,7 +255,8 @@ static BOOL progress_host_open(ProgressWindow *prog)
 	}
 	if (prog->pw_HostFailed || !linux_dialog_program(program, sizeof(program)))
 		return FALSE;
-	prog->pw_Host = dialoghost_progress(program, prog->pw_Title, (IPTR)prog->pw_OwnerWindow, cancel, latin2);
+	prog->pw_Host = dialoghost_progress(
+		program, prog->pw_Title, (IPTR)prog->pw_OwnerWindow, cancel, latin2, (flags & PWF_CENTER_SCREEN) != 0);
 	if (prog->pw_Host)
 		prog->pw_UpdateTimer = L_AllocTimer(UNIT_MICROHZ, NULL);
 	if (!prog->pw_UpdateTimer)

@@ -458,6 +458,11 @@ BOOL function_check_paths(FunctionHandle *handle)
 		// Do single destination check
 		else if (handle->func_flags & FUNCF_GOT_DEST && handle->func_flags & FUNCF_SINGLE_DEST)
 		{
+#ifdef DOPUS_AXRT
+			// A clipboard paste already has one explicit destination.
+			if (handle->args && (handle->args->aa_Flags & AAF_FIXED_PATHS))
+				return 1;
+#endif
 			if (!(function_check_single(handle, LISTERF_DEST, LISTERF_DEST, 0)))
 			{
 				handle->func_flags &= ~FUNCF_GOT_DEST;

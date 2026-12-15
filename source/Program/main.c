@@ -32,6 +32,7 @@ For more information on Directory Opus for Windows please see:
 #include "linux_mime.h"
 #include "linux_session.h"
 #ifdef DOPUS_AXRT
+	#include "../Library/linux_dialog.h"
 	#include "linux_session_host.h"
 	#include <dopus/lister_priority.h>
 #endif
@@ -1035,6 +1036,9 @@ void startup_show_startup_picture(IPCData **startup_pic)
 
 			// Standard flags
 			flags = PWF_FILENAME | PWF_GRAPH | PWF_NOIPC;
+#ifdef DOPUS_AXRT
+			flags |= PWF_CENTER_SCREEN;
+#endif
 
 			// Numbers?
 			if (GetVar("dopus/StartupNumbers", GUI->work_buffer, 2, GVF_GLOBAL_ONLY) > 0 && GUI->work_buffer[0] != '0')

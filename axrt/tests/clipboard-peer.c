@@ -1,4 +1,4 @@
-/* Read or own the UTF-8 X11 clipboard of the test display. */
+/* Read or own the X11 clipboard of the test display. */
 #include <X11/Xatom.h>
 #include <X11/Xlib.h>
 #include <stdio.h>
@@ -32,10 +32,10 @@ static int read_clipboard(Display *display, Window window, Atom clipboard, Atom 
 	return result;
 }
 
-static int own_clipboard(Display *display, Window window, Atom clipboard, Atom utf8, const char *text)
+static int own_clipboard(Display *display, Window window, Atom clipboard, Atom type, int text_mode, const char *text)
 {
 	Atom targets = XInternAtom(display, "TARGETS", False);
-	Atom supported[] = {targets, utf8, XA_STRING};
+	Atom supported[] = {targets, type, XA_STRING};
 
 	XSetSelectionOwner(display, clipboard, window, CurrentTime);
 	if (XGetSelectionOwner(display, clipboard) != window)
@@ -64,8 +64,8 @@ static int own_clipboard(Display *display, Window window, Atom clipboard, Atom u
 							32,
 							PropModeReplace,
 							(const unsigned char *)supported,
-							3);
-		else if (request->target == utf8 || request->target == XA_STRING)
+							text_mode ? 3 : 2);
+		else if (request->target == type || (text_mode && request->target == XA_STRING))
 			XChangeProperty(display,
 							request->requestor,
 							property,
@@ -96,7 +96,8 @@ int main(int argc, char **argv)
 	Atom clipboard, utf8;
 	int result;
 
-	if (!((argc == 2 && strcmp(argv[1], "read") == 0) || (argc == 3 && strcmp(argv[1], "write") == 0)))
+	if (!((argc == 2 && strcmp(argv[1], "read") == 0) || (argc == 3 && strcmp(argv[1], "write") == 0) ||
+		  (argc == 4 && strcmp(argv[1], "write-type") == 0)))
 		return 2;
 	if (!(display = XOpenDisplay(NULL)))
 		return 1;
@@ -104,8 +105,15 @@ int main(int argc, char **argv)
 	window = XCreateSimpleWindow(display, DefaultRootWindow(display), 0, 0, 1, 1, 0, 0, 0);
 	clipboard = XInternAtom(display, "CLIPBOARD", False);
 	utf8 = XInternAtom(display, "UTF8_STRING", False);
-	result = argc == 2 ? read_clipboard(display, window, clipboard, utf8)
-					   : own_clipboard(display, window, clipboard, utf8, argv[2]);
+	if (argc == 2)
+		result = read_clipboard(display, window, clipboard, utf8);
+	else
+		result = own_clipboard(display,
+							   window,
+							   clipboard,
+							   argc == 3 ? utf8 : XInternAtom(display, argv[2], False),
+							   argc == 3,
+							   argv[argc - 1]);
 	XCloseDisplay(display);
 	return result;
 }

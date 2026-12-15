@@ -439,6 +439,9 @@ int function_build_list(FunctionHandle *handle, PathNode **path, InstructionPars
 					funcentry->entry = external->entry;
 					funcentry->type = external->type;
 					funcentry->flags = FUNCENTF_TOP_LEVEL;
+#ifdef DOPUS_AXRT
+					funcentry->source_dir = external->source_dir;
+#endif
 
 					// Link?
 					if (external->flags & FUNCENTF_LINK)
@@ -481,7 +484,12 @@ int function_build_list(FunctionHandle *handle, PathNode **path, InstructionPars
 								for (test = (ExternalEntry *)handle->external_list.mlh_Head; test->node.mln_Succ;
 									 test = (ExternalEntry *)test->node.mln_Succ)
 								{
-									if (stricmp(test->name, funcentry->name) == 0)
+									if (stricmp(test->name, funcentry->name) == 0
+#ifdef DOPUS_AXRT
+										&& (!external->source_dir ||
+											(test->source_dir && strcmp(test->source_dir, external->source_dir) == 0))
+#endif
+									)
 									{
 										// Is in external list, so we don't need to add one ourselves
 										Remove((struct Node *)funcentry);
@@ -498,6 +506,9 @@ int function_build_list(FunctionHandle *handle, PathNode **path, InstructionPars
 									funcentry->entry = 0;
 									funcentry->type = -1;
 									funcentry->flags = FUNCENTF_ICON | FUNCENTF_TOP_LEVEL;
+#ifdef DOPUS_AXRT
+									funcentry->source_dir = external->source_dir;
+#endif
 
 									// Increment counts
 									++handle->entry_count;
@@ -1532,6 +1543,11 @@ FunctionEntry *function_get_entry(FunctionHandle *handle)
 		if (!(entry = function_current_entry(handle)))
 			return 0;
 
+#ifdef DOPUS_AXRT
+		if (entry->source_dir)
+			strcpy(handle->source_path, entry->source_dir);
+#endif
+
 		// Is this a directory?
 		if (entry->type >= ENTRY_DIRECTORY && !(entry->flags & FUNCENTF_EXITED))
 		{
@@ -1763,6 +1779,20 @@ void function_files_from_args(FunctionHandle *handle)
 #ifdef DOPUS_AXRT
 			if (arg->ae_Flags & AEF_INVALID_NAME)
 				entry->flags |= FUNCENTF_INVALID_NAME;
+			if (handle->args->aa_Flags & AAF_FIXED_PATHS)
+			{
+				size_t len = (char *)FilePart(arg->ae_String) - arg->ae_String;
+				char *dir = AllocMemH(handle->memory, len + 1);
+
+				if (!dir)
+				{
+					FreeMemH(entry);
+					continue;
+				}
+				memcpy(dir, arg->ae_String, len);
+				dir[len] = 0;
+				entry->source_dir = dir;
+			}
 #endif
 			// Directory?
 			if (arg->ae_Flags & AEF_DIR)

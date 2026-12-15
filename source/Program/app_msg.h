@@ -58,6 +58,9 @@ struct ArgArrayEntry
 #endif
 
 #define AAF_ALLOW_DIRS (1 << 0)
+#ifdef DOPUS_AXRT
+	#define AAF_FIXED_PATHS (1 << 1)  // Absolute source arguments and a fixed destination
+#endif
 
 #define AEF_DIR (1 << 0)
 #define AEF_LINK (1 << 1)

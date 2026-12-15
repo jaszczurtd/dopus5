@@ -1033,7 +1033,11 @@ short select_select_files(Lister *lister, UWORD qual, short mouse_x, short mouse
 			}
 #ifdef DOPUS_AXRT
 			// No window of ours there: a Linux program's window may take the files
-			else if (linux_drop_entries(lister->cur_buffer, entry, multi_drag, mouse_x, mouse_y))
+			else if (linux_drop_entries(lister->cur_buffer,
+										entry,
+										multi_drag,
+										mouse_x + lister->window->WScreen->LeftEdge,
+										mouse_y + lister->window->WScreen->TopEdge))
 				refresh = 1;
 #endif
 			else

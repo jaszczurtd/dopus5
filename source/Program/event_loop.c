@@ -25,6 +25,9 @@ For more information on Directory Opus for Windows please see:
 
 #include "dopus.h"
 #ifdef DOPUS_AXRT
+	#include "linux_xdnd.h"
+#endif
+#ifdef DOPUS_AXRT
 	#include "linux_thumbnail_host.h"
 	#include <dopus/lister_priority.h>
 #endif
@@ -1076,6 +1079,20 @@ BOOL menu_process_event(IPTR id, struct MenuItem *item, struct Window *window)
 	static ULONG cookie_seconds, cookie_micros;
 
 #ifdef DOPUS_AXRT
+	if (id == MENU_PASTE_CLIPBOARD)
+	{
+		Lister *lister;
+
+		lock_listlock(&GUI->lister_list, FALSE);
+		lister = lister_view_target();
+		if (lister)
+			IPC_Command(lister->ipc, LISTER_DO_FUNCTION, 0, (APTR)id, 0, 0);
+		unlock_listlock(&GUI->lister_list);
+		if (!lister)
+			linux_paste_files(0);
+		return 0;
+	}
+
 	if (lister_is_view_command(id))
 	{
 		Lister *lister;

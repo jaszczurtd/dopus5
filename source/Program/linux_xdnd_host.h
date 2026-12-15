@@ -18,7 +18,12 @@ modify it under the terms of the AROS Public License version 1.1.
 
 /* Drops files (absolute host paths) on the window of another X11 program at
    root position x,y, as a Linux file manager does (XDND version 5,
-   text/uri-list, copy). Waits a few seconds at most for the program. */
+   text/uri-list). With Shift held, the target can move the files itself. */
 int xdndhost_drop(int x, int y, const char *const *paths, int count);
+
+typedef void (*ClipboardFile)(const char *path, int directory, int link, void *data);
+
+/* Reads local file URIs from the X11 clipboard. Returns 1 for cut, 0 for copy. */
+int xdndhost_clipboard_files(ClipboardFile add, void *data);
 
 #endif

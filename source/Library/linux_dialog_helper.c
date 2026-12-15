@@ -104,6 +104,7 @@ static struct
 	int count;
 	int okay;
 	int progress;
+	gboolean progress_center;
 	int about;
 	gboolean clock;
 	int clock_left, clock_top;
@@ -304,6 +305,8 @@ static gboolean read_request(void)
 			req.form_focus = strtoul(value, NULL, 10);
 		else if (!strcmp(line, "progress"))
 			req.progress = atoi(value);
+		else if (!strcmp(line, "progress-center"))
+			req.progress_center = atoi(value) != 0;
 		else if (!strcmp(line, "clock"))
 			req.clock = sscanf(value, "%d %d", &req.clock_left, &req.clock_top) == 2;
 		else if (!strcmp(line, "viewer"))
@@ -1077,12 +1080,45 @@ static void wrap_message(GtkWidget *label, GdkMonitor *monitor)
 		gtk_label_set_max_width_chars(GTK_LABEL(label), MAX(1, chars * width / natural_width));
 }
 
-/* Transient for the parent and centred over it; centred on the screen
-   without one */
+static gboolean center_progress_frame(GtkWidget *widget, GdkEvent *event, gpointer unused)
+{
+	(void)event;
+	(void)unused;
+	if (!gtk_widget_get_mapped(widget))
+		return FALSE;
+
+	GdkWindow *window = gtk_widget_get_window(widget);
+	GdkMonitor *monitor = gdk_display_get_monitor_at_window(gtk_widget_get_display(widget), window);
+	GdkRectangle frame, area;
+
+	if (monitor)
+	{
+		gdk_monitor_get_geometry(monitor, &area);
+		gdk_window_get_frame_extents(window, &frame);
+
+		int x = area.x + (area.width - frame.width) / 2;
+		int y = area.y + (area.height - frame.height) / 2;
+
+		if (x != frame.x || y != frame.y)
+			gtk_window_move(GTK_WINDOW(widget), x, y);
+	}
+	return FALSE;
+}
+
+/* Place the dialog before mapping it. */
 static void place(GtkWidget *label)
 {
 	GdkDisplay *gd = gtk_widget_get_display(dialog);
 	Window xid = 0;
+
+	if (req.progress && req.progress_center)
+	{
+		// Center once before mapping, then account for the decorations and progress rows.
+		gtk_window_set_position(GTK_WINDOW(dialog), GTK_WIN_POS_CENTER);
+		g_signal_connect(dialog, "map-event", G_CALLBACK(center_progress_frame), NULL);
+		g_signal_connect(dialog, "configure-event", G_CALLBACK(center_progress_frame), NULL);
+		return;
+	}
 
 	gtk_widget_realize(dialog);
 	if (req.parent && req.pid && GDK_IS_X11_DISPLAY(gd))

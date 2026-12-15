@@ -51,7 +51,7 @@ step "drag a file into the other lister" $r
 # a Linux program's window below the left lister, where no DOpus window is:
 # under a window manager it is an ordinary framed window, which the click
 # that starts the drag may put below the lister
-"$XDND_PEER" target 470 640 220 100 "$M/received" > "$M/peer.out" 2> "$M/peer.err" &
+"$XDND_PEER" preview 470 640 220 100 "$M/received" > "$M/peer.out" 2> "$M/peer.err" &
 peer=$!
 wait_until 10 grep -q ready "$M/peer.out"
 # b-two.txt moved up a row if "a one.txt" left the drawer
@@ -61,7 +61,7 @@ r=1
 if wait "$peer"; then
     [[ $(cat "$M/received") == $'file://'"$M"$'/src/b-two.txt\r' ]] && r=0
 fi
-step "drag a file onto a Linux program's window" $r "$(tr '\r\n' '  ' < "$M/received" 2>/dev/null)"
+step "drag a file onto a Linux program that previews the file list" $r "$(tr '\r\n' '  ' < "$M/received" 2>/dev/null)"
 kill "$peer" 2>/dev/null
 pause 1
 
@@ -86,5 +86,68 @@ moved_in() { [[ $(cat "$M/src/inner/c-three.txt" 2>/dev/null) == "dropped on a f
 r=1; wait_until "$(scaled 20)" moved_in && r=0
 pause 2
 step "a file dropped on a folder of its lister moves into the folder" $r "$(ls -R "$M/src" 2>/dev/null | tr '\n' ' ')"
+
+# File managers advertise a list of URIs and whether they were copied or cut.
+# The two paths in the copy have different parents.
+if [[ -n ${CLIPBOARD_PEER:-} ]]; then
+    P=$M/paste
+    mkdir -p "$P/in-one" "$P/in-two/subfolder" "$P/context" "$P/menu"
+    printf 'first\n' > "$P/in-one/spaced name.txt"
+    printf 'second\n' > "$P/in-two/subfolder/nested.txt"
+    printf 'third\n' > "$P/in-two/to move.txt"
+
+    paste_last_item() (
+        local kind=$1 before menu WINDOW X Y WIDTH HEIGHT bottom=9
+        before=$(windows_now)
+        if [[ $kind == popup ]]; then
+            read -r WINDOW X Y WIDTH HEIGHT <<< "$(lister_window left)"
+            xd mousemove $((X + WIDTH / 2)) $((Y + HEIGHT / 2)); pause 0.3; xd mousedown 3
+        else
+            screen_menu 245
+            bottom=22
+        fi
+        trap 'xd mouseup 3' EXIT
+        menu_visible() {
+            # The screen menu opens a second window for the strip of titles.
+            for menu in $(new_windows "$before"); do
+                eval "$(window_shell "$menu")"
+                if [[ $kind == popup ]] || ((HEIGHT > 35)); then
+                    return 0
+                fi
+            done
+            return 1
+        }
+        wait_until "$(scaled 8)" menu_visible || return 1
+        xd mousemove $((X + WIDTH / 2)) $((Y + HEIGHT - bottom)); pause 0.5
+    )
+
+    setpath left "$(aros_path "$P/context")/"
+    wait_screen "$(scaled 15)" 1
+    timeout 60 "$CLIPBOARD_PEER" write-type x-special/gnome-copied-files \
+        "$(printf 'copy\nfile://%s/in-one/spaced%%20name.txt\nfile://%s/in-two/subfolder\n' "$P" "$P")" \
+        > "$P/clipboard-owner" &
+    owner=$!
+    wait_until 10 grep -q ready "$P/clipboard-owner"
+    copied() {
+        cmp -s "$P/in-one/spaced name.txt" "$P/context/spaced name.txt" &&
+        cmp -s "$P/in-two/subfolder/nested.txt" "$P/context/subfolder/nested.txt"
+    }
+    r=1; paste_last_item popup && wait_until "$(scaled 15)" copied && r=0
+    step "the last lister popup item copies clipboard files into the current drawer" $r
+    kill "$owner" 2>/dev/null || true
+    wait "$owner" 2>/dev/null || true
+
+    setpath left "$(aros_path "$P/menu")/"
+    wait_screen "$(scaled 15)" 1
+    timeout 60 "$CLIPBOARD_PEER" write-type x-special/mate-copied-files \
+        "$(printf 'cut\nfile://%s/in-two/to%%20move.txt\n' "$P")" > "$P/clipboard-owner" &
+    owner=$!
+    wait_until 10 grep -q ready "$P/clipboard-owner"
+    moved() { [[ $(cat "$P/menu/to move.txt" 2>/dev/null) == third && ! -e "$P/in-two/to move.txt" ]]; }
+    r=1; paste_last_item menu && wait_until "$(scaled 15)" moved && r=0
+    step "the last User Menu item moves a cut clipboard file into the active lister" $r
+    kill "$owner" 2>/dev/null || true
+    wait "$owner" 2>/dev/null || true
+fi
 
 finish gui-drag

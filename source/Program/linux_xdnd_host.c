@@ -28,6 +28,7 @@ modify it under the terms of the AROS Public License version 1.1.
 #include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <time.h>
 #include "linux_xdnd_host.h"
 
@@ -35,7 +36,9 @@ modify it under the terms of the AROS Public License version 1.1.
 #define WAIT_STAMP_MS 1000	   /* server timestamp */
 #define WAIT_ANSWER_MS 3000	   /* XdndStatus, then the data request */
 #define WAIT_FINISHED_MS 1000  /* XdndFinished after the data went out */
+#define WAIT_PREVIEW_MS 250	   /* A preliminary refusal can precede SelectionRequest */
 #define MAX_DEPTH 16
+#define CLIPBOARD_MAX (1024 * 1024)
 
 static struct
 {
@@ -50,7 +53,10 @@ static struct
 							 unsigned long *, unsigned char **);
 	int (*Free)(void *);
 	int (*SetSelectionOwner)(Display *, Atom, Window, Time);
+	Window (*GetSelectionOwner)(Display *, Atom);
+	int (*ConvertSelection)(Display *, Atom, Atom, Atom, Window, Time);
 	Bool (*TranslateCoordinates)(Display *, Window, Window, int, int, int *, int *, Window *);
+	Bool (*QueryPointer)(Display *, Window, Window *, Window *, int *, int *, int *, int *, unsigned int *);
 	Status (*SendEvent)(Display *, Window, Bool, long, XEvent *);
 	int (*Flush)(Display *);
 	int (*Pending)(Display *);
@@ -79,7 +85,10 @@ static void x_load(void)
 	LOAD(GetWindowProperty)
 	LOAD(Free)
 	LOAD(SetSelectionOwner)
+	LOAD(GetSelectionOwner)
+	LOAD(ConvertSelection)
 	LOAD(TranslateCoordinates)
+	LOAD(QueryPointer)
 	LOAD(SendEvent)
 	LOAD(Flush)
 	LOAD(Pending)
@@ -94,7 +103,8 @@ typedef struct
 	Display *d;
 	Window root, source;
 	Window target, send_to; /* send_to: target, or its XdndProxy */
-	Atom enter, position, status, leave, drop, finished, selection, proxy, aware, copy, uri_list, targets, stamp;
+	Atom enter, position, status, leave, drop, finished, selection, proxy, aware, action, actions, uri_list, targets,
+		stamp;
 } Drag;
 
 static long now_ms(void)
@@ -106,19 +116,22 @@ static long now_ms(void)
 }
 
 /* Next event, or 0 when none came before the deadline */
-static int next_event(Drag *g, XEvent *ev, long deadline)
+static int next_event(Display *display, XEvent *ev, long deadline)
 {
-	while (!x.Pending(g->d))
+	while (now_ms() < deadline)
 	{
-		struct pollfd p = {ConnectionNumber(g->d), POLLIN, 0};
+		struct pollfd p = {ConnectionNumber(display), POLLIN, 0};
 		long left = deadline - now_ms();
 
-		if (left <= 0)
-			return 0;
-		poll(&p, 1, (int)left);
+		if (x.Pending(display))
+		{
+			x.NextEvent(display, ev);
+			return 1;
+		}
+		if (left > 0)
+			poll(&p, 1, (int)left);
 	}
-	x.NextEvent(g->d, ev);
-	return 1;
+	return 0;
 }
 
 static void send_message(Drag *g, Atom type, long l1, long l2, long l3, long l4)
@@ -183,7 +196,7 @@ static int find_target(Drag *g, int px, int py)
 }
 
 /* Answers a request for the selection with the list (or the types it has) */
-static void serve(Drag *g, XSelectionRequestEvent *rq, const char *list)
+static int serve(Drag *g, XSelectionRequestEvent *rq, const char *list)
 {
 	Atom prop = (rq->property != None) ? rq->property : rq->target;
 	XEvent reply;
@@ -211,12 +224,14 @@ static void serve(Drag *g, XSelectionRequestEvent *rq, const char *list)
 	}
 	x.SendEvent(g->d, rq->requestor, False, NoEventMask, &reply);
 	x.Flush(g->d);
+	return reply.xselection.property != None && rq->target == g->uri_list;
 }
 
 static int transfer(Drag *g, int px, int py, const char *list)
 {
 	long deadline;
-	int version, accepted = 0, served = 0;
+	int version, accepted = 0, served = 0, rejected = 0, preview = 0, retried = 0;
+	long coordinates = ((long)(px & 0xffff) << 16) | (py & 0xffff);
 	Time stamp;
 	XEvent ev;
 
@@ -226,7 +241,7 @@ static int transfer(Drag *g, int px, int py, const char *list)
 	x.ChangeProperty(g->d, g->source, g->stamp, XA_STRING, 8, PropModeReplace, (const unsigned char *)"", 0);
 	deadline = now_ms() + WAIT_STAMP_MS;
 	do
-		if (!next_event(g, &ev, deadline))
+		if (!next_event(g->d, &ev, deadline))
 			return XDNDHOST_REFUSED;
 	while (ev.type != PropertyNotify);
 	stamp = ev.xproperty.time;
@@ -234,42 +249,62 @@ static int transfer(Drag *g, int px, int py, const char *list)
 	if (!(version = find_target(g, px, py)))
 		return XDNDHOST_REFUSED;
 	x.SetSelectionOwner(g->d, g->selection, g->source, stamp);
+	x.ChangeProperty(g->d, g->source, g->actions, XA_ATOM, 32, PropModeReplace, (const unsigned char *)&g->action, 1);
 
 	send_message(g, g->enter, (long)version << 24, (long)g->uri_list, None, None);
-	send_message(g, g->position, 0, ((long)px << 16) | (py & 0xffff), (long)stamp, (long)g->copy);
+	send_message(g, g->position, 0, coordinates, (long)stamp, (long)g->action);
 
 	deadline = now_ms() + WAIT_ANSWER_MS;
-	while (next_event(g, &ev, deadline))
+	while (next_event(g->d, &ev, deadline))
 	{
 		if (ev.type == ClientMessage && ev.xclient.message_type == g->status &&
 			(Window)ev.xclient.data.l[0] == g->target)
 		{
 			if (accepted)
 				continue;
-			if (!(ev.xclient.data.l[1] & 1))
+			if (ev.xclient.data.l[1] & 1)
 			{
-				send_message(g, g->leave, 0, 0, 0, 0);
-				return XDNDHOST_REFUSED;
+				accepted = 1;
+				send_message(g, g->drop, 0, (long)stamp, 0, 0);
+				deadline = now_ms() + WAIT_ANSWER_MS;
 			}
-			accepted = 1;
-			send_message(g, g->drop, 0, (long)stamp, 0, 0);
+			else
+			{
+				if (retried)
+					break;
+				rejected = 1;
+				deadline = now_ms() + WAIT_PREVIEW_MS;
+			}
 		}
 		else if (ev.type == SelectionRequest)
 		{
-			serve(g, &ev.xselectionrequest, list);
-			if (ev.xselectionrequest.target == g->uri_list && !served)
+			if (serve(g, &ev.xselectionrequest, list))
 			{
-				served = 1;
-				deadline = now_ms() + WAIT_FINISHED_MS;
+				if (!accepted)
+					preview = 1;
+				else if (!served)
+				{
+					served = 1;
+					deadline = now_ms() + WAIT_FINISHED_MS;
+				}
 			}
 		}
-		else if (ev.type == ClientMessage && ev.xclient.message_type == g->finished &&
+		else if (accepted && ev.type == ClientMessage && ev.xclient.message_type == g->finished &&
 				 (Window)ev.xclient.data.l[0] == g->target)
 		{
 			// Version 5 says whether the target took the files
 			if (version >= 5)
 				return (ev.xclient.data.l[1] & 1) ? XDNDHOST_TAKEN : XDNDHOST_REFUSED;
-			return served ? XDNDHOST_TAKEN : XDNDHOST_REFUSED;
+			return served || preview ? XDNDHOST_TAKEN : XDNDHOST_REFUSED;
+		}
+
+		// Caja and other GTK targets can inspect the files during the first
+		// position and only accept when they get another position afterwards.
+		if (!accepted && rejected && preview && !retried)
+		{
+			retried = 1;
+			send_message(g, g->position, 0, coordinates, (long)stamp, (long)g->action);
+			deadline = now_ms() + WAIT_ANSWER_MS;
 		}
 	}
 
@@ -337,6 +372,12 @@ int xdndhost_drop(int px, int py, const char *const *paths, int count)
 		return XDNDHOST_NO_X11;
 	}
 	g.root = DefaultRootWindow(g.d); // Xlib macros, no library calls
+	Window pointer_root, child;
+	int root_x, root_y, local_x, local_y;
+	unsigned int modifiers;
+	int move = x.QueryPointer(g.d, g.root, &pointer_root, &child, &root_x, &root_y, &local_x, &local_y, &modifiers) &&
+			   (modifiers & (ShiftMask | ControlMask)) == ShiftMask;
+
 	g.enter = x.InternAtom(g.d, "XdndEnter", False);
 	g.position = x.InternAtom(g.d, "XdndPosition", False);
 	g.status = x.InternAtom(g.d, "XdndStatus", False);
@@ -346,7 +387,8 @@ int xdndhost_drop(int px, int py, const char *const *paths, int count)
 	g.selection = x.InternAtom(g.d, "XdndSelection", False);
 	g.proxy = x.InternAtom(g.d, "XdndProxy", False);
 	g.aware = x.InternAtom(g.d, "XdndAware", False);
-	g.copy = x.InternAtom(g.d, "XdndActionCopy", False);
+	g.action = x.InternAtom(g.d, move ? "XdndActionMove" : "XdndActionCopy", False);
+	g.actions = x.InternAtom(g.d, "XdndActionList", False);
 	g.uri_list = x.InternAtom(g.d, "text/uri-list", False);
 	g.targets = x.InternAtom(g.d, "TARGETS", False);
 	g.stamp = x.InternAtom(g.d, "DOPUS_XDND_STAMP", False);
@@ -357,4 +399,180 @@ int xdndhost_drop(int px, int py, const char *const *paths, int count)
 	x.CloseDisplay(g.d);
 	free(list);
 	return result;
+}
+
+static int hex_digit(unsigned char c)
+{
+	if (c >= '0' && c <= '9')
+		return c - '0';
+	c |= 0x20;
+	return c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1;
+}
+
+// Decode a local file URI in place.
+static char *clipboard_path(char *uri)
+{
+	char *path, *out, *in;
+
+	if (strncasecmp(uri, "file://", 7))
+		return NULL;
+	path = uri + 7;
+	if (!strncasecmp(path, "localhost/", 10))
+		path += 9;
+	if (path[0] != '/')
+		return NULL;
+
+	for (out = in = path; *in; ++in)
+	{
+		if (*in == '%')
+		{
+			int high = hex_digit(in[1]), low = high >= 0 ? hex_digit(in[2]) : -1;
+
+			if (low < 0 || (high == 0 && low == 0))
+				return NULL;
+			*out++ = (char)(high * 16 + low);
+			in += 2;
+		}
+		else
+			*out++ = *in;
+	}
+	while (out > path + 1 && out[-1] == '/')
+		--out;
+	*out = 0;
+	return path;
+}
+
+static char *
+read_clipboard(Display *display, Window window, Atom selection, Atom target, Atom property, Atom incr, long deadline)
+{
+	XEvent event;
+	char *list = NULL;
+	size_t length = 0;
+	int incremental = 0;
+
+	x.ConvertSelection(display, selection, target, property, window, CurrentTime);
+	x.Flush(display);
+	while (next_event(display, &event, deadline))
+	{
+		Atom type;
+		int format;
+		unsigned long count, remaining;
+		unsigned char *chunk = NULL;
+
+		if (incremental)
+		{
+			if (event.type != PropertyNotify || event.xproperty.atom != property ||
+				event.xproperty.state != PropertyNewValue)
+				continue;
+		}
+		else
+		{
+			if (event.type != SelectionNotify || event.xselection.selection != selection ||
+				event.xselection.target != target || event.xselection.requestor != window)
+				continue;
+			if (event.xselection.property != property)
+				break;
+		}
+
+		int status = x.GetWindowProperty(display,
+										 window,
+										 property,
+										 0,
+										 CLIPBOARD_MAX / 4,
+										 True,
+										 AnyPropertyType,
+										 &type,
+										 &format,
+										 &count,
+										 &remaining,
+										 &chunk);
+		if (status != Success || remaining || !chunk)
+		{
+			if (chunk)
+				x.Free(chunk);
+			break;
+		}
+		if (!incremental && type == incr && format == 32)
+		{
+			x.Free(chunk);
+			if (!(list = malloc(CLIPBOARD_MAX + 1)))
+				break;
+			incremental = 1;
+			continue;
+		}
+		if (type != target || format != 8 || count > CLIPBOARD_MAX - length || memchr(chunk, 0, count))
+		{
+			x.Free(chunk);
+			break;
+		}
+		if (!incremental)
+			list = malloc(count + 1);
+		if (list)
+			memcpy(list + length, chunk, count);
+		x.Free(chunk);
+		length += count;
+		if (!incremental || !count)
+		{
+			if (list)
+				list[length] = 0;
+			return list;
+		}
+	}
+	free(list);
+	return NULL;
+}
+
+int xdndhost_clipboard_files(ClipboardFile add, void *data)
+{
+	static const char *const types[] = {"x-special/gnome-copied-files", "x-special/mate-copied-files", "text/uri-list"};
+	Display *display;
+	char *list = NULL, *next, *line;
+	int move = 0;
+	size_t type;
+
+	if (pthread_once(&x_once, x_load) != 0 || !x_loaded || !(display = x.OpenDisplay(NULL)))
+		return 0;
+
+	Atom selection = x.InternAtom(display, "CLIPBOARD", False);
+	if (x.GetSelectionOwner(display, selection) != None)
+	{
+		Window window = x.CreateSimpleWindow(display, DefaultRootWindow(display), -10, -10, 1, 1, 0, 0, 0);
+		Atom property = x.InternAtom(display, "DOPUS_CLIPBOARD_FILES", False);
+		Atom incr = x.InternAtom(display, "INCR", False);
+		long deadline = now_ms() + WAIT_ANSWER_MS;
+
+		x.SelectInput(display, window, PropertyChangeMask);
+		for (type = 0; type < sizeof(types) / sizeof(types[0]) && now_ms() < deadline; ++type)
+			if ((list = read_clipboard(
+					 display, window, selection, x.InternAtom(display, types[type], False), property, incr, deadline)))
+				break;
+	}
+	x.CloseDisplay(display);
+	if (!list)
+		return 0;
+
+	next = list;
+	if (type < sizeof(types) / sizeof(types[0]) - 1)
+	{
+		line = strsep(&next, "\r\n");
+		if (!strcmp(line, "cut"))
+			move = 1;
+		else if (strcmp(line, "copy"))
+			next = NULL;
+	}
+	while ((line = strsep(&next, "\r\n")))
+	{
+		char *path = clipboard_path(line);
+		struct stat info, target;
+
+		if (path && path[1] && lstat(path, &info) == 0)
+		{
+			int link = S_ISLNK(info.st_mode);
+			int directory = S_ISDIR(info.st_mode) || (link && stat(path, &target) == 0 && S_ISDIR(target.st_mode));
+
+			add(path, directory, link, data);
+		}
+	}
+	free(list);
+	return move;
 }

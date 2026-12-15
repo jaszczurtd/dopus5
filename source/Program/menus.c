@@ -23,6 +23,33 @@ For more information on Directory Opus for Windows please see:
 
 #include "dopus.h"
 
+#ifdef DOPUS_AXRT
+static short add_paste_menu(MenuData *data, short count)
+{
+	const char *user_title = GetString(&locale, MSG_USER_MENU);
+	short start = 0, end;
+
+	if (!count)
+		data[count++] = (MenuData){NM_TITLE, MENU_USER_MENU, MSG_USER_MENU, 0};
+
+	// Prefer User Menu when the bank defines several top-level menus.
+	for (short i = 0; i < count; ++i)
+		if (data[i].type == NM_TITLE &&
+			(!(data[i].flags & MENUFLAG_TEXT_STRING) || !stricmp((const char *)data[i].name, user_title) ||
+			 !stricmp((const char *)data[i].name, "User Menu")))
+		{
+			start = i;
+			break;
+		}
+
+	for (end = start + 1; end < count && data[end].type != NM_TITLE; ++end)
+		;
+	memmove(data + end + 1, data + end, (count - end) * sizeof(*data));
+	data[end] = (MenuData){NM_ITEM, MENU_PASTE_CLIPBOARD, MSG_PASTE_CLIPBOARD, 0};
+	return count + 1;
+}
+#endif
+
 // Build user menu
 void display_build_user_menu(void)
 {
@@ -84,6 +111,10 @@ void display_build_user_menu(void)
 			}
 		}
 	}
+
+#ifdef DOPUS_AXRT
+	count += count ? 1 : 2;
+#endif
 
 	// Showing Tools menu?
 	if (environment->env->display_options & DISPOPTF_SHOW_TOOLS &&
@@ -246,6 +277,10 @@ void display_build_user_menu(void)
 				}
 			}
 		}
+
+#ifdef DOPUS_AXRT
+		num = add_paste_menu(GUI->user_menu_data, num);
+#endif
 
 		// Tool menu?
 		if (tool_count > 0)

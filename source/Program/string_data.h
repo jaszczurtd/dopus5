@@ -590,6 +590,7 @@ For more information on Directory Opus for Windows please see:
 	#define MSG_KEYFINDER_TYPE_HOTKEYS 13607
 	#define MSG_KEYFINDER_TYPE_SCRIPTS 13608
 	#define MSG_LISTER_COPY_PATH 13609
+	#define MSG_PASTE_CLIPBOARD 13610
 
 #endif /* CATCOMP_NUMBERS */
 
@@ -1145,6 +1146,7 @@ For more information on Directory Opus for Windows please see:
 	#define MSG_KEYFINDER_TYPE_HOTKEYS_STR "Match found in Hotkeys."
 	#define MSG_KEYFINDER_TYPE_SCRIPTS_STR "Match found in Scripts."
 	#define MSG_LISTER_COPY_PATH_STR "Copy Path"
+	#define MSG_PASTE_CLIPBOARD_STR "Paste from Clipboard"
 
 #endif /* CATCOMP_STRINGS */
 
@@ -1697,6 +1699,7 @@ static const struct CatCompArrayType CatCompArray[] = {
 	{MSG_KEYFINDER_TYPE_HOTKEYS, (STRPTR)MSG_KEYFINDER_TYPE_HOTKEYS_STR},
 	{MSG_KEYFINDER_TYPE_SCRIPTS, (STRPTR)MSG_KEYFINDER_TYPE_SCRIPTS_STR},
 	{MSG_LISTER_COPY_PATH, (STRPTR)MSG_LISTER_COPY_PATH_STR},
+	{MSG_PASTE_CLIPBOARD, (STRPTR)MSG_PASTE_CLIPBOARD_STR},
 };
 
 #endif /* CATCOMP_ARRAY */
@@ -2779,7 +2782,9 @@ static const char CatCompBlock[] = {"\x00\x00\x00\x00\x00\x0C" MSG_ABORTED_STR
 									"\x00"
 									"\x00\x00\x35\x28\x00\x18" MSG_KEYFINDER_TYPE_SCRIPTS_STR
 									"\x00"
-									"\x00\x00\x35\x29\x00\x0A" MSG_LISTER_COPY_PATH_STR "\x00"};
+									"\x00\x00\x35\x29\x00\x0A" MSG_LISTER_COPY_PATH_STR
+									"\x00"
+									"\x00\x00\x35\x2A\x00\x16" MSG_PASTE_CLIPBOARD_STR "\x00\x00"};
 
 #endif /* CATCOMP_BLOCK */
 

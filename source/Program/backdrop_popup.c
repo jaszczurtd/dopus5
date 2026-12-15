@@ -23,6 +23,9 @@ For more information on Directory Opus for Windows please see:
 
 #include "dopus.h"
 #ifdef DOPUS_AXRT
+	#include "linux_xdnd.h"
+#endif
+#ifdef DOPUS_AXRT
 	#include "linux_launch.h"
 	#include "linux_places.h"
 #endif
@@ -794,6 +797,9 @@ BOOL backdrop_popup(BackdropInfo *info, short x, short y, UWORD qual, long bpfla
 			case MENU_LISTER_ARRANGE_DATE:
 			case MENU_ICON_MAKEDIR:
 			case MENU_ICON_MAKEFILE:
+#ifdef DOPUS_AXRT
+			case MENU_PASTE_CLIPBOARD:
+#endif
 			case MENU_LISTER_ICONIFY:
 			case MENU_LISTER_CLOSE:
 			case MENU_LISTER_RESTORE:
@@ -1634,6 +1640,11 @@ void popup_default_menu(BackdropInfo *info, PopUpHandle *menu, short *extnum)
 
 	// Unlock extension list
 	unlock_listlock(&GUI->popupext_list);
+
+#ifdef DOPUS_AXRT
+	PopUpNewItem(
+		menu, MSG_PASTE_CLIPBOARD, MENU_PASTE_CLIPBOARD, linux_paste_destination(info->lister) ? 0 : POPUPF_DISABLED);
+#endif
 }
 
 // Build icon menu

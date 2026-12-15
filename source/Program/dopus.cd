@@ -1788,3 +1788,6 @@ Match found in Scripts.
 MSG_LISTER_COPY_PATH (13609//)
 Copy Path
 ;
+MSG_PASTE_CLIPBOARD (13610//)
+Paste from Clipboard
+;

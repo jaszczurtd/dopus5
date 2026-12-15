@@ -48,6 +48,9 @@ typedef struct _FunctionEntry
 	struct MinNode node;
 	char *name;
 	DirEntry *entry;
+#ifdef DOPUS_AXRT
+	const char *source_dir;
+#endif
 	short type;
 	short flags;
 #ifdef USE_64BIT
@@ -64,6 +67,9 @@ typedef struct
 	short flags;
 	DirEntry *entry;
 	char *name;
+#ifdef DOPUS_AXRT
+	const char *source_dir;
+#endif
 	char path[1];
 } ExternalEntry;
 

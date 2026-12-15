@@ -54,10 +54,10 @@ BOOL function_launch(ULONG command,
 	// Allocate handle
 	if (!(handle = function_new_handle(0, 0)))
 	{
-		// Free handle
-		if (handle)
-			handle->function = function;
-		function_free(handle);
+#ifdef DOPUS_AXRT
+		if (args && (args->aa_Flags & AAF_FIXED_PATHS))
+			FreeArgArray(args);
+#endif
 		return 0;
 	}
 
@@ -165,6 +165,11 @@ BOOL function_launch(ULONG command,
 		// Add destination path
 		if ((path = function_add_path(handle, &handle->dest_paths, handle->dest_lister, handle->dest_path)))
 		{
+#ifdef DOPUS_AXRT
+			// Paste into the folder that was open when the menu item was picked.
+			if (args && (args->aa_Flags & AAF_FIXED_PATHS))
+				path->flags |= LISTNF_CHANGED;
+#endif
 			// Dual lister destination paths target the inactive panel, or the
 			// panel something was dropped on
 			if (dual_dest_side >= 0)

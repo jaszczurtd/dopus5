@@ -517,7 +517,12 @@ DialogHost *dialoghost_form(const char *program, const struct DialogForm *form)
 	return d;
 }
 
-DialogHost *dialoghost_progress(const char *program, const char *title, unsigned long parent, int cancel, int latin2)
+DialogHost *dialoghost_progress(const char *program,
+								const char *title,
+								unsigned long parent,
+								int cancel,
+								int latin2,
+								int center_screen)
 {
 	Text req = {0};
 	DialogHost *d;
@@ -526,6 +531,8 @@ DialogHost *dialoghost_progress(const char *program, const char *title, unsigned
 		return NULL;
 	common_request(&req, title, parent, 0, latin2);
 	text_number(&req, "progress", cancel ? 2 : 1, 0);
+	if (center_screen)
+		text_number(&req, "progress-center", 1, 0);
 	text_add(&req, "show\n", 5);
 	d = start(program, &req);
 	free(req.data);
