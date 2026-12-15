@@ -26,3 +26,8 @@ AXRT_INCLUDES := -I../ -I../Include
 AXRT_LIBS     := -lxcb
 
 include $(AXRT_TOP)/axrt.mk
+
+# About shows the Linux release from the same file as the package scripts.
+include ../../axrt/version
+$(OBJDIR)/about.o: CFLAGS += -DLINUX_OPUS_VERSION=$(LINUX_OPUS_VERSION)
+$(OBJDIR)/about.o: ../../axrt/version

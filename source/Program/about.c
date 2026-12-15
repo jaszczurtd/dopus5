@@ -72,17 +72,15 @@ void show_about(struct Screen *screen, IPCData *ipc)
 	// Name of the translator
 	Att_NewNode(list, GetString(&locale, MSG_TRANSLATION_BY_YOUR_NAME), 3, 0);
 
-	// Build date
-#warning Put this into the catalog!
-	strcpy(buf, "Build date: ");
-	strcat(buf, DOPUSDATE);
 	Att_NewNode(list, "", 1, 0);
 #ifdef DOPUS_AXRT
 	// Author of the Linux port (ISO-8859-1 text has no n with acute)
 	Att_NewNode(list, "Linux port: Marcin 'Jaszczur' Kielesinski", 1, 0);
 	Att_NewNode(list, "Based on AxRuntime", 1, 0);
+	Att_NewNode(list, "Build date: " DOPUSDATE "  |  Package version: " STRI(LINUX_OPUS_VERSION), 1, 0);
+#else
+	Att_NewNode(list, "Build date: " DOPUSDATE, 1, 0);
 #endif
-	Att_NewNode(list, buf, 1, 0);
 	Att_NewNode(list, "", 1, 0);
 
 	// Link on site (upstream: https://github.com/BlitterStudio/dopus5)

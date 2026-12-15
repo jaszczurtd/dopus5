@@ -235,6 +235,11 @@ if wait_until "$(scaled 20)" about_dialog > /dev/null; then
 fi
 r=1; grep -qx "Linux port: Marcin 'Jaszczur' Kielesinski" <<< "$info" && grep -qx 'Based on AxRuntime' <<< "$info" && r=0
 step "Project/About says that the port is based on AxRuntime" $r "($(tr '\n' '|' <<< "$info"))"
+version=$(sed -n 's/^LINUX_OPUS_VERSION=//p' "$(dirname "${BASH_SOURCE[0]}")/../version")
+about_build=$(sed -n '/^Build date: /p' <<< "$info")
+r=1
+[[ -n $version && $about_build == "Build date: "*"  |  Package version: $version" ]] && r=0
+step "Project/About shows the package release beside the build date" $r "($about_build)"
 # the two names after "of the following people:" and the empty line under it
 thanked=$(awk 'found && NF { print; if (++n == 2) exit } /following people:$/ { found = 1 }' <<< "$people" | paste -sd '|')
 r=1
