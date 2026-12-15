@@ -44,7 +44,7 @@ AXRT_SPECS  := $(AXRT_LIBDIR)/axrt.specs
 AXRT_LD     := $(AXRT_LIBDIR)/axrt.ld
 
 # Diagnostic build: SANITIZE=thread (or address) builds into separate
-# directories with the sanitizer; see axrt/README.md for running it.
+# directories with the sanitizer; see doc/TESTING.md for running it.
 SANSUFFIX := $(if $(SANITIZE),-$(SANITIZE))
 DESTDIR  := $(AXRT_TOP)/bin.$(ARCH)-axrt$(SANSUFFIX)
 TARGET   := $(DESTDIR)/$(NAME)

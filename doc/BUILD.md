@@ -1,0 +1,206 @@
+# Build and packages
+
+[Back to README](../README.md)
+
+This page covers building Linux Opus from source, the Debian package and
+releases. `bootstrap.sh` in the top directory runs the whole chain in one go;
+the sections below describe the scripts it calls, for when you need one step
+on its own.
+
+## Requirements
+
+An x86_64 Linux system with the AxRT build dependencies. The reference
+systems are Ubuntu 24.04 and Linux Mint 22; other Debian and Ubuntu releases
+may lack some package names. `axrt/build-all.sh --print-deps` lists the
+packages.
+
+## bootstrap.sh
+
+```sh
+./bootstrap.sh [--yes] [--deps-only] [--work <dir>] [--out <dir>]
+               [--clean-runtime] [--ports-sources <dir>]
+```
+
+The script installs the missing build packages (apt through sudo, after a
+question), fetches the AxRuntime submodule, runs `make-deb.sh` and packs the
+run directory of `prepare-run.sh` as a portable `linux-opus-<version>.tar.gz`.
+Both packages land in `<work>/packages` (default `~/axrt-work/packages`),
+each with a `.sha256` file, and replace those of earlier runs.
+
+- `--yes` installs the packages without the question; `--deps-only` stops
+  after them.
+- sudo runs only `apt-get update` and `apt-get install`, and only when a
+  package is missing. apt may not remove anything (`--no-remove`): a
+  conflicting package, such as a cross compiler with `gcc-multilib`, stops
+  the script until you remove it by hand.
+
+## Clean build
+
+`axrt/build-all.sh` builds everything from the pinned sources:
+
+1. AxRuntime from the submodule `third_party/AxRuntime`, the fork of
+   `deadwood2/AROS` (branch `alt-runtime`) with the runtime changes of the
+   port. The script copies the submodule to `$WORK/AROS` and builds the debug
+   variant there, so local changes in the submodule build too and the
+   submodule itself stays untouched.
+2. xadmaster.library and its headers from `aros-development-team/contrib`
+   (`workbench/libs/xad`, a pinned commit).
+3. DOpus5 from this repository: `make x86_64-axrt all AXRT_SDK=<Development>`.
+4. `check-symbols.sh`: undefined symbols that neither libaxrt nor the Linux
+   libraries it loads provide.
+
+```sh
+git submodule update --init --depth 1 third_party/AxRuntime  # once, after a clone
+axrt/build-all.sh --install-deps      # apt packages, then the build
+WORK=/path/to/work axrt/build-all.sh  # default work directory: ~/axrt-work
+```
+
+| Option or variable | Effect |
+| --- | --- |
+| `--install-deps` | install all build packages with apt first |
+| `--install-missing` | install only the missing ones |
+| `--reuse-runtime` | keep the runtime in `$WORK` when it comes from the same submodule files; DOpus5 always builds clean |
+| `--ports-sources <dir>` | seed the sources the AxRT build downloads from a directory of an earlier build |
+| `--test` | also install the test packages and run `run-tests.sh` ([Tests](TESTING.md)) |
+| `WORK` | work directory; the script deletes and rebuilds the AxRT build tree in it |
+| `JOBS` | parallel make jobs (default: `nproc`) |
+
+A checkout without the submodule gets it first. `$WORK/logs` keeps the build
+logs, `unresolved-symbols.txt`, `portssources.sha256` (the sources the AxRT
+build fetched) and `versions.txt`: the submodule commit (marked "with local
+changes" when its files differ), a checksum of its files, the AROS-Contrib
+commit, the compiler and the system.
+
+## Incremental build
+
+With an AxRT build in place, rebuild DOpus5 alone:
+
+```sh
+make -C source x86_64-axrt all AXRT_SDK=<work>/alt-runtimelinux-x86_64-d/bin/runtimelinux-x86_64/AROS/Development
+axrt/check-symbols.sh source/bin.x86_64-axrt <AXRT_SDK>
+```
+
+The results land in `source/bin.x86_64-axrt`: `DirectoryOpus`,
+`dopus5.library`, the `*.module` files, `DOpusRT5`, `LoadDB`, `viewfont` and
+`LoadDOpusLib`. `SANITIZE=thread` or `SANITIZE=address` builds a sanitizer
+variant into `bin.x86_64-axrt-thread` or `-address`
+([Diagnostics](TESTING.md#diagnostics)).
+
+## Changing the runtime
+
+To test a modified runtime, change the files in `third_party/AxRuntime` and
+run `build-all.sh`: it builds the submodule as it is. To keep the change,
+commit it in the fork, push it and commit the new submodule commit here:
+
+```sh
+git -C third_party/AxRuntime commit -a -m "fix(...): ..."
+git -C third_party/AxRuntime push origin HEAD:alt-runtime
+git add third_party/AxRuntime
+```
+
+In another clone, `git submodule update --remote third_party/AxRuntime`
+takes a commit pushed to the fork.
+
+## Debian package
+
+```sh
+axrt/make-deb.sh [--work <dir>] [--out <dir>] [--clean-runtime] [--ports-sources <dir>]
+sudo apt install ~/axrt-work/deb/linux-opus_*_amd64.deb
+```
+
+`make-deb.sh` runs `build-all.sh` (apt installs the missing build packages
+through sudo), packages the run directory of `prepare-run.sh` and checks the
+package. A runtime already built in `--work` from the same submodule files
+stays unless you pass `--clean-runtime`; DOpus5 always builds clean. The
+package goes to `--out` (default `<work>/deb`) and replaces older ones
+there. The last line is `make-deb: PASS <package>` or
+`make-deb: FAIL (<step>)`, with exit status 0 or 1.
+
+The version comes from `axrt/version` and the release tags
+`linux-opus-v<version>`: `0.1-1` on the commit tagged `linux-opus-v0.1`,
+`0.1+3.g1234abc-1` three commits later, `0.0+git.1234abc-1` before the first
+tag, `.dirty` for uncommitted changes and `<version>+local.<build time>-1`
+outside a git checkout. Each build sorts after the one before. A tagged
+commit whose `axrt/version` differs from the tag stops the script.
+`VERSION` overrides the whole Debian version, `DEB_MAINTAINER`
+("Name <address>") the maintainer and `SOURCE_DATE_EPOCH` the build time.
+
+## Releases
+
+`axrt/make_release.sh` (or `axrt/make_release.sh 1.0` for a version of your
+choice) needs a clean tree. It raises the revision in `axrt/version`,
+commits it, tags the commit `linux-opus-v<version>` and pushes the branch and
+the tag. The tag starts the GitHub workflow `linux-opus-deb`, which runs
+`make-deb.sh` on Ubuntu 24.04 and publishes the package as a release. Started
+by hand (Actions, "Run workflow"), the workflow keeps the package as an
+artifact.
+
+While the fork is private, the workflow fetches the submodule with a
+read-only deploy key of the fork (secret `AXRUNTIME_DEPLOY_KEY`) or a token
+that may read it (secret `AXRUNTIME_TOKEN`), so `make_release.sh` first
+checks that the fork's origin has the submodule commit. The workflow caches
+the AxRuntime build until the submodule commit or `build-all.sh` changes.
+
+## What the package installs
+
+The package puts the program, the runtime and the default settings in
+`/usr/lib/linux-opus`, and adds the command `linux-opus`, a menu entry, an
+icon and a manual page. apt brings the libraries it needs (GTK 3,
+libarchive, X11, pango). The binaries keep their symbols, so stack traces
+stay readable.
+
+- The X11 driver opens `libXxf86vm.so.1` at startup. The package requires
+  `libxxf86vm1`; a portable installation needs it on the system too.
+- Both packages carry the JPEG library of the build system and its notices
+  in `lib/jpeg/`, which only `jpeg.datatype` searches. A build from Mint
+  with `libjpeg.so.8` therefore opens JPEGs on Debian with `libjpeg.so.62`.
+  Rebuild the packages to pick up libjpeg updates.
+- `prepare-run.sh` checks that the ELF stack of `exec.library` is
+  read/write. An older AxRuntime build can ask for an executable stack,
+  which glibc 2.41 refuses at startup; rebuild the runtime from the current
+  submodule.
+
+The installation is read-only, while DOpus and the runtime write into the
+directory they run from. On its first start `linux-opus` makes the user's
+run directory, `${XDG_DATA_HOME:-$HOME/.local/share}/dopus5`: links to the
+runtime and libraries in `/usr/lib/linux-opus`, and copies of `DOpus5`,
+`USERSYS` and the icon sets (AxRT does not load a module through a link, and
+`DOpus5:` is the program's own directory). A new package version replaces
+the program, its libraries, modules and help there; button banks,
+filetypes, environments and `USERSYS` belong to the user and stay. To start
+again from the default settings, quit Linux Opus and remove
+`~/.local/share/dopus5`.
+
+The installation asks whether Linux Opus starts when a user logs in (no by
+default, and no question in a non-interactive installation). Yes puts the
+menu entry into `/etc/xdg/autostart` for every user;
+`sudo dpkg-reconfigure linux-opus` asks again. Each user can override it
+with **Start at login** ([Using Linux Opus](USAGE.md#start-at-login)).
+`sudo apt remove linux-opus` takes the system entry away and leaves the user
+directories; the menu entry has `TryExec=linux-opus`, so a user's autostart
+entry left behind starts nothing. `sudo apt purge linux-opus` also forgets
+the answer.
+
+## Git hooks
+
+Enable the hooks of the repository once per clone:
+
+```sh
+git config core.hooksPath .githooks
+```
+
+- `.githooks/pre-commit` tidies the lines a commit adds or changes: LF line
+  ends, no trailing blanks, a final newline, ASCII instead of curly quotes,
+  dashes, the arrow and the ellipsis, and clang-format with `_clang-format`
+  for C and C++. Unchanged lines keep the upstream form; catalog files
+  (`.cd`, `.ct`) and patches keep their trailing blanks. The hook fixes the
+  staged version, and the working file only when it has no unstaged changes.
+  `PRECOMMIT_DRY_RUN=1 .githooks/pre-commit` lists what it would change.
+- `.githooks/commit-msg` accepts Conventional Commits,
+  `type(scope): subject` (feat, fix, docs, style, refactor, perf, test,
+  build, ci, chore, revert; scope and `!` optional), with a subject of at
+  most 100 characters. It turns the same punctuation into ASCII and removes
+  `Co-authored-by:` lines. A merge needs such a message too, for example
+  `chore(merge): merge upstream master <commit>`.
+
+The AxRuntime fork has the same hooks, without clang-format.

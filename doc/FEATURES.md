@@ -66,14 +66,15 @@ The port is a work in progress. The lists below describe its current state.
 - ARexx is outside the scope of the port and has not been tested.
 - The protection bits a lister shows (`rwed`) are the owner's permissions
   of the Linux file, not the permissions of the current user.
-- The FTP and audio playback modules build, but the tests do not cover them
-  yet.
+- The tests cover the GTK windows of the FTP module, but not a connection
+  to a server or file transfers. For audio playback they check which player
+  starts and with what volume, not the sound itself.
 - An ELF file that is neither an AxRT program nor a Linux program (a shared
   library, for example) does not start.
 - An AxRT program occasionally hangs at start-up before it opens its first
   window (in one test loop, one start out of 24). The cause is not known
   yet.
 
-The technical side of these limits, with the details of each workaround, is
-in [Current limitations](../axrt/README.md#current-limitations) of the build
-reference.
+The technical side of these limits is in
+[Current limitations](ARCHITECTURE.md#current-limitations) and
+[Workarounds](ARCHITECTURE.md#workarounds) of How the port works.

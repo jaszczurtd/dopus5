@@ -1,0 +1,190 @@
+# Tests
+
+[Back to README](../README.md)
+
+This page describes the tests of the Linux build and the diagnostic builds.
+Every test script and probe starts with a comment that lists what it checks;
+the overview below helps you pick the right one.
+
+## Running the tests
+
+`axrt/run-tests.sh` tests an existing build, from `build-all.sh` or the
+incremental make ([Build and packages](BUILD.md)). `build-all.sh --test`
+installs the extra packages (`xvfb`, `xdotool`, `x11-apps`, `x11-utils`,
+`procps`, `shared-mime-info`) and runs the tests after the build;
+`DOPUS_GUI_TESTS` limits it to a list of GUI tests.
+
+```sh
+axrt/run-tests.sh                                  # all parts, own Xvfb display
+axrt/run-tests.sh --axrt-work /path/to/work --only probes,gui
+axrt/run-tests.sh --only gui --wm marco            # GUI tests under marco
+axrt/run-tests.sh --only gui --gui-tests scenario,mimeicons
+```
+
+| Option | Effect |
+| --- | --- |
+| `--axrt-work <dir>` | AxRT work directory with the runtime build (default `~/axrt-work`) |
+| `--work <dir>` | test work directory, emptied first (default `${TMPDIR:-/tmp}/dopus5-axrt-tests`) |
+| `--display <:n>` | X display to use; default: a new 1280x800 Xvfb display |
+| `--wm marco` | run the GUI tests under marco, the window manager of MATE |
+| `--only <list>` | parts to run: `probes`, `gui`, `quit`, `memcheck`, `fonts` (default all) |
+| `--gui-tests <list>` | GUI tests by the name of `tests/gui-<name>.sh`, in their usual order |
+| `--copy-rounds <n>` | rounds of `gui-copy-stress.sh` (default 1) |
+| `--sanitize thread\|address` | GUI tests on that sanitizer build; with `--only gui` only |
+| `--deb <package>` | test a package of `make-deb.sh` instead of the current build |
+
+The exit status is 0 when every part passed. The run directory, the test
+files and the logs stay in the work directory until the next run, and every
+failing GUI step leaves a screenshot in `logs/shots`.
+
+### Conditions
+
+- The GUI tests click at fixed positions of the default environment on a
+  1280x800 screen, so they run with the fonts of AxRT: the script turns
+  **Fonts of the Linux Desktop** off and sets `dopus/LinuxFonts` to 0. On a
+  desktop display, keep other windows out of the middle of the screen.
+- After a click the tests wait for the requester or the result on disk, not
+  for a fixed pause: a command that arrives while a lister rereads its
+  directory runs only after that reread.
+- The run gets its own `HOME` and XDG directories, with the icon theme
+  fixture of `tests/theme.py` as its only theme. AxRT still takes `HOME:`
+  from the passwd entry, so two runs of the same user must not overlap.
+- The probes and the GUI tests need the runtime of the fork; the upstream
+  AxRT alone fails some of them.
+
+## Parts
+
+- **probes**: small AxRT programs in `tests/probes/*.c`, each checking
+  runtime behaviour that DOpus relies on: exec lists, messages, signals and
+  `Forbid()`, timers, file metadata and 64-bit positions, change
+  notifications, datatypes, the clipboard, `RAM:`, `ChangeWindowBox()`, the
+  modules of the run directory and more. `run-tests.sh` builds every `.c`
+  file there as a probe; shared code lives in `probe.h`. The part also
+  builds and runs the host tests, plain Linux programs that check the
+  `*_host.c` code in fixtures: starting programs (`launch-host.c`), the
+  desktop's applications (`apps-host.c`), sound playback (`play-host.c`),
+  start at login (`autostart-host.c`), the Information window
+  (`icon-info-host.c`), the scroll bar skin (`scrollbar-theme.c`) and
+  thumbnails (`thumbnail-queue.c`, `thumbnail-content.c`).
+- **gui**: the GUI tests below, driven with `xdotool` on a fresh run
+  directory. At the end `SIGTERM` must make DOpus quit with status 0.
+- **quit**: `gui-quit.sh` leaves three file requesters open and `SIGTERM`
+  must end DOpus within 30 s; then DOpus starts again and again and gets
+  `SIGTERM` at a random moment of its first 2.5 s, as at a logout right after
+  login. `gui-quit-dialog.sh` quits with a GTK dialog open.
+- **memcheck**: `gui-scenario.sh`, `gui-mimeicons.sh`, `gui-drag.sh`,
+  `gui-images.sh` and `gui-banks.sh` under `valgrind --tool=memcheck` with
+  `--fair-sched=yes`, then a leak check. `tests/memcheck.supp` holds the
+  suppressions for the runtime, each with its reason, and
+  `tests/memcheck-report.py` separates errors in DOpus code from errors in
+  the runtime. The part passes when Valgrind counts no errors, definite leaks
+  included.
+- **fonts**: `tests/linuxfonts-test.py` checks `linuxfonts.py` with stand-ins
+  for gsettings, fontconfig and xrdb; then DOpus starts through `run-dopus`
+  with fixed fonts, and `probes/fonts.c` and screenshots check what the
+  runtime and the listers get. It runs last, as it changes the font
+  preferences of the run directory.
+
+## GUI tests
+
+The tests run in this order and share one DOpus: most of them continue from
+the two listers `gui-scenario.sh` opens, so keep `scenario` first in a subset
+and add the test that precedes the one you check.
+
+| Test | What it checks |
+| --- | --- |
+| `lister-session` | open listers come back after a restart (runs on its own) |
+| `scrollbars` | scroll bars of a GTK theme in the lister borders (starts through `run-dopus`) |
+| `scenario` | a second lister, copy with dates, delete, makedir, tar and LHA extraction, the type-ahead field |
+| `replace` | the replace requester and its keys |
+| `dialog` | requesters as GTK dialogs over their lister |
+| `rename` | renaming with and without the `.info` file |
+| `stress` | scrolling 400 files, a lister moved over another |
+| `mimeicons` | previews and theme icons in icon listers |
+| `copy-stress` | a background copy of 968 files while shell commands change both directories |
+| `devlist` | the device list shows the places of a Linux file manager |
+| `open` | double-click, Open With, Copy Path, the path field, Wine, pop-up menus above a panel |
+| `ramdisk` | `RAM Disk:` as a host directory shared with Linux programs |
+| `desktop` | the XDG desktop directory on the DOpus desktop |
+| `themeicons` | icon theme images on the desktop for objects without an icon |
+| `media` | a medium mounted under `/mnt` (needs user and mount namespaces) |
+| `images` | PNG and JPEG in the toolbar, in Show and as icons |
+| `gone` | a lister whose directory another program deletes; rereads that change nothing |
+| `execute` | Execute Command, the Terminal button, the `Linux` command, NewShell |
+| `eliza` | the Eliza console |
+| `menus` | items of the DOpus menus on Linux (clock, Dual Lister, Print, Format) |
+| `resize` | the size gadget and the size in the title |
+| `wrap` | long names broken into rows |
+| `longnames` | Linux names beyond 107 characters |
+| `hidden` | hidden files and their opacity |
+| `info` | Get sizes and the Information dialog |
+| `shell` | shell lines made from AmigaDOS instructions |
+| `shell-batches` | selections split over several shell commands |
+| `filereq` | the GTK file chooser |
+| `drag` | drag and drop with Linux programs (`tests/xdnd-peer.c`) |
+| `hotkey` | a global hotkey while another program has the focus |
+| `dialog-input` | keys and text in the GTK helper |
+| `windows` | listers among other X11 windows (only with `--wm`) |
+| `frames` | window frames of the desktop (only with `--wm`) |
+| `places` | the Device List editor |
+| `environment` | the GTK Environment editor, Terminal page, colours and fonts switch |
+| `banks` | the GTK editors of banks and file types |
+| `ftp` | the FTP bank and its GTK windows |
+| `scripts` | the GTK Scripts editor |
+| `clipboard` | Paste from Clipboard with images and files (`tests/clipboard-peer.c`) |
+| `dual` | a dual lister opened without listers (runs last) |
+
+Helpers: `lib.sh` holds the shared steps, `windows.sh` finds DOpus windows,
+`xwdlines.c` measures rows and colours in screen dumps, `damage-watch.c`
+counts redraws, and `bank.py`, `lha.py`, `pictures.py`, `theme.py` and
+`mountns.py` make fixtures.
+
+## Sanitizers and packages
+
+`--sanitize thread` or `--sanitize address` with `--only gui` runs the GUI
+tests on the sanitizer build of that name ([Diagnostics](#diagnostics)); any
+sanitizer report fails the run. `tests/tsan.supp` drops the reports for the
+Pango font thread, whose futex locks ThreadSanitizer does not see.
+
+`--deb <package>` unpacks the package read-only and runs DOpus from the
+directory that `linux-opus` makes for the user, reachable as `run` in the
+work directory. To remove that work directory by hand, make it writable
+first (`chmod -R u+w`).
+
+`tests/deb-chroot.sh <package> <new work directory>` installs a package on a
+clean Ubuntu 24.04 without root, in an ubuntu-base chroot inside a user
+namespace. It starts Linux Opus on Xvfb, checks `dpkg --verify`, an upgrade
+that keeps the user's settings, lintian, every way of answering the autostart
+question, and that removal takes the files away. Results go to `results` and
+logs to `logs` in the work directory.
+
+## Copied code
+
+`tests/cpd.sh` looks for copied code with PMD CPD 7.26.0 (downloaded into
+`.build/tools/pmd` and checked by SHA-256; needs Java): C at 100 tokens,
+Python at 50, production code and tests scanned apart, `.c` files only and
+`third_party` skipped. It lists the duplicate groups and the share of
+duplicated tokens per area, keeps XML reports in `.build/cpd` and exits with
+1 when it finds a group. A change should add no group.
+
+## Diagnostics
+
+- `make x86_64-axrt all AXRT_SDK=... SANITIZE=thread` (or `address`) builds
+  into `bin.x86_64-axrt-thread` (or `-address`).
+  `SANITIZE=thread axrt/prepare-run.sh <AxRT work> <new directory>` prepares
+  a run directory from it; its `run-dopus` preloads the sanitizer runtime and
+  starts DOpus through `setarch -R`, because the ThreadSanitizer of GCC 13
+  cannot map its shadow memory with 32 bits of mmap randomisation.
+  ThreadSanitizer runs with `detect_deadlocks=0` (the runtime's start-up
+  reports two lock order inversions in every program), AddressSanitizer with
+  `detect_leaks=0`; `TSAN_OPTIONS` and `ASAN_OPTIONS` come after these and
+  win. `ASAN_OPTIONS=halt_on_error=0` reports every error of a run.
+- `DOPUS_IPC_WATCHDOG=<ms>` makes every synchronous IPC command that waits
+  longer print the chain of DOpus processes waiting for each other and
+  whether it closes into a deadlock. It polls every 100 ms, so DOpus slows
+  down.
+- `AXRT_FORBID_DIAG=<ms>` (a change of the fork) prints `Forbid()` sections
+  held or waited for longer than that, with the calling address.
+- Helgrind sees the runtime's semaphores and spinlocks through annotations
+  when the runtime was built with `valgrind/helgrind.h` (`valgrind` is in the
+  package list of `build-all.sh`).

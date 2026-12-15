@@ -1,0 +1,321 @@
+# Using Linux Opus
+
+[Back to README](../README.md)
+
+This page describes how Linux Opus behaves on a Linux desktop: where it keeps
+its settings, how it opens files and runs programs, and what changes against
+Directory Opus on the Amiga. The [Directory Opus 5 manual](../documents/DOpus5.guide)
+covers everything else.
+
+## Start
+
+The Debian package installs the command `linux-opus` ([Build and
+packages](BUILD.md#what-the-package-installs)). From a build, prepare a run
+directory and start its launcher:
+
+```sh
+axrt/prepare-run.sh ~/axrt-work ~/dopus-axrt
+~/dopus-axrt/run-dopus
+```
+
+`prepare-run.sh` needs `bsdtar` (`libarchive-tools`) and `rsync`, and
+refuses to overwrite an existing directory: prepare a new one to try another
+version. `run-dopus` works from any directory and with spaces in paths.
+
+Each Linux user runs one instance at a time. The installed launcher, the
+portable launcher and a direct start of `DirectoryOpus` share one lock, so
+close the running copy before you start another profile or version.
+
+### Settings and layout
+
+`run-dopus` loads and saves the default Environment in
+`${XDG_CONFIG_HOME:-$HOME/.config}/dopus5/Environment/default`, so every
+build of the same user shares it, with the layout saved there. The first
+start copies it from the run directory. Button banks, filetypes and the AxRT
+preferences stay in the run directory. `DOPUS_PORTABLE=1` keeps the
+Environment there as well, and `ENVIRONMENT=<AmigaDOS path>` picks a file.
+
+On a normal exit Linux Opus remembers the open listers of the current
+Environment with their directories and sizes. Close every lister before
+quitting to start the next session with the desktop alone. **Settings / Save
+Layout** saves the layout that **Load Environment** opens; **Default Lister
+Size** sets the size of new listers.
+
+### Start at login
+
+Turn on **Start at login** on the Startup tab of Session in the GTK
+Environment editor. The option writes the user's entry in
+`~/.config/autostart`, which overrides the system one:
+
+- with the package, `linux-opus.desktop`: a copy of the menu entry when on,
+  a copy with `Hidden=true` when off while the system starts Linux Opus, and
+  no entry when neither starts it. A user who never touches the option
+  follows the system, and Startup Applications of MATE use the same entries.
+- with a run directory, its `dopus5-axrt.desktop`, which names the directory
+  by its absolute path. After moving the directory, turn the option off and
+  on again. DOpus started without `run-dopus` leaves the Startup tab out.
+
+### Quitting
+
+DOpus quits as after **Quit** on `SIGTERM`, `SIGINT` (Ctrl-C in its
+terminal) and `SIGHUP`; open file requesters end as with Cancel. Started from
+the autostart, `run-dopus` runs DOpus through `session-client.py`, which
+registers with the session manager over D-Bus (`org.gnome.SessionManager` of
+mate-session and gnome-session; needs `python3-gi`), so a logout waits for
+DOpus to quit. Without it the X server goes first and DOpus ends with
+status 1.
+
+## Look
+
+- **Fonts.** Before the runtime starts, `run-dopus` runs `linuxfonts.py`. It
+  reads the interface and fixed-width fonts of the desktop (gsettings of
+  Cinnamon, MATE or GNOME, else fontconfig's `Sans` and `Monospace`) and
+  writes AxRT outline fonts that point at them: `Linux Desktop` for title
+  bars, menus, requesters and lister bars, `Linux Monospace` as the system
+  font. Sizes follow the desktop at its DPI and the glyphs map through
+  ISO-8859-2, so Polish letters show. Font changes apply at the next start.
+- **Fonts of the Linux Desktop** (Fonts and Frames tab of Appearance) makes
+  the file list, icons, button banks and Start menus use the screen font too.
+  A new configuration has it on. With it off, the **Font** field on the
+  Lister Display page picks the lister font from the outline fonts of Linux,
+  and the next start uses AxRT fonts for title bars, menus and requesters as
+  well. A change applies after Use or Save, to the Start menus when they open
+  again.
+- **Scroll bars** in the window borders look like those of the desktop's GTK
+  theme. `run-dopus` has `dopus-dialog --scrollbar-theme` draw them into a
+  copy of the AxRT skin in `~/.cache/dopus5/skins`, 20 pixels thick, with
+  arrows only when the theme has stepper buttons and the theme's resize grip
+  in the corner. A new theme applies at the next start; with an `AXRT_THEME`
+  of its own caller, or when the copy fails, the AxRT skin stays.
+- The Linux taskbar shows the classic orange Opus icon for DOpus windows.
+
+## The desktop
+
+To let DOpus draw the desktop of a MATE session instead of Caja:
+
+```sh
+gsettings set org.mate.background show-desktop-icons false
+```
+
+The backdrop then covers the screen below the panel with the volume icons and
+the files of the XDG desktop directory (`XDG_DESKTOP_DIR`, else
+`~/Desktop`), which becomes the desktop folder the first time DOpus runs on
+Linux. Snapshot positions of volume icons go to
+`DOpus5:System/position-info` instead of a `Disk.info` in the volume. A
+desktop shortcut stores the host path of its target, so Linux programs can
+follow it too. Double-click the backdrop to open a lister.
+
+Desktop files show the previews of the Linux file manager: Linux Opus reads
+valid freedesktop thumbnails, asks the system thumbnailer for missing ones in
+the background and follows the file manager's preview preferences. A
+readable `.info` with a valid icon takes precedence. Files without an icon of
+their own show the image the icon theme has for their MIME type, cached in
+`~/.cache/dopus5/mime-icons`.
+
+### Volumes and places
+
+`ROOT:` is `/` and `HOME:` the home directory. The device list and the
+desktop show them, the XDG user directories, mounted media and `RAM Disk:`;
+the runtime's own devices and assigns (`EMU:`, `C:`, `LIBS:` ...) stay
+hidden. A file requester without a drawer of its own opens in the home
+directory, and its Volumes list shows the same places.
+
+- **Devices and Places** in the GTK Environment editor: on the Device List
+  tab you edit, add and reorder places (by dragging or with the move
+  buttons). Defaults restores the system layout of home and XDG directories,
+  **Show mounted media** controls media in the device list, and the editor
+  cleans up a typed directory (`~`, `.`, `..`, repeated slashes). A place may
+  take the name of a runtime assign only for the assign's own directory
+  (`HOME` with `HOME:`).
+- The Hidden disks and media tab hides disk icons on the desktop;
+  Shift and a right-click on a selected disk icon does the same.
+- Places are non-binding assigns, so you can unmount a medium while DOpus
+  runs.
+
+`RAM Disk:` is a directory in memory of Linux, `/dev/shm/axrt-ram-<uid>` (or
+`AXRT_RAM_DIR`): all AxRT programs of the user share it and Linux programs
+see its files. It empties when the computer restarts and, with the default
+`RemoveIPC=yes` of systemd-logind, when the user's last session ends. The
+runtime takes only a directory of the user with mode 0700 that is not a link,
+inside a directory others cannot change (or one with the sticky bit);
+otherwise `RAM:` stays private memory of each program and the device list
+hides it.
+
+## Listers
+
+- Hold the right button over a file and choose **Copy Path** for its
+  absolute Linux path. Over the path field the same menu offers **Select
+  All**, **Copy** and **Copy Path**.
+- Opus fields take **Ctrl+C**, **Ctrl+V** and **Ctrl+A** with the Linux
+  clipboard; a middle click pastes the mouse selection.
+- Names are UTF-8. In-place editing (middle button on an entry) and the path
+  field move over and delete whole characters.
+- On the Lister Display page: **Name rows** breaks long names into rows,
+  **Sizes in units** shows sizes in KB, MB, GB and TB of 1024 bytes, and
+  **Show hidden files and folders** (off by default) shows dot files at the
+  **Opacity (%)** beside it, 30 by default. This option replaces the Hidden
+  filter of a lister format.
+- **Lister > View As > Icon** (or the background menu) shows icons. New
+  listers include files without `.info` icons; **Show All** toggles them.
+  Photos show the image, videos a frame (the package installs
+  `ffmpegthumbnailer`) and text files their first characters; the desktop's
+  **Never** preview setting turns this off. **View As > Name** returns to
+  the list.
+- A lister follows changes that Linux programs make in its directory. When
+  the directory goes away, it shows the nearest directory above that
+  exists.
+- While you drag a sizing border, the title shows the size in pixels, for
+  example **(800 x 600)**.
+- Sizes of files above 2 GiB show in full.
+- Listers, their functions and their windows run at priority 19, the highest
+  in DOpus; the Priority page sets only the main process, at most 18.
+
+### Archives
+
+Double-click an archive that the default Archive, XAD filetype recognises to
+browse it in the same lister; Copy to a destination lister extracts the
+selected entries, and Parent at its root returns to the archive's
+directory. ZIP, LHA and LZX use the readers of XAD, while 7z, RAR and TAR
+(also `.tar.gz` and `.tar.xz`) use libarchive. A single compressed stream
+such as `.gz` shows one file. Encrypted libarchive entries are unavailable.
+**View archive** in the User Menu runs `XADOpen` for a separate lister, and
+`+XADExtract` extracts the whole archive. Entries whose names would land
+outside the destination (a volume, a leading or doubled `/`, a `..`) are
+neither listed nor extracted.
+
+## Opening files and running programs
+
+A double-click on a file that no DOpus filetype claims opens it as a Linux
+file manager does:
+
+- a Linux program, or a script with `#!` that you may run, starts as a Linux
+  process in the file's drawer; **Run** does the same;
+- a Windows program (a PE executable such as `setup.exe`) starts with Wine
+  when `wine` is in `PATH`;
+- anything else goes to `xdg-open`. When the desktop has no program for the
+  type, DOpus asks as on the Amiga: **Open With...**, **Read** or, with the
+  Filetype Sniffer on, **Sniff!**. A file you may not read gives an error.
+
+Pictures and sounds that datatypes recognise (PNG, JPEG, MP3 ...) open the
+same way, while ILBM, ANIM and 8SVX stay with Show and Play. **Play** on a
+video opens the desktop's player; for audio it opens the DOpus player, which
+plays through `pw-play`, `paplay` or `aplay`. `prepare-run.sh` keeps only
+the filetypes that DOpus handles itself (archives, fonts, icons, themes and
+the like) and moves the others to `DOpus5:Storage/Filetypes`, so those files
+open in the desktop's programs. Started programs get the session's values of
+`LC_ALL` and `LD_LIBRARY_PATH` and none of the files DOpus has open.
+
+**Open With** lists the applications the desktop has for the file's type
+(the default first) and **More applications...**; the chosen one starts
+through `gio launch` and joins the menu. **Other...** opens the file
+requester in `ROOT:usr/bin/`.
+
+### Commands of the Linux shell
+
+- **Opus > Execute Command** in the main menu (hold the right button over an
+  empty part of the backdrop) runs a command line of the Linux shell in the directory of the source lister (the home directory
+  without one; nothing for a source that is not a host directory, such as an
+  FTP site). OK runs it in the background; **Terminal** runs it in the
+  desktop's terminal, which shows the exit status and waits for Enter. A
+  line that starts with `+` stays a DOpus command.
+- **NewShell** opens the desktop's terminal: `x-terminal-emulator`, else
+  `xdg-terminal-exec` or a known terminal.
+- The internal command `Linux [TERMINAL] <command line>` runs a shell line on
+  the selected files: `"$@"` for all of them, `"$1"` for the first, with
+  `./` before a name that starts with `-`. `$DOPUS_SOURCE` and `$DOPUS_DEST`
+  hold the source and destination directories. The User Menu uses it to
+  pack tar.gz, tar.xz, zip, 7z and lha archives.
+- An AmigaDOS instruction of a button, menu, hotkey or filetype is a shell
+  command line. Codes such as `{f}`, `{s}`, `{d}` and `{o}` put in host paths
+  and names quoted for the shell where they land, so no name runs as code;
+  `{o-}` strips the suffix. A name without a host path (RAM Disk in memory,
+  FTP) or a line longer than the limit runs nothing and beeps. The flags of
+  the function choose the directory, the terminal, wait for close and
+  whether DOpus waits for the end. Workbench, script and ARexx instructions
+  stay with AmigaDOS.
+- The stock banks and filetypes call Linux counterparts of Amiga programs:
+  the desktop's text editor for Ed, `xdg-open` for MultiView, `file` for
+  Version.
+- The Terminal page of the Environment sets a terminal command of your own
+  (such as `xterm -e` or `gnome-terminal --`; empty for the desktop's),
+  whether it stays open and **Max. line length** in bytes. At the default of
+  512 a longer expanded command stops the function.
+
+In **Settings -> Scripts**, **Edit** opens the Function Editor for an event.
+**Linux shell command** runs through `/bin/sh`, **DOpus command** runs an
+internal command and **AmigaDOS script** runs through AxRT's `Execute`. A
+**Workbench program** needs the AxRT executable and its Tool icon in a Linux
+directory under `ROOT:`, since the loader rejects executables on `RAM:`.
+ARexx needs an installed `RX`. Events marked **AxRT disk** come from the
+runtime, not from mounting Linux file systems. An unrecognised DOpus command
+switches the instruction to a Linux shell command, and **Export text** asks
+before replacing a file.
+
+Type `help me eliza!` in Execute Command and Eliza, the psychotherapist
+hidden in the CLI of Directory Opus 5, answers in a console window. Type
+after the `>` prompt; she stops when you tell her to shut up, the same line
+wakes her again and `quit` closes the console.
+
+## Working with other programs
+
+- **Drag and drop** works between listers and other X11 programs in both
+  directions. Hold **Shift** while dragging out to ask the target for a
+  move. Incoming files follow the lister's drag-and-drop filetype settings.
+- **Paste from Clipboard**, at the bottom of the User Menu and in the
+  lister's background menu, copies or moves files copied or cut in a Linux
+  file manager into the current lister. An image on the clipboard, such as
+  a screenshot, becomes `Clipboard.png`, then `Clipboard-2.png` and so on,
+  never over an existing file. With no lister open, the User Menu pastes
+  into the desktop folder. The entry is an ordinary User Menu entry after a
+  separator, so **Settings > User Menus** can remove it.
+- **Global hotkeys** of the hotkey bank work while another program has the
+  focus if they use Control, Alt or Amiga (Super). A combination that
+  another program has taken, such as a window manager shortcut, stays with
+  that program.
+- AxRT programs share the text of their clipboard with the X11 clipboard.
+
+## GTK dialogs
+
+Many windows open as desktop dialogs drawn by `dopus-dialog`, a GTK 3 helper
+in the run directory: the Environment editor (**Other pages...** opens the
+classic editor for the rest), the File Types, User Menus, Hotkeys and Scripts
+lists, Function Editor, Key Finder, About, Disk Info, Protect, Select,
+Search, Execute Command, the clock, progress windows, requesters and
+selection lists. Alt and the underlined letter press a button. Without the
+helper, DOpus uses its own windows.
+
+- **File choosers** for local files are GTK; Ctrl+L opens the location
+  field, and Save asks before overwriting. In a **Pattern** field, **Apply**
+  or Enter filters with AmigaDOS patterns. Copy, Move and the Environment
+  file actions accept absolute paths up to 4095 bytes. ASL still handles
+  fonts, screen modes, AmigaDOS-only locations and requests that need ASL
+  hooks.
+- **The Environment editor** opens at 900 by 700 pixels, or smaller to fit
+  90% of the work area. Its page list holds groups whose pages show as tabs;
+  **Ctrl+Page Down** and **Ctrl+Page Up** switch tabs, and **Ctrl+F**
+  filters pages and settings by name. Options without a meaning on Linux are
+  gone (WB Emulation, DOS patches, Hide Bad Disks, NewIcons, the WBPattern
+  prefs and the Display page).
+- **Viewers.** Read, ANSIRead, HexRead and SmartRead show local files up to
+  16 MiB in a GTK viewer with Ctrl+F, F3 and Shift+F3 search and a Hex
+  switch. Show opens what GdkPixbuf decodes, with zoom and fit; the original
+  viewer still opens IFF pictures and ANIM animations.
+- **Button banks and icon groups** open in GTK with **Linux desktop frames**
+  on. Drag the grip at the top to move a bank, click the pencil to edit it
+  in the classic layout, and right-click the grip (or Shift+F10) for the
+  Actions menu. **Borderless buttons** removes the raised edges. A button
+  runs its function on dropped files from one directory. An icon group takes
+  local files as shortcuts; **Arrange Icons** brings back the classic layout
+  for manual placement.
+- **FTP**: the address book, connection and site forms, options, lister
+  format and permissions open in GTK. Dragging sites onto the desktop or into
+  editors needs the classic address book.
+- **Key Finder** (Project menu) shows where a pressed shortcut is assigned
+  and what it runs; **Type shortcut** takes one by name.
+- **Information** on a Linux file or drawer shows its type, location, size,
+  dates, owner, group, file system, free space and permissions, and sets the
+  permissions of owner, group and others. Drawer sizes say "at least" when
+  the 1.5-second budget runs out or part of the drawer is unreadable. On a
+  disk it shows the device, file system, capacity and access mode, and
+  **Edit icon...** edits its `Disk.info`. Objects with their own `.info`
+  open in the icon editor.
