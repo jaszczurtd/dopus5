@@ -64,7 +64,8 @@ failing GUI step leaves a screenshot in `logs/shots`.
   The part also builds and runs the host tests, plain Linux programs that
   check the `*_host.c` code in fixtures: starting programs (`launch-host.c`), the
   desktop's applications (`apps-host.c`), sound playback (`play-host.c`),
-  start at login (`autostart-host.c`), the Information window
+  the colours of files kept by path (`file-colours-host.c`), start at login
+  (`autostart-host.c`), the Information window
   (`icon-info-host.c`), the scroll bar skin (`scrollbar-theme.c`) and
   thumbnails (`thumbnail-queue.c`, `thumbnail-content.c`).
 - **gui**: the GUI tests below, driven with `xdotool` on a fresh run
@@ -118,6 +119,8 @@ and add the test that precedes the one you check.
 | `wrap` | long names broken into rows |
 | `longnames` | Linux names beyond 107 characters |
 | `hidden` | hidden files and their opacity |
+| `sort` | folders kept A to Z while the files sort by date, also after a reread, a new entry and in the List Format editor |
+| `colours` | colours of files: set and cleared on one and several files, after a reread, a restart, Rename, Move and Delete, in a second lister and from the pop-up menu |
 | `info` | Get sizes and the Information dialog |
 | `shell` | shell lines made from AmigaDOS instructions |
 | `shell-batches` | selections split over several shell commands |
@@ -133,7 +136,7 @@ and add the test that precedes the one you check.
 | `ftp` | the FTP bank and its GTK windows |
 | `scripts` | the GTK Scripts editor |
 | `clipboard` | Paste from Clipboard with images and files (`tests/clipboard-peer.c`) |
-| `dual` | a dual lister opened without listers (runs last) |
+| `dual` | a dual lister opened without listers, and a folder made in the drawer of its other panel going in by name (runs last) |
 
 Helpers: `lib.sh` holds the shared steps, `windows.sh` finds DOpus windows,
 `xwdlines.c` measures rows and colours in screen dumps, `damage-watch.c`

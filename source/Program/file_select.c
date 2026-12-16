@@ -23,6 +23,9 @@ For more information on Directory Opus for Windows please see:
 
 #include "dopus.h"
 #include "linux_xdnd.h"
+#ifdef DOPUS_AXRT
+	#include "linux_file_colours.h"
+#endif
 
 #define EDIT_TIMEOUT 750000
 
@@ -1520,6 +1523,14 @@ void select_rmb_scroll(Lister *lister, short x, short y)
 								// Do delete
 								file_run_function(lister, entry, def_function_delete, 0, 0);
 								break;
+
+#ifdef DOPUS_AXRT
+							// Colour of the entry, or of the selected entries
+							case MENU_FILE_SET_COLOUR:
+							case MENU_FILE_CLEAR_COLOUR:
+								file_colours_menu_run(lister, entry, id == MENU_FILE_CLEAR_COLOUR);
+								break;
+#endif
 
 							// Leave Out
 							case MENU_ICON_LEAVE_OUT:

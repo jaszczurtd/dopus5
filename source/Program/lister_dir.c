@@ -260,8 +260,18 @@ int resort_test(ListFormat *old, ListFormat *new)
 	}
 
 	// Reverse state changed?
+#ifdef DOPUS_AXRT
+	if ((old->sort.sort_flags ^ new->sort.sort_flags) & SORT_REVERSE)
+#else
 	if (old->sort.sort_flags != new->sort.sort_flags)
+#endif
 		type |= RESORT_REVERSE;
+#ifdef DOPUS_AXRT
+	// Directories in name order from the order of the files or back (also
+	// when they go apart from the files): sort again
+	if (buffer_dirs_by_name(old) != buffer_dirs_by_name(new))
+		type |= RESORT_SORT;
+#endif
 
 	// See if rejects have changed
 	if ((old->flags & (LFORMATF_REJECT_ICONS | LFORMATF_HIDDEN_BIT)) !=

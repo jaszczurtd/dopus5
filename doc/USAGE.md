@@ -162,6 +162,27 @@ hides it.
   **Show hidden files and folders** (off by default) shows dot files at the
   **Opacity (%)** beside it, 30 by default. This option replaces the Hidden
   filter of a lister format.
+- **Always sort folders by name** on the Sorting page of the List Format
+  editor keeps the folders in A to Z order when the list shows them apart
+  from the files (**Directories First** or **Files First**). The key and
+  direction you pick in the column titles then sort only the files, so the
+  files can go by date below an alphabetical list of folders. **Mix** keeps
+  one order for everything. The commands `Set flags +dirsbyname` and
+  `-dirsbyname`, and the ARexx keyword `dirsbyname` of `lister set` and
+  `lister query` with `flags`, work with the same setting.
+- **Set Colour...** in the pop-up menu of a file or folder, below the items
+  of its file type, opens a GTK window with a colour button and draws the
+  name in the colour you pick; **Clear Colour** takes it away. When the
+  entry is selected, both work on all the selected entries, and a selected
+  row keeps the colours of the selection. Opus keeps the colours by Linux
+  path in `DOpus5:System/file-colours`, so they stay after a reread and a
+  restart. A colour follows Rename and Move in Opus and goes away with
+  Delete; a file that another program deletes loses it at the next read of
+  its directory. A file that replaces another under the same name keeps
+  the colour of that name, and a copy gets none. Entries without a Linux
+  path, such as those of an FTP site or of a private `RAM:`, have no
+  colour. From a button, `FileColour COLOUR=RRGGBB` and `FileColour CLEAR`
+  do the same for the selected entries.
 - **Lister > View As > Icon** (or the background menu) shows icons. New
   listers include files without `.info` icons; **Show All** toggles them.
   Photos show the image, videos a frame (the package installs

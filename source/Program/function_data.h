@@ -125,6 +125,7 @@ enum {
 #ifdef DOPUS_AXRT
 	FUNC_LINUX,
 	FUNC_PASTE_CLIPBOARD,
+	FUNC_FILECOLOUR,
 #endif
 };
 

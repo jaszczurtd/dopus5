@@ -28,6 +28,7 @@ For more information on Directory Opus for Windows please see:
 #ifdef DOPUS_AXRT
 	#include "linux_launch.h"
 	#include "linux_places.h"
+	#include "linux_file_colours.h"
 #endif
 
 #define BPF_SNAPSHOT (1 << 0)
@@ -341,6 +342,22 @@ BOOL backdrop_popup(BackdropInfo *info, short x, short y, UWORD qual, long bpfla
 	}
 
 #ifdef DOPUS_AXRT
+	// An entry of a lister in name mode: its colour, under the items of its
+	// filetypes (linux_file_colours.c)
+	if (info->lister && filename && !entry)
+	{
+		BOOL can_set, can_clear;
+
+		file_colours_menu_state(info->lister, FilePart(filename), &can_set, &can_clear);
+		if (can_set)
+		{
+			PopUpNewItem(menu, MSG_LISTER_SET_COLOUR, MENU_FILE_SET_COLOUR, POPUPF_LOCALE);
+			PopUpNewItem(menu,
+						 MSG_LISTER_CLEAR_COLOUR,
+						 MENU_FILE_CLEAR_COLOUR,
+						 POPUPF_LOCALE | (can_clear ? 0 : POPUPF_DISABLED));
+		}
+	}
 	if (info->lister && !entry && (object || filename))
 	{
 		PopUpSeparator(menu);

@@ -8,6 +8,10 @@
 # (check_special_buffer()) and died. The menu of the right button over the
 # path field of a panel copies the Linux path of that panel's drawer.
 # Menu items and separators are about 16 pixels high, from y 52.
+# The lister watches only the drawer of its active panel: MakeDir with a
+# path into the drawer of the other panel adds the folder to that panel's
+# list (add_file_entry()), which nothing reads again; with Always sort
+# folders by name and the files by date, newest first, it goes in by name.
 # shellcheck source=lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 M=$TEST_WORK/dual-panel
@@ -69,6 +73,96 @@ if (( r == 0 )); then
     step "Copy Path of the path field menu of each panel copies its drawer" $r "($(clipboard))"
 else
     echo "SKIP Copy Path of the panels: the panels do not show their drawers"
+fi
+
+# A drawer for the right panel: folders by date, newest first, cdir adir,
+# and a file; the order is the one {O} of a button passes, with every entry
+# selected
+W=$TEST_WORK/dual-sort
+S=$W/drawer
+rm -rf "$W"; mkdir -p "$S/adir" "$S/cdir"; echo x > "$S/zfile"
+touch -d '2020-01-01 12:00' "$S/adir"
+touch -d '2020-01-02 12:00' "$S/cdir"
+touch -d '2020-02-01 12:00' "$S/zfile"
+cat > "$W/record" <<'RECORD'
+#!/usr/bin/env bash
+names=()
+while (( $# > 0 )) && [[ $1 != END ]]; do
+    names+=("${1%/}")
+    shift
+done
+echo "${names[*]}" > "$(dirname "$0")/order.tmp"
+mv "$(dirname "$0")/order.tmp" "$(dirname "$0")/order"
+RECORD
+chmod +x "$W/record"
+BANK=$W/dual.bank
+buttons=("Date|0|0|Set sort date"
+         "Dirs first|0|0|Set separate dirsfirst"
+         "By name|0|0|Set flags +dirsbyname"
+         "Reverse|0|0|Set flags +reverse"
+         "Folder|0|0|MakeDir \"$(aros_path "$S")/bbdir\" NOICON"
+         "Order|32|1|../record {O} END"
+         "All|0|0|All"
+         "None|0|0|None")
+press() {
+    local label i
+    for label in "$@"; do
+        for i in "${!buttons[@]}"; do
+            [[ ${buttons[i]%%|*} == "$label" ]] || continue
+            xd mousemove "$bx" $((by + 12 * i)) click 1; pause 0.8
+        done
+    done
+}
+order() {
+    rm -f "$W/order"
+    press All Order
+    wait_until "$(scaled 10)" test -s "$W/order" && cat "$W/order"
+    press None
+}
+# panel <left|right> <title end>: a click in the empty part of the list of
+# that panel makes it the active one, its drawer in the title
+panel() {
+    local x=$((X + WIDTH / 4))
+    [[ $1 == right ]] && x=$((X + WIDTH * 3 / 4))
+    xd mousemove "$x" $((Y + HEIGHT * 2 / 3)) click 1; pause 0.5
+    active_is() { [[ $(xd getwindowname "$dual" 2>/dev/null) == *"$1" ]]; }
+    wait_until "$(scaled 10)" active_is "$2"
+}
+drawer_shown() { [[ $(xd getwindowname "$dual" 2>/dev/null) == *drawer ]]; }
+if (( r == 0 )); then
+    r=1
+    eval "$(window_shell "$dual")"
+    # the menu of the screen (Execute Command for LoadButtons and
+    # CloseButtons) from the desktop right of the dual lister
+    SCREEN_SPOT="$((X + WIDTH + 100)) 700"
+    stage="the drawer of the right panel"
+    xd mousemove $((X + WIDTH * 3 / 4)) $((Y + HEIGHT - 35)) click 1; pause 0.5
+    if guard; then
+        xd key ctrl+x; xd type --delay 40 "$(aros_path "$S")"; xd key Return
+        wait_until "$(scaled 10)" drawer_shown && r=0
+    fi
+    (( r == 0 )) && stage="the bank"
+    if (( r == 0 )) && load_bank "$BANK" "Dual sort" "${buttons[@]}"; then
+        read -r bx by < <(eval "$(test_bank_window 'Dual sort')"; echo $((X + WIDTH / 2)) $((Y + 13)))
+        press Date "Dirs first" "By name" Reverse
+        before_add=$(order)
+        r=1
+        stage="the left panel"
+        if panel left files-only; then
+            press Folder
+            stage="MakeDir"
+            wait_until "$(scaled 10)" test -d "$S/bbdir" && stage="the right panel" && panel right drawer &&
+                stage="the order" && got=$(order) &&
+                [[ $before_add == "adir cdir zfile" && $got == "adir bbdir cdir zfile" ]] && r=0
+        fi
+        close_bank "$BANK" "Dual sort"
+    else
+        r=1
+    fi
+    step "MakeDir into the drawer of the other panel puts the folder in by name" $r \
+        "(order: ${got:-?}, before: ${before_add:-?}; up to $stage)"
+else
+    echo "SKIP MakeDir into the other panel: the panels do not show their drawers"
 fi
 
 finish gui-dual

@@ -2090,6 +2090,15 @@ void rexx_query_format(short id, ListFormat *format, char *result)
 				strcat(result, " ");
 			strcat(result, sort_flags_strings[RXSORTF_HIDDEN]);
 		}
+#ifdef DOPUS_AXRT
+		// Directories in name order
+		if (format->sort.sort_flags & SORT_DIRS_BY_NAME)
+		{
+			if (result[0])
+				strcat(result, " ");
+			strcat(result, sort_flags_strings[RXSORTF_DIRSBYNAME]);
+		}
+#endif
 		break;
 
 	// Show pattern
@@ -2206,6 +2215,17 @@ long rexx_set_format(short command, short id, ListFormat *format, char *args)
 				else
 					format->flags |= LFORMATF_HIDDEN_BIT;
 				break;
+#ifdef DOPUS_AXRT
+			// Directories in name order
+			case RXSORTF_DIRSBYNAME:
+				if (command == RXCMD_CLEAR || type == KEY_SUB)
+					format->sort.sort_flags &= ~SORT_DIRS_BY_NAME;
+				else if (type == KEY_TOGGLE)
+					format->sort.sort_flags ^= SORT_DIRS_BY_NAME;
+				else
+					format->sort.sort_flags |= SORT_DIRS_BY_NAME;
+				break;
+#endif
 			}
 		}
 	}

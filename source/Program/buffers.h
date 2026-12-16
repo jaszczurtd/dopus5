@@ -106,6 +106,9 @@ void buffer_insert_sort_list(DirBuffer *buffer, struct MinList *file_list);
 int ASM namesort(REG(a0, char *str1), REG(a1, char *str2));
 void buffer_sort_reversesep(DirBuffer *buffer, BOOL do_reverse);
 void buffer_sort_selected(DirBuffer *buffer);
+#ifdef DOPUS_AXRT
+BOOL buffer_dirs_by_name(const ListFormat *format);
+#endif
 
 int ASM buffer_sort_entries_name(REG(a0, DirEntry *), REG(a1, DirEntry *));
 int ASM buffer_sort_entries_size(REG(a0, DirEntry *), REG(a1, DirEntry *));

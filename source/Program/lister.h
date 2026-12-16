@@ -561,7 +561,7 @@ typedef struct ListerWindow
 	short file_icon_size;  // Size of the file icons in the Name column, 0 for none
 	// Hidden entries: their text and Name column icon at the opacity of the
 	// environment (Program/lister_show.c)
-	BOOL dim_row;		  // The entry drawn now is one
+	BOOL dim_row;		  // The entry drawn now is one, or has a colour of its own
 	ULONG dim_text[2];	  // Its text and background, A8R8G8B8
 	ULONG *dim_icon;	  // ARGB of the last icon drawn dimmed
 	ULONG dim_icon_size;  // Pixels allocated for it

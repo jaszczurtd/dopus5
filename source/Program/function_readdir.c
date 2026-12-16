@@ -24,6 +24,7 @@ For more information on Directory Opus for Windows please see:
 #include "dopus.h"
 #ifdef DOPUS_AXRT
 	#include "linux_launch.h"
+	#include "linux_file_colours.h"
 #endif
 #include <libraries/multiuser.h>
 #include <proto/multiuser.h>
@@ -577,6 +578,7 @@ int read_dir(DirBuffer *buffer,
 #ifdef DOPUS_AXRT
 	DirSignature signature = {0, 0};
 	BOOL complete = FALSE, failed = FALSE;
+	char *host_dir;
 #endif
 
 	// Go through display items
@@ -727,8 +729,20 @@ int read_dir(DirBuffer *buffer,
 	if (reselect && reselect->flags & RESELF_SAVE_FILETYPES)
 		GetReselectFiletypes(reselect, &file_list);
 
+#ifdef DOPUS_AXRT
+	// The colours of files (linux_file_colours.c): the lister finds them by
+	// the host directory, and a whole read forgets those of names gone
+	// (all names are in the list, the hidden ones too, before the rejects)
+	host_dir = file_colours_buffer_dir(buffer);
+	if (complete)
+		file_colours_prune(host_dir, &file_list);
+#endif
+
 	// Lock buffer
 	buffer_lock(buffer, TRUE);
+#ifdef DOPUS_AXRT
+	buffer->buf_HostDir = host_dir;
+#endif
 
 	// Sort directory
 	buffer_sort_list(buffer, &file_list, file_count, dir_count);

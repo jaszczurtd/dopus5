@@ -591,6 +591,11 @@ For more information on Directory Opus for Windows please see:
 	#define MSG_KEYFINDER_TYPE_SCRIPTS 13608
 	#define MSG_LISTER_COPY_PATH 13609
 	#define MSG_PASTE_CLIPBOARD 13610
+	#define MSG_LISTER_SET_COLOUR 13611
+	#define MSG_LISTER_CLEAR_COLOUR 13612
+	#define MSG_FILE_COLOUR_TITLE 13613
+	#define MSG_FILE_COLOUR_LABEL 13614
+	#define MSG_FILE_COLOUR_COUNT 13615
 
 #endif /* CATCOMP_NUMBERS */
 
@@ -1147,6 +1152,11 @@ For more information on Directory Opus for Windows please see:
 	#define MSG_KEYFINDER_TYPE_SCRIPTS_STR "Match found in Scripts."
 	#define MSG_LISTER_COPY_PATH_STR "Copy Path"
 	#define MSG_PASTE_CLIPBOARD_STR "Paste from Clipboard"
+	#define MSG_LISTER_SET_COLOUR_STR "Set Colour..."
+	#define MSG_LISTER_CLEAR_COLOUR_STR "Clear Colour"
+	#define MSG_FILE_COLOUR_TITLE_STR "File Colour"
+	#define MSG_FILE_COLOUR_LABEL_STR "_Colour"
+	#define MSG_FILE_COLOUR_COUNT_STR "%ld files and folders"
 
 #endif /* CATCOMP_STRINGS */
 
@@ -1700,6 +1710,11 @@ static const struct CatCompArrayType CatCompArray[] = {
 	{MSG_KEYFINDER_TYPE_SCRIPTS, (STRPTR)MSG_KEYFINDER_TYPE_SCRIPTS_STR},
 	{MSG_LISTER_COPY_PATH, (STRPTR)MSG_LISTER_COPY_PATH_STR},
 	{MSG_PASTE_CLIPBOARD, (STRPTR)MSG_PASTE_CLIPBOARD_STR},
+	{MSG_LISTER_SET_COLOUR, (STRPTR)MSG_LISTER_SET_COLOUR_STR},
+	{MSG_LISTER_CLEAR_COLOUR, (STRPTR)MSG_LISTER_CLEAR_COLOUR_STR},
+	{MSG_FILE_COLOUR_TITLE, (STRPTR)MSG_FILE_COLOUR_TITLE_STR},
+	{MSG_FILE_COLOUR_LABEL, (STRPTR)MSG_FILE_COLOUR_LABEL_STR},
+	{MSG_FILE_COLOUR_COUNT, (STRPTR)MSG_FILE_COLOUR_COUNT_STR},
 };
 
 #endif /* CATCOMP_ARRAY */
@@ -2784,7 +2799,17 @@ static const char CatCompBlock[] = {"\x00\x00\x00\x00\x00\x0C" MSG_ABORTED_STR
 									"\x00"
 									"\x00\x00\x35\x29\x00\x0A" MSG_LISTER_COPY_PATH_STR
 									"\x00"
-									"\x00\x00\x35\x2A\x00\x16" MSG_PASTE_CLIPBOARD_STR "\x00\x00"};
+									"\x00\x00\x35\x2A\x00\x16" MSG_PASTE_CLIPBOARD_STR
+									"\x00\x00"
+									"\x00\x00\x35\x2B\x00\x0E" MSG_LISTER_SET_COLOUR_STR
+									"\x00"
+									"\x00\x00\x35\x2C\x00\x0E" MSG_LISTER_CLEAR_COLOUR_STR
+									"\x00\x00"
+									"\x00\x00\x35\x2D\x00\x0C" MSG_FILE_COLOUR_TITLE_STR
+									"\x00"
+									"\x00\x00\x35\x2E\x00\x08" MSG_FILE_COLOUR_LABEL_STR
+									"\x00"
+									"\x00\x00\x35\x2F\x00\x16" MSG_FILE_COLOUR_COUNT_STR "\x00"};
 
 #endif /* CATCOMP_BLOCK */
 

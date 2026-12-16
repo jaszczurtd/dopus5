@@ -147,7 +147,11 @@ char *
 
    *separate_method_strings[] = {"mix", "dirsfirst", "filesfirst", 0},
 
+#ifdef DOPUS_AXRT
+   *sort_flags_strings[] = {"reverse", "noicons", "hidden", "dirsbyname", 0},
+#else
    *sort_flags_strings[] = {"reverse", "noicons", "hidden", 0},
+#endif
 
    *full_string[] = {"full", "date", 0},
 
@@ -220,8 +224,20 @@ char *
 
    *labelcol_keys[] = {"desktop", "windows", "jam1", "jam2", "shadow", "outline", 0},
 
-   *pens_key[] =
-	   {"icons", "files", "dirs", "selfiles", "seldirs", "devices", "assigns", "source", "dest", "gauge", "user", "tooltips", "stripes", 0},
+   *pens_key[] = {"icons",
+				  "files",
+				  "dirs",
+				  "selfiles",
+				  "seldirs",
+				  "devices",
+				  "assigns",
+				  "source",
+				  "dest",
+				  "gauge",
+				  "user",
+				  "tooltips",
+				  "stripes",
+				  0},
 
    *font_key[] = {"screen", "listers", "iconsd", "iconsw", 0};
 

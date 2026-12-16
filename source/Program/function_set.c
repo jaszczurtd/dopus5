@@ -170,7 +170,11 @@ DOPUS_FUNC(function_set)
 		if (!*ptr)
 		{
 			// Clear flags initially
+#ifdef DOPUS_AXRT
+			format.sort.sort_flags &= ~(SORT_REVERSE | SORT_DIRS_BY_NAME);
+#else
 			format.sort.sort_flags &= ~SORT_REVERSE;
+#endif
 			format.flags &= ~(LFORMATF_REJECT_ICONS | LFORMATF_HIDDEN_BIT);
 		}
 

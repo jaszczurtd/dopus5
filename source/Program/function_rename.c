@@ -22,6 +22,9 @@ For more information on Directory Opus for Windows please see:
 */
 
 #include "dopus.h"
+#ifdef DOPUS_AXRT
+	#include "linux_file_colours.h"
+#endif
 
 enum { RENAME_NAME, RENAME_NEWNAME };
 
@@ -295,6 +298,10 @@ DOPUS_FUNC(function_rename)
 
 					// Mark this entry for removal
 					entry->flags |= FUNCENTF_REMOVE;
+#ifdef DOPUS_AXRT
+					// Its colour follows the new name
+					file_colours_moved(source_file, dest_file);
+#endif
 
 					// Lock the new file
 					if ((lock = Lock(dest_file, ACCESS_READ)))

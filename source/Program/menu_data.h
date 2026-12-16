@@ -271,7 +271,9 @@ enum {
 	MENU_LISTER_COPY_PATH,
 	MAINCMD_THUMBNAILS_READY,
 	MENU_PASTE_CLIPBOARD,
-	MENU_ELIZA,	 // Linux: the CLI's Eliza in a console (misc_proc)
+	MENU_ELIZA,				 // Linux: the CLI's Eliza in a console (misc_proc)
+	MENU_FILE_SET_COLOUR,	 // Linux: Set Colour... of an entry (linux_file_colours.c)
+	MENU_FILE_CLEAR_COLOUR,	 // Linux: Clear Colour
 #endif
 
 	MENU_OPEN_WITH_BASE = 7900,

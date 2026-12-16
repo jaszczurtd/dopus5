@@ -34,6 +34,7 @@ For more information on Directory Opus for Windows please see:
 #ifdef DOPUS_AXRT
 	#include "../Library/linux_dialog.h"
 	#include "linux_session_host.h"
+	#include "linux_file_colours.h"
 	#include <dopus/lister_priority.h>
 #endif
 #include "eliza.h"
@@ -104,6 +105,9 @@ int main(int argc, char **argv)
 	PROG(1);  // Initialise desktop stuff
 	startup_read_positions();
 	PROG(2);  // Initialise the position list
+#ifdef DOPUS_AXRT
+	file_colours_init();  // Colours of files (Set Colour) from the profile
+#endif
 	startup_init_ipc();
 	PROG(3);  // Initialise IPC
 #ifdef DOPUS_AXRT

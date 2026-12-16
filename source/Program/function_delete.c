@@ -22,6 +22,9 @@ For more information on Directory Opus for Windows please see:
 */
 
 #include "dopus.h"
+#ifdef DOPUS_AXRT
+	#include "linux_file_colours.h"
+#endif
 
 #define DELETE_UPDATE_TIME 2
 
@@ -518,7 +521,13 @@ DOPUS_FUNC(function_delete)
 
 			// Successful?
 			if (ret == 1)
+			{
 				entry->flags |= FUNCENTF_REMOVE;
+#ifdef DOPUS_AXRT
+				// Its colour goes with it (a folder's, with those below it)
+				file_colours_deleted(source_file);
+#endif
+			}
 			else if (ret != 2)
 				file_ok = 0;
 		}

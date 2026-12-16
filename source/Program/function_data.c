@@ -209,6 +209,19 @@ CommandList commandlist_internal[] = {
 	 "NAME,TO,PASSWORD,QUIET/S",
 	 "f0d1a2"},
 
+#ifdef DOPUS_AXRT
+	// The colour of entries in the listers, kept by path
+	// (linux_file_colours.c)
+	{{0, 0},
+	 FUNC_FILECOLOUR,
+	 "FileColour",
+	 0,
+	 FUNCF_NEED_ENTRIES,
+	 {function_filecolour},
+	 "NAME,COLOUR=COLOR/K,CLEAR/S",
+	 "f0"},
+#endif
+
 	{{0, 0}, FUNC_HUNT, "FindFile", MSG_FUNC_DESC_FINDFILE, FUNCF_NEED_DIRS, {function_hunt}, 0, 0},
 
 	{{0, 0}, FUNC_ENDFUNCTION, "FinishSection", MSG_FUNC_DESC_FINISHSECTION, 0, {NULL}, 0, 0},

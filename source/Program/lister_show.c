@@ -26,6 +26,7 @@ For more information on Directory Opus for Windows please see:
 #ifdef DOPUS_AXRT
 	#include <graphics/rpattr.h>
 	#include "linux_mime.h"
+	#include "linux_file_colours.h"
 #endif
 
 #define PEXTRA 8
@@ -697,16 +698,22 @@ static void setdispcol(DirEntry *entry, Lister *lister, long index)
 	}
 
 #ifdef DOPUS_AXRT
-	// A hidden file or folder not selected: its text at the opacity of the
-	// environment over the background, in direct colours (the 256 pens of a
-	// screen seldom have one free)
-	if ((lister->dim_row = lister_entry_dimmed(entry) && GUI->screen_pointer))
+	// A file or folder not selected with a colour of its own (Set Colour)
+	// has its text in that colour, and a hidden one its text at the opacity
+	// of the environment over the background, in direct colours (the 256
+	// pens of a screen seldom have one free)
+	long custom = file_colours_entry(lister->cur_buffer, entry);
+	BOOL dimmed = lister_entry_dimmed(entry);
+
+	if ((lister->dim_row = (custom >= 0 || dimmed) && GUI->screen_pointer))
 	{
-		ULONG fg[3], bg[3], opacity = environment_hidden_opacity();
+		ULONG fg[3], bg[3], opacity = dimmed ? environment_hidden_opacity() : 100;
 		short a;
 
 		GetRGB32(GUI->screen_pointer->ViewPort.ColorMap, fpen, 1, fg);
 		GetRGB32(GUI->screen_pointer->ViewPort.ColorMap, bpen, 1, bg);
+		for (a = 0; custom >= 0 && a < 3; a++)
+			fg[a] = ((custom >> (16 - a * 8)) & 0xff) << 24;
 		lister->dim_text[0] = lister->dim_text[1] = 0xff000000;
 		for (a = 0; a < 3; a++)
 		{

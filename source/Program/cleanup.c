@@ -27,6 +27,7 @@ For more information on Directory Opus for Windows please see:
 #ifdef DOPUS_AXRT
 	#include "linux_mime.h"
 	#include "linux_session.h"
+	#include "linux_file_colours.h"
 #endif
 #include "scripts.h"
 
@@ -228,6 +229,9 @@ void quit(BOOL script)
 #ifdef DOPUS_AXRT
 	// Theme images of icons for files without one (no icon shows them now)
 	mime_icons_cleanup();
+
+	// Colours of files (no lister or function uses them now)
+	file_colours_cleanup();
 
 	// The task waiting for session signals
 	session_cleanup();

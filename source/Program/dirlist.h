@@ -287,6 +287,7 @@ typedef struct DirectoryBuffer
 	ULONG buf_HostEntries;	  // Their number
 	BOOL buf_HostSigned;	  // The two above are valid
 	BOOL buf_ShowHidden;	  // Hidden entries were let in when the rejects were last made
+	char *buf_HostDir;		  // Host path of the directory read_dir() read (from memory), 0 without one
 #endif
 } DirBuffer;
 

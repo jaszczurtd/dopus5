@@ -1,12 +1,10 @@
 # Linux Opus
 
-Linux Opus brings Directory Opus 5 Magellan II, the classic Amiga file
-manager by Jonathan Potter and GP Software, to the Linux desktop. It is a
-fork of [dopus5](https://github.com/BlitterStudio/dopus5), the maintained
-open-source continuation of Directory Opus 5 for AmigaOS 3, AmigaOS 4,
-MorphOS and AROS. The fork adds the `x86_64-axrt` platform:
-[AxRuntime](https://axrt.org), a runtime built from AROS, runs the file
-manager as a native Linux program.
+Linux Opus is a native Linux port of Directory Opus 5 Magellan II, the classic Amiga file manager by Jonathan Potter and GP Software. It runs directly on Linux without any emulation.
+
+It is a fork of [dopus5](https://github.com/BlitterStudio/dopus5), the maintained open-source continuation of Directory Opus 5 for AmigaOS 3, AmigaOS 4, MorphOS and AROS.
+
+The fork adds the `x86_64-axrt` platform, allowing the file manager to be compiled as a native Linux executable. [AxRuntime](https://axrt.org), an AROS-based runtime, provides the required AmigaOS-compatible APIs without emulating Amiga hardware.
 
 Linux port: Marcin "Jaszczur" Kielesiński.
 

@@ -22,6 +22,9 @@ For more information on Directory Opus for Windows please see:
 */
 
 #include "dopus.h"
+#ifdef DOPUS_AXRT
+	#include "linux_file_colours.h"
+#endif
 #include <libraries/multiuser.h>
 #include <proto/multiuser.h>
 
@@ -148,7 +151,13 @@ void lister_end_edit(Lister *lister, short flags)
 					{
 						// Try to do Rename
 						if ((change = Rename(lister->edit_buffer, lister->edit_ptr)))
+						{
+#ifdef DOPUS_AXRT
+							// Its colour follows the new name
+							file_colours_renamed(buffer->buf_HostDir, lister->edit_buffer, lister->edit_ptr);
+#endif
 							break;
+						}
 
 						// Failed
 						DisplayBeep(lister->window->WScreen);

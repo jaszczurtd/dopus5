@@ -58,6 +58,11 @@ typedef struct
 } SortFormat;
 
 #define SORT_REVERSE 1
+#ifdef DOPUS_AXRT
+	// Linux port: in a list with the directories apart from the files, the
+	// directories stay in name order, A to Z (Program/buffers_sort.c)
+	#define SORT_DIRS_BY_NAME (1 << 1)
+#endif
 
 // List format
 typedef struct

@@ -57,7 +57,7 @@ static int native_lister_format(IPCData *ipc,
 								BOOL save,
 								BOOL ftp)
 {
-	enum { SORT = DISPLAY_LAST, SEPARATION, REVERSE, ICONS, HIDDEN, GAUGE, INHERIT, SHOW, HIDE, FIELDS };
+	enum { SORT = DISPLAY_LAST, SEPARATION, REVERSE, DIRS_BY_NAME, ICONS, HIDDEN, GAUGE, INHERIT, SHOW, HIDE, FIELDS };
 	enum { CANCEL, USE, SAVE, DEFAULTS, SET_DEFAULTS, FTP_DEFAULTS };
 	static const short column_names[DISPLAY_LAST] = {
 		[DISPLAY_NAME] = MSG_LISTER_LIST_FILENAME,
@@ -169,6 +169,11 @@ static int native_lister_format(IPCData *ipc,
 											   .label = "Reverse sort",
 											   .kind = DIALOG_FIELD_CHECK,
 											   .number = !!(pending.sort.sort_flags & SORT_REVERSE)};
+		// Applies when Group entries keeps the directories apart from the files
+		fields[DIRS_BY_NAME] = (struct DialogField){.page = "Sorting",
+													.label = "Always sort folders by _name",
+													.kind = DIALOG_FIELD_CHECK,
+													.number = !!(pending.sort.sort_flags & SORT_DIRS_BY_NAME)};
 		for (int i = ICONS; i <= INHERIT; ++i)
 			fields[i] = (struct DialogField){.page = "Display",
 											 .label = checks[i - ICONS],
@@ -222,9 +227,11 @@ static int native_lister_format(IPCData *ipc,
 			pending.display_pos[0] = DISPLAY_NAME;
 		pending.sort.sort = atoi(numbers[SORT]);
 		pending.sort.separation = atoi(numbers[SEPARATION]);
-		pending.sort.sort_flags &= ~SORT_REVERSE;
+		pending.sort.sort_flags &= ~(SORT_REVERSE | SORT_DIRS_BY_NAME);
 		if (atoi(numbers[REVERSE]))
 			pending.sort.sort_flags |= SORT_REVERSE;
+		if (atoi(numbers[DIRS_BY_NAME]))
+			pending.sort.sort_flags |= SORT_DIRS_BY_NAME;
 		for (int i = ICONS; i <= (ftp ? HIDDEN : INHERIT); ++i)
 		{
 			pending.flags &= ~flags[i - ICONS];
@@ -836,7 +843,12 @@ void listformat_get_values(config_lister_data *data, ListFormat *format)
 	format->sort.separation = GetGadgetValue(data->objlist, GAD_LISTER_FORMAT_SEPARATION);
 
 	// Reverse sort
+#ifdef DOPUS_AXRT
+	// The flags of the Linux port (not in this window) stay
+	format->sort.sort_flags &= ~SORT_REVERSE;
+#else
 	format->sort.sort_flags = 0;
+#endif
 	if (GetGadgetValue(data->objlist, GAD_LISTER_FORMAT_REVERSE))
 		format->sort.sort_flags |= SORT_REVERSE;
 	else

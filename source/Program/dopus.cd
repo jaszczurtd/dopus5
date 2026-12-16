@@ -1791,3 +1791,18 @@ Copy Path
 MSG_PASTE_CLIPBOARD (13610//)
 Paste from Clipboard
 ;
+MSG_LISTER_SET_COLOUR (13611//)
+Set Colour...
+;
+MSG_LISTER_CLEAR_COLOUR (13612//)
+Clear Colour
+;
+MSG_FILE_COLOUR_TITLE (13613//)
+File Colour
+;
+MSG_FILE_COLOUR_LABEL (13614//)
+_Colour
+;
+MSG_FILE_COLOUR_COUNT (13615//)
+%ld files and folders
+;

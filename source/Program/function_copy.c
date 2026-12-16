@@ -24,6 +24,9 @@ For more information on Directory Opus for Windows please see:
 #include <proto/timer.h>
 
 #include "dopus.h"
+#ifdef DOPUS_AXRT
+	#include "linux_file_colours.h"
+#endif
 
 #define COPY_INITIAL_BUFFER 8192
 #define COPY_MIN_BUFFER 2048
@@ -874,6 +877,10 @@ DOPUS_FUNC(function_copy)
 								if ((error = OriginalRename(source_file, dest_file)))
 								{
 									BPTR lock;
+#ifdef DOPUS_AXRT
+									// Its colour follows it
+									file_colours_moved(source_file, dest_file);
+#endif
 									if ((lock = Lock(dest_file, ACCESS_READ)))
 									{
 #ifdef USE_64BIT
@@ -1224,7 +1231,15 @@ DOPUS_FUNC(function_copy)
 
 			// Successful?
 			if (ret == 1)
+			{
 				entry->flags |= FUNCENTF_REMOVE;
+#ifdef DOPUS_AXRT
+				// Copied to another device and deleted here: its colour
+				// follows the copy (a file renamed above is gone already)
+				if (suc)
+					file_colours_moved(source_file, dest_file);
+#endif
+			}
 			else
 				file_ok = 0;
 		}

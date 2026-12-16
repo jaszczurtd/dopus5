@@ -103,6 +103,7 @@ BOOL buffer_freedir(DirBuffer *buffer, BOOL clear_handler)
 	ClearMemHandle(buffer->memory);
 #ifdef DOPUS_AXRT
 	buffer->buf_HostSigned = FALSE;
+	buffer->buf_HostDir = 0;
 #endif
 
 	// Reset buffer
@@ -540,6 +541,15 @@ DirEntry *add_file_entry(DirBuffer *buffer, DirEntry *newentry, DirEntry *add_po
 		else
 			sort_method = desired_sort_method;
 	}
+
+#ifdef DOPUS_AXRT
+	// Directories apart from the files may keep name order, A to Z
+	if (newentry->de_Node.dn_Type >= ENTRY_DIRECTORY && buffer_dirs_by_name(format))
+	{
+		sort_method = DISPLAY_NAME;
+		sort_reverse = 0;
+	}
+#endif
 
 	// Initialise pointers
 	first = 0;

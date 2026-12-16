@@ -982,6 +982,21 @@ if want probes; then
     record "probe play-host" $status
     echo "$([[ $status == 0 ]] && echo PASS || echo FAIL) probe play-host"
 
+    # colours of files by path (Set Colour): the table and its file in the
+    # profile, host code
+    if gcc -O2 -g -Wall -I"$repo/source/Program" "$tests/file-colours-host.c" \
+        "$repo/source/Program/linux_file_colours_host.c" -o "$work/probes/file-colours-host" \
+        > "$logs/probe-file-colours-host-build.log" 2>&1; then
+        "$work/probes/file-colours-host" "$work" > "$logs/probe-file-colours-host.log" 2>&1 < /dev/null
+        grep -q "^result: PASS" "$logs/probe-file-colours-host.log"
+        status=$?
+        grep '^FAIL' "$logs/probe-file-colours-host.log"
+    else
+        status=1
+    fi
+    record "probe file-colours-host" $status
+    echo "$([[ $status == 0 ]] && echo PASS || echo FAIL) probe file-colours-host"
+
     # applications for Open With and the XDG desktop directory, host code
     if gcc -O2 -g -Wall -I"$repo/source/Program" -I"$repo/source/Library" "$tests/apps-host.c" "$repo/source/Program/linux_apps_host.c" \
         "$repo/source/Program/linux_mime_host.c" "$repo/source/Program/linux_icon_temp.c" "$repo/source/Program/linux_launch_host.c" "$repo/source/Library/linux_host_env.c" \
@@ -1119,6 +1134,9 @@ if want gui; then
     fi
     # the frame of the window manager: needs the window manager
     [[ -n $wm ]] && frames_host
+    # a colour of a file from before the start (Set Colour), which
+    # gui-colours.sh finds in the list
+    printf '0000AA %s\n' "$TEST_WORK/colours/drawer/zfile" > "$run/DOpus5/System/file-colours"
     if start_dopus "$log" "${mount_ns[@]}" "${start_cmd[@]}"; then
         # A fresh Xvfb has no window manager to create the property atoms.
         # XChangeProperty with None logs BadAtom and leaves the window bare.
@@ -1149,6 +1167,8 @@ if want gui; then
         gui_test "$log" gui-resize.sh
         gui_test "$log" gui-wrap.sh
         gui_test "$log" gui-hidden.sh
+        gui_test "$log" gui-sort.sh
+        gui_test "$log" gui-colours.sh
         gui_test "$log" gui-info.sh
         gui_test "$log" gui-longnames.sh
         gui_test "$log" gui-shell.sh

@@ -209,14 +209,20 @@ goto_dir() {
 
 # screen_menu <menu x> [<item x> <item y>]: the menu strip of the screen
 # (the right button held over the desktop) at the title of that menu; with
-# an item, that item is chosen, otherwise the button stays down
+# an item, that item is chosen, otherwise the button stays down. The button
+# goes down at SCREEN_SPOT, "150 700" unless a test with a window there
+# names another point of the desktop
 screen_menu() {
-    xd mousemove 150 700 click 1; pause 0.4
+    local spot
+    read -r -a spot <<< "${SCREEN_SPOT:-150 700}"
+    xd mousemove "${spot[@]}" click 1; pause 0.4
     screen_menu_on_selection "$@"
 }
 # The same menu with the current desktop icons still selected.
 screen_menu_on_selection() {
-    xd mousemove 150 700
+    local spot
+    read -r -a spot <<< "${SCREEN_SPOT:-150 700}"
+    xd mousemove "${spot[@]}"
     xd mousedown 3; sleep 0.3; xd mousemove 15 15; sleep 0.3; xd mousemove "$1" 16; sleep 0.3
     [[ -n ${2:-} ]] || return 0
     xd mousemove "$2" "$3"; sleep 0.3; xd mouseup 3

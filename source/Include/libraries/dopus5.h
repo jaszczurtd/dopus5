@@ -74,6 +74,11 @@ For more information on Directory Opus for Windows please see:
 #define CONFIG_VERSION_19 19
 
 #define SORT_REVERSE 1
+#ifdef DOPUS_AXRT
+	// Linux port: in a list with the directories apart from the files, the
+	// directories stay in name order, A to Z (Program/buffers_sort.c)
+	#define SORT_DIRS_BY_NAME (1 << 1)
+#endif
 
 #define LFORMATF_REJECT_ICONS (1 << 0)	// Reject icons
 #define LFORMATF_HIDDEN_BIT (1 << 1)	// Respect the H bit

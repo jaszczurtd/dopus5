@@ -37,6 +37,38 @@ STATIC CONST_APTR sort_functions[] = {buffer_sort_entries_name,
 									  buffer_sort_entries_netprot,
 									  buffer_sort_entries_version};
 
+#ifdef DOPUS_AXRT
+// Does a format keep the directories in name order, A to Z (SORT_DIRS_BY_NAME
+// with the directories apart from the files)?
+BOOL buffer_dirs_by_name(const ListFormat *format)
+{
+	return (BOOL)((format->sort.sort_flags & SORT_DIRS_BY_NAME) &&
+				  (format->sort.separation == SEPARATE_DIRSFIRST || format->sort.separation == SEPARATE_FILESFIRST));
+}
+
+// Sort the directories of a list that keeps them apart from the files. In
+// name order the array is reversed for a reversed list: buffer_sort_list()
+// then adds each entry to the head of the list
+static void buffer_sort_dirs(ListFormat *format, DirEntry **array, long count, short sort_method, BOOL reverse)
+{
+	long first, last;
+
+	if (!buffer_dirs_by_name(format))
+	{
+		buffer_sort_array(array, count, sort_method);
+		return;
+	}
+	buffer_sort_array(array, count, DISPLAY_NAME);
+	for (first = 0, last = count - 1; reverse && first < last; first++, last--)
+	{
+		DirEntry *entry = array[first];
+
+		array[first] = array[last];
+		array[last] = entry;
+	}
+}
+#endif
+
 // Sort a list of files
 void buffer_sort_list(DirBuffer *buffer, struct MinList *file_list, long file_count, long dir_count)
 {
@@ -131,7 +163,11 @@ void buffer_sort_list(DirBuffer *buffer, struct MinList *file_list, long file_co
 
 		// Sort the arrays
 		if (dir_num > 0)
+#ifdef DOPUS_AXRT
+			buffer_sort_dirs(format, dir_array, dir_num, sort_method, sort_reverse);
+#else
 			buffer_sort_array(dir_array, dir_num, sort_method);
+#endif
 		if (file_num > 0)
 			buffer_sort_array(file_array, file_num, sort_method);
 
@@ -655,6 +691,12 @@ void buffer_sort_reversesep(DirBuffer *buffer, BOOL do_reverse)
 	if (format->sort.separation == SEPARATE_DIRSFIRST || format->sort.separation == SEPARATE_FILESFIRST)
 	{
 		struct MinList file_list, dir_list;
+#ifdef DOPUS_AXRT
+		// Directories in name order whatever the direction of the files
+		BOOL dirs_by_name = buffer_dirs_by_name(format);
+#else
+		BOOL dirs_by_name = 0;
+#endif
 
 		// Initialise temporary lists
 		NewList((struct List *)&file_list);
@@ -676,7 +718,7 @@ void buffer_sort_reversesep(DirBuffer *buffer, BOOL do_reverse)
 			}
 
 			// Directory
-			else if (do_reverse)
+			else if (do_reverse && !dirs_by_name)
 				AddHead((struct List *)&dir_list, (struct Node *)entry);
 			else
 				AddTail((struct List *)&dir_list, (struct Node *)entry);
