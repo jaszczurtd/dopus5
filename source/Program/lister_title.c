@@ -22,6 +22,9 @@ For more information on Directory Opus for Windows please see:
 */
 
 #include "dopus.h"
+#ifdef DOPUS_AXRT
+	#include "linux_path_text_host.h"
+#endif
 
 // Title buffer size (allocated in lister.c)
 #define LISTER_TITLE_SIZE 300
@@ -84,12 +87,23 @@ void lister_show_name(Lister *lister)
 		// Full path in title?
 		if (environment->env->lister_options & LISTEROPTF_FULL_PATH)
 		{
+#ifdef DOPUS_AXRT
+			// A path on ROOT: as a Linux path, as in the path field
+			if (pathtext_shown(buffer->buf_ExpandedPath, lister->title, LISTER_TITLE_SIZE) < 0)
+				stccpy(lister->title, buffer->buf_ExpandedPath, LISTER_TITLE_SIZE);
+#else
 			stccpy(lister->title, buffer->buf_ExpandedPath, LISTER_TITLE_SIZE);
+#endif
 		}
 		else
 		{
 			// Copy disk name in
 			stccpy(lister->title, buffer->buf_VolumeLabel, LISTER_TITLE_SIZE);
+#ifdef DOPUS_AXRT
+			// ROOT: is the root of Linux, not its user root
+			if (pathtext_on_root(buffer->buf_ExpandedPath))
+				strncat(lister->title, PATHTEXT_ROOT_MARK, LISTER_TITLE_SIZE - strlen(lister->title) - 1);
+#endif
 
 			// Find out directory level (by number of slashes)
 			for (pos = 0, count = 0; buffer->buf_ExpandedPath[pos] && count < 2; pos++)

@@ -22,6 +22,9 @@ For more information on Directory Opus for Windows please see:
 */
 
 #include "dopus.h"
+#ifdef DOPUS_AXRT
+	#include "linux_path_text_host.h"
+#endif
 
 #define DUALF_ONE_WINDOW (1 << 0)
 #define DUALF_SCROLLBARS_REMOVED (1 << 1)
@@ -1736,13 +1739,17 @@ BOOL lister_dual_update_pathfields(Lister *lister)
 	state->path_field[LISTER_DUAL_LEFT] = lister->path_field;
 	for (side = 0; side < LISTER_DUAL_SIDES; side++)
 	{
-		if (state->path_field[side] && state->buffer[side])
-			SetGadgetAttrs(state->path_field[side],
-						   lister->window,
-						   0,
-						   STRINGA_TextVal,
-						   (IPTR)state->buffer[side]->buf_ExpandedPath,
-						   TAG_END);
+		const char *path;
+
+		if (!state->path_field[side] || !state->buffer[side])
+			continue;
+		path = state->buffer[side]->buf_ExpandedPath;
+#ifdef DOPUS_AXRT
+		// A path on ROOT: shows as a Linux path
+		char shown[sizeof(lister->path_buffer)];
+		path = pathtext_show(path, shown, sizeof(shown));
+#endif
+		SetGadgetAttrs(state->path_field[side], lister->window, 0, STRINGA_TextVal, (IPTR)path, TAG_END);
 	}
 
 	return TRUE;
@@ -1816,6 +1823,11 @@ BOOL lister_dual_handle_path_gadget(Lister *lister, struct Gadget *gadget)
 				DOPUS_ATOMIC_OR(lister->flags, LISTERF_STORED_SOURCE);
 		}
 
+#ifdef DOPUS_AXRT
+		// A Linux path typed in reads as a path on ROOT:
+		char typed[sizeof(lister->path_buffer)];
+		path = (char *)pathtext_read(path, typed, sizeof(typed));
+#endif
 		if (!(lister_check_ftp(lister, path)))
 		{
 			if (stricmp(path, lister->cur_buffer->buf_ExpandedPath))

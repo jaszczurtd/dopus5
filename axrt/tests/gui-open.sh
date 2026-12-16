@@ -13,7 +13,8 @@
 # directory>|<arguments>" to $TEST_WORK/xdg-open.log and gio.log. The
 # programs leave their marks in the parent drawer, so the lister rows stay
 # in place. The clipboard checks cover Copy Path and the path field: its text
-# selection, the Linux clipboard and its own right-button menu. A Windows
+# selection, the Linux clipboard and its own right-button menu; the field
+# shows and takes Linux paths, and its history recalls them. A Windows
 # program runs with Wine when a wine is in PATH (a recording one, made by the
 # test). A pop-up menu stays in the work area of the desktop (_NET_WORKAREA).
 # shellcheck source=lib.sh
@@ -333,8 +334,9 @@ step "Ctrl+A and Ctrl+V replace the field with text from the Linux clipboard" $r
 # The right button over the path field opens a menu of its own: Select All,
 # Copy (the selected text, so only while the field is edited) and Copy Path
 # (the Linux path of the drawer). A right click while the field is edited
-# leaves it active with its selection.
-field_text=$(aros_path "$C/a drawer")
+# leaves it active with its selection. The field shows the Linux path of its
+# drawer (Program/linux_path_text_host.c).
+field_text="$C/a drawer"
 clip_is_field() { local t; t=$(get_clipboard); [[ $t == "$field_text" || $t == "$field_text/" ]]; }
 field_menu() { path_menu $((cx + 196)) "$path_y" "$@"; }
 r=1; wait_screen "$(scaled 10)" 1
@@ -357,6 +359,28 @@ if field_menu 3 && wait_until "$(scaled 12)" clip_is "$C/a drawer"; then
 fi
 step "Copy of the path field menu copies the selected text" $r "($(get_clipboard))"
 xd key Return; wait_screen "$(scaled 10)" 1
+
+# The path field takes Linux paths: "/" is the root of Linux, whose title
+# names the volume ROOT (/), "~" the home directory, and repeated "/" and
+# ".." clean up as in Linux; AmigaDOS paths (ROOT:...) still work, the
+# other tests type them. Up in the field brings back a drawer of the
+# lister's history as a Linux path.
+root_title() { [[ $(lister_title left) == "ROOT (/),  "* ]]; }
+r=1; setpath left / && wait_until "$(scaled 10)" root_title && r=0
+step "a typed / opens the root of Linux, titled ROOT (/) with its space" $r "($(lister_title left))"
+r=1; setpath left "~" && wait_until "$(scaled 10)" showing left "ROOT (/):..${HOME##*/}" && r=0
+step "a typed ~ opens the home directory" $r "($(lister_title left))"
+r=1; setpath left "$C//a drawer/../a drawer/." && wait_until "$(scaled 10)" showing left 'a drawer' && r=0
+step "a typed Linux path with // and .. opens its drawer" $r "($(lister_title left))"
+r=1 recalled=
+xd mousemove $((cx + 196)) "$path_y" click 1; pause 0.4
+if guard; then
+    xd key ctrl+x Up; pause 0.3; xd key ctrl+a ctrl+c; pause 0.3
+    recalled=$(get_clipboard)
+    [[ $recalled == /* && -d $recalled ]] && r=0
+    xd key Return; wait_screen "$(scaled 10)" 1
+fi
+step "Up in the path field recalls a drawer of the history as a Linux path" $r "($recalled)"
 
 # The factory Play button opens videos through xdg-open and keeps sound in
 # the Play module. Record both launch paths without needing a media player.

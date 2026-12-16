@@ -297,14 +297,15 @@ shlibs=$(sed -n 's/^shlibs:Depends=//p' "$stage/shlibs")
 [[ -n $shlibs ]] || { echo "make-deb.sh: no shared library dependencies found" >&2; exit 1; }
 
 # The X11 driver opens libXxf86vm.so.1 at startup through HostLib_Open.
-# There is no DT_NEEDED entry for dpkg-shlibdeps to find.
+# There is no DT_NEEDED entry for dpkg-shlibdeps to find. GIO loads TLS
+# from glib-networking when the check for a new version asks GitHub.
 cat > "$pkg/DEBIAN/control" << EOF
 Package: $name
 Version: $version
 Architecture: amd64
 Maintainer: $maintainer
 Installed-Size: $(du -sk "$pkg/usr" | cut -f1)
-Depends: $shlibs, libxxf86vm1, ffmpegthumbnailer, python3, debconf (>= 0.5) | debconf-2.0
+Depends: $shlibs, libxxf86vm1, glib-networking, ffmpegthumbnailer, python3, debconf (>= 0.5) | debconf-2.0
 Recommends: python3-gi, xdg-utils, libglib2.0-bin
 Section: utils
 Priority: optional
@@ -390,8 +391,8 @@ phase="check"
 depends=$(dpkg-deb --field "$package" Depends)
 [[ $(dpkg-deb --field "$package" Package) == "$name" && $(dpkg-deb --field "$package" Version) == "$version" &&
     -n $depends ]] || { echo "make-deb: wrong control fields" >&2; exit 1; }
-[[ ", $depends, " == *", libxxf86vm1, "* && ", $depends" != *", libjpeg"* ]] ||
-    { echo "make-deb: unexpected XFree86 or JPEG dependency in $depends" >&2; exit 1; }
+[[ ", $depends, " == *", libxxf86vm1, "* && ", $depends, " == *", glib-networking, "* && ", $depends" != *", libjpeg"* ]] ||
+    { echo "make-deb: unexpected XFree86, TLS or JPEG dependency in $depends" >&2; exit 1; }
 contents=$(dpkg-deb --contents "$package")
 for entry in "./usr/bin/$name -> ../lib/$name/run-dopus" "./usr/lib/$name/DOpus5/DirectoryOpus" \
     "./usr/lib/$name/lib/jpeg/copyright" "./usr/lib/$name/lib/jpeg/libjpeg.so." \

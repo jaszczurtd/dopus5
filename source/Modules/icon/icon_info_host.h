@@ -49,13 +49,28 @@ int iconhost_info(const char *path, char separator, int budget_ms, struct IconHo
 struct IconHostSpace
 {
 	char capacity[96], used[96], available[96];
+	/* used of used and available together, as the Use% of df: in tenths of
+	   a percent rounded up, 0 to 1000; -1 when the file system has no space
+	   at all */
+	int used_permille;
 	int read_only;
 };
 
+/* The space of the file system path is on (statvfs()); 0 when it cannot be
+   examined */
 int iconhost_disk_space(const char *path, char separator, struct IconHostSpace *space);
 
 /* Sets the permission bits (07777) of path; 1 on success, otherwise 0 and
    the reason in error (len bytes, cut to fit) */
 int iconhost_set_mode(const char *path, unsigned int mode, char *error, int len);
+
+/* A medium the desktop mounted for a user (UDisks2 mounts it at
+   /media/<user>/<name> or /run/media/<user>/<name>), whose name may change:
+   path is its mount point itself (slashes at the end aside), mounted from a
+   device file (source begins with "/dev/") and not read-only. point is the
+   mount point path is on (linux_mount_of()); user NULL means the user this
+   process runs as. 1 when so; UDisks2 then decides whether the file system
+   can take a new name while it is mounted. */
+int iconhost_media_label(const char *path, const char *source, const char *point, int read_only, const char *user);
 
 #endif

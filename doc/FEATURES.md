@@ -12,9 +12,23 @@ The port is a work in progress. The lists below describe its current state.
 - Linux Opus runs as a native Linux program. It can draw the desktop of a
   MATE session, with volume icons and the files of the XDG desktop folder,
   start after login and quit cleanly when the session ends.
-- The Linux file system appears as volumes: `ROOT:` is `/` and `HOME:` the
-  home directory. The device list and the desktop also show the XDG user
+- An icon in the tray of the desktop panel opens a lister, the Environment
+  editor, About or Quit.
+- A minute after the start and then once a day, Linux Opus checks GitHub
+  for a new release and shows a bubble of the desktop that opens its page.
+  An option of the Environment editor turns the check off.
+- The Linux file system appears as volumes: `ROOT:` is `/`, shown as
+  `ROOT (/)` in lister titles and the device list, and `HOME:` is the home
+  directory. The device list and the desktop also show the XDG user
   directories, mounted media and the RAM Disk.
+- The path field of a lister shows Linux paths such as `/mnt/nas` and
+  takes them typed, with `~` for the home directory.
+- With **Always sort folders by name** in the List Format editor, folders
+  stay in A to Z order while the files sort by date, size or another
+  column. Colours given to files and folders with **Set Colour...** stay
+  after a reread and a restart.
+- The Information window of a disk shows its use as a pie. A medium the
+  desktop mounted through UDisks2 can get a new name there.
 - A double-click opens a file the way a Linux file manager does. Linux
   programs and scripts run as Linux processes, and documents open in the
   desktop's program for their type (`xdg-open`). For a type that no Linux
@@ -51,8 +65,9 @@ The port is a work in progress. The lists below describe its current state.
 - XAD archives open in listers through xadopus, for browsing and
   extraction.
 - Text on the clipboard of AxRT programs is shared between them and with
-  the X11 clipboard,
-- Wine support (if Wine is installed - double click = run windows program).
+  the X11 clipboard.
+- With Wine installed, a double-click on a Windows program starts it in
+  Wine.
 
 ## Limitations
 

@@ -65,6 +65,7 @@ static const struct
 	{MSG_LINUX_SOUND_VOLUME, "Volume"},
 	{MSG_LINUX_STARTUP, "Startup"},
 	{MSG_LINUX_AUTOSTART, "Start at _login"},
+	{MSG_LINUX_UPDATE_CHECK, "Check GitHub for _new versions"},
 	{MSG_LINUX_AUTOSTART_FAILED, "Start at login could not be changed:\n%s"},
 	{MSG_LINUX_DEVICE_LIST, "Device List"},
 	{MSG_LINUX_PLACES,

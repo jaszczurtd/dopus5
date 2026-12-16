@@ -23,6 +23,9 @@ For more information on Directory Opus for Windows please see:
 
 #include "dopus.h"
 #include <dopus/lister_spacing.h>
+#ifdef DOPUS_AXRT
+	#include "linux_path_text_host.h"
+#endif
 
 #define STATUS_BUTTON_WIDTH 20
 
@@ -498,14 +501,15 @@ void lister_update_pathfield(Lister *lister)
 	// Is window open with path field?
 	if (lister->window && lister->flags & LISTERF_PATH_FIELD)
 	{
+		const char *path = lister->cur_buffer->buf_ExpandedPath;
+#ifdef DOPUS_AXRT
+		// A path on ROOT: shows as a Linux path
+		char shown[sizeof(lister->path_buffer)];
+		path = pathtext_show(path, shown, sizeof(shown));
+#endif
+
 		// Update path field
-		SetGadgetAttrs(
-			lister->path_field,
-			lister->window,
-			0,
-			STRINGA_TextVal,
-			(IPTR)lister->cur_buffer->buf_ExpandedPath,
-			TAG_END);
+		SetGadgetAttrs(lister->path_field, lister->window, 0, STRINGA_TextVal, (IPTR)path, TAG_END);
 	}
 
 	// Is lister iconified?

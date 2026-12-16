@@ -26,6 +26,7 @@ For more information on Directory Opus for Windows please see:
 #include "dopus.h"
 #ifdef DOPUS_AXRT
 	#include "linux_thumbnail_host.h"
+	#include "linux_tray.h"
 	#include <dopus/lister_priority.h>
 #endif
 
@@ -397,6 +398,11 @@ void event_loop()
 				// any missing button banks, prompt the user about
 				// them now (display is up).
 				environment_resolve_missing_banks(environment, GUI->window);
+#ifdef DOPUS_AXRT
+				// A loaded environment may turn the check for a new
+				// version on or off
+				tray_update_check();
+#endif
 				break;
 
 			// Get screen data
@@ -1225,6 +1231,22 @@ BOOL menu_process_event(IPTR id, struct MenuItem *item, struct Window *window)
 		}
 	}
 	break;
+
+#ifdef DOPUS_AXRT
+	// A click on the icon in the tray: the listers to the front (those made
+	// icons open again), or a new lister when there is none
+	case MENU_SHOW_LISTERS: {
+		BOOL none;
+
+		lock_listlock(&GUI->lister_list, FALSE);
+		none = IsListEmpty((struct List *)&GUI->lister_list.list);
+		unlock_listlock(&GUI->lister_list);
+		if (none)
+			return menu_process_event(MENU_NEW_LISTER, 0, window);
+		IPC_ListCommand(&GUI->lister_list, IPC_ACTIVATE, 0, 1, FALSE);
+	}
+	break;
+#endif
 
 	// Dual lister from the menu of the screen: the active lister, else the
 	// source lister, toggles its dual mode; without a lister a new one opens

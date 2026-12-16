@@ -65,7 +65,7 @@ devlist_show() {
 }
 devlist_count() { devlist_show; row_tops | wc -l; }
 # row_title <row from 0, negative from the end>: the title of the left lister
-# after a double click on that row of the device list ("ROOT:..Desktop"); a
+# after a double click on that row of the device list ("ROOT (/):..Desktop"); a
 # lister that reads the list again ignores the click, so up to three tries
 left_moved() { [[ $(lister_title left) != "Device List" ]]; }
 row_title() {
@@ -147,7 +147,7 @@ n0=$(devlist_count)
 first0=$(row_title "$VOLUMES")
 second0=$(row_title $((VOLUMES + 1)))
 last0=$(row_title -1)
-r=1; [[ $first0 == *"..$HOME_NAME" && $second0 == ROOT:..* && $last0 == ROOT:..* ]] && r=0
+r=1; [[ $first0 == *"..$HOME_NAME" && $second0 == "ROOT (/):.."* && $last0 == "ROOT (/):.."* ]] && r=0
 step "the device list shows the places of the system in their order, HOME first" $r \
     "(first places ${first0:-?}, ${second0:-?}, last ${last0:-?}, $n0 rows)"
 

@@ -62,6 +62,36 @@ Environment editor. The option writes the user's entry in
   by its absolute path. After moving the directory, turn the option off and
   on again. DOpus started without `run-dopus` leaves the Startup tab out.
 
+### The icon in the tray
+
+While it runs, Linux Opus puts its icon in the tray of the desktop panel,
+where the panel shows StatusNotifierItem icons, as those of MATE, Cinnamon,
+KDE Plasma and Xfce do; GNOME needs the AppIndicator extension. A panel that
+starts after Opus shows the icon too. The right button opens a menu with
+**New Lister**, **Environment...**, **About...** and **Quit...**, which do
+what the items of the same names in the screen menus do, so **Quit...**
+asks first unless **Quick quit** is on. A click with the left button brings
+the listers to the front, or opens one when none is open. A panel without
+such icons shows nothing.
+
+### New versions
+
+A minute after the start and then once a day, Linux Opus asks GitHub for
+the list of releases of the project (`api.github.com`, with
+`Linux-Opus/<version>` as its user agent). When the newest release of Linux
+Opus is newer than the running one, a bubble of the desktop says so for 30
+seconds. A click on the bubble, or on its **Open release page** button,
+opens the page of the release in the browser; Linux Opus itself downloads
+and installs nothing. Each release gets one bubble. `DOpus5:System/update-check`
+keeps the time of the last check, the release found and the version of the
+last bubble, so a restart within an hour of a check does not ask again.
+
+The check runs in the helper of the tray icon and needs the session bus;
+the bubble needs the notification service of the desktop, which MATE,
+Cinnamon, Xfce, KDE Plasma and GNOME have. **Check GitHub for new versions**
+on the Startup tab of Session in the GTK Environment editor turns it off
+and on.
+
 ### Quitting
 
 DOpus quits as after **Quit** on `SIGTERM`, `SIGINT` (Ctrl-C in its
@@ -122,6 +152,7 @@ their own show the image the icon theme has for their MIME type, cached in
 ### Volumes and places
 
 `ROOT:` is `/` and `HOME:` the home directory. The device list and the
+lister title show the root volume as `ROOT (/)`. The device list and the
 desktop show them, the XDG user directories, mounted media and `RAM Disk:`;
 the runtime's own devices and assigns (`EMU:`, `C:`, `LIBS:` ...) stay
 hidden. A file requester without a drawer of its own opens in the home
@@ -150,6 +181,11 @@ hides it.
 
 ## Listers
 
+- The path field shows a directory of the Linux file system as a Linux
+  path (`/mnt/nas/` instead of `ROOT:mnt/nas/`), and takes one: type `/x`,
+  `~` or `~/x`; `.`, `..` and repeated slashes are cleaned up. Other
+  volumes and assigns (`RAM Disk:`, `DOpus5:`) keep their Amiga names. The
+  path history and the menu of the parent button show the same paths.
 - Hold the right button over a file and choose **Copy Path** for its
   absolute Linux path. Over the path field the same menu offers **Select
   All**, **Copy** and **Copy Path**.
@@ -344,6 +380,16 @@ helper, DOpus uses its own windows.
   dates, owner, group, file system, free space and permissions, and sets the
   permissions of owner, group and others. Drawer sizes say "at least" when
   the 1.5-second budget runs out or part of the drawer is unreadable. On a
-  disk it shows the device, file system, capacity and access mode, and
-  **Edit icon...** edits its `Disk.info`. Objects with their own `.info`
-  open in the icon editor.
+  disk it shows the device, file system, access mode and capacity, and a pie
+  of the used (red) and available (blue) space with both amounts; the share
+  of the used part is the Use% of `df`. **Edit icon...** edits its
+  `Disk.info`. Values you cannot change show as plain text, which you can
+  select and copy. Objects with their own `.info` open in the icon editor.
+- **Volume** in the Information of a medium that the desktop mounted for you
+  (under `/media/<user>/` or `/run/media/<user>/`) is a field when UDisks2
+  can rename its file system while it is mounted (FAT, ext2/3/4, Btrfs and
+  XFS). OK sets the new name through UDisks2, which may ask for a password;
+  a message then says that the desktop and the listers show it once the
+  medium is mounted again. When UDisks2 refuses the name, for example one
+  too long for the file system, the window says why and stays open. Other
+  disks show Volume as text.

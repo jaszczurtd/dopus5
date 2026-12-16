@@ -21,7 +21,9 @@ modify it under the terms of the AROS Public License version 1.1.
  *
  * With --icon it draws an icon of the theme instead (render_icon()), with
  * --scrollbar-theme the scroll bars of the theme for AxRT
- * (linux_scrollbar_theme.c).
+ * (linux_scrollbar_theme.c). A request with "tray" puts the icon of DOpus
+ * in the tray of the desktop (linux_dialog_tray.c) and checks for a new
+ * version of Linux Opus (linux_dialog_update.c).
  *
  * Keys as in the requester of Intuition (Library/simplerequest.c): each
  * button has the first letter of its label that no button before it has
@@ -49,6 +51,9 @@ modify it under the terms of the AROS Public License version 1.1.
 #include "linux_dialog_console.h"
 #include "linux_font_writer.h"
 #include "linux_scrollbar_theme.h"
+#include "linux_dialog_pie.h"
+#include "linux_dialog_tray.h"
+#include "linux_dialog_udisks.h"
 
 #define MAX_BUTTONS 16
 #define MAX_LINE (CHOOSER_PATH_HEX + 16)
@@ -71,6 +76,9 @@ struct FormField
 	GtkWidget *grid; /* the grid of its page and its row there, shared by */
 	int row;		 /* the fields of a row with a pen or beside a check box */
 	GtkWidget *beside; /* beside a check box: the box of its label and input */
+	/* DIALOG_TEXT_DISK_LABEL: the device file of the file system, and its
+	   object of UDisks2 when UDisks2 can change its name */
+	char *device, *disk_object;
 };
 
 /* An entry of the list of pages of a form ("group", then "tab" for each of
@@ -109,6 +117,9 @@ static struct
 	int about;
 	gboolean clock;
 	int clock_left, clock_top;
+	gboolean tray;						 /* the icon in the tray, with the labels as its menu */
+	char *update_version, *update_state; /* of the check for a new version (tray) */
+	gboolean update_check;
 	struct DialogViewer viewer;
 	struct DialogPanel panel;
 	char viewer_path[CHOOSER_PATH_BYTES];
@@ -123,7 +134,7 @@ static struct
 		int rgb, field;
 	} pens[DIALOG_FORM_PENS_MAX];
 	unsigned int pen_count;
-	char *form_page, *form_label, *form_value;
+	char *form_page, *form_label, *form_value, *form_device;
 	GPtrArray *form_groups; /* struct FormGroup, the entries of the list of pages */
 	GPtrArray *form_choices, *form_defaults, *form_reserved;
 	int form_cancel, form_changes_only, form_toggle, form_pen_field, preferences_window;
@@ -312,6 +323,23 @@ static gboolean read_request(void)
 			req.progress_center = atoi(value) != 0;
 		else if (!strcmp(line, "clock"))
 			req.clock = sscanf(value, "%d %d", &req.clock_left, &req.clock_top) == 2;
+		else if (!strcmp(line, "tray"))
+			req.tray = atoi(value) != 0;
+		else if (!strcmp(line, "update-version"))
+		{
+			g_free(req.update_version);
+			req.update_version = g_strdup(value);
+		}
+		else if (!strcmp(line, "update-state"))
+		{
+			char decoded[CHOOSER_PATH_BYTES];
+			if (!chooser_decode(decoded, value, sizeof(decoded)))
+				return FALSE;
+			g_free(req.update_state);
+			req.update_state = g_strdup(decoded);
+		}
+		else if (!strcmp(line, "update-check"))
+			req.update_check = atoi(value) != 0;
 		else if (!strcmp(line, "clipboard-image"))
 		{
 			if (!chooser_decode(req.clipboard_directory, value, sizeof(req.clipboard_directory)))
@@ -490,6 +518,15 @@ static gboolean read_request(void)
 			g_free(req.form_value);
 			req.form_value = g_strdup(decoded);
 		}
+		else if (!strcmp(line, "device"))
+		{
+			char decoded[CHOOSER_PATH_BYTES];
+
+			if (!chooser_decode(decoded, value, sizeof(decoded)))
+				return FALSE;
+			g_free(req.form_device);
+			req.form_device = g_strdup(decoded);
+		}
 		else if (!strcmp(line, "field"))
 		{
 			if (req.field_count == DIALOG_FORM_FIELDS_MAX || !req.form_page || !req.form_label)
@@ -503,22 +540,29 @@ static gboolean read_request(void)
 					   &field->maximum,
 					   &field->number,
 					   &field->text_options) < 4 ||
-				field->kind < DIALOG_FIELD_CHECK || field->kind > DIALOG_FIELD_FONT ||
+				field->kind < DIALOG_FIELD_CHECK || field->kind > DIALOG_FIELD_PIE ||
 				field->minimum > field->maximum + (field->kind == DIALOG_FIELD_LIST) ||
 				(dialog_field_is_text(field->kind) && (!req.form_value || field->maximum >= CHOOSER_PATH_BYTES)) ||
 				(field->kind == DIALOG_FIELD_PATH_LIST && field->maximum >= CHOOSER_PATH_BYTES) ||
 				(field->kind == DIALOG_FIELD_PLACE_LIST && !place_rows_valid(field)) ||
-				(field->kind != DIALOG_FIELD_PLACE_LIST && (req.form_defaults || req.form_reserved)))
+				(field->kind != DIALOG_FIELD_PLACE_LIST && (req.form_defaults || req.form_reserved)) ||
+				!(field->text_options & DIALOG_TEXT_DISK_LABEL) != !req.form_device ||
+				(req.form_device && field->kind != DIALOG_FIELD_TEXT))
 				return FALSE;
 			/* a list may be empty (maximum one below minimum) */
 			if (field->kind == DIALOG_FIELD_LIST && !req.form_choices)
 				req.form_choices = g_ptr_array_new_with_free_func(g_free);
-			if ((field->kind == DIALOG_FIELD_COMBO || field->kind == DIALOG_FIELD_LIST) &&
+			if ((field->kind == DIALOG_FIELD_COMBO || field->kind == DIALOG_FIELD_LIST ||
+				 field->kind == DIALOG_FIELD_PIE) &&
 				(!req.form_choices || req.form_choices->len != (unsigned int)(field->maximum - field->minimum + 1)))
+				return FALSE;
+			if (field->kind == DIALOG_FIELD_PIE &&
+				(field->minimum || field->maximum != 1 || field->number < 0 || field->number > 1000))
 				return FALSE;
 			field->page = g_strdup(req.form_page);
 			field->label = g_steal_pointer(&req.form_label);
 			field->text = g_steal_pointer(&req.form_value);
+			field->device = g_steal_pointer(&req.form_device);
 			field->choices = g_steal_pointer(&req.form_choices);
 			field->defaults = g_steal_pointer(&req.form_defaults);
 			field->reserved = g_steal_pointer(&req.form_reserved);
@@ -1959,10 +2003,62 @@ static char *font_field_value(const struct FormField *field)
 	return value;
 }
 
+/* A new name of a disk (DIALOG_TEXT_DISK_LABEL), set through UDisks2 before
+   the form answers: the form waits for UDisks2, which may ask for a password
+   first, and stays up when the name cannot be set */
+static struct
+{
+	struct FormField *field; /* the field whose name is being set */
+	int response;			 /* the button that accepted the form */
+	gboolean set;			 /* the name is set: answer */
+} disk_label;
+
+static void on_form_response(GtkDialog *widget, int response, gpointer unused);
+
+static void disk_label_message(GtkMessageType type, const char *text, const char *detail)
+{
+	GtkWidget *message = gtk_message_dialog_new(
+		GTK_WINDOW(dialog), GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT, type, GTK_BUTTONS_OK, "%s", text);
+
+	gtk_window_set_title(GTK_WINDOW(message), "Volume name");
+	gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(message), "%s", detail);
+	gtk_dialog_set_default_response(GTK_DIALOG(message), GTK_RESPONSE_OK);
+	gtk_dialog_run(GTK_DIALOG(message));
+	gtk_widget_destroy(message);
+}
+
+static void disk_label_done(const char *error, gpointer data)
+{
+	struct FormField *field = disk_label.field;
+	char *name = data;
+
+	disk_label.field = NULL;
+	gtk_widget_set_sensitive(dialog, TRUE);
+	if (error)
+	{
+		disk_label_message(GTK_MESSAGE_ERROR, "The name could not be changed.", error);
+		gtk_widget_grab_focus(field->input);
+	}
+	else
+	{
+		char *text = g_strdup_printf("The medium is now called \"%s\".", name);
+		disk_label.set = TRUE;
+		disk_label_message(
+			GTK_MESSAGE_INFO, text, "Listers and the desktop show the new name once the medium is mounted again.");
+		g_free(text);
+		on_form_response(GTK_DIALOG(dialog), disk_label.response, NULL);
+	}
+	g_free(name);
+}
+
 static void on_form_response(GtkDialog *widget, int response, gpointer unused)
 {
 	(void)widget;
 	(void)unused;
+	// Waiting for UDisks2: the buttons are unavailable, and closing the
+	// window waits too
+	if (disk_label.field)
+		return;
 	if (response < 0 || response == req.form_cancel)
 	{
 		answer("code", 0);
@@ -1970,6 +2066,7 @@ static void on_form_response(GtkDialog *widget, int response, gpointer unused)
 	}
 
 	GString *reply = g_string_new(NULL);
+	char *label = NULL;
 	for (unsigned int i = 0; i < req.field_count; ++i)
 	{
 		struct FormField *field = req.fields + i;
@@ -1997,6 +2094,7 @@ static void on_form_response(GtkDialog *widget, int response, gpointer unused)
 			selected = field->minimum + gtk_combo_box_get_active(GTK_COMBO_BOX(field->input));
 			break;
 		case DIALOG_FIELD_METER:
+		case DIALOG_FIELD_PIE:
 			selected = field->number;
 			break;
 		case DIALOG_FIELD_COLOR:
@@ -2023,6 +2121,11 @@ static void on_form_response(GtkDialog *widget, int response, gpointer unused)
 		case DIALOG_FIELD_TEXT:
 		case DIALOG_FIELD_FILE:
 		case DIALOG_FIELD_DIRECTORY:
+			if (!GTK_IS_ENTRY(field->input))
+			{
+				value = field->text;
+				break;
+			}
 			value = gtk_entry_get_text(GTK_ENTRY(field->input));
 			initial = to_utf8(field->text);
 			if (!strcmp(value, initial))
@@ -2050,7 +2153,9 @@ static void on_form_response(GtkDialog *widget, int response, gpointer unused)
 			continue;
 		}
 		const char *entry_error = NULL;
-		if (dialog_field_is_text(field->kind) && strlen(value) > (size_t)field->maximum)
+		if (!GTK_IS_ENTRY(field->input))
+			;
+		else if (dialog_field_is_text(field->kind) && strlen(value) > (size_t)field->maximum)
 			entry_error = "The text is too long.";
 		else if (field->text_options & DIALOG_TEXT_INTEGER)
 		{
@@ -2061,6 +2166,8 @@ static void on_form_response(GtkDialog *widget, int response, gpointer unused)
 		}
 		else if ((field->text_options & DIALOG_TEXT_BASENAME) && changed && strpbrk(value, "/:"))
 			entry_error = "Enter a name without '/' or ':'.";
+		else if (field->disk_object && changed && !*value)
+			entry_error = "Enter a name.";
 		else if (host_path && strchr(host_path + 5, ':'))
 			entry_error = "Choose a path without ':'.";
 		if (entry_error)
@@ -2082,13 +2189,29 @@ static void on_form_response(GtkDialog *widget, int response, gpointer unused)
 			g_free(host_path);
 			g_free(font);
 			g_string_free(reply, TRUE);
+			g_free(label);
+			disk_label.field = NULL;
 			return;
+		}
+		if (field->disk_object && changed && !disk_label.set && !disk_label.field)
+		{
+			disk_label.field = field;
+			disk_label.response = response;
+			label = g_strdup(value);
 		}
 		chooser_encode(hex, value);
 		g_string_append_printf(reply, "field %u %s\n", i, hex);
 		g_free(initial);
 		g_free(host_path);
 		g_free(font);
+	}
+	if (disk_label.field)
+	{
+		// The answer after the new name: disk_label_done()
+		g_string_free(reply, TRUE);
+		gtk_widget_set_sensitive(dialog, FALSE);
+		dialog_udisks_set_label(disk_label.field->disk_object, label, disk_label_done, label);
+		return;
 	}
 	fputs(reply->str, stdout);
 	g_string_free(reply, TRUE);
@@ -3141,6 +3264,28 @@ static gboolean form_tab_key(GtkWidget *widget, GdkEventKey *event, gpointer dat
 	return TRUE;
 }
 
+/* The fields with DIALOG_TEXT_DISK_LABEL: when UDisks2 can change the name
+   of their file system, that name to edit; otherwise their text to read */
+static void prepare_disk_labels(void)
+{
+	for (unsigned int i = 0; i < req.field_count; ++i)
+	{
+		struct FormField *field = req.fields + i;
+		char *name;
+
+		if (!(field->text_options & DIALOG_TEXT_DISK_LABEL))
+			continue;
+		if ((name = dialog_udisks_label(field->device, &field->disk_object)))
+		{
+			g_free(field->text);
+			field->text = name;
+			field->text_options = (field->text_options & ~DIALOG_TEXT_READ_ONLY) | DIALOG_TEXT_BASENAME;
+		}
+		else
+			field->text_options |= DIALOG_TEXT_READ_ONLY;
+	}
+}
+
 static GtkWidget *build_form(const char *title)
 {
 	GtkWidget *root = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
@@ -3153,6 +3298,7 @@ static GtkWidget *build_form(const char *title)
 	gboolean pen_row = FALSE;
 	GtkWidget *line = NULL; /* the row of a check box with a field beside it */
 
+	prepare_disk_labels();
 	dialog = gtk_dialog_new();
 	form_stack = stack;
 	gtk_window_set_title(GTK_WINDOW(dialog), title);
@@ -3286,6 +3432,23 @@ static GtkWidget *build_form(const char *title)
 					g_free(option);
 				}
 				gtk_combo_box_set_active(GTK_COMBO_BOX(field->input), field->number - field->minimum);
+			}
+			else if (field->kind == DIALOG_FIELD_PIE)
+			{
+				char *used = to_utf8(g_ptr_array_index(field->choices, 0));
+				char *free_part = to_utf8(g_ptr_array_index(field->choices, 1));
+				field->input = dialog_pie_new(field->number, used, free_part);
+				gtk_widget_set_valign(label, GTK_ALIGN_START);
+				g_free(used);
+				g_free(free_part);
+			}
+			else if (field->kind == DIALOG_FIELD_TEXT && (field->text_options & DIALOG_TEXT_READ_ONLY))
+			{
+				// A value to read, not to edit: text, without the box of a field
+				char *text = to_utf8(field->text);
+				field->input = dialog_value_label(text);
+				gtk_widget_set_valign(label, GTK_ALIGN_START);
+				g_free(text);
 			}
 			else if (field->kind == DIALOG_FIELD_METER)
 			{
@@ -3461,7 +3624,10 @@ static GtkWidget *build_form(const char *title)
 	{
 		const struct FormField *focus = &req.fields[req.form_focus < req.field_count ? req.form_focus : 0];
 		GtkWidget *widget = focus->input;
-		if (focus->kind == DIALOG_FIELD_LIST && focus->number < focus->minimum && req.okay >= 0)
+		// An empty list, or a value only to read (a caret in it would look
+		// like a field to edit): the default button
+		if (((focus->kind == DIALOG_FIELD_LIST && focus->number < focus->minimum) || GTK_IS_LABEL(widget)) &&
+			req.okay >= 0)
 			widget = gtk_window_get_default_widget(GTK_WINDOW(dialog));
 		if (widget && gtk_widget_get_can_focus(widget))
 			gtk_window_set_focus(GTK_WINDOW(dialog), widget);
@@ -3518,11 +3684,14 @@ static void build_progress(const char *title)
 	g_signal_connect(dialog, "response", G_CALLBACK(on_progress_response), NULL);
 }
 
-static void load_app_icon(const char *program)
+/* The icon of DOpus: window-icon.argb (prepare-run.sh) beside the
+   directory of the helper; NULL without it */
+static GdkPixbuf *app_icon(const char *program)
 {
 	char *dopus = g_path_get_dirname(program);
 	char *bundle = g_path_get_dirname(dopus);
 	char *path = g_build_filename(bundle, "window-icon.argb", NULL);
+	GdkPixbuf *icon = NULL;
 	char *bytes = NULL;
 	gsize length = 0;
 
@@ -3533,9 +3702,9 @@ static void load_app_icon(const char *program)
 		memcpy(&height, bytes + 4, sizeof(height));
 		width = GUINT32_FROM_LE(width);
 		height = GUINT32_FROM_LE(height);
-		if (width && height && width <= 128 && height <= 128 && length == 8 + width * height * 4)
+		if (width && height && width <= 128 && height <= 128 && length == 8 + width * height * 4 &&
+			(icon = gdk_pixbuf_new(GDK_COLORSPACE_RGB, TRUE, 8, width, height)))
 		{
-			GdkPixbuf *icon = gdk_pixbuf_new(GDK_COLORSPACE_RGB, TRUE, 8, width, height);
 			guchar *pixels = gdk_pixbuf_get_pixels(icon);
 			int stride = gdk_pixbuf_get_rowstride(icon);
 			for (unsigned int y = 0; y < height; y++)
@@ -3548,14 +3717,44 @@ static void load_app_icon(const char *program)
 					dst[2] = src[0];
 					dst[3] = src[3];
 				}
-			gtk_window_set_default_icon(icon);
-			g_object_unref(icon);
 		}
 	}
 	g_free(bytes);
 	g_free(path);
 	g_free(bundle);
 	g_free(dopus);
+	return icon;
+}
+
+static void load_app_icon(const char *program)
+{
+	GdkPixbuf *icon = app_icon(program);
+
+	if (icon)
+	{
+		gtk_window_set_default_icon(icon);
+		g_object_unref(icon);
+	}
+}
+
+/* The icon in the tray: no display, only the session bus */
+static int run_tray(const char *program)
+{
+	char *labels[MAX_BUTTONS];
+	char *title = to_utf8(req.title);
+	GdkPixbuf *icon = app_icon(program);
+	const struct DialogTrayUpdate update = {req.update_version, req.update_state, req.update_check};
+	int code;
+
+	for (int i = 0; i < req.count; ++i)
+		labels[i] = to_utf8(req.labels[i]);
+	code = dialog_tray_run(title, labels, req.count, icon, &update);
+	for (int i = 0; i < req.count; ++i)
+		g_free(labels[i]);
+	if (icon)
+		g_object_unref(icon);
+	g_free(title);
+	return code;
 }
 
 static gboolean animate_logo(gpointer widget)
@@ -3789,6 +3988,8 @@ int main(int argc, char **argv)
 	if (!read_request())
 		return 1;
 	g_set_prgname("dopus-dialog");
+	if (req.tray)
+		return run_tray(argv[0]);
 	if (!gtk_init_check(&argc, &argv))
 		return 1;
 	if (req.clipboard_directory[0])
@@ -3937,6 +4138,8 @@ int main(int argc, char **argv)
 			g_ptr_array_unref(req.fields[i].defaults);
 		if (req.fields[i].reserved)
 			g_ptr_array_unref(req.fields[i].reserved);
+		g_free(req.fields[i].device);
+		g_free(req.fields[i].disk_object);
 	}
 	g_free(req.keyfinder);
 	g_free(req.console);
@@ -3946,6 +4149,7 @@ int main(int argc, char **argv)
 		g_ptr_array_unref(req.form_groups);
 	g_free(req.form_label);
 	g_free(req.form_value);
+	g_free(req.form_device);
 	if (req.form_choices)
 		g_ptr_array_unref(req.form_choices);
 	if (req.form_defaults)

@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
-# gui-dual.sh: runs last (it closes the listers of the other tests). Without
-# a lister, Lister/Dual Lister of the menu of the screen opens a new dual
-# lister; both its panels show the device list, the right one from the start
-# without a directory of its own (Program/lister_dual.c gives an empty panel
-# the device list of the other). A path typed into that panel opens the
-# directory; DOpus once dereferenced the missing directory to return to
-# (check_special_buffer()) and died. The menu of the right button over the
-# path field of a panel copies the Linux path of that panel's drawer.
+# gui-dual.sh: near the end (it closes the listers of the other tests;
+# gui-tray.sh comes after it). Without a lister, Lister/Dual Lister of the
+# menu of the screen opens a new dual lister; both its panels show the
+# device list, the right one from the start without a directory of its own
+# (Program/lister_dual.c gives an empty panel the device list of the
+# other). A path typed into that panel opens the directory; DOpus once
+# dereferenced the missing directory to return to (check_special_buffer())
+# and died. The menu of the right button over the path field of a panel
+# copies the Linux path of that panel's drawer, which the field shows too
+# and takes typed in.
 # Menu items and separators are about 16 pixels high, from y 52.
 # The lister watches only the drawer of its active panel: MakeDir with a
 # path into the drawer of the other panel adds the folder to that panel's
@@ -52,7 +54,7 @@ if (( r == 0 )); then
     r=1
     xd mousemove $((X + WIDTH / 4)) $((Y + HEIGHT - 35)) click 1; pause 0.5
     if guard; then
-        xd key ctrl+x; xd type --delay 40 "$(aros_path "$M/files-only")"; xd key Return
+        xd key ctrl+x; xd type --delay 40 "$M/files-only"; xd key Return
         if wait_until "$(scaled 10)" files_shown && wait_screen "$(scaled 10)" 1 &&
             read -r fx fy < <(folder_centre); then
             xd mousemove --window "$dual" "$fx" "$fy" click 1
@@ -71,6 +73,18 @@ if (( r == 0 )); then
         path_menu $((X + WIDTH / 4)) $((Y + HEIGHT - 35)) 3 &&
         wait_until "$(scaled 12)" clip_is "$M/files-only" && r=0
     step "Copy Path of the path field menu of each panel copies its drawer" $r "($(clipboard))"
+    # Select All and Ctrl+C: the text of each field, its drawer as Linux
+    # shows it; Return reads the same drawer again
+    field_is() {
+        path_menu "$1" $((Y + HEIGHT - 35)) 1 && xd key ctrl+c &&
+            wait_until "$(scaled 12)" clip_is "$2/"
+        local found=$?
+        xd key Return; pause 1
+        return $found
+    }
+    r=1
+    field_is $((X + WIDTH * 3 / 4)) "$M" && field_is $((X + WIDTH / 4)) "$M/files-only" && r=0
+    step "the path field of each panel shows its drawer as a Linux path" $r "($(clipboard))"
 else
     echo "SKIP Copy Path of the panels: the panels do not show their drawers"
 fi

@@ -59,6 +59,7 @@
 	#define CONFIG_CHANGE_LINUX_PLACES (1 << 11)  // The places or media of the device list changed
 	#define CONFIG_CHANGE_LINUX_HIDDEN (1 << 12)  // Hidden files and folders shown or hidden
 	#define CONFIG_CHANGE_LINUX_HIDDEN_OPACITY (1 << 13)  // Only the opacity of hidden files and folders
+	#define CONFIG_CHANGE_LINUX_UPDATE (1 << 14)		  // The check for a new version turned on or off
 #endif
 
 // Messages for the button editor

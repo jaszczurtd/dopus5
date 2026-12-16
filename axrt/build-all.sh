@@ -53,17 +53,19 @@ XZ_SHA256=507825b599356c10dca1cd720c9d0d0c9d5400b9de300af00e4d1ea150795543
 # Ubuntu 24.04 / Linux Mint 22 package names: the AxRT INSTALL.md list,
 # what the AxRT fetch script unpacks and patches with (a plain Ubuntu lacks
 # unzip), rsync and patchelf for working with the results, dpkg-dev for
-# make-deb.sh.
+# make-deb.sh; libsoup and json-glib for the check for a new version in the
+# dialog helper (source/Library/linux_dialog_update.c).
 DEPS=(git gcc g++ make gawk bison flex bzip2 netpbm autoconf automake
       libx11-dev libxext-dev libc6-dev liblzo2-dev libxxf86vm-dev libpng-dev
       gcc-multilib libsdl1.2-dev byacc python3-mako libxcursor-dev cmake
       genisoimage dh-make yasm curl nasm xorriso mtools libjpeg-dev
       libxinerama-dev unzip patch xz-utils rsync patchelf libarchive-dev libarchive-tools
       valgrind ca-certificates libgtk-3-dev libcinnamon-desktop-dev libpango1.0-dev
-      ffmpegthumbnailer pkg-config dpkg-dev)
+      libsoup-3.0-dev libjson-glib-dev ffmpegthumbnailer pkg-config dpkg-dev)
 # run-tests.sh: X server, input and screenshots, pgrep, the MIME database,
-# SVG icons drawn by the dialog helper (gui-themeicons.sh)
-TEST_DEPS=(xvfb xdotool x11-apps x11-utils procps shared-mime-info librsvg2-common elfutils)
+# SVG icons drawn by the dialog helper (gui-themeicons.sh), a session bus of
+# the run (the tray of gui-tray.sh)
+TEST_DEPS=(xvfb xdotool x11-apps x11-utils procps shared-mime-info librsvg2-common elfutils dbus-daemon)
 
 DOPUS_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 AXRT_DIR=$DOPUS_DIR/third_party/AxRuntime

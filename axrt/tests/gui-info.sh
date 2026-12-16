@@ -109,6 +109,16 @@ field() {
     xd key ctrl+a ctrl+c; pause 0.3
     timeout 3 "$CLIPBOARD_PEER" read
 }
+# field_from <text>: the values of the window are text to read, and its
+# default button has the keyboard when it opens; Tab goes round to the
+# value with that text
+field_from() {
+    for _ in {1..6}; do
+        xd key Tab; pause 0.3
+        [[ $(field) == "$1" ]] && return 0
+    done
+    return 1
+}
 before=$(windows_now)
 popup_item "$ROW1" "$ITEM_INFO"
 r=1; id=""
@@ -120,20 +130,11 @@ fi
 step "Information on a drawer: the window of the Linux desktop, no window of Intuition" $r
 
 # The fields from the first: Name, Type, Location, Contents, Modified,
-# Accessed, Owner, Group, File system, Free space, Permissions. The first
-# field has the keyboard, but the first Tab of a dialog of GTK may leave it
-# there (the focus chain of the form starts at that field): from Name to
-# Type it takes as many Tabs as change the text
+# Accessed, Owner, Group, File system, Free space, Permissions
 fields=()
-if [[ -n $id ]] && wait_until "$(scaled 5)" focus_gtk_window "$id"; then
-    fields+=("$(field)")
-    for _ in 1 2 3; do
-        xd key Tab; pause 0.3
-        f=$(field)
-        [[ $f != "${fields[0]}" ]] && break
-    done
-    fields+=("$f")
-    for _ in {3..11}; do
+if [[ -n $id ]] && wait_until "$(scaled 5)" focus_gtk_window "$id" && field_from a-dir; then
+    fields+=(a-dir)
+    for _ in {2..11}; do
         xd key Tab; pause 0.3
         fields+=("$(field)")
     done
@@ -192,18 +193,30 @@ xd mousemove 97 31 click 1; pause 0.5
 screen_menu_on_selection 111 156 84
 r=1; fields=()
 volume_dialog() { named_dialog '^Information: ROOT:$'; }
-if wait_until "$(scaled 10)" volume_dialog && focus_gtk_window "$(volume_dialog)"; then
-    fields=("$(field)")
+if wait_until "$(scaled 10)" volume_dialog && focus_gtk_window "$(volume_dialog)" && field_from ROOT:; then
+    fields=(ROOT:)
     for _ in {1..9}; do
         xd key Tab; pause 0.2
         fields+=("$(field)")
         [[ ${fields[-1]} == "$(findmnt -no FSTYPE /)" ]] && break
     done
     [[ ${fields[0]} == ROOT: && " ${fields[*]} " == *" / "* && ${fields[-1]} == "$(findmnt -no FSTYPE /)" ]] && r=0
-    xd key Escape
 fi
 step "Icons/Information opens a GTK dialog for ROOT showing the selected volume, mount and file system" "$r" \
     "($(printf '[%s] ' "${fields[@]}"))"
+
+# The used and the available space of / as a pie: its parts in the share of
+# the Use% of df (in tenths of a percent, rounded up)
+r=1 parts=() permille=
+if [[ -n $(volume_dialog) ]]; then
+    read -r used avail < <(df -B1 --output=used,avail / | tail -n 1)
+    permille=$(((used * 1000 + used + avail - 1) / (used + avail)))
+    read -r -a parts <<< "$(pie_parts "$(volume_dialog)")"
+    pie_share_ok "${parts[@]}" "$permille" && r=0
+    focus_gtk_window "$(volume_dialog)" && xd key Escape
+fi
+step "Information on ROOT shows its used and available space as a pie in the share of df" "$r" \
+    "(pie ${parts[*]:-none}, used $permille per mille)"
 
 rm -rf "$I"
 finish gui-info

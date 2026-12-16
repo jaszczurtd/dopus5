@@ -595,6 +595,25 @@ xwd_sum() {
     rm -f "$f"
 }
 
+# pie_parts <X window>: "<used> <free>", the pixels of the tops of the used
+# and of the free part of the pie of a GTK form in that window
+# (Library/linux_dialog_pie.c, in the colours of Disk Info), less the
+# squares of its key (12 by 12 pixels inside their border)
+pie_parts() {
+    local WINDOW X Y WIDTH HEIGHT SCREEN shot=$TEST_WORK/pie.xwd
+    eval "$(window_shell "$1")" && xwd -silent -id "$1" > "$shot" || return 1
+    "$XWDLINES" "$shot" 0 0 "$WIDTH" "$HEIGHT" hist |
+        awk '$1 == "dc4040" { u = $2 } $1 == "4040dc" { f = $2 } END { printf "%d %d\n", u - 144, f - 144 }'
+}
+
+# pie_share_ok <used> <free> <used per mille>: a pie of some size whose free
+# part has the share of the rest, within 2 percent (the outlines of the
+# parts take some pixels)
+pie_share_ok() {
+    (($1 + $2 > 2000)) &&
+        awk -v u="$1" -v f="$2" -v p="$3" 'BEGIN { d = f / (u + f) - (1000 - p) / 1000; exit !(d > -0.02 && d < 0.02) }'
+}
+
 # screen_part <left> <top> <width> <height>: that part of the screen as a
 # binary PPM (P6), as pnmcut writes it
 screen_part() {

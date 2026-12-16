@@ -83,10 +83,10 @@ esac
 [[ -z $deb || -z $sanitize ]] || { echo "run-tests: --deb and --sanitize do not go together" >&2; exit 2; }
 
 sdk=$axrt_work/alt-runtimelinux-x86_64-d/bin/runtimelinux-x86_64/AROS/Development
-tools=(gcc python3 xdotool xwd xwininfo)
+tools=(gcc python3 xdotool xwd xwininfo dbus-daemon)
 want memcheck && tools+=(valgrind)
 want probes && tools+=(xlogo xprop)
-want gui && tools+=(xprop)
+want gui && tools+=(xprop xlogo)
 [[ -z $display ]] && tools+=(Xvfb)
 [[ -n $wm ]] && tools+=("$wm" xprop xlogo wmctrl)
 [[ -n $deb ]] && tools+=(dpkg-deb)
@@ -240,6 +240,9 @@ printf '[ "$1" = -e ] && shift && exec "$@" >> "$TEST_WORK/x-terminal-emulator.o
 # shellcheck disable=SC2016 # $f and $TEST_WORK belong to the fake script
 printf 'for f; do [ -f "$f" ] && cat "$f" >> "$TEST_WORK/lp.out"; done\n' >> "$work/bin/lp"
 export PATH=$work/bin:$PATH
+# No check for a new version in the run: it would ask GitHub a minute after
+# each start (gui-update.sh points it at update-fake.c)
+export DOPUS_UPDATE_URL=
 # The desktop application of the run, for plain text, PNG pictures and MP4
 # video. Tests record which files reach xdg-open.
 mkdir -p "$XDG_DATA_HOME/applications"
@@ -257,6 +260,8 @@ running() {
 
 xvfb_pid=
 wm_pid=
+bus_pid=
+system_bus_pid=
 test_pid=
 cleanup() {
     local p
@@ -265,6 +270,8 @@ cleanup() {
         [[ $(readlink "/proc/$p/cwd" 2>/dev/null) == "$run" ]] && kill -KILL "$p" 2>/dev/null
     done
     [[ -n $wm_pid ]] && kill "$wm_pid" 2>/dev/null
+    [[ -n $bus_pid ]] && kill "$bus_pid" 2>/dev/null
+    [[ -n $system_bus_pid ]] && kill "$system_bus_pid" 2>/dev/null
     [[ -n $xvfb_pid ]] && kill "$xvfb_pid" 2>/dev/null
 }
 trap cleanup EXIT
@@ -287,6 +294,22 @@ if [[ -z $display ]]; then
     [[ -n $display ]] || { echo "run-tests: Xvfb did not open a display (see $logs/xvfb.log)" >&2; exit 1; }
 fi
 export DISPLAY=$display
+# A session bus of the run, with the services of the system as on the bus of
+# a desktop: the DOpus of the tests puts its icon in the tray of gui-tray.sh
+# (tray-watcher.c), not in a panel of the desktop
+mkdir -p "$work/bus"
+read -r bus_address bus_pid < <(XDG_DATA_DIRS=$host_data_dirs dbus-daemon --session \
+    --address="unix:dir=$work/bus" --fork --print-address=1 --print-pid=1 2> "$logs/dbus.log" | paste -sd ' ')
+[[ $bus_pid =~ ^[0-9]+$ ]] || { echo "run-tests: dbus-daemon did not start (see $logs/dbus.log)" >&2; exit 1; }
+export DBUS_SESSION_BUS_ADDRESS=$bus_address
+# A system bus of the run without the services of the system: UDisks2 there
+# is the one of the tests (udisks-fake.c), so a test never renames a disk
+mkdir -p "$work/system-bus"
+read -r system_bus_address system_bus_pid < <(XDG_DATA_HOME=$work/system-bus XDG_DATA_DIRS=$work/system-bus \
+    dbus-daemon --session --address="unix:dir=$work/system-bus" --fork --print-address=1 --print-pid=1 \
+    2> "$logs/system-dbus.log" | paste -sd ' ')
+[[ $system_bus_pid =~ ^[0-9]+$ ]] || { echo "run-tests: the system bus did not start (see $logs/system-dbus.log)" >&2; exit 1; }
+export DBUS_SYSTEM_BUS_ADDRESS=$system_bus_address
 for i in $(seq 1 50); do xdotool getdisplaygeometry > /dev/null 2>&1 && break; sleep 0.2; done
 geometry=$(xdotool getdisplaygeometry 2>/dev/null) || { echo "run-tests: display $DISPLAY does not answer" >&2; exit 1; }
 echo "display: $DISPLAY ($geometry)"
@@ -997,6 +1020,34 @@ if want probes; then
     record "probe file-colours-host" $status
     echo "$([[ $status == 0 ]] && echo PASS || echo FAIL) probe file-colours-host"
 
+    # paths of listers in the notation of Linux (the path field), host code
+    if gcc -O2 -g -Wall -I"$repo/source/Program" "$tests/path-text-host.c" \
+        "$repo/source/Program/linux_path_text_host.c" -o "$work/probes/path-text-host" \
+        > "$logs/probe-path-text-host-build.log" 2>&1; then
+        "$work/probes/path-text-host" > "$logs/probe-path-text-host.log" 2>&1 < /dev/null
+        grep -q "^result: PASS" "$logs/probe-path-text-host.log"
+        status=$?
+        grep '^FAIL' "$logs/probe-path-text-host.log"
+    else
+        status=1
+    fi
+    record "probe path-text-host" $status
+    echo "$([[ $status == 0 ]] && echo PASS || echo FAIL) probe path-text-host"
+
+    # the check for a new version without the network, host code
+    if gcc -O2 -g -Wall -Wextra -I"$repo/source/Library" "$tests/update-host.c" \
+        "$repo/source/Library/linux_update_host.c" -o "$work/probes/update-host" \
+        > "$logs/probe-update-host-build.log" 2>&1; then
+        "$work/probes/update-host" > "$logs/probe-update-host.log" 2>&1 < /dev/null
+        grep -q "^result: PASS" "$logs/probe-update-host.log"
+        status=$?
+        grep '^FAIL' "$logs/probe-update-host.log"
+    else
+        status=1
+    fi
+    record "probe update-host" $status
+    echo "$([[ $status == 0 ]] && echo PASS || echo FAIL) probe update-host"
+
     # applications for Open With and the XDG desktop directory, host code
     if gcc -O2 -g -Wall -I"$repo/source/Program" -I"$repo/source/Library" "$tests/apps-host.c" "$repo/source/Program/linux_apps_host.c" \
         "$repo/source/Program/linux_mime_host.c" "$repo/source/Program/linux_icon_temp.c" "$repo/source/Program/linux_launch_host.c" "$repo/source/Library/linux_host_env.c" \
@@ -1104,6 +1155,19 @@ if want gui; then
     export CLIPBOARD_PEER=$work/clipboard-peer
     gcc -O2 -Wall -o "$CLIPBOARD_PEER" "$tests/clipboard-peer.c" -lX11 > "$logs/clipboard-peer-build.log" 2>&1 ||
         record "gui: clipboard peer build" 1
+    # the tray of a desktop (gui-tray.sh)
+    export TRAY_WATCHER=$work/tray-watcher
+    read -r -a gio_flags <<< "$(pkg-config --cflags --libs gio-2.0 gio-unix-2.0)"
+    gcc -O2 -Wall -o "$TRAY_WATCHER" "$tests/tray-watcher.c" "${gio_flags[@]}" \
+        > "$logs/tray-watcher-build.log" 2>&1 || record "gui: tray-watcher build" 1
+    # UDisks2 on the system bus of the run (gui-label.sh, gui-dialog-input.sh)
+    export UDISKS_FAKE=$work/udisks-fake
+    gcc -O2 -Wall -o "$UDISKS_FAKE" "$tests/udisks-fake.c" "${gio_flags[@]}" \
+        > "$logs/udisks-fake-build.log" 2>&1 || record "gui: udisks-fake build" 1
+    # GitHub's list of releases and the bubbles of the desktop (gui-update.sh)
+    export UPDATE_FAKE=$work/update-fake
+    gcc -O2 -Wall -o "$UPDATE_FAKE" "$tests/update-fake.c" "${gio_flags[@]}" \
+        > "$logs/update-fake-build.log" 2>&1 || record "gui: update-fake build" 1
     # drawing into a part of a window, also with the same pixels (gui-gone.sh)
     export DAMAGE_WATCH=$work/damage-watch
     gcc -O2 -Wall -o "$DAMAGE_WATCH" "$tests/damage-watch.c" -lXdamage -lX11 > "$logs/damage-watch-build.log" 2>&1 ||
@@ -1132,10 +1196,20 @@ if want gui; then
         grep '^FAIL' "$logs/scrollbars.log"
         record "gui: the scroll bars of a GTK theme fill the lister borders (run-dopus)" $status
     fi
+    # the check for a new version against update-fake; starts DOpus itself
+    if [[ -z $gui_tests || ,$gui_tests, == *,update,* ]]; then
+        bash "$tests/gui-update.sh" "$run" > "$logs/update.log" 2>&1
+        status=$?
+        grep '^FAIL' "$logs/update.log"
+        record "gui: the check for a new version: its bubble, the ETag and the option of Environment" $status
+    fi
     # the frame of the window manager: needs the window manager
     [[ -n $wm ]] && frames_host
     # a colour of a file from before the start (Set Colour), which
-    # gui-colours.sh finds in the list
+    # gui-colours.sh finds in the list; the file is there, as a lister that
+    # reads a directory above it (gui-themeicons.sh) forgets the colours of
+    # what is missing
+    mkdir -p "$TEST_WORK/colours/drawer" && echo x > "$TEST_WORK/colours/drawer/zfile"
     printf '0000AA %s\n' "$TEST_WORK/colours/drawer/zfile" > "$run/DOpus5/System/file-colours"
     if start_dopus "$log" "${mount_ns[@]}" "${start_cmd[@]}"; then
         # A fresh Xvfb has no window manager to create the property atoms.
@@ -1159,6 +1233,7 @@ if want gui; then
         gui_test "$log" gui-desktop.sh
         gui_test "$log" gui-themeicons.sh
         [[ ${#mount_ns[@]} -gt 0 ]] && gui_test "$log" gui-media.sh
+        [[ ${#mount_ns[@]} -gt 0 ]] && gui_test "$log" gui-label.sh
         gui_test "$log" gui-images.sh
         gui_test "$log" gui-gone.sh
         gui_test "$log" gui-execute.sh
@@ -1191,6 +1266,8 @@ if want gui; then
         # closes the listers of the other tests: last
         gui_test "$log" gui-clipboard.sh
         gui_test "$log" gui-dual.sh
+        # the icon in the tray; closes all listers too
+        gui_test "$log" gui-tray.sh
         stop_dopus gui 120
     else
         record "gui: DOpus start" 1

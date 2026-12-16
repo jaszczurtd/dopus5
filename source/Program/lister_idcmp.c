@@ -26,6 +26,9 @@ For more information on Directory Opus for Windows please see:
 #include <ctype.h>
 
 #include "dopus.h"
+#ifdef DOPUS_AXRT
+	#include "linux_path_text_host.h"
+#endif
 
 #ifdef __AROS__
 	// Raw key codes of the Home, End, Page Up and Page Down keys of a PC
@@ -1163,19 +1166,28 @@ void lister_process_msg(Lister *lister, struct IntuiMessage *msg)
 				}
 
 				// Check path for FTP
-				if (!(lister_check_ftp(lister, lister->path_buffer)))
 				{
-					// See if path has changed
-					if (stricmp(lister->path_buffer, lister->cur_buffer->buf_ExpandedPath))
-					{
-						// Read directory
-						read_directory(lister, lister->path_buffer, GETDIRF_CANMOVEEMPTY | GETDIRF_CANCHECKBUFS);
-					}
+					char *path = lister->path_buffer;
+#ifdef DOPUS_AXRT
+					// A Linux path typed in reads as a path on ROOT:
+					char typed[sizeof(lister->path_buffer)];
 
-					// Same path; force reread
-					else
+					path = (char *)pathtext_read(path, typed, sizeof(typed));
+#endif
+					if (!(lister_check_ftp(lister, path)))
 					{
-						read_directory(lister, lister->path_buffer, 0);
+						// See if path has changed
+						if (stricmp(path, lister->cur_buffer->buf_ExpandedPath))
+						{
+							// Read directory
+							read_directory(lister, path, GETDIRF_CANMOVEEMPTY | GETDIRF_CANCHECKBUFS);
+						}
+
+						// Same path; force reread
+						else
+						{
+							read_directory(lister, path, 0);
+						}
 					}
 				}
 			}

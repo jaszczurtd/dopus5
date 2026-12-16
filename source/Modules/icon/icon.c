@@ -2121,6 +2121,7 @@ static short icon_volume_native(icon_data *data, const char *name, struct Node *
 	{
 		char dos_path[ICONHOST_PATH], host_path[ICONHOST_PATH], device[ICONHOST_PATH], mount[ICONHOST_PATH];
 		char type[64], created[64], title[ICONHOST_PATH + 16];
+		char used_key[128], free_key[128];
 		struct IconHostSpace space;
 	} *v = AllocVec(sizeof(*v), MEMF_CLEAR);
 	short result = -1;
@@ -2147,18 +2148,47 @@ static short icon_volume_native(icon_data *data, const char *name, struct Node *
 		if (linux_mount_of(
 				v->host_path, v->device, sizeof(v->device), v->type, sizeof(v->type), v->mount, sizeof(v->mount)))
 		{
+			// A medium of the desktop: its name may change through UDisks2
+			if (iconhost_media_label(v->host_path, v->device, v->mount, v->space.read_only, NULL))
+			{
+				fields[0].text_options |= DIALOG_TEXT_DISK_LABEL;
+				fields[0].device = v->device;
+			}
 			native_text(&fields[count++], "Device", v->device);
 			native_text(&fields[count++], "File system", v->type);
 			icon_linux_disk_date(v->mount, v->device, v->type, v->created, sizeof(v->created));
 			if (v->created[0])
 				native_text(&fields[count++], GetString(locale, MSG_CREATED), v->created);
 		}
-		native_text(&fields[count++], "Capacity", v->space.capacity);
-		native_text(&fields[count++], "Used", v->space.used);
-		native_text(&fields[count++], "Available", v->space.available);
 		native_text(
 			&fields[count++], "Access", GetString(locale, v->space.read_only ? MSG_WRITE_PROTECTED : MSG_READ_WRITE));
+		native_text(&fields[count++], "Capacity", v->space.capacity);
+		// The used and the available space as a pie with its key; as text
+		// when the file system has no space at all
+		const char *parts[] = {v->used_key, v->free_key};
+		if (v->space.used_permille >= 0)
+		{
+			snprintf(
+				v->used_key, sizeof(v->used_key), "Used (%d%%)\t%s", (v->space.used_permille + 9) / 10, v->space.used);
+			snprintf(v->free_key, sizeof(v->free_key), "Available\t%s", v->space.available);
+			fields[count++] = (struct DialogField){.page = "",
+												   .label = "",
+												   .kind = DIALOG_FIELD_PIE,
+												   .minimum = 0,
+												   .maximum = 1,
+												   .number = v->space.used_permille,
+												   .choices = parts};
+		}
+		else
+		{
+			native_text(&fields[count++], "Used", v->space.used);
+			native_text(&fields[count++], "Available", v->space.available);
+		}
 
+		// Escape is OK when there is nothing to cancel: no next disk and no
+		// name that may change. With such a name Cancel keeps the old one,
+		// and OK answers the fields (the helper sets the new name first).
+		const BOOL cancel = next || (fields[0].text_options & DIALOG_TEXT_DISK_LABEL);
 		const char *buttons[] = {next ? (const char *)GetString(locale, MSG_ICON_NEXT) : "_OK",
 								 "_Edit icon...",
 								 GetString(locale, MSG_ICON_CANCEL)};
@@ -2166,9 +2196,9 @@ static short icon_volume_native(icon_data *data, const char *name, struct Node *
 								  .buttons = buttons,
 								  .fields = fields,
 								  .field_count = count,
-								  .button_count = next ? 3 : 2,
+								  .button_count = cancel ? 3 : 2,
 								  .default_button = 0,
-								  .cancel_button = next ? 2 : 0,
+								  .cancel_button = cancel ? 2 : 0,
 								  .changes_only = TRUE};
 		int button = linux_dialog_form_loop(&form, NULL, NULL, native_ipc, data);
 		if (button != -1 && button != 1)

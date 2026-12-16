@@ -50,6 +50,13 @@ failing GUI step leaves a screenshot in `logs/shots`.
 - The run gets its own `HOME` and XDG directories, with the icon theme
   fixture of `tests/theme.py` as its only theme. AxRT still takes `HOME:`
   from the passwd entry, so two runs of the same user must not overlap.
+- The run also gets its own session bus (`dbus-daemon`, with the services
+  of the system), so the icon of the DOpus under test stays out of the
+  panel of the desktop, and a system bus of its own without them, so no
+  test renames a real disk through UDisks2.
+- `DOPUS_UPDATE_URL` is empty in the run, which turns the check for a new
+  version off; only `gui-update.sh` points it at `update-fake.c`, with
+  `DOPUS_UPDATE_DELAY` in place of the minute after the start.
 - The probes and the GUI tests need the runtime of the fork; the upstream
   AxRT alone fails some of them.
 
@@ -64,7 +71,9 @@ failing GUI step leaves a screenshot in `logs/shots`.
   The part also builds and runs the host tests, plain Linux programs that
   check the `*_host.c` code in fixtures: starting programs (`launch-host.c`), the
   desktop's applications (`apps-host.c`), sound playback (`play-host.c`),
-  the colours of files kept by path (`file-colours-host.c`), start at login
+  the colours of files kept by path (`file-colours-host.c`), Linux paths in
+  the path field of a lister (`path-text-host.c`), the check for a new
+  version (`update-host.c`), start at login
   (`autostart-host.c`), the Information window
   (`icon-info-host.c`), the scroll bar skin (`scrollbar-theme.c`) and
   thumbnails (`thumbnail-queue.c`, `thumbnail-content.c`).
@@ -97,6 +106,7 @@ and add the test that precedes the one you check.
 | --- | --- |
 | `lister-session` | open listers come back after a restart (runs on its own) |
 | `scrollbars` | scroll bars of a GTK theme in the lister borders (starts through `run-dopus`) |
+| `update` | the check for a new version against a fake GitHub: the request, one bubble per release closed after 30 s, a click opening the release page, the ETag and 304 after a restart, an hour between checks, the Environment option (starts DOpus itself) |
 | `scenario` | a second lister, copy with dates, delete, makedir, tar and LHA extraction, the type-ahead field |
 | `replace` | the replace requester and its keys |
 | `dialog` | requesters as GTK dialogs over their lister |
@@ -105,11 +115,12 @@ and add the test that precedes the one you check.
 | `mimeicons` | previews and theme icons in icon listers |
 | `copy-stress` | a background copy of 968 files while shell commands change both directories |
 | `devlist` | the device list shows the places of a Linux file manager |
-| `open` | double-click, Open With, Copy Path, the path field, Wine, pop-up menus above a panel |
+| `open` | double-click, Open With, Copy Path, the path field with Linux paths (`/`, `~`, `..`, history), Wine, pop-up menus above a panel |
 | `ramdisk` | `RAM Disk:` as a host directory shared with Linux programs |
 | `desktop` | the XDG desktop directory on the DOpus desktop |
 | `themeicons` | icon theme images on the desktop for objects without an icon |
 | `media` | a medium mounted under `/mnt` (needs user and mount namespaces) |
+| `label` | a new name for a medium under `/media/<user>/` through UDisks2, Volume to read for a disk under `/mnt` (needs user and mount namespaces) |
 | `images` | PNG and JPEG in the toolbar, in Show and as icons |
 | `gone` | a lister whose directory another program deletes; rereads that change nothing |
 | `execute` | Execute Command, the Terminal button, the `Linux` command, NewShell |
@@ -121,13 +132,13 @@ and add the test that precedes the one you check.
 | `hidden` | hidden files and their opacity |
 | `sort` | folders kept A to Z while the files sort by date, also after a reread, a new entry and in the List Format editor |
 | `colours` | colours of files: set and cleared on one and several files, after a reread, a restart, Rename, Move and Delete, in a second lister and from the pop-up menu |
-| `info` | Get sizes and the Information dialog |
+| `info` | Get sizes and the Information dialog, the space of a disk as a pie |
 | `shell` | shell lines made from AmigaDOS instructions |
 | `shell-batches` | selections split over several shell commands |
 | `filereq` | the GTK file chooser |
 | `drag` | drag and drop with Linux programs (`tests/xdnd-peer.c`) |
 | `hotkey` | a global hotkey while another program has the focus |
-| `dialog-input` | keys and text in the GTK helper |
+| `dialog-input` | keys and text in the GTK helper, values shown as text, the disk pie, the name of a disk through UDisks2 |
 | `windows` | listers among other X11 windows (only with `--wm`) |
 | `frames` | window frames of the desktop (only with `--wm`) |
 | `places` | the Device List editor |
@@ -136,12 +147,17 @@ and add the test that precedes the one you check.
 | `ftp` | the FTP bank and its GTK windows |
 | `scripts` | the GTK Scripts editor |
 | `clipboard` | Paste from Clipboard with images and files (`tests/clipboard-peer.c`) |
-| `dual` | a dual lister opened without listers, and a folder made in the drawer of its other panel going in by name (runs last) |
+| `dual` | a dual lister opened without listers, a Linux path typed into a panel and shown in both path fields, and a folder made in the drawer of its other panel going in by name |
+| `tray` | the icon in the tray of a panel that comes up later and again: its picture and menu, New Lister, Environment..., About..., Quit... with Cancel, a click on the icon with listers (behind another window with `--wm`) and with none (runs last) |
 
 Helpers: `lib.sh` holds the shared steps, `windows.sh` finds DOpus windows,
 `xwdlines.c` measures rows and colours in screen dumps, `damage-watch.c`
-counts redraws, and `bank.py`, `lha.py`, `pictures.py`, `theme.py` and
-`mountns.py` make fixtures.
+counts redraws, `tray-watcher.c` plays the tray of a panel on the session
+bus, `udisks-fake.c` plays UDisks2 on the system bus of the run,
+`update-fake.c` plays GitHub's list of releases on 127.0.0.1 and the
+bubbles of the desktop on the session bus, and
+`bank.py`, `lha.py`, `pictures.py`, `theme.py` and `mountns.py` make
+fixtures.
 
 ## Sanitizers and packages
 

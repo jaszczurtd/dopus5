@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # gui-colours.sh: colours of files and folders, kept by path in
 # DOpus5:System/file-colours (Program/linux_file_colours.c), after
-# gui-sort.sh. run-tests.sh writes a colour for zfile there before DOpus
-# starts: the lister shows it when it reads the drawer. FileColour
+# gui-sort.sh. run-tests.sh makes zfile and writes a colour for it there
+# before DOpus starts: the lister shows it when it reads the drawer. FileColour
 # COLOUR=... gives the selected files a colour: the lister draws their names
 # in it at once (topaz 8 has no smoothing, so the text has one colour) and
 # the file of the profile has it. Selected, a coloured row has the colours of

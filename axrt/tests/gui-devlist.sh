@@ -35,7 +35,8 @@ devlist_rows() { # <window> <height>
 # between fields. The first letter of each field may have a small bearing.
 devlist_columns() { # <width> <plain|full>
     local width=$1 mode=$2 top bottom index=0 icon_x edge start name type fields drive_name drive_type
-    local counts folder_x folder_y emblem_x emblem_y assigns=$((want - 2))
+    local counts folder_x folder_y emblem_x emblem_y assigns=$((want - 2)) name_end
+    volume_ends=()
     counts=$(python3 "$THEME_PY" count "$shot")
     read -r drive_pixels icon_x < <(awk '$1 == "drive-harddisk" {print $2,$3}' <<< "$counts")
     read -r folder_pixels folder_x folder_y < <(awk '$1 == "folder" {print $2,$3,$4}' <<< "$counts")
@@ -47,15 +48,17 @@ devlist_columns() { # <width> <plain|full>
     edge=$((icon_x - (ROW_STEP - 1) / 2 - 1))
     start=$((edge + 1 + ROW_STEP))
     while read -r top bottom; do
-        read -r name type fields < <("$XWDLINES" "$shot" "$start" "$top" "$((width - start - 24))" \
+        read -r name type fields name_end < <("$XWDLINES" "$shot" "$start" "$top" "$((width - start - 24))" \
             "$((bottom - top + 1))" all cols | awk '
                 NR == 1 { name=$1; fields=1 }
                 NR > 1 && $1-last > 16 { if (++fields == 2) type=$1 }
+                fields == 1 { name_end=$2 }
                 { last=$2 }
-                END { if (fields >= 2) print name,type,fields }') || return 1
+                END { if (fields >= 2) print name,type,fields,name_end }') || return 1
         ((name >= start)) || return 1
         ((index < 2)) || [[ $mode == plain && $fields == 2 || $mode == full && $fields -ge 3 ]] || return 1
         if ((index == 0)); then drive_name=$name drive_type=$type; fi
+        ((index < 2)) && volume_ends+=("$name_end")
         ((name >= drive_name - 3 && name <= drive_name + 3)) || return 1
         ((type >= drive_type - 3 && type <= drive_type + 3)) || return 1
         ((++index))
@@ -73,6 +76,11 @@ r=1
 [[ $rows == "$want" ]] && devlist_columns "${g[3]}" plain && r=0
 step "drives and assigns have theme icons, their names line up after them and the type column aligns" $r \
     "(${drive_pixels:-0} drive, ${folder_pixels:-0} folder, ${emblem_pixels:-0} emblem pixels)"
+# The volume of / reads ROOT (/): in Topaz 8 as long as RAM Disk, the other
+# volume (ROOT alone ends four letters earlier)
+r=1
+[[ ${#volume_ends[@]} == 2 ]] && ((volume_ends[1] - volume_ends[0] <= 4 && volume_ends[0] - volume_ends[1] <= 4)) && r=0
+step "the volume of / is ROOT (/) in the device list, as long as RAM Disk" $r "(names end at ${volume_ends[*]:-none})"
 
 # DeviceList FULL: each place shows its directory of the Linux file system,
 # the type of the file system and the device on its own row

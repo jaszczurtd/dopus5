@@ -526,6 +526,8 @@ DialogHost *dialoghost_form(const char *program, const struct DialogForm *form)
 		}
 		if (dialog_field_is_text(field->kind))
 			text_path(&req, "value", field->text);
+		if (field->device)
+			text_path(&req, "device", field->device);
 		if (field->kind == DIALOG_FIELD_PATH_LIST || field->kind == DIALOG_FIELD_PLACE_LIST ||
 			(field->text_options & DIALOG_TEXT_HISTORY))
 		{
@@ -593,6 +595,33 @@ DialogHost *dialoghost_clock(const char *program, int left, int top, int latin2)
 	DialogHost *dialog = start(program, &request);
 	free(request.data);
 	return dialog;
+}
+
+DialogHost *dialoghost_tray(const char *program, const struct DialogTray *tray)
+{
+	Text request = {0};
+	if (!dialoghost_usable(program) || tray->count < 1 || tray->count > 16)
+		return NULL;
+	common_request(&request, tray->title, 0, 0, tray->latin2);
+	text_item(&request, "tray", "1");
+	for (int i = 0; i < tray->count; ++i)
+		text_item(&request, "button", tray->labels[i]);
+	if (tray->version && tray->state)
+	{
+		text_item(&request, "update-version", tray->version);
+		text_path(&request, "update-state", tray->state);
+		text_number(&request, "update-check", tray->check != 0, 0);
+	}
+	text_add(&request, "show\n", 5);
+	DialogHost *dialog = start(program, &request);
+	free(request.data);
+	return dialog;
+}
+
+int dialoghost_tray_check(DialogHost *dialog, int on)
+{
+	const char *line = on ? "update-check 1\n" : "update-check 0\n";
+	return send_all(dialog->fd, line, strlen(line));
 }
 
 void dialoghost_clock_update(DialogHost *dialog, const char *text)
@@ -815,6 +844,12 @@ void dialoghost_hide(DialogHost *d)
 {
 	if (d && d->fd >= 0)
 		send(d->fd, "hide\n", 5, MSG_NOSIGNAL | MSG_DONTWAIT);
+}
+
+void dialoghost_disconnect(DialogHost *d)
+{
+	if (d && d->fd >= 0)
+		shutdown(d->fd, SHUT_RDWR);
 }
 
 void dialoghost_stop(DialogHost *d)

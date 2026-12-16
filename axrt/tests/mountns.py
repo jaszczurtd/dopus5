@@ -4,7 +4,9 @@ DOpus, which run-tests.sh starts in a user and mount namespace of its own
 (unshare --user --map-current-user --mount), as a desktop mounts a medium.
 
   mountns.py <pid> mount <dir>...    a tmpfs on each directory in turn
-                                     (made first when missing)
+                                     (made first when missing); after
+                                     --source <name>, the next ones have
+                                     that source (a device file, as a disk)
   mountns.py <pid> umount <dir>...   unmounts each directory in turn
   mountns.py private-tmp <dir> <command>...
                                      runs a test with its own /tmp and shared X sockets
@@ -57,9 +59,13 @@ for name, flag in (("user", os.CLONE_NEWUSER), ("mnt", os.CLONE_NEWNS)):
     os.close(fd)
 os.chdir("/")
 
-for path in dirs:
-    if action == "mount":
+source = b"dopus-test"
+while dirs:
+    path = dirs.pop(0)
+    if path == "--source" and dirs and action == "mount":
+        source = dirs.pop(0).encode()
+    elif action == "mount":
         os.makedirs(path, exist_ok=True)
-        check(libc.mount(b"dopus-test", path.encode(), b"tmpfs", 0, b"mode=0755,size=1m"), f"mount {path}")
+        check(libc.mount(source, path.encode(), b"tmpfs", 0, b"mode=0755,size=1m"), f"mount {path}")
     else:
         check(libc.umount2(path.encode(), 0), f"umount {path}")

@@ -28,6 +28,7 @@ For more information on Directory Opus for Windows please see:
 	#include "linux_mime.h"
 	#include "linux_session.h"
 	#include "linux_file_colours.h"
+	#include "linux_tray.h"
 #endif
 #include "scripts.h"
 
@@ -80,6 +81,11 @@ void quit(BOOL script)
 #endif
 		// Set quit flag
 		DOPUS_ATOMIC_OR(GUI->flags, GUIF_PENDING_QUIT);
+
+#ifdef DOPUS_AXRT
+		// The icon in the tray goes first: its menu sends commands here
+		tray_cleanup();
+#endif
 
 		// Send quit notifications while ARexx and application hooks are still alive
 		quit_notify();

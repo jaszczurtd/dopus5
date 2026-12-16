@@ -274,6 +274,7 @@ enum {
 	MENU_ELIZA,				 // Linux: the CLI's Eliza in a console (misc_proc)
 	MENU_FILE_SET_COLOUR,	 // Linux: Set Colour... of an entry (linux_file_colours.c)
 	MENU_FILE_CLEAR_COLOUR,	 // Linux: Clear Colour
+	MENU_SHOW_LISTERS,		 // Linux: a click on the icon in the tray (linux_tray.c)
 #endif
 
 	MENU_OPEN_WITH_BASE = 7900,

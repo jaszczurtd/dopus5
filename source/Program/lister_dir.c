@@ -23,6 +23,9 @@ For more information on Directory Opus for Windows please see:
 
 #include "dopus.h"
 #include <proto/module.h>
+#ifdef DOPUS_AXRT
+	#include "linux_path_text_host.h"
+#endif
 
 // Configure a lister
 void lister_configure(Lister *lister)
@@ -304,6 +307,13 @@ void lister_parent_popup(Lister *lister, unsigned short code)
 	short a;
 	unsigned short res;
 	BOOL help = 0;
+	char *current = lister->cur_buffer->buf_Path, *path;
+#ifdef DOPUS_AXRT
+	// The history has paths on ROOT: as Linux paths (lister_add_history())
+	char shown[sizeof(lister->cur_buffer->buf_Path)], typed[sizeof(lister->cur_buffer->buf_Path)];
+
+	current = (char *)pathtext_show(current, shown, sizeof(shown));
+#endif
 
 	// Create a memory handle
 	if (!(memory = NewMemHandle(1024, 768, MEMF_CLEAR)))
@@ -346,7 +356,7 @@ void lister_parent_popup(Lister *lister, unsigned short code)
 		for (node = lister->path_history->list.lh_Head; node->ln_Succ; node = node->ln_Succ)
 		{
 			// Should not display current directory
-			if (stricmp(node->ln_Name, lister->cur_buffer->buf_Path) == 0)
+			if (stricmp(node->ln_Name, current) == 0)
 				continue;
 
 			// First item?
@@ -474,8 +484,13 @@ void lister_parent_popup(Lister *lister, unsigned short code)
 				help_show_help("PathHistory", 0);
 			else if (item)
 			{
+				path = (char *)item->data;
+#ifdef DOPUS_AXRT
+				path = (char *)pathtext_read(path, typed, sizeof(typed));
+#endif
+
 				// Read directory
-				read_directory(lister, (char *)item->data, GETDIRF_CANCHECKBUFS | GETDIRF_CANMOVEEMPTY);
+				read_directory(lister, path, GETDIRF_CANCHECKBUFS | GETDIRF_CANMOVEEMPTY);
 			}
 			break;
 		}
@@ -489,19 +504,28 @@ void lister_parent_popup(Lister *lister, unsigned short code)
 void lister_add_history(Lister *lister, DirBuffer *buffer)
 {
 	Att_Node *node;
+	char *path;
+#ifdef DOPUS_AXRT
+	char shown[sizeof(buffer->buf_Path)];
+#endif
 
 	// Is buffer valid?
 	if (!lister->path_history || !buffer || !(buffer->flags & DWF_VALID) || !buffer->buf_Path[0])
 		return;
+	path = buffer->buf_Path;
+#ifdef DOPUS_AXRT
+	// The history fills the path field: a path on ROOT: as a Linux path
+	path = (char *)pathtext_show(path, shown, sizeof(shown));
+#endif
 
 	// Lock list
 	LockAttList(lister->path_history, TRUE);
 
 	// See if buffer is already in history list
-	if (!(node = (Att_Node *)FindNameI(&lister->path_history->list, buffer->buf_Path)))
+	if (!(node = (Att_Node *)FindNameI(&lister->path_history->list, path)))
 	{
 		// Allocate a history node
-		if ((node = Att_NewNode(lister->path_history, buffer->buf_Path, 0, 0)))
+		if ((node = Att_NewNode(lister->path_history, path, 0, 0)))
 		{
 			// If count is over 20, remove first entry
 			if (lister->history_count == 20)

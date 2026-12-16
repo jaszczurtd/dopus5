@@ -35,6 +35,7 @@ For more information on Directory Opus for Windows please see:
 	#include "../Library/linux_dialog.h"
 	#include "linux_session_host.h"
 	#include "linux_file_colours.h"
+	#include "linux_tray.h"
 	#include <dopus/lister_priority.h>
 #endif
 #include "eliza.h"
@@ -144,6 +145,9 @@ int main(int argc, char **argv)
 	environment_resolve_missing_banks(environment, GUI->window);
 	startup_misc_final();
 	PROG(16);  // Startup final miscellaneous steps
+#ifdef DOPUS_AXRT
+	tray_init();  // The icon in the tray of the desktop
+#endif
 
 	// Run main event loop
 	if (GUI->flags & GUIF_OK)

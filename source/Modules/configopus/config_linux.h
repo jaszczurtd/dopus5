@@ -63,6 +63,7 @@ modify it under the terms of the AROS Public License version 1.1.
 	#define MSG_LINUX_GROUP_FILES 29039
 	#define MSG_LINUX_GROUP_PROGRAMS 29040
 	#define MSG_LINUX_GROUP_SESSION 29041
+	#define MSG_LINUX_UPDATE_CHECK 29042  // Environment, the Startup page: the check for a new version
 #endif
 
 #endif

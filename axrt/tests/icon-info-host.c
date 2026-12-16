@@ -10,9 +10,10 @@
    group with their numbers, the dates in the format of the session, the
    file system and its free space. A link: its name and target, the rest of
    what it leads to; a broken link. Name and location of /, of a path with
-   trailing slashes; errors of a missing and a relative path. Setting the
-   mode, and its error cut to fit. Prints "result: PASS" when every check
-   passes. */
+   trailing slashes; errors of a missing and a relative path. The space of
+   the file system of the fixture: the used share in the Use% of df. Setting
+   the mode, and its error cut to fit. Prints "result: PASS" when every
+   check passes. */
 #define _GNU_SOURCE
 #include <errno.h>
 #include <fcntl.h>
@@ -228,6 +229,28 @@ int main(int argc, char **argv)
 	errno = 0;
 	check(!iconhost_info("relative", ',', 1000, &info) && errno == EINVAL, "error: a relative path, EINVAL");
 
+	/* The space of a file system: the share of the pie of the Information
+	   window rounds up to the Use% of df */
+	{
+		struct IconHostSpace space;
+		char command[sizeof(work) + 64], line[32];
+		int percent = -1;
+		FILE *df;
+
+		snprintf(command, sizeof(command), "df --output=pcent '%s' | tail -n 1", work);
+		if ((df = popen(command, "r")))
+		{
+			if (fgets(line, sizeof(line), df))
+				percent = atoi(line);
+			pclose(df);
+		}
+		check(iconhost_disk_space(work, ',', &space) == 1 && space.used_permille >= 0 && space.used_permille <= 1000 &&
+				  (space.used_permille + 9) / 10 == percent,
+			  "space: the used share is the Use% of df");
+		if ((space.used_permille + 9) / 10 != percent)
+			printf("     got %d per mille, df %d%%\n", space.used_permille, percent);
+	}
+
 	/* Setting the mode */
 	check(iconhost_set_mode(at("target.txt"), 0604, error, sizeof(error)) == 1 && !stat(at("target.txt"), &st) &&
 			  (st.st_mode & 07777) == 0604,
@@ -237,6 +260,36 @@ int main(int argc, char **argv)
 	check_text(error, strerror(ENOENT), "set mode: why");
 	check(!iconhost_set_mode(at("nothing"), 0644, error, 5) && !strcmp(error, "No s"),
 		  "set mode: the reason cut to fit");
+
+	/* A medium whose name UDisks2 may change */
+	check(iconhost_media_label("/media/ann/DISK", "/dev/sdb1", "/media/ann/DISK", 0, "ann") &&
+			  iconhost_media_label("/media/ann/DISK/", "/dev/sdb1", "/media/ann/DISK", 0, "ann") &&
+			  iconhost_media_label("/run/media/ann/My Disk", "/dev/mapper/x", "/run/media/ann/My Disk", 0, "ann"),
+		  "media label: a medium of the user, at its mount point");
+	check(!iconhost_media_label("/media/ann/DISK/x", "/dev/sdb1", "/media/ann/DISK", 0, "ann") &&
+			  !iconhost_media_label("/media/ann", "/dev/sdb1", "/media/ann", 0, "ann"),
+		  "media label: only the mount point itself");
+	check(!iconhost_media_label("/media/ann/DISK", "/dev/sdb1", "/media/ann/DISK", 1, "ann"),
+		  "media label: not when read-only");
+	check(!iconhost_media_label("/media/ann/NAS", "nas:/share", "/media/ann/NAS", 0, "ann") &&
+			  !iconhost_media_label("/media/ann/T", "tmpfs", "/media/ann/T", 0, "ann") &&
+			  !iconhost_media_label("/media/ann/D", "/dev/", "/media/ann/D", 0, "ann"),
+		  "media label: only from a device file");
+	check(!iconhost_media_label("/media/bob/DISK", "/dev/sdb1", "/media/bob/DISK", 0, "ann") &&
+			  !iconhost_media_label("/media/annex/DISK", "/dev/sdb1", "/media/annex/DISK", 0, "ann") &&
+			  !iconhost_media_label("/mnt/DISK", "/dev/sdb1", "/mnt/DISK", 0, "ann") &&
+			  !iconhost_media_label("/media/DISK", "/dev/sdb1", "/media/DISK", 0, "ann") &&
+			  !iconhost_media_label("/media/ann/a/b", "/dev/sdb1", "/media/ann/a/b", 0, "ann") &&
+			  !iconhost_media_label("/", "/dev/sda2", "/", 0, "ann") &&
+			  !iconhost_media_label("/media//DISK", "/dev/sdb1", "/media//DISK", 0, ""),
+		  "media label: only where the desktop mounts media of the user");
+	{
+		struct passwd *me = getpwuid(getuid());
+		char point[ICONHOST_TEXT];
+
+		snprintf(point, sizeof(point), "/media/%s/DISK", me ? me->pw_name : "?");
+		check(me && iconhost_media_label(point, "/dev/sdb1", point, 0, NULL), "media label: the user of the process");
+	}
 
 	printf("result: %s\n", failed ? "FAIL" : "PASS");
 	snprintf(text, sizeof(text), "chmod -R u+rwx '%s' 2>/dev/null; rm -rf '%s'", work, work);

@@ -24,6 +24,7 @@ For more information on Directory Opus for Windows please see:
 #include "dopus.h"
 #ifdef DOPUS_AXRT
 	#include "linux_places.h"
+	#include "linux_tray.h"
 #endif
 
 extern TimerHandle *filetype_timer;
@@ -372,6 +373,10 @@ void main_handle_reset(ULONG *flags, APTR data)
 	}
 
 #ifdef DOPUS_AXRT
+	// The check for a new version turned on or off
+	if (flags[1] & CONFIG_CHANGE_LINUX_UPDATE)
+		tray_update_check();
+
 	// The places of the device list or its media changed
 	if (flags[1] & CONFIG_CHANGE_LINUX_PLACES)
 	{

@@ -610,6 +610,7 @@ typedef struct
 	#define ENVF_LINUX_FRAMES (1 << 27)		// Linux: listers and editors in the window frames of the desktop
 	#define ENVF_LINUX_PLACES (1 << 26)		// Linux: the device list shows the places of Cfg_Environment.places
 	#define ENVF_LINUX_NO_MEDIA (1 << 25)	// Linux: the device list leaves out the mounted media
+	#define ENVF_LINUX_NO_UPDATE_CHECK (1 << 24)  // Linux: no check for a new version (Program/linux_tray.c)
 #endif
 
 #define ENVNIF_ENABLE (1 << 0)

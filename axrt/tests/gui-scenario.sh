@@ -206,7 +206,7 @@ if goto_dir right "$M/xad-picked" && goto_dir left "$L"; then
         step "Copy extracts only the selected file from the LHA subdirectory" $r
 
         # Parent from the subdirectory and from the archive root.
-        left_archive() { [[ $(xd getwindowname "$left") == ROOT:*lha && $(windows_now) == "$before" ]]; }
+        left_archive() { [[ $(xd getwindowname "$left") == "ROOT (/):"*lha && $(windows_now) == "$before" ]]; }
         r=1; parent && parent left_archive && r=0
         step "Parent leaves the LHA and returns to the original directory" $r
     else
@@ -317,7 +317,7 @@ for format in zip 7z tar tar.gz gz xz rar rar5; do
     r=1; wait_until "$(scaled 15)" picked_format_member && r=0
     step "$format: Copy extracts only the selected file" $r
 
-    returned_from_format() { [[ $(xd getwindowname "$left") == ROOT:*"src-$format" ]]; }
+    returned_from_format() { [[ $(xd getwindowname "$left") == "ROOT (/):"*"src-$format" ]]; }
     r=0
     case $format in gz|xz) ;; *) parent || r=1 ;; esac
     ((r == 0)) && parent returned_from_format || r=1

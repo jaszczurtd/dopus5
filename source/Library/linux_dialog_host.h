@@ -153,6 +153,11 @@ enum DialogFieldKind {
 	   "<name>.font/<YSize>"; DialogForm.font_directory has the fonts it
 	   makes. LINUX_DESKTOP_FONT is the font of the desktop. */
 	DIALOG_FIELD_FONT,
+	/* The space of a disk as a pie with a key (Library/linux_dialog_pie.c):
+	   number is the used part in tenths of a percent (0 to 1000), minimum 0
+	   and maximum 1, and choices name the used and the free part, each as
+	   "<name>\t<amount>". It answers nothing. */
+	DIALOG_FIELD_PIE,
 };
 
 /* The font of the Linux desktop that linuxfonts.py makes at each start */
@@ -187,6 +192,10 @@ struct DialogField
 	int default_count;
 	const char *const *reserved;
 	int reserved_count;
+	/* A text field with DIALOG_TEXT_DISK_LABEL: the device file of the
+	   mounted file system whose name (label) it shows, as /proc/self/mounts
+	   gives it */
+	const char *device;
 };
 
 /* A pen the colour fields of a form can show: rgb (0xRRGGBB), or the colour
@@ -212,6 +221,12 @@ enum DialogTextOption {
 	/* Any field after a check box it needs (require_toggle): on the row of
 	   the check box, beside it */
 	DIALOG_TEXT_BESIDE = 2048,
+	/* A text field with a device (DialogField.device): when UDisks2 can give
+	   that mounted file system a new name, the field shows its name to
+	   edit, and a form accepted with a new name sets it through UDisks2
+	   first and tells that it shows once the medium is mounted again;
+	   otherwise the field shows its text to read only */
+	DIALOG_TEXT_DISK_LABEL = 4096,
 };
 
 /* An entry of the list of pages of a form: its pages are the tabs of a
@@ -276,6 +291,28 @@ int dialoghost_progress_update(DialogHost *dialog, const struct DialogProgress *
 DialogHost *dialoghost_clock(const char *program, int left, int top, int latin2);
 void dialoghost_clock_update(DialogHost *dialog, const char *text);
 
+/* The icon of DOpus in the tray of the desktop (a StatusNotifierItem, shown
+   when the desktop has a tray, also one that comes later). labels are the
+   entries of its menu, an empty one a line between entries; a click on an
+   entry gives DIALOGHOST_BUTTON with its position, a click on the icon
+   itself DIALOGHOST_CODE with 1. The helper ends when the session has no
+   bus. The helper also checks for a new version of Linux Opus
+   (linux_dialog_update.c): version is that of DOpus, state the host path of
+   the file of the check (without either it does not check), check turns it
+   on; dialoghost_tray_check() turns it on or off later. */
+struct DialogTray
+{
+	const char *title;
+	const char *const *labels;
+	int count; /* 1 to 16 */
+	int latin2;
+	const char *version, *state;
+	int check;
+};
+
+DialogHost *dialoghost_tray(const char *program, const struct DialogTray *tray);
+int dialoghost_tray_check(DialogHost *dialog, int on);
+
 struct DialogAbout
 {
 	const char *title, *info, *credits;
@@ -299,6 +336,11 @@ int dialoghost_poll(DialogHost *d, int timeout_ms, int *value);
 /* Brings the dialog to the front and activates it */
 void dialoghost_activate(DialogHost *d);
 void dialoghost_hide(DialogHost *d);
+
+/* Ends the connection with the helper, from any task: a read waiting for it
+   returns DIALOGHOST_GONE and the helper ends; dialoghost_stop() still frees
+   d (0 is allowed) */
+void dialoghost_disconnect(DialogHost *d);
 
 /* Closes the dialog and ends the helper; frees d (0 is allowed) */
 void dialoghost_stop(DialogHost *d);

@@ -10,6 +10,11 @@ fifo=$work/requests
 mkfifo "$fifo"
 exec 8<>"$fifo"
 pid=
+fake_pid=
+stop_fake() {
+    [[ -n $fake_pid ]] && kill "$fake_pid" 2>/dev/null
+    fake_pid=
+}
 stop_helper() {
     if [[ -n $pid ]]; then
         kill "$pid" 2>/dev/null
@@ -17,7 +22,7 @@ stop_helper() {
         pid=
     fi
 }
-trap 'stop_helper; exec 8>&-; rm -f "$fifo"' EXIT
+trap 'stop_helper; stop_fake; exec 8>&-; rm -f "$fifo"' EXIT
 open_helper() {
     : > "$work/replies"
     "$helper" < "$fifo" 8>&- > "$work/replies" &
@@ -207,14 +212,140 @@ fi
 step "A font field shows the size of its font again: the same size changes and writes nothing" $r
 stop_helper
 
+# colour_pixels <rrggbb>: how often that colour shows in the window of the
+# helper, as a pattern of bytes in its dump (pie_parts counts whole pixels)
+colour_pixels() {
+    xwd -id "$window" -silent 2>/dev/null | xwdtopnm 2>/dev/null | pamdepth 255 2>/dev/null |
+        LC_ALL=C RGB="$1" perl -0777 -ne 'BEGIN { $rgb = pack("H*", $ENV{RGB}) } print scalar(() = /\Q$rgb\E/g)'
+}
+
+# Values only to read (DIALOG_TEXT_READ_ONLY) show as text, without the
+# white box of a field: Tab reaches each of them, Ctrl+A and Ctrl+C copy it,
+# typing changes nothing, and Return answers the default button with no
+# field changed. The pie of the space of a disk (DIALOG_FIELD_PIE,
+# Library/linux_dialog_pie.c) shows its parts in their shares, also a
+# disk with nothing used.
+value_form() {
+    printf 'title Values check\nokay 1\ncancel-response 0\nchanges-only 1\nbutton Cancel\nbutton _OK\npage\n'
+    printf 'label Volume\nvalue %s\nfield 3 0 255 0 16\n' "$(to_hex ROOT:)"
+    printf 'label Location\nvalue %s\nfield 3 0 255 0 16\n' "$(to_hex /mnt/disk)"
+    printf 'label \nchoice Used (%d%%)\t1 GB\nchoice Available\t3 GB\nfield 13 0 1 %d 0\nshow\n' $((($1 + 9) / 10)) "$1"
+}
+copied() { xd key ctrl+a ctrl+c; pause 0.3; timeout 3 "$CLIPBOARD_PEER" read; }
+r=1 white="" parts=() values=()
+if open_helper 'Values check' < <(value_form 250); then
+    white=$(colour_pixels ffffff)
+    for _ in 1 2 3; do
+        xd key Tab; pause 0.3
+        [[ $(copied) == ROOT: ]] && break
+    done
+    values+=("$(copied)")
+    xd type x; pause 0.3
+    values+=("$(copied)")
+    xd key Tab; pause 0.3
+    values+=("$(copied)")
+    read -r -a parts <<< "$(pie_parts "$window")"
+    xd key Return
+    wait_until 5 reply_is 'button 1' && ! grep -q '^field ' "$work/replies" && ((white < 2000)) &&
+        [[ ${values[*]} == "ROOT: ROOT: /mnt/disk" ]] && pie_share_ok "${parts[@]}" 250 && r=0
+fi
+step "Values only to read are text that copies, not fields; a pie shows a quarter used" $r \
+    "(white $white, values ${values[*]}, pie ${parts[*]})"
+stop_helper
+r=1 parts=()
+if open_helper 'Values check' < <(value_form 0); then
+    read -r -a parts <<< "$(pie_parts "$window")"
+    ((parts[0] == 0)) && pie_share_ok "${parts[@]}" 0 && r=0
+fi
+step "A pie of a disk with nothing used is all the colour of free space" $r "(pie ${parts[*]})"
+stop_helper
+
+# The name of a disk (DIALOG_TEXT_DISK_LABEL, Library/linux_dialog_udisks.c)
+# with the UDisks2 of the tests on the system bus of the run (udisks-fake.c):
+# a file system UDisks2 renames while it is mounted shows its name in a
+# field; a new name goes to UDisks2 (polkit may ask for a password), and the
+# form waits for it, then says that the name shows after the next mount. A
+# name UDisks2 refuses shows why and keeps the form. Other file systems, a
+# device UDisks2 does not know and a bus without UDisks2 leave the text of
+# the field to read.
+label_form() {
+    printf 'title Label check\nokay 1\ncancel-response 0\nchanges-only 1\nbutton Cancel\nbutton _OK\npage\n'
+    printf 'label Volume\nvalue %s\ndevice %s\nfield 3 0 255 0 %d\n' "$(to_hex MOUNTED)" "$(to_hex "$1")" $((16 | 4096))
+    printf 'label Location\nvalue %s\nfield 3 0 255 0 16\nshow\n' "$(to_hex /media/user/MOUNTED)"
+}
+name_window() { gtk_window_named 'Volume name'; }
+no_name_window() { [[ -z $(name_window) ]]; }
+udisks_log=$work/udisks.log
+: > "$udisks_log"
+if [[ -n ${UDISKS_FAKE:-} ]]; then
+    "$UDISKS_FAKE" "$udisks_log" /dev/dopus-ext4,ext4,OLDNAME /dev/dopus-vfat,vfat,STICK \
+        /dev/dopus-exfat,exfat,CARD /dev/dopus-nofs,ext4,DATA,nofs /dev/dopus-ro,ext4,LOCKED,readonly \
+        > "$work/udisks.out" 2>&1 &
+    fake_pid=$!
+    wait_until 5 grep -q '^ready' "$work/udisks.out" || stop_fake
+fi
+r=1 name=none sent=none waited=
+if [[ -n $fake_pid ]] && open_helper 'Label check' < <(label_form /dev/dopus-ext4); then
+    name=$(copied)
+    xd key ctrl+a; xd type NEWNAME; xd key Return
+    if wait_until 5 name_window > /dev/null; then
+        sent=$(tail -n 1 "$udisks_log")
+        grep -q '^button' "$work/replies" || waited=1
+        focus_gtk_window "$(name_window)" && xd key Return
+        wait_until 5 reply_is 'button 1' && reply_is "field 0 $(to_hex NEWNAME)" && [[ $name == OLDNAME &&
+            $sent == 'SetLabel /dev/dopus-ext4 NEWNAME interactive' && -n $waited ]] && r=0
+    fi
+fi
+step "A disk UDisks2 renames while mounted: its name is a field, a new one goes to UDisks2, then a message" $r \
+    "(name $name, UDisks2: $sent, waited ${waited:-no})"
+stop_helper
+r=1 kept=
+if [[ -n $fake_pid ]] && open_helper 'Label check' < <(label_form /dev/dopus-vfat); then
+    xd key ctrl+a; xd type LONGERTHAN11; xd key Return
+    if wait_until 5 name_window > /dev/null; then
+        focus_gtk_window "$(name_window)" && xd key Return
+        wait_until 5 no_name_window && pause 0.5 && ! grep -q '^button\|^field' "$work/replies" && kept=1
+        focus_gtk_window "$window"
+        xd key ctrl+a; xd type SHORT; xd key Return
+        wait_until 5 name_window > /dev/null && focus_gtk_window "$(name_window)" && xd key Return
+        wait_until 5 reply_is 'button 1' && reply_is "field 0 $(to_hex SHORT)" && [[ -n $kept ]] && r=0
+    fi
+fi
+step "A name UDisks2 refuses shows why and keeps the form for another" $r "(UDisks2: $(paste -sd , "$udisks_log"))"
+stop_helper
+# to_read <device>: the text of the Volume field as it copies, typed into,
+# and the answer of Return
+to_read() {
+    local got=none
+    if open_helper 'Label check' < <(label_form "$1"); then
+        for _ in 1 2 3; do
+            xd key Tab; pause 0.3
+            [[ $(copied) == MOUNTED ]] && break
+        done
+        xd type x; pause 0.3
+        got=$(copied)
+        xd key Return
+        wait_until 5 reply_is 'button 1' && ! grep -q '^field ' "$work/replies" || got=$got-answered
+    fi
+    stop_helper
+    printf %s "$got"
+}
+r=1 shown=()
+if [[ -n $fake_pid ]]; then
+    for device in /dev/dopus-exfat /dev/dopus-nofs /dev/dopus-ro /dev/dopus-unknown; do
+        shown+=("$(to_read "$device")")
+    done
+    stop_fake
+    shown+=("$(to_read /dev/dopus-ext4)")
+    [[ ${shown[*]} == "MOUNTED MOUNTED MOUNTED MOUNTED MOUNTED" ]] && (($(wc -l < "$udisks_log") == 3)) && r=0
+fi
+step "exFAT, no file system, read-only, a device UDisks2 does not know, no UDisks2: the name to read" $r \
+    "(${shown[*]})"
+
 ppmmake '#ff00ff' 1600 900 > "$work/zoom.ppm"
 viewer_request() {
     printf 'title Viewer check\nviewer %d 0 -1 -1 480 320\nviewer-path %s\nshow\n' \
         "$1" "$(printf %s "$2" | od -An -v -tx1 | tr -d ' \n')"
-}
-colour_pixels() {
-    xwd -id "$window" -silent 2>/dev/null | xwdtopnm 2>/dev/null | pamdepth 255 2>/dev/null |
-        LC_ALL=C RGB="$1" perl -0777 -ne 'BEGIN { $rgb = pack("H*", $ENV{RGB}) } print scalar(() = /\Q$rgb\E/g)'
 }
 r=1 selected=1
 if open_helper 'Viewer check' < <(viewer_request 5 "$work/zoom.ppm"); then

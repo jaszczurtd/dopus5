@@ -25,6 +25,7 @@ For more information on Directory Opus for Windows please see:
 #include "linux_places.h"
 #ifdef DOPUS_AXRT
 	#include <dopus/linux_mounts.h>
+	#include "linux_path_text_host.h"
 #endif
 
 #ifndef __amigaos3__
@@ -564,6 +565,11 @@ DOPUS_FUNC(function_devicelist)
 						// Convert name, store doslist pointer
 						BtoCStr(dos->dol_Name, data->name, 32);
 						data->dos = dos;
+#ifdef DOPUS_AXRT
+						// ROOT: is the root of Linux, not its user root
+						if (!stricmp((char *)(node + 1), "ROOT:"))
+							strcat(data->name, PATHTEXT_ROOT_MARK);
+#endif
 
 						// Save date
 						data->date = dos->dol_misc.dol_volume.dol_VolumeDate;

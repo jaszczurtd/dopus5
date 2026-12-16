@@ -99,6 +99,7 @@ on these changes:
 | Session | `Program/linux_session.c`, `Program/linux_session_host.c` | quit signals through a pipe, ASL requesters aborted at quit, mount table watching |
 | Environment | `Program/environment.c`, `Modules/configopus/config_environment*.c`, `Modules/configopus/string_data.c` | first-start defaults on Linux, the Terminal page, options without a meaning on Linux removed |
 | GTK dialogs | `Library/linux_dialog*.c`, `Modules/*/*_native.c` | requesters, editors and viewers drawn by `dopus-dialog` |
+| Desktop services | `Program/linux_tray.c`, `Library/linux_dialog_tray.c`, `Library/linux_dialog_update.c`, `Library/linux_update_host.c`, `Library/linux_dialog_udisks.c` | the tray icon (StatusNotifierItem), the check for a new release with its bubble (libsoup, json-glib, `org.freedesktop.Notifications`), new names of media through UDisks2; all in `dopus-dialog` on D-Bus |
 | Other | `Library/64bit.c`, `Modules/play/play_host.c`, `Modules/ftp/ftp.h`, `Program/about.c` | 64-bit sizes, playback through `pw-play`, `paplay` or `aplay`, glibc network calls for FTP, the About window of Linux Opus |
 
 `prepare-run.sh` also adapts the stock configuration: `linuxconfig.py` gives

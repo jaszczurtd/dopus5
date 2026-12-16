@@ -1476,6 +1476,11 @@ apply:
 				 lister_hidden_opacity(data->config->env_hidden_opacity) !=
 					 lister_hidden_opacity(env->env->env_hidden_opacity))
 			change_flags[1] |= CONFIG_CHANGE_LINUX_HIDDEN_OPACITY;
+
+		// The check for a new version turned on or off: the helper of the
+		// tray icon learns it (Program/linux_tray.c)
+		if ((data->config->env_flags ^ env->env->env_flags) & ENVF_LINUX_NO_UPDATE_CHECK)
+			change_flags[1] |= CONFIG_CHANGE_LINUX_UPDATE;
 	#endif
 
 		if (lister_spacing_pixels(data->config->env_lister_spacing) !=

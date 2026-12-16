@@ -502,10 +502,12 @@ int iconhost_disk_space(const char *path, char separator, struct IconHostSpace *
 	struct statvfs fs;
 	if (statvfs(path, &fs))
 		return 0;
-	unsigned long long unit = fs.f_frsize;
+	unsigned long long unit = fs.f_frsize, used = fs.f_blocks - fs.f_bfree, both = used + fs.f_bavail;
 	size_text(space->capacity, sizeof(space->capacity), fs.f_blocks * unit, separator);
-	size_text(space->used, sizeof(space->used), (fs.f_blocks - fs.f_bfree) * unit, separator);
+	size_text(space->used, sizeof(space->used), used * unit, separator);
 	size_text(space->available, sizeof(space->available), fs.f_bavail * unit, separator);
+	// in blocks: no overflow below 2^54 of them
+	space->used_permille = both ? (int)((used * 1000 + both - 1) / both) : -1;
 	space->read_only = (fs.f_flag & ST_RDONLY) != 0;
 	return 1;
 }
@@ -519,4 +521,48 @@ int iconhost_set_mode(const char *path, unsigned int mode, char *error, int len)
 	if (error && len > 0)
 		snprintf(error, len, "%s", strerror_r(errno, buf, sizeof(buf)));
 	return 0;
+}
+
+/* The length of path without the slashes it ends with ("/" stays) */
+static size_t path_length(const char *path)
+{
+	size_t len = strlen(path);
+
+	while (len > 1 && path[len - 1] == '/')
+		--len;
+	return len;
+}
+
+int iconhost_media_label(const char *path, const char *source, const char *point, int read_only, const char *user)
+{
+	static const char *const roots[] = {"/media/", "/run/media/"};
+	size_t len, user_len, i;
+	char *buf = NULL; /* the stacks of the tasks of AxRT are small */
+	struct passwd account, *found = NULL;
+	int media = 0;
+
+	if (!path || !source || !point || read_only || strncmp(source, "/dev/", 5) || !source[5])
+		return 0;
+	if (!user)
+	{
+		if (!(buf = malloc(ACCOUNT_SIZE)) || getpwuid_r(getuid(), &account, buf, ACCOUNT_SIZE, &found) || !found)
+		{
+			free(buf);
+			return 0;
+		}
+		user = found->pw_name;
+	}
+	len = path_length(point);
+	user_len = strlen(user);
+	if (user_len && !strchr(user, '/') && path_length(path) == len && !strncmp(path, point, len))
+		for (i = 0; !media && i < sizeof(roots) / sizeof(roots[0]); ++i)
+		{
+			size_t root = strlen(roots[i]), name = root + user_len + 1;
+
+			/* one directory below the user's: no more slashes */
+			media = !strncmp(point, roots[i], root) && !strncmp(point + root, user, user_len) &&
+					point[root + user_len] == '/' && name < len && !memchr(point + name, '/', len - name);
+		}
+	free(buf);
+	return media;
 }
