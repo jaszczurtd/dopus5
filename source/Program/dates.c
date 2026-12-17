@@ -30,8 +30,18 @@ char *lister_display_date(DirEntry *entry, char buffer[LISTER_DATE_SIZE])
 {
 	const struct DateStamp *stamp = &entry->de_Date;
 	int64_t seconds = (int64_t)stamp->ds_Days * 86400 + stamp->ds_Minute * 60 + stamp->ds_Tick / TICKS_PER_SECOND;
+	const char *subst[3];
+	BOOL words = locale.li_Locale && (environment->env->settings.date_flags & DATE_SUBST);
 
-	if (entry->de_DateBuf[0] && linux_date_format(buffer, LISTER_DATE_SIZE, seconds))
+	// Yesterday, Today and Tomorrow of the locale, as DateToStr() with
+	// DTF_SUBST gives them
+	if (words)
+	{
+		subst[0] = (const char *)GetLocaleStr(locale.li_Locale, YESTERDAYSTR);
+		subst[1] = (const char *)GetLocaleStr(locale.li_Locale, TODAYSTR);
+		subst[2] = (const char *)GetLocaleStr(locale.li_Locale, TOMORROWSTR);
+	}
+	if (entry->de_DateBuf[0] && linux_date_format(buffer, LISTER_DATE_SIZE, seconds, words ? subst : NULL))
 		return buffer;
 	return entry->de_DateBuf;
 }

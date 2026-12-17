@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Changing a file name with and without its companion .info file.
+# Changing a file name with and without its companion .info file, and
+# MakeLink with and without SOFT.
 # shellcheck source=lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
@@ -46,4 +47,22 @@ rename_pair "$TEST_WORK/dlg-missing-info" yes
 step "Rename succeeds when the paired .info disappears while the form is open" $?
 rename_pair "$TEST_WORK/dlg-existing-info" no
 step "Rename moves a real .info with its file" $?
+
+# MakeLink SOFT makes a symbolic link to the host path of the file, MakeLink
+# alone a hard link (the same inode)
+L=$TEST_WORK/links
+rm -rf "$L"; mkdir -p "$L/to"; echo target > "$L/target.txt"
+dopus_cmd "+MakeLink $(aros_path "$L/target.txt") TO=$(aros_path "$L/to") SOFT"
+soft_linked() { [[ -L $L/to/target.txt ]]; }
+r=1
+wait_until "$(scaled 10)" soft_linked && [[ $(readlink "$L/to/target.txt") == "$L/target.txt" &&
+    $(cat "$L/to/target.txt") == target ]] && r=0
+step "MakeLink SOFT makes a symbolic link to the host path of the file" $r "($(readlink "$L/to/target.txt" 2>/dev/null))"
+rm -f "$L/to/target.txt"
+dopus_cmd "+MakeLink $(aros_path "$L/target.txt") TO=$(aros_path "$L/to")"
+hard_linked() { [[ -f $L/to/target.txt && ! -L $L/to/target.txt ]]; }
+r=1
+wait_until "$(scaled 10)" hard_linked && [[ $(stat -c %i "$L/to/target.txt") == "$(stat -c %i "$L/target.txt")" ]] && r=0
+step "MakeLink without SOFT makes a hard link" $r "($(stat -c '%i %h' "$L/to/target.txt" 2>/dev/null))"
+rm -rf "$L"
 finish gui-rename

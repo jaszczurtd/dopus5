@@ -140,7 +140,12 @@ DOPUS_FUNC(function_scandir)
 		}
 
 		// Copy name and clear from path
+#ifdef DOPUS_AXRT
+		// A Linux name has up to 255 bytes
+		stccpy(sel_file, ptr, 256);
+#else
 		stccpy(sel_file, ptr, 39);
+#endif
 		*ptr = 0;
 	}
 

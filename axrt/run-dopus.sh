@@ -3,6 +3,34 @@
 set -euo pipefail
 bundle=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
 
+# Folders, files and commands for DOpus (dopus-dialog --send,
+# Library/linux_dialog_remote.c): a path or a file: URI (the desktop entry
+# passes them, %U) opens a folder or shows a file selected in its folder,
+# --open, --show and --command name what to do. A DOpus that runs already
+# takes them; else they wait for the DOpus that starts. The other arguments
+# are those of DirectoryOpus.
+remote=()
+args=()
+while (($#)); do
+    case $1 in
+        --open | --show | --command)
+            if (($# < 2)); then
+                echo "run-dopus: $1 needs an argument" >&2
+                exit 2
+            fi
+            remote+=("$1" "$2")
+            shift 2
+            continue
+            ;;
+        /* | ./* | ../* | file:*) remote+=("$1") ;;
+        *=*) args+=("$1") ;;
+        *) if [[ -e $1 ]]; then remote+=("$1"); else args+=("$1"); fi ;;
+    esac
+    shift
+done
+set -- ${args[@]+"${args[@]}"}
+sender=$bundle/DOpus5/dopus-dialog
+
 # Hold the same lock as DirectoryOpus before touching the run directory.
 # Pass its open file description through exec; DirectoryOpus takes ownership
 # and marks it close-on-exec for the programs it launches.
@@ -20,6 +48,10 @@ if [[ ${DOPUS_WRITE_AUTOSTART_ENTRY:-} != 1 ]]; then
     if flock -n -E 75 "$DOPUS_INSTANCE_LOCK_FD"; then
         export DOPUS_INSTANCE_LOCK_FD
     elif [[ $? == 75 ]]; then
+        if ((${#remote[@]})); then
+            exec {DOPUS_INSTANCE_LOCK_FD}>&-
+            exec "$sender" --send "${remote[@]}"
+        fi
         echo "Linux Opus is already running." >&2
         # A caller preparing an installed profile needs to know it was skipped.
         [[ ${DOPUS_INSTANCE_ONLY:-0} != 1 ]] || exit 75
@@ -27,6 +59,22 @@ if [[ ${DOPUS_WRITE_AUTOSTART_ENTRY:-} != 1 ]]; then
     else
         echo "Linux Opus cannot lock its instance." >&2
         exit 1
+    fi
+    # The DOpus that starts takes them once it listens: from the directory
+    # of the caller for relative paths, without the lock, and in a process
+    # of its own that DOpus need not wait for
+    if ((${#remote[@]})); then
+        ( (
+            exec {DOPUS_INSTANCE_LOCK_FD}>&-
+            for _ in {1..300}; do
+                sleep 0.2
+                [[ -S $lock_dir/remote ]] || continue
+                status=0
+                "$sender" --send "${remote[@]}" 2> /dev/null || status=$?
+                [[ $status == 1 ]] || exit "$status"
+            done
+            echo "run-dopus: Linux Opus did not take ${remote[*]}" >&2
+        ) & )
     fi
 fi
 
@@ -52,7 +100,7 @@ else
     exec_path=${exec_path//\`/\\\`}
     exec_path=${exec_path//%/%%}
     exec_path=${exec_path//\\/\\\\}
-    entry=$(printf '[Desktop Entry]\nType=Application\nName=Linux Opus\nExec=/usr/bin/env "%s"\nTerminal=false' "$exec_path")
+    entry=$(printf '[Desktop Entry]\nType=Application\nName=Linux Opus\nExec=/usr/bin/env "%s" %%U\nTerminal=false\nMimeType=inode/directory;' "$exec_path")
     if [[ ! -f $autostart_entry || $(< "$autostart_entry") != "$entry" ]]; then
         if ! { printf '%s\n' "$entry" > "$autostart_entry.$$" && mv -f -- "$autostart_entry.$$" "$autostart_entry"; } 2> /dev/null; then
             rm -f -- "$autostart_entry.$$"

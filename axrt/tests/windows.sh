@@ -121,18 +121,31 @@ new_windows() { comm -13 <(printf '%s\n' "$1") <(windows_now); }
 # Library/linux_dialog.c), as its X window id; no_dialog: none. The helper
 # is a GTK program: its X class is dopus-dialog. Its progress windows are not
 # dialogs, nor are the button banks and icon groups it shows with Frames of
-# the Linux Desktop on (Library/linux_dialog_panel.c)
+# the Linux Desktop on (Library/linux_dialog_panel.c), nor its Checksums
+# window
 dialog_window() {
     local id
     for id in $(xd search --onlyvisible --classname '^dopus-dialog$' 2>/dev/null); do
         case $(xprop -id "$id" -notype WM_WINDOW_ROLE 2>/dev/null) in
-            *'"dopus-progress"' | *'"dopus-button-bank"' | *'"dopus-icon-group"') ;;
+            *'"dopus-progress"' | *'"dopus-button-bank"' | *'"dopus-icon-group"' | *'"dopus-checksum"') ;;
             *) echo "$id"; return 0 ;;
         esac
     done
     return 1
 }
 no_dialog() { [[ -z $(dialog_window) ]]; }
+# progress_window: the progress window of a lister (dopus-dialog, role
+# dopus-progress), as its X window id
+progress_window() {
+    local id
+    for id in $(xd search --onlyvisible --classname '^dopus-dialog$' 2>/dev/null); do
+        if [[ $(xprop -id "$id" -notype WM_WINDOW_ROLE 2>/dev/null) == 'WM_WINDOW_ROLE = "dopus-progress"' ]]; then
+            echo "$id"
+            return 0
+        fi
+    done
+    return 1
+}
 has_dialog() { ! no_dialog; }
 # dialog_pid <window>: the process of a dialog (each dialog is a process of
 # its own; the X server may give the next one the same window id)

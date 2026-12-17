@@ -38,6 +38,8 @@ typedef struct DialogHost DialogHost;
 #define DIALOGHOST_POSITION 13 /* window coordinates in *value (left and top) */
 #define DIALOGHOST_GEOMETRY 14 /* left, top, width, height in path */
 #define DIALOGHOST_LINE 15	   /* a line entered in a console, in path */
+#define DIALOGHOST_REMOTE 16   /* a line of another program (RemoteKind in *value), its text in path */
+#define DIALOGHOST_PAUSE 17	   /* the Pause button of a progress window: *value 1 paused, 0 going on */
 #define DIALOGHOST_GONE 4	 /* the helper ended without an answer */
 
 /* Is program (a host path) a file DOpus may run? */
@@ -274,16 +276,23 @@ DialogHost *dialoghost_keyfinder(const char *program,
 enum KeyFinderText { KEYFINDER_KEY, KEYFINDER_FOUND, KEYFINDER_LINE };
 int dialoghost_keyfinder_text(DialogHost *dialog, enum KeyFinderText part, const char *text);
 
+/* A progress window. bytes_done and bytes_total count the bytes of the
+   whole operation (0 for none, bytes_total 0 when it is not known): the
+   window shows them with the speed and the time left. With cancel it has
+   an Abort button, with pause also a Pause button, which gives
+   DIALOGHOST_PAUSE. */
 struct DialogProgress
 {
 	const char *title, *filename, *info, *info2, *info3;
 	int file_percent, total_percent;
+	unsigned long long bytes_done, bytes_total;
 };
 
 DialogHost *dialoghost_progress(const char *program,
 								const char *title,
 								unsigned long parent,
 								int cancel,
+								int pause,
 								int latin2,
 								int center_screen);
 int dialoghost_progress_update(DialogHost *dialog, const struct DialogProgress *progress);
@@ -312,6 +321,11 @@ struct DialogTray
 
 DialogHost *dialoghost_tray(const char *program, const struct DialogTray *tray);
 int dialoghost_tray_check(DialogHost *dialog, int on);
+
+/* The helper that takes the folders and commands of other programs for
+   DOpus (linux_dialog_remote.c, linux_remote_host.c): each comes as
+   DIALOGHOST_REMOTE, its RemoteKind in *value and its text in path. */
+DialogHost *dialoghost_remote(const char *program);
 
 struct DialogAbout
 {

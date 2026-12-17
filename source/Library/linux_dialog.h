@@ -18,6 +18,9 @@ struct DOpusSimpleRequest;
 
 // PW_Flags option to center a desktop progress window on the screen.
 #define PWF_CENTER_SCREEN (1 << 12)
+// PW_Flags option for a Pause button beside Abort in a desktop progress
+// window; only for an owner that reads PW_Paused and waits while it is set.
+#define PWF_PAUSE (1 << 13)
 
 /* With desktop frames enabled, the dialog helper shows supported simple
    requesters. TRUE returns the requester's result in *answer. */

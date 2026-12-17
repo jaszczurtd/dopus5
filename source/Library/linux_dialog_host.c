@@ -564,6 +564,7 @@ DialogHost *dialoghost_progress(const char *program,
 								const char *title,
 								unsigned long parent,
 								int cancel,
+								int pause,
 								int latin2,
 								int center_screen)
 {
@@ -573,7 +574,8 @@ DialogHost *dialoghost_progress(const char *program,
 	if (!dialoghost_usable(program))
 		return NULL;
 	common_request(&req, title, parent, 0, latin2);
-	text_number(&req, "progress", cancel ? 2 : 1, 0);
+	// 1 no button, 2 Abort, 3 Pause and Abort
+	text_number(&req, "progress", cancel ? (pause ? 3 : 2) : 1, 0);
 	if (center_screen)
 		text_number(&req, "progress-center", 1, 0);
 	text_add(&req, "show\n", 5);
@@ -622,6 +624,19 @@ int dialoghost_tray_check(DialogHost *dialog, int on)
 {
 	const char *line = on ? "update-check 1\n" : "update-check 0\n";
 	return send_all(dialog->fd, line, strlen(line));
+}
+
+DialogHost *dialoghost_remote(const char *program)
+{
+	Text request = {0};
+	if (!dialoghost_usable(program))
+		return NULL;
+	common_request(&request, "Linux Opus", 0, 0, 0);
+	text_item(&request, "remote", "1");
+	text_add(&request, "show\n", 5);
+	DialogHost *dialog = start(program, &request);
+	free(request.data);
+	return dialog;
 }
 
 void dialoghost_clock_update(DialogHost *dialog, const char *text)
@@ -709,7 +724,10 @@ int dialoghost_progress_update(DialogHost *dialog, const struct DialogProgress *
 		chooser_encode(message + used, part);
 		used += 2 * size;
 	}
-	message[used++] = '\n';
+	used +=
+		snprintf(message + used, sizeof(message) - used, " %llu %llu\n", progress->bytes_done, progress->bytes_total);
+	if (used >= sizeof(message))
+		return 0;
 	// A frozen progress window must not block the operation it describes.
 	return send(dialog->fd, message, used, MSG_NOSIGNAL | MSG_DONTWAIT) == (ssize_t)used;
 }
@@ -751,10 +769,29 @@ static int take_line(DialogHost *d, int *value, char *path, unsigned long capaci
 		event = chooser_decode(path, d->buf + 7, capacity) ? DIALOGHOST_LOOKUP : DIALOGHOST_GONE;
 	else if (path && !strncmp(d->buf, "line ", 5))
 		event = chooser_decode(path, d->buf + 5, capacity) ? DIALOGHOST_LINE : DIALOGHOST_GONE;
+	else if (path && !strncmp(d->buf, "remote ", 7))
+	{
+		// "remote <word> <hex>" (linux_remote_host.h: open, show, command);
+		// a line it cannot take stays unanswered
+		static const char *const words[] = {"open ", "show ", "command "};
+
+		for (int i = 0; i < 3; i++)
+			if (!strncmp(d->buf + 7, words[i], strlen(words[i])) &&
+				chooser_decode(path, d->buf + 7 + strlen(words[i]), capacity))
+			{
+				*value = i + 1;
+				event = DIALOGHOST_REMOTE;
+			}
+	}
 	else if (!strncmp(d->buf, "button ", 7))
 	{
 		*value = atoi(d->buf + 7);
 		event = DIALOGHOST_BUTTON;
+	}
+	else if (!strcmp(d->buf, "pause 0") || !strcmp(d->buf, "pause 1"))
+	{
+		*value = d->buf[6] == '1';
+		event = DIALOGHOST_PAUSE;
 	}
 	else if (!strncmp(d->buf, "code ", 5))
 	{

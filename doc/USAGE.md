@@ -170,6 +170,14 @@ directory, and its Volumes list shows the same places.
 - Places are non-binding assigns, so you can unmount a medium while DOpus
   runs.
 
+After those places the device list shows the GTK bookmarks that name a
+local directory, **Recent**, **Trash** once the Trash of the home directory
+exists, and the locations that GVfs has mounted. Recent is a directory of
+links to the 50 files the desktop used last (`~/.cache/dopus5/recent`),
+renewed when the desktop's list changes. Each volume row shows how full the
+volume is, the free space, the space in use and the capacity, and
+**PrintDir** prints the rows of a device list as they are.
+
 `RAM Disk:` is a directory in memory of Linux, `/dev/shm/axrt-ram-<uid>` (or
 `AXRT_RAM_DIR`): all AxRT programs of the user share it and Linux programs
 see its files. It empties when the computer restarts and, with the default
@@ -198,6 +206,23 @@ hides it.
   **Show hidden files and folders** (off by default) shows dot files at the
   **Opacity (%)** beside it, 30 by default. This option replaces the Hidden
   filter of a lister format.
+- **Ctrl+H** in a lister shows or hides hidden files in every lister, as
+  that option does, unless a function of a button bank, the Lister Menu or
+  the User Menu has that key. The stock HexRead button no longer has it;
+  button banks that an earlier version of the package placed in your
+  directory keep it on HexRead until you clear the key in the button editor.
+  From a button, `Set HIDDEN on`, `off` or `toggle` changes the option.
+- **Alt+Left** and **Alt+Right** go back and forward through the
+  directories a lister showed, as in a web browser; opening another
+  directory drops the ones ahead. The menu of the parent button starts with
+  **Back** and **Forward**. A lister remembers 32 directories.
+- The date column says **Today**, **Yesterday** or **Tomorrow** with the
+  time, unless the date format of the Environment turns names of days off.
+- `Select` also picks by size and kind: `SIZEMIN=1.5M`, `SIZEMAX=500K`
+  (K, M, G and T in units of 1024, a `B` after them is optional),
+  `KIND=image` (`audio`, `video`, `text`, `archive`, `document`), and
+  `NOMATCHSIZE` or `NOMATCHKIND` for the rest. The kind comes from the name, as the MIME database of the
+  desktop types it.
 - **Always sort folders by name** on the Sorting page of the List Format
   editor keeps the folders in A to Z order when the list shows them apart
   from the files (**Directories First** or **Files First**). The key and
@@ -228,6 +253,11 @@ hides it.
 - A lister follows changes that Linux programs make in its directory. When
   the directory goes away, it shows the nearest directory above that
   exists.
+- Files dragged over a folder of another lister open the folder there when
+  they rest on it for about 0.8 seconds, so one drag reaches a directory a
+  few levels down. Dragging past the top or bottom row of a list scrolls it.
+  Both need **Drop into sub-directories** on the Lister Options page, which
+  Linux Opus turns on once.
 - While you drag a sizing border, the title shows the size in pixels, for
   example **(800 x 600)**.
 - Sizes of files above 2 GiB show in full.
@@ -241,7 +271,9 @@ browse it in the same lister; Copy to a destination lister extracts the
 selected entries, and Parent at its root returns to the archive's
 directory. ZIP, LHA and LZX use the readers of XAD, while 7z, RAR and TAR
 (also `.tar.gz` and `.tar.xz`) use libarchive. A single compressed stream
-such as `.gz` shows one file. Encrypted libarchive entries are unavailable.
+such as `.gz` shows one file. Copying an encrypted entry (ZipCrypto or AES
+in a ZIP, 7z, RAR) asks for the password, and asks again after a wrong
+one.
 **View archive** in the User Menu runs `XADOpen` for a separate lister, and
 `+XADExtract` extracts the whole archive. Entries whose names would land
 outside the destination (a volume, a leading or doubled `/`, a `..`) are
@@ -282,7 +314,8 @@ requester in `ROOT:usr/bin/`.
   FTP site). OK runs it in the background; **Terminal** runs it in the
   desktop's terminal, which shows the exit status and waits for Enter. A
   line that starts with `+` stays a DOpus command.
-- **NewShell** opens the desktop's terminal: `x-terminal-emulator`, else
+- **NewShell** opens the desktop's terminal in the directory of the source
+  lister (the home directory without one): `x-terminal-emulator`, else
   `xdg-terminal-exec` or a known terminal.
 - The internal command `Linux [TERMINAL] <command line>` runs a shell line on
   the selected files: `"$@"` for all of them, `"$1"` for the first, with
@@ -320,7 +353,49 @@ hidden in the CLI of Directory Opus 5, answers in a console window. Type
 after the `>` prompt; she stops when you tell her to shut up, the same line
 wakes her again and `quit` closes the console.
 
+### Copying and deleting
+
+- When a file of the same name is in the way, the requester of Copy and
+  Move also offers **Keep Both**, which gives the new file a free name such
+  as `name (2).txt`, and **Replace If Newer**, which replaces each file
+  older than the one copied and keeps the others for the rest of the
+  operation.
+- The progress window of Copy shows the bytes copied of the total, the
+  current and average speed and the time left. **Pause** holds the copy
+  after the current file or block and **Resume** goes on; **Abort** ends it
+  while paused too. Other commands of DOpus, such as Delete, pause after
+  their current file; the progress windows of modules (archives, Print,
+  Format) have only Abort. On network file systems Copy does not count the total
+  first, so the window shows the bytes copied and the speed without the
+  time left.
+- Delete moves files and directories into the Trash of the desktop
+  (freedesktop.org), where file managers show them and can put them back.
+  A file system without a Trash of the user, `RAM Disk:` and `Delete
+  PERMANENT` delete for good, as does turning off **Move deleted files to
+  the Trash** on the Delete page of the Environment. While a file system
+  with a Trash has less than 20% free, Linux Opus empties that Trash from
+  its oldest items until 20% is free again, after a Delete and every five
+  minutes.
+- `MakeLink SOFT` and `MakeLinkAs SOFT` make a symbolic link instead of a
+  hard link.
+- **Checksums** in the User Menu (the command `Checksum`) shows the MD5,
+  SHA-1, SHA-256 or SHA-512 sums of the selected files. A sum pasted into
+  **Compare** picks its algorithm and marks the files that have it; **Copy**
+  puts the sums of the chosen algorithm on the clipboard as `sha256sum` and
+  its relatives print them.
+
 ## Working with other programs
+
+- **Folders from other programs.** `run-dopus <folder>` (also
+  `linux-opus <folder>`) opens the folder in a new lister of the running
+  Linux Opus, and a file shows selected in a new lister of its folder;
+  without a running copy, the one that starts opens them. `--command
+  "<DOpus command>"` runs an internal command as Execute Command does.
+  **Open folders of other programs** on the Startup page of the Environment
+  makes Linux Opus the desktop's program for folders (the user's
+  `mimeapps.list`) and lets it answer `org.freedesktop.FileManager1` on the
+  session bus, so **Show in folder** of browsers and other programs opens a
+  lister; turning it off brings the previous program back.
 
 - **Drag and drop** works between listers and other X11 programs in both
   directions. Hold **Shift** while dragging out to ask the target for a

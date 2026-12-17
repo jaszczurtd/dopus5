@@ -35,8 +35,11 @@ enum {
 };
 
 #define REPLACE_ALL 2
+#define REPLACE_KEEP_BOTH 4	 // The new file beside the old one, under a free name
+#define REPLACE_IF_NEWER 8	 // Older files replaced, the others left, for the rest too
 
 #define REPREQF_NOVERSION (1 << 16)	 // No 'version' button
+#define REPREQF_RULES (1 << 17)		 // 'Keep Both' and 'Replace If Newer' buttons
 
 long SmartAskReplace(struct Window *,
 					 struct Screen *,

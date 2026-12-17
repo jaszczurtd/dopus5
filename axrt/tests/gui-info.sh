@@ -66,18 +66,6 @@ listing() {
     wait_until "$(scaled 10)" test -s "$TEST_WORK/lp.out"
     cat "$TEST_WORK/lp.out"
 }
-# progress_window: the progress window of the lister (dopus-dialog, role
-# dopus-progress), as its X window id
-progress_window() {
-    local id
-    for id in $(xd search --onlyvisible --classname '^dopus-dialog$' 2>/dev/null); do
-        if [[ $(xprop -id "$id" -notype WM_WINDOW_ROLE 2>/dev/null) == 'WM_WINDOW_ROLE = "dopus-progress"' ]]; then
-            echo "$id"
-            return 0
-        fi
-    done
-    return 1
-}
 # bar_percent <window>: how full the progress bar of that window is (xwdlines)
 bar_percent() {
     local X Y WIDTH HEIGHT SCREEN WINDOW

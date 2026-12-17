@@ -22,6 +22,9 @@ For more information on Directory Opus for Windows please see:
 */
 
 #include "dopus.h"
+#ifdef DOPUS_AXRT
+	#include "../Library/linux_dialog.h"
+#endif
 
 IPC_EntryProto(function_launch_code, static);
 
@@ -865,12 +868,38 @@ void function_progress_on(FunctionHandle *handle, char *operation, ULONG total, 
 			packet->total = total;
 			packet->operation = operation;
 			packet->flags = flags;
+#ifdef DOPUS_AXRT
+			// The function waits while paused (function_progress_update())
+			packet->flags |= PWF_PAUSE;
+#endif
 
 			// Turn progress requester on
 			IPC_Command(lister->ipc, LISTER_PROGRESS_ON, 0, 0, packet, REPLY_NO_PORT);
 		}
 	}
 }
+
+#ifdef DOPUS_AXRT
+// Pause of the progress window: waits until the user resumes or aborts
+static void function_progress_pause(FunctionHandle *handle)
+{
+	ULONG paused = 1;
+
+	while (paused && handle->progress_lister && handle->progress_lister->progress_window &&
+		   !(handle->progress_lister->flags & LISTERF_ABORTED))
+	{
+		paused = 0;
+		GetProgressWindowTags(handle->progress_lister->progress_window, PW_Paused, (IPTR)&paused, TAG_END);
+		if (paused)
+		{
+			// A message (an abort) ends the pause; it stays for the caller
+			if (!IsMsgPortEmpty(handle->ipc->command_port))
+				break;
+			Delay(10);
+		}
+	}
+}
+#endif
 
 // Update progress requester
 BOOL function_progress_update(FunctionHandle *handle, FunctionEntry *entry, ULONG count)
@@ -889,6 +918,10 @@ BOOL function_progress_update(FunctionHandle *handle, FunctionEntry *entry, ULON
 			// Send to lister
 			IPC_Command(handle->progress_lister->ipc, LISTER_PROGRESS_UPDATE, count, name, 0, 0);
 		}
+#ifdef DOPUS_AXRT
+		// Paused: the operation waits before the next file
+		function_progress_pause(handle);
+#endif
 	}
 
 	return function_check_abort(handle);
@@ -919,10 +952,17 @@ void function_progress_file64(FunctionHandle *handle, QUAD *size, QUAD *count)
 	if (!handle || !handle->progress_lister)
 		return;
 
-	// The command does not wait for the lister, so it carries its own copy of
-	// the value (freed with the message); the caller goes on changing its own
+		// The command does not wait for the lister, so it carries its own copy of
+		// the value (freed with the message); the caller goes on changing its own.
+		// Linux: the bytes of the whole operation go with the progress of a file
+#ifdef DOPUS_AXRT
+	if (!(copy = AllocVec(2 * sizeof(QUAD), MEMF_ANY)))
+		return;
+	copy[1] = (QUAD)handle->bytes_done;
+#else
 	if (!(copy = AllocVec(sizeof(QUAD), MEMF_ANY)))
 		return;
+#endif
 	*copy = (size) ? *size : *count;
 
 	// Setting size or count (a command that was not sent leaves the copy here)
@@ -933,7 +973,26 @@ void function_progress_file64(FunctionHandle *handle, QUAD *size, QUAD *count)
 					 copy,
 					 0))
 		FreeVec(copy);
+#ifdef DOPUS_AXRT
+	// Paused: a long file waits between its blocks too
+	if (!size)
+		function_progress_pause(handle);
+#endif
 }
+
+#ifdef DOPUS_AXRT
+// The bytes of the whole operation, counted before it starts
+void function_progress_bytes_total(FunctionHandle *handle, UQUAD total)
+{
+	UQUAD *copy;
+
+	if (!handle || !handle->progress_lister || !(copy = AllocVec(sizeof(UQUAD), MEMF_ANY)))
+		return;
+	*copy = total;
+	if (!IPC_Command(handle->progress_lister->ipc, LISTER_FILE_PROGRESS_TOTAL64, 1, (APTR)copy, copy, 0))
+		FreeVec(copy);
+}
+#endif
 
 // Progress information
 void function_progress_info(FunctionHandle *handle, char *info)
@@ -947,6 +1006,26 @@ void function_progress_info(FunctionHandle *handle, char *info)
 }
 
 // Get the paths for a function
+#ifdef DOPUS_AXRT
+// PrintDir of a device or cache list: the active lister that shows one,
+// which never becomes the source while it does (check_lister_stored())
+static Lister *function_special_source(FunctionHandle *handle, ULONG flags)
+{
+	Lister *lister;
+
+	if (!(flags & LISTERF_SOURCE) ||
+		(handle->func_flags & (FUNCF_NEED_SOURCE | FUNCF_SPECIAL_OK)) != (FUNCF_NEED_SOURCE | FUNCF_SPECIAL_OK))
+		return 0;
+	lock_listlock(&GUI->lister_list, FALSE);
+	if ((lister = GUI->current_lister) &&
+		(lister->cur_buffer != lister->special_buffer || lister_dual_is_side(lister) ||
+		 lister_busy_for_function(lister, LISTERF_BUSY)))
+		lister = 0;
+	unlock_listlock(&GUI->lister_list);
+	return lister;
+}
+#endif
+
 Lister *function_get_paths(FunctionHandle *handle, PathList *list, ULONG flags, short one_only)
 {
 	Lister *first = 0, *lister;
@@ -961,7 +1040,11 @@ Lister *function_get_paths(FunctionHandle *handle, PathList *list, ULONG flags, 
 	if (!first)
 	{
 		// Get default first; a dual lister is the source if nothing else is
-		if ((first = lister_default(flags, (flags & LISTERF_DEST) ? TRUE : FALSE)) ||
+		if (
+#ifdef DOPUS_AXRT
+			(first = function_special_source(handle, flags)) ||
+#endif
+			(first = lister_default(flags, (flags & LISTERF_DEST) ? TRUE : FALSE)) ||
 			(flags & LISTERF_SOURCE && (first = lister_dual_default())))
 		{
 			// Add to head of the list

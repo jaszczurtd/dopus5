@@ -1003,6 +1003,10 @@ typedef struct
 #define DELETE_FILES (1 << 1)
 #define DELETE_DIRS (1 << 2)
 #define DELETE_SET (1 << 3)
+#ifdef DOPUS_AXRT
+	// Delete for good, not into the Trash of the desktop
+	#define DELETE_PERMANENT (1 << 4)
+#endif
 
 // CFG_SETS		icon_flags
 #define ICONFLAG_DOUNTOICONS (1 << 1)

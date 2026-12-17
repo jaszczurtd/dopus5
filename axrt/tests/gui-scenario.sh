@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 # GUI scenario on a freshly started DOpus (see lib.sh): opens a second
-# lister, copies a file and a drawer (dates kept), deletes a file and a
-# drawer with confirmation, makes a drawer, extracts a tar archive with the
-# xadopus module, opens the type-ahead field of a lister and closes it by
-# activating the other lister, extracts an LHA archive with xadopus.
+# lister, copies a file and a drawer (dates kept), moves a file and a drawer
+# into the Trash of the desktop with one question, deletes them for good
+# with Delete PERMANENT and its questions, makes a drawer, extracts a tar
+# archive with the xadopus module, opens the type-ahead field of a lister
+# and closes it by activating the other lister, extracts an LHA archive
+# with xadopus.
 # shellcheck source=lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 M=$TEST_WORK/scenario
@@ -31,14 +33,25 @@ r=1; wait_until "$(scaled 20)" copied && r=0
 pause 2.5                                  # listers reread before the next clicks
 step "copy file and drawer with date" $r
 
-# Proceed confirms the selection and then the non-empty directory.
-# The separately selected file still has its own Delete button.
+# Into the Trash (Program/linux_trash.c): Proceed moves the selection, a
+# file and a non-empty drawer, without another question
 click_row "$ROW2" "$ROW4"
 click "$BUTTON_DELETE"
 deleted() { [[ ! -e $M/src/zdel.txt && ! -e $M/src/zdeldir ]]; }
+trashed_both() { trashed "$M/src/zdel.txt" && trashed "$M/src/zdeldir"; }
+r=1; answer_dialog p && wait_until "$(scaled 20)" deleted && trashed_both && pause 1.5 && no_dialog && r=0
+step "Proceed moves a file and a non-empty drawer into the Trash, one question" $r
+
+# Delete PERMANENT: Proceed confirms the selection and then the non-empty
+# directory; the separately selected file still has its own Delete button
+mkdir -p "$M/src/zdeldir"; echo a > "$M/src/zdeldir/a.txt"; echo b > "$M/src/zdel.txt"
+goto_dir left "$M/src"
+click "$BUTTON_NONE"; pause 0.3
+click_row "$ROW2" "$ROW4"
+dopus_cmd "+Delete PERMANENT"
 r=1; answer_dialog p && answer_dialog p && answer_dialog d && wait_until "$(scaled 20)" deleted && r=0
 pause 1.5
-step "Proceed confirms the non-empty directory in a mixed selection" $r
+step "Delete PERMANENT: Proceed confirms the non-empty directory in a mixed selection" $r
 
 wait_until "$(scaled 20)" no_dialog
 click "$BUTTON_MAKEDIR"
@@ -47,8 +60,9 @@ r=1; answer_dialog_text made && wait_until "$(scaled 20)" made && r=0
 pause 1.2
 step "makedir" $r
 
-# One confirmation covers the entire tree. Include a hidden file and a
-# directory symlink so deletion must remove the link and preserve its target.
+# Delete PERMANENT: one confirmation covers the entire tree. Include a hidden
+# file and a directory symlink so deletion must remove the link and preserve
+# its target.
 D=$M/delete-one
 mkdir -p "$D/list/tree/sub dir/żółć" "$D/outside"
 printf 'nested\n' > "$D/list/tree/sub dir/żółć/item.txt"
@@ -60,7 +74,7 @@ printf 'deep\n' > "$long_child/item.txt"
 printf 'sibling\n' > "$D/list/tree/${long_prefix}b/item.txt"
 printf 'keep\n' > "$D/outside/keep.txt"
 ln -s ../../outside "$D/list/tree/link"
-delete_one() { click "$BUTTON_NONE"; pause 0.3; click_row "$ROW1"; click "$BUTTON_DELETE"; }
+delete_one() { click "$BUTTON_NONE"; pause 0.3; click_row "$ROW1"; dopus_cmd "+Delete PERMANENT"; }
 tree_intact() {
     [[ $(cat "$D/list/tree/sub dir/żółć/item.txt") == nested &&
        $(cat "$D/list/tree/.hidden") == hidden && -L $D/list/tree/link &&
@@ -94,23 +108,37 @@ ln -s "$D/outside" "$D/list/shortcut"
 r=1
 if execute_command ok "+Delete \"$(aros_path "$D/list/shortcut")\" QUIET"; then
     wait_until "$(scaled 12)" test ! -L "$D/list/shortcut" &&
-        [[ $(cat "$D/outside/keep.txt") == keep ]] && r=0
+        [[ $(cat "$D/outside/keep.txt") == keep ]] && trashed "$D/list/shortcut" && r=0
 fi
-step "Delete by path removes the directory link and preserves its target" $r
+step "Delete by path moves the directory link into the Trash and preserves its target" $r
 
-# The file system returns a colon in this Linux name literally. The scan
-# must report the unusable component and leave the next selected file alone.
+# The file system returns a colon in this Linux name literally. The scan of
+# Delete PERMANENT must report the unusable component and leave the next
+# selected file alone.
 mkdir -p "$D/colon/bad"
 printf 'literal\n' > "$D/colon/bad/photo:edited.txt"
 printf 'next\n' > "$D/colon/next.txt"
 r=1
 if goto_dir left "$D/colon"; then
     click "$BUTTON_ALL"
-    click "$BUTTON_DELETE"
+    dopus_cmd "+Delete PERMANENT"
     answer_dialog p && answer_dialog p && wait_until "$(scaled 8)" no_dialog &&
         wait_screen "$(scaled 8)" 1 && no_dialog && [[ -f $D/colon/bad/photo:edited.txt && -f $D/colon/next.txt ]] && r=0
 fi
-step "an unrepresentable child name stops the Delete operation" $r
+step "an unrepresentable child name stops the Delete PERMANENT operation" $r
+if ! no_dialog; then
+    xd key Escape
+    wait_until "$(scaled 8)" no_dialog
+fi
+# The Trash takes the drawer whole: nothing below it is read
+r=1
+if goto_dir left "$D/colon"; then
+    click "$BUTTON_ALL"
+    click "$BUTTON_DELETE"
+    answer_dialog p && wait_until "$(scaled 8)" test ! -e "$D/colon/bad" && trashed "$D/colon/bad" &&
+        trashed "$D/colon/next.txt" && r=0
+fi
+step "a drawer with that child name goes into the Trash whole" $r
 if ! no_dialog; then
     xd key Escape
     wait_until "$(scaled 8)" no_dialog
@@ -322,6 +350,36 @@ for format in zip 7z tar tar.gz gz xz rar rar5; do
     case $format in gz|xz) ;; *) parent || r=1 ;; esac
     ((r == 0)) && parent returned_from_format || r=1
     step "$format: Parent returns to the containing directory" $r
+done
+
+# Encrypted ZIP entries (ZipCrypto, AES-256): Copy asks for the password in
+# a dialog of the desktop and extracts the entry; a wrong password asks
+# again (AES only: ZipCrypto's one check byte lets 1 of 256 wrong ones pass)
+for crypt in zipcrypt aes256; do
+    source=$A/src-$crypt
+    dest=$A/dst-$crypt
+    mkdir -p "$source" "$dest"
+    r=1
+    if bsdtar --options "zip:encryption=$crypt" --passphrase 'Sekret 1' -a -cf "$source/locked.zip" \
+        -C "$A/source" nested && goto_dir right "$dest" && goto_dir left "$source"; then
+        read -r left _ <<< "$(lister_window left)"
+        before=$(windows_now)
+        opened_locked() { [[ $(xd getwindowname "$left") == "XADopus: locked.zip" && $(windows_now) == "$before" ]]; }
+        double_row "$ROW1"
+        if wait_until "$(scaled 10)" opened_locked; then
+            double_row "$ROW1"; wait_screen "$(scaled 10)" 1
+            click_row "$ROW1"
+            click "$BUTTON_COPY"
+            picked_locked() { cmp -s "$A/source/nested/child.txt" "$dest/child.txt"; }
+            answered=0
+            [[ $crypt == aes256 ]] && { answer_dialog_text 'wrong one' || answered=1; }
+            answer_dialog_text 'Sekret 1' || answered=1
+            ((answered == 0)) && wait_until "$(scaled 15)" picked_locked && r=0
+            returned_locked() { [[ $(xd getwindowname "$left") == "ROOT (/):"*"src-$crypt" ]]; }
+            parent && parent returned_locked || r=1
+        fi
+    fi
+    step "$crypt ZIP: Copy asks for the password$([[ $crypt == aes256 ]] && echo ', again after a wrong one,') and extracts the entry" $r
 done
 
 mkdir -p "$A/whole-7z"

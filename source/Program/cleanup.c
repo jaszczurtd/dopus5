@@ -29,6 +29,8 @@ For more information on Directory Opus for Windows please see:
 	#include "linux_session.h"
 	#include "linux_file_colours.h"
 	#include "linux_tray.h"
+	#include "linux_remote.h"
+	#include "linux_trash.h"
 #endif
 #include "scripts.h"
 
@@ -85,6 +87,8 @@ void quit(BOOL script)
 #ifdef DOPUS_AXRT
 		// The icon in the tray goes first: its menu sends commands here
 		tray_cleanup();
+		// Other programs send no more folders and commands
+		remote_cleanup();
 #endif
 
 		// Send quit notifications while ARexx and application hooks are still alive
@@ -238,6 +242,10 @@ void quit(BOOL script)
 
 	// Colours of files (no lister or function uses them now)
 	file_colours_cleanup();
+
+	// The thread that keeps space free by emptying the Trash (no Delete
+	// runs now)
+	linux_trash_stop();
 
 	// The task waiting for session signals
 	session_cleanup();

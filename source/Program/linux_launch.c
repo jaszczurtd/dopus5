@@ -715,13 +715,14 @@ BOOL linux_new_shell(void)
 	linux_terminal_setting(program, sizeof(program), &keep_open);
 
 	// The variables of the listers as with linux_execute(); the terminal
-	// itself starts in the home directory (no directory given)
+	// starts in the directory of the source lister, in the home directory
+	// when there is none or it shows no host directory (an FTP site)
 	if (linux_lister_dir(LISTERF_SOURCE, source, LAUNCH_PATH_LEN) != LISTER_DIR_HOST)
 		source[0] = 0;
 	if (linux_lister_dir(LISTERF_DEST, dest, LAUNCH_PATH_LEN) != LISTER_DIR_HOST)
 		dest[0] = 0;
 	linux_command_vars(vars, buf, source, dest);
-	err = launchhost_terminal(program, 0, 0, 0, vars, keep_open);
+	err = launchhost_terminal(program, source[0] ? source : 0, 0, 0, vars, keep_open);
 	FreeVec(source);
 	if (err)
 		DisplayBeep(GUI->screen_pointer);
@@ -852,6 +853,41 @@ DOPUS_FUNC(function_linux)
 			}
 			linux_free_args(files);
 		}
+	}
+	FreeVec(dir);
+	if (err)
+		DisplayBeep(GUI->screen_pointer);
+	return 1;
+}
+
+// Checksum internal command: the MD5, SHA-1, SHA-256 and SHA-512 sums of the
+// selected files in the Checksums window of dopus-dialog (--checksum), which
+// runs in the source directory and reads the files there by their names
+DOPUS_FUNC(function_checksum)
+{
+	char *dir, *helper, **files, **argv;
+	BOOL relative;
+	int count, err = 1, i;
+
+	if (!(dir = AllocVec(LAUNCH_PATH_LEN * 2, MEMF_CLEAR)))
+		return 0;
+	helper = dir + LAUNCH_PATH_LEN;
+	if (handle->source_path[0] && linux_host_path(handle->source_path, dir, LAUNCH_PATH_LEN) &&
+		linux_host_path("DOpus5:dopus-dialog", helper, LAUNCH_PATH_LEN) &&
+		(files = linux_entry_args(handle, &relative)))
+	{
+		for (count = 0; files[count]; count++)
+			;
+		if (count && (argv = AllocVec(sizeof(char *) * (count + 3), MEMF_CLEAR)))
+		{
+			argv[0] = helper;
+			argv[1] = "--checksum";
+			for (i = 0; i < count; i++)
+				argv[i + 2] = files[i];
+			err = launchhost_spawn(dir, argv);
+			FreeVec(argv);
+		}
+		linux_free_args(files);
 	}
 	FreeVec(dir);
 	if (err)

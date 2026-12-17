@@ -137,11 +137,12 @@ Type=Application
 Name=Linux Opus
 GenericName=File Manager
 Comment=File manager with the look and feel of AmigaOS
-Exec=$name
+Exec=$name %U
 TryExec=$name
 Icon=$name
 Terminal=false
 Categories=System;FileTools;FileManager;
+MimeType=inode/directory;
 EOF
 
 # The window icon (CARDINALs of native byte order, prepare-run.sh) as a PNG,
@@ -184,11 +185,29 @@ linux-opus \- file manager with the look and feel of AmigaOS
 .SH SYNOPSIS
 .B linux-opus
 .RI [ arguments ]
+.RI [ path ...]
+.RB [ \-\-open
+.IR path ]
+.RB [ \-\-show
+.IR path ]
+.RB [ \-\-command
+.IR command ]
 .SH DESCRIPTION
 Linux Opus is the Linux port of the dopus5 file manager. It runs the
 program through a build of AxRuntime installed with it, in an X11 session.
 The arguments go to the program, for example
 .BR ENVIRONMENT= name .
+.PP
+A path or a file: URI opens a folder in a new lister, or shows a file
+selected in a lister of its folder;
+.B \-\-open
+and
+.B \-\-show
+choose which, and
+.B \-\-command
+runs a command of Linux Opus, as Execute Command does. When Linux Opus runs
+already, it takes them and the command ends; else they wait until the new
+Linux Opus has started.
 .PP
 On the first start the command makes the user's own run directory: links
 to the installed program and runtime, and copies of the settings, which
@@ -217,6 +236,11 @@ installation (change it with
 .I ~/.config/autostart/linux-opus.desktop
 The user's own choice, from "Start at login" on the Startup page of the
 Environment editor; it overrides the default of the system.
+.TP
+.I ~/.config/mimeapps.list
+"Open folders of other programs" on the same page makes Linux Opus the
+program for folders there (inode/directory), and Linux Opus then also
+answers org.freedesktop.FileManager1 on the session bus.
 .SH SEE ALSO
 .BR xdg-open (1)
 EOF

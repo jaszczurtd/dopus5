@@ -24,6 +24,9 @@ For more information on Directory Opus for Windows please see:
 #include "dopus.h"
 #include <proto/module.h>
 #ifdef DOPUS_AXRT
+	#include "linux_lister_nav.h"
+#endif
+#ifdef DOPUS_AXRT
 	#include "linux_path_text_host.h"
 #endif
 
@@ -343,6 +346,27 @@ void lister_parent_popup(Lister *lister, unsigned short code)
 		}
 	}
 
+#ifdef DOPUS_AXRT
+	// Back and Forward (Alt+Left, Alt+Right) above Parent
+	for (a = 2; a >= 0; a--)
+	{
+		if ((item = AllocMemH(memory, sizeof(PopUpItem))))
+		{
+			if (a == 2)
+				item->item_name = POPUP_BARLABEL;
+			else
+			{
+				item->item_name = (IPTR)((a == 0) ? MSG_LISTER_BACK : MSG_LISTER_FORWARD);
+				item->id = (a == 0) ? PP_BACK : PP_FORWARD;
+				item->flags = POPUPF_LOCALE;
+				if (!lister_nav_can(lister, (a == 0) ? -1 : 1))
+					item->flags |= POPUPF_DISABLED;
+			}
+			AddHead((struct List *)parent_menu, (struct Node *)item);
+		}
+	}
+
+#endif
 	// Zero count
 	a = 0;
 
@@ -413,6 +437,15 @@ void lister_parent_popup(Lister *lister, unsigned short code)
 			else
 				lister_do_function(lister, MENU_LISTER_PARENT);
 			break;
+
+#ifdef DOPUS_AXRT
+		// Back, Forward
+		case PP_BACK:
+		case PP_FORWARD:
+			if (!help)
+				lister_nav_go(lister, (res == PP_BACK) ? -1 : 1);
+			break;
+#endif
 
 		// Root
 		case PP_ROOT:
@@ -553,4 +586,8 @@ void lister_add_history(Lister *lister, DirBuffer *buffer)
 
 	// Unlock list
 	UnlockAttList(lister->path_history);
+#ifdef DOPUS_AXRT
+	// Back and Forward
+	lister_nav_visit(lister, buffer->buf_Path);
+#endif
 }

@@ -73,7 +73,16 @@ long SmartAskReplace(struct Window *parent,
 	short
 	try
 		, option = 0;
+	short keep_gad = -1, newer_gad = -1, version_gad = REPLACE_GAD_VERSION;
 	char old_name[35], new_name[35];
+
+	// Keep Both and Replace If Newer come before Version
+	if (flags & REPREQF_RULES)
+	{
+		keep_gad = REPLACE_GAD_VERSION;
+		newer_gad = keep_gad + 1;
+		version_gad = newer_gad + 1;
+	}
 
 	// No version?
 	if (flags & REPREQF_NOVERSION)
@@ -335,6 +344,10 @@ long SmartAskReplace(struct Window *parent,
 							   GetString(&locale, MSG_SKIP),
 							   AR_Button,
 							   GetString(&locale, MSG_SKIP_ALL),
+							   (flags & REPREQF_RULES) ? AR_Button : TAG_IGNORE,
+							   GetString(&locale, MSG_KEEP_BOTH),
+							   (flags & REPREQF_RULES) ? AR_Button : TAG_IGNORE,
+							   GetString(&locale, MSG_REPLACE_NEWER),
 							   (!can_ver && !noversion) ? AR_Button : TAG_IGNORE,
 							   GetString(&locale, MSG_GET_VERSION),
 							   AR_Button,
@@ -342,7 +355,7 @@ long SmartAskReplace(struct Window *parent,
 							   TAG_END);
 
 		// Re-test for version?
-		if (ret == REPLACE_GAD_VERSION)
+		if (ret == version_gad)
 			can_ver = 1;
 		else
 			break;
@@ -362,6 +375,10 @@ long SmartAskReplace(struct Window *parent,
 		option = REPLACE_REPLACE;
 	else if (ret == REPLACE_GAD_REPLACE_ALL)
 		option = REPLACE_REPLACE | REPLACE_ALL;
+	else if (ret == keep_gad)
+		option = REPLACE_KEEP_BOTH;
+	else if (ret == newer_gad)
+		option = REPLACE_IF_NEWER;
 
 	return option;
 }

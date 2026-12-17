@@ -393,6 +393,9 @@ typedef struct _FunctionHandle
 
 	ULONG func_additional_flags;
 	short command_line_length;	// Maximum expanded line length for this function
+#ifdef DOPUS_AXRT
+	UQUAD bytes_done;  // Bytes Copy wrote so far (the progress window shows them)
+#endif
 } FunctionHandle;
 
 typedef struct _FunctionReturn
@@ -477,6 +480,7 @@ typedef struct _FunctionReturn
 #define COPYF_SKIP_ALL (1 << 2)
 #define COPYF_RENAME (1 << 3)
 #define COPYF_ICON_COPY (1 << 4)
+#define COPYF_REPLACE_OLDER (1 << 5)  // Replace If Newer for all: only older files replaced
 
 #define PARSE_MORE_FILES 1
 #define PARSE_END 0
@@ -606,6 +610,9 @@ void function_progress_file(FunctionHandle *handle, long size, long count);
 void function_progress_file64(FunctionHandle *handle, QUAD *size, QUAD *count);
 
 void function_progress_info(FunctionHandle *handle, char *info);
+#ifdef DOPUS_AXRT
+void function_progress_bytes_total(FunctionHandle *handle, UQUAD total);
+#endif
 
 short func_requester(FunctionHandle *handle,
 					 unsigned char *instruction,

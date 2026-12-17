@@ -66,7 +66,10 @@ static const struct
 	{MSG_LINUX_STARTUP, "Startup"},
 	{MSG_LINUX_AUTOSTART, "Start at _login"},
 	{MSG_LINUX_UPDATE_CHECK, "Check GitHub for _new versions"},
+	{MSG_LINUX_DELETE_TRASH, "Move deleted files to the _Trash"},
 	{MSG_LINUX_AUTOSTART_FAILED, "Start at login could not be changed:\n%s"},
+	{MSG_LINUX_FOLDERS, "Open _folders of other programs"},
+	{MSG_LINUX_FOLDERS_FAILED, "Opening folders of other programs could not be changed:\n%s"},
 	{MSG_LINUX_DEVICE_LIST, "Device List"},
 	{MSG_LINUX_PLACES,
 	 "The device _list shows these assigns after the disks, in this order. Until you change it, the list follows "

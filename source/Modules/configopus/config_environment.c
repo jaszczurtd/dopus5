@@ -167,6 +167,7 @@ unsigned long LIBFUNC L_Config_Environment(REG(a0, Cfg_Environment *env),
 	FreeSemaphore(&env->lock);
 	env_init_sounds(data);
 	data->autostart_initial = data->autostart_state = autostarthost_state();
+	data->folders_initial = data->folders_state = foldershost_state();
 	if (config_env_native(data, screen, pen_table, &success, &quit_msg))
 		goto apply;
 #endif
@@ -1833,6 +1834,17 @@ apply:
 								  GetString(locale, MSG_ENVIRONMENT_TITLE),
 								  GetString(locale, MSG_OKAY),
 								  GetString(locale, MSG_LINUX_AUTOSTART_FAILED),
+								  error);
+		}
+		// Linux Opus as the program for folders, the same way
+		if (data->folders_initial >= 0 && data->folders_state != data->folders_initial)
+		{
+			char error[1024];
+			if (!foldershost_set(data->folders_state, error, sizeof(error)))
+				SimpleRequestTags(data->window,
+								  GetString(locale, MSG_ENVIRONMENT_TITLE),
+								  GetString(locale, MSG_OKAY),
+								  GetString(locale, MSG_LINUX_FOLDERS_FAILED),
 								  error);
 		}
 	#endif

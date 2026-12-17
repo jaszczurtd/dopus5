@@ -25,6 +25,9 @@ For more information on Directory Opus for Windows please see:
 
 #include "dopus.h"
 #ifdef DOPUS_AXRT
+	#include "linux_lister_nav.h"
+#endif
+#ifdef DOPUS_AXRT
 	#include "../Library/linux_window_host.h"
 	#include "linux_session.h"
 	#include "linux_mime.h"
@@ -458,6 +461,9 @@ IPC_EntryCode(lister_code)
 		unsigned long progress_count = 0;
 #ifdef USE_64BIT
 		UQUAD file_progress_count = 0LL;
+	#ifdef DOPUS_AXRT
+		UQUAD operation_bytes = 0LL;
+	#endif
 #else
 		unsigned long file_progress_count = 0;
 #endif
@@ -1722,6 +1728,14 @@ IPC_EntryCode(lister_code)
 					break;
 
 				case LISTER_FILE_PROGRESS_TOTAL64:
+#ifdef DOPUS_AXRT
+					// The bytes of the whole operation
+					if (flags == 1)
+					{
+						SetProgressWindowTags(lister->progress_window, PW_BytesTotal64, (IPTR)data, TAG_END);
+						break;
+					}
+#endif
 					lister_progress_filetotal64(lister, (QUAD *)data);
 					break;
 
@@ -1743,6 +1757,10 @@ IPC_EntryCode(lister_code)
 
 					// Remember count
 					file_progress_count = *(UQUAD *)data;
+#ifdef DOPUS_AXRT
+					// and the bytes of the whole operation after it
+					operation_bytes = ((UQUAD *)data)[1];
+#endif
 					progress_flag |= PWF_FILESIZE;
 					break;
 
@@ -2179,6 +2197,13 @@ IPC_EntryCode(lister_code)
 					lmsg->command = (IPTR)lister_highlight(
 						lister, (lmsg->flags) & 0xffff, (lmsg->flags >> 16) & 0xffff, (DragInfo *)lmsg->data);
 					break;
+
+#ifdef DOPUS_AXRT
+				// A drag rests over a folder: open it
+				case LISTER_SPRING_OPEN:
+					lmsg->command = lister_spring_open(lister);
+					break;
+#endif
 				}
 
 				// Reply the message
@@ -2202,6 +2227,10 @@ IPC_EntryCode(lister_code)
 								  progress_count,
 								  (progress_flag & PWF_FILESIZE) ? PW_FileDone64 : TAG_IGNORE,
 								  (IPTR)&file_progress_count,
+	#ifdef DOPUS_AXRT
+								  (progress_flag & PWF_FILESIZE) ? PW_Bytes64 : TAG_IGNORE,
+								  (IPTR)&operation_bytes,
+	#endif
 								  TAG_END);
 #else
 			SetProgressWindowTags(lister->progress_window,
@@ -2424,6 +2453,9 @@ void lister_cleanup(Lister *lister, BOOL bye)
 	FreeReselect(&lister->reselect);
 
 	// Free history
+#ifdef DOPUS_AXRT
+	lister_nav_free(lister);
+#endif
 	Att_RemList(lister->path_history, 0);
 
 	// Free popup menu

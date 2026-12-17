@@ -83,6 +83,7 @@ struct xoData
 	char password[512];
 	BOOL same_lister;
 	char origpath[512];
+	BOOL disk_unarc;  // xadDiskUnArc() runs: no password requester follows
 };
 
 struct TempFile

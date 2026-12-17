@@ -1034,6 +1034,51 @@ if want probes; then
     record "probe path-text-host" $status
     echo "$([[ $status == 0 ]] && echo PASS || echo FAIL) probe path-text-host"
 
+    # host_probe <name> <sources and options>: builds tests/<name>.c, a host
+    # program, with them and records its "result: PASS"
+    host_probe() {
+        local name=$1
+        shift
+        if gcc -O2 -g -Wall -I"$repo/source/Program" -I"$repo/source/Library" "$tests/$name.c" "$@" \
+            -o "$work/probes/$name" > "$logs/probe-$name-build.log" 2>&1; then
+            "$work/probes/$name" > "$logs/probe-$name.log" 2>&1 < /dev/null
+            grep -q "^result: PASS" "$logs/probe-$name.log"
+            status=$?
+            grep '^FAIL' "$logs/probe-$name.log"
+        else
+            status=1
+        fi
+        record "probe $name" $status
+        echo "$([[ $status == 0 ]] && echo PASS || echo FAIL) probe $name"
+    }
+
+    # dates in listers: Yesterday, Today and Tomorrow by the local calendar
+    host_probe date-host "$repo/source/Program/linux_date_host.c"
+
+    # Select by size and kind of file, the kind by the MIME database
+    host_probe select-host "$repo/source/Program/linux_select_host.c" "$repo/source/Program/linux_mime_host.c" \
+        "$repo/source/Program/linux_icon_temp.c" "$repo/source/Library/linux_host_env.c" -lpthread
+
+    # the places of the desktop: GTK bookmarks, GVfs locations, Recent
+    host_probe places-desktop-host "$repo/source/Program/linux_places_desktop_host.c"
+
+    # the Trash of the desktop and the free share it keeps
+    host_probe trash-host "$repo/source/Program/linux_trash_host.c" -lpthread
+
+    # folders and commands from other programs (dopus-dialog --send) and
+    # Linux Opus as the program for folders
+    host_probe remote-host "$repo/source/Library/linux_remote_host.c" "$repo/source/Library/linux_autostart_host.c"
+
+    # the sums of the Checksums window (dopus-dialog --checksum)
+    # shellcheck disable=SC2046 # the flags of pkg-config are separate words
+    host_probe checksum-host "$repo/source/Library/linux_checksum_host.c" $(pkg-config --cflags --libs glib-2.0)
+
+    # the speed and the time left in the progress window of Copy, and the
+    # size Copy counts before it starts
+    # shellcheck disable=SC2046 # the flags of pkg-config are separate words
+    host_probe progress-host "$repo/source/Library/linux_dialog_rate.c" "$repo/source/Program/linux_size_host.c" \
+        $(pkg-config --cflags --libs glib-2.0)
+
     # the check for a new version without the network, host code
     if gcc -O2 -g -Wall -Wextra -I"$repo/source/Library" "$tests/update-host.c" \
         "$repo/source/Library/linux_update_host.c" -o "$work/probes/update-host" \
@@ -1242,6 +1287,10 @@ if want gui; then
         gui_test "$log" gui-resize.sh
         gui_test "$log" gui-wrap.sh
         gui_test "$log" gui-hidden.sh
+        gui_test "$log" gui-select.sh
+        gui_test "$log" gui-checksum.sh
+        gui_test "$log" gui-trash.sh
+        gui_test "$log" gui-remote.sh
         gui_test "$log" gui-sort.sh
         gui_test "$log" gui-colours.sh
         gui_test "$log" gui-info.sh

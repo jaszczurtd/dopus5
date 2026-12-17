@@ -219,6 +219,7 @@ enum {
 	LISTER_DUAL,					// Toggle dual lister mode
 #ifdef DOPUS_AXRT
 	LISTER_THUMBNAILS,
+	LISTER_SPRING_OPEN,	 // A drag rests over a folder: open it
 #endif
 };
 
@@ -262,6 +263,7 @@ typedef struct
 
 #ifdef DOPUS_AXRT
 	#define LISTER_FILE_ICONS 32
+	#define LISTER_NAV_MAX 32  // Directories Back and Forward go through
 	// An 8-bit channel at opacity percent of c over the background b (hidden
 	// files and folders, environment_hidden_opacity())
 	#define hidden_mix(c, b, opacity) (((c) * (opacity) + (b) * (100 - (opacity)) + 50) / 100)
@@ -565,6 +567,10 @@ typedef struct ListerWindow
 	ULONG dim_text[2];	  // Its text and background, A8R8G8B8
 	ULONG *dim_icon;	  // ARGB of the last icon drawn dimmed
 	ULONG dim_icon_size;  // Pixels allocated for it
+	// Back and Forward (Program/linux_lister_nav.c): the directories shown,
+	// under the lock of path_history
+	char *nav_path[LISTER_NAV_MAX];
+	short nav_count, nav_pos;
 #endif
 } Lister;
 
@@ -693,7 +699,18 @@ extern UWORD lister_popup_data[];
 	#define REFRESHF_HIDDEN (1 << 16)  // Hidden files shown or hidden: icon view gets its icons again
 #endif
 
-enum { PP_PARENT = 1, PP_ROOT, PP_DEVICE_LIST, PP_BUFFER_LIST, PP_REREAD_DIR, PP_BASE };
+enum {
+	PP_PARENT = 1,
+	PP_ROOT,
+	PP_DEVICE_LIST,
+	PP_BUFFER_LIST,
+	PP_REREAD_DIR,
+#ifdef DOPUS_AXRT
+	PP_BACK,
+	PP_FORWARD,
+#endif
+	PP_BASE
+};
 
 // protos
 Lister *lister_new(Cfg_Lister *cfg_lister);
@@ -942,6 +959,30 @@ BOOL lister_check_valid(Lister *lister);
 
 struct DirectoryEntry *lister_test_drag(Lister *, DragInfo *, short, short, Lister **);
 struct DirectoryEntry *lister_highlight(Lister *, short x, short y, DragInfo *drag);
+#ifdef DOPUS_AXRT
+	// Spring-loaded folders: the drag of files rests over the same folder of
+	// another lister for LISTER_SPRING_TICKS ticks of Intuition (about 0.8 s)
+	#define LISTER_SPRING_TICKS 8
+typedef struct
+{
+	Lister *lister;
+	struct DirectoryEntry *entry;
+	short ticks;
+} ListerSpring;
+// A tick of the drag over entry of over_lister (lister_test_drag()): opens
+// the folder there once the drag rested long enough, with the drag image
+// hidden meanwhile. From the process of our_lister, which drags the files.
+// TRUE once the folder opened: the entry of the last lister_test_drag() is
+// gone with its listing
+BOOL lister_spring_tick(ListerSpring *spring,
+						Lister *our_lister,
+						Lister *over_lister,
+						struct DirectoryEntry *entry,
+						DragInfo *drag);
+// The lister reads its highlighted folder (LISTER_SPRING_OPEN); TRUE when it
+// does. Called from the LISTER PROCESS
+BOOL lister_spring_open(Lister *lister);
+#endif
 
 void lister_show_icon(Lister *lister, struct _BackdropObject *object);
 

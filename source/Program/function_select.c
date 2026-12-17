@@ -23,6 +23,9 @@ For more information on Directory Opus for Windows please see:
 
 #include "dopus.h"
 #ifdef DOPUS_AXRT
+	#include "linux_select_host.h"
+#endif
+#ifdef DOPUS_AXRT
 	#include "linux_form.h"
 #endif
 
@@ -129,6 +132,39 @@ DOPUS_FUNC(function_select)
 			data->include = SELECT_EXCLUDE;
 		else
 			data->include = SELECT_INCLUDE;
+
+#ifdef DOPUS_AXRT
+		// Size of file
+		data->size_match = SELECT_MATCH_IGNORE;
+		if (instruction->funcargs->FA_Arguments[SELECT_VAR_SIZEMIN])
+		{
+			stccpy(data->size_min,
+				   (char *)instruction->funcargs->FA_Arguments[SELECT_VAR_SIZEMIN],
+				   sizeof(data->size_min));
+			data->size_match = SELECT_MATCH_MATCH;
+		}
+		if (instruction->funcargs->FA_Arguments[SELECT_VAR_SIZEMAX])
+		{
+			stccpy(data->size_max,
+				   (char *)instruction->funcargs->FA_Arguments[SELECT_VAR_SIZEMAX],
+				   sizeof(data->size_max));
+			data->size_match = SELECT_MATCH_MATCH;
+		}
+		if (instruction->funcargs->FA_Arguments[SELECT_VAR_NOMATCHSIZE])
+			data->size_match = SELECT_MATCH_NO_MATCH;
+
+		// Kind of file; a word Select does not know matches no file
+		data->kind_match = SELECT_MATCH_IGNORE;
+		if (instruction->funcargs->FA_Arguments[SELECT_VAR_KIND])
+		{
+			data->kind = selecthost_kind_word((char *)instruction->funcargs->FA_Arguments[SELECT_VAR_KIND]);
+			if (data->kind < 0)
+				data->kind = SELECT_KIND_COUNT;
+			data->kind_match = SELECT_MATCH_MATCH;
+		}
+		if (instruction->funcargs->FA_Arguments[SELECT_VAR_NOMATCHKIND])
+			data->kind_match = SELECT_MATCH_NO_MATCH;
+#endif
 
 		ret = 1;
 	}
@@ -237,7 +273,9 @@ static int select_native(FunctionHandle *handle, SelectData *data, struct Window
 	const char *bit_choices[] = {GetString(&locale, MSG_SELECT_IGNORE),
 								 GetString(&locale, MSG_SET_PROTECT_SET),
 								 GetString(&locale, MSG_SET_PROTECT_CLEAR)};
-	const char *pattern_page = "Name and date", *protection_page = "Protection", *selection_page = "Selection";
+	const char *kinds[] = {"Any file", "Image", "Audio", "Video", "Text", "Archive", "Document"};
+	const char *pattern_page = "Name and date", *protection_page = "Protection", *selection_page = "Selection",
+			   *size_page = "Size and kind";
 	enum {
 		NAME,
 		NAME_MATCH,
@@ -249,6 +287,11 @@ static int select_native(FunctionHandle *handle, SelectData *data, struct Window
 		COMPARE_MATCH,
 		INCLUDE,
 		TYPE,
+		SIZE_MIN,
+		SIZE_MAX,
+		SIZE_MATCH,
+		KIND,
+		KIND_MATCH,
 		FIRST_BIT,
 		FIELD_COUNT = FIRST_BIT + 8
 	};
@@ -310,6 +353,34 @@ static int select_native(FunctionHandle *handle, SelectData *data, struct Window
 				  .maximum = 2,
 				  .number = data->entry_type,
 				  .choices = type},
+		[SIZE_MIN] = {.page = size_page,
+					  .label = "Smallest size",
+					  .kind = DIALOG_FIELD_TEXT,
+					  .maximum = sizeof(data->size_min) - 1,
+					  .text = data->size_min},
+		[SIZE_MAX] = {.page = size_page,
+					  .label = "Largest size",
+					  .kind = DIALOG_FIELD_TEXT,
+					  .maximum = sizeof(data->size_max) - 1,
+					  .text = data->size_max},
+		[SIZE_MATCH] = {.page = size_page,
+						.label = "Size match",
+						.kind = DIALOG_FIELD_COMBO,
+						.maximum = 2,
+						.number = data->size_match,
+						.choices = match},
+		[KIND] = {.page = size_page,
+				  .label = "Kind of file",
+				  .kind = DIALOG_FIELD_COMBO,
+				  .maximum = SELECT_KIND_COUNT - 1,
+				  .number = (data->kind >= 0 && data->kind < SELECT_KIND_COUNT) ? data->kind : 0,
+				  .choices = kinds},
+		[KIND_MATCH] = {.page = size_page,
+						.label = "Kind match",
+						.kind = DIALOG_FIELD_COMBO,
+						.maximum = 2,
+						.number = data->kind_match,
+						.choices = match},
 	};
 	for (int i = 0; i < 8; ++i)
 	{
@@ -337,6 +408,10 @@ static int select_native(FunctionHandle *handle, SelectData *data, struct Window
 	capacities[FROM] = sizeof(pending.date_from);
 	values[TO] = pending.date_to;
 	capacities[TO] = sizeof(pending.date_to);
+	values[SIZE_MIN] = pending.size_min;
+	capacities[SIZE_MIN] = sizeof(pending.size_min);
+	values[SIZE_MAX] = pending.size_max;
+	capacities[SIZE_MAX] = sizeof(pending.size_max);
 	struct DialogForm form = {.title = GetString(&locale, MSG_SELECT_TITLE),
 							  .buttons = buttons,
 							  .fields = fields,
@@ -356,6 +431,9 @@ static int select_native(FunctionHandle *handle, SelectData *data, struct Window
 	pending.compare_match = state[COMPARE_MATCH][0] - '0';
 	pending.include = state[INCLUDE][0] - '0';
 	pending.entry_type = state[TYPE][0] - '0';
+	pending.size_match = state[SIZE_MATCH][0] - '0';
+	pending.kind = state[KIND][0] - '0';
+	pending.kind_match = state[KIND_MATCH][0] - '0';
 	pending.bits = 0;
 	for (int i = 0; i < 8; ++i)
 	{
@@ -708,6 +786,10 @@ void function_select_file(FunctionHandle *handle, Lister *lister, char *filename
 	data.bits_match = SELECT_MATCH_IGNORE;
 	data.compare_match = SELECT_MATCH_IGNORE;
 	data.include = SELECT_INCLUDE;
+#ifdef DOPUS_AXRT
+	data.size_match = SELECT_MATCH_IGNORE;
+	data.kind_match = SELECT_MATCH_IGNORE;
+#endif
 
 	// The file was read into the current source panel
 	side = (handle->source_paths.current && handle->source_paths.current->lister == lister)

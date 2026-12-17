@@ -1,5 +1,7 @@
 /* Linux archive reader for the XAD lister. XAD still owns the file list,
- * destination, progress hook and overwrite decisions. */
+ * destination, progress hook and overwrite decisions. An encrypted entry
+ * (ZIP with ZipCrypto or AES, 7z, RAR) asks XADopus for the password
+ * (XADERR_PASSWORD); its retry brings it as xai_Password. */
 #define _GNU_SOURCE
 #include <archive.h>
 #include <archive_entry.h>
@@ -15,6 +17,7 @@ struct linux_archive
 	locale_t utf8;
 	BPTR file;
 	uint64_t ordinal;
+	char password[512];	 // the passphrase of the reader, "" for none
 	char buffer[32768];
 	unsigned char output[32768];
 };
@@ -68,11 +71,14 @@ static xadERROR start_reader(struct linux_archive *input)
 	archive_read_support_filter_xz(input->reader);
 	archive_read_support_filter_zstd(input->reader);
 	archive_read_support_format_tar(input->reader);
+	archive_read_support_format_zip(input->reader);
 	archive_read_support_format_7zip(input->reader);
 	archive_read_support_format_rar(input->reader);
 	archive_read_support_format_rar5(input->reader);
 	archive_read_support_format_raw(input->reader);
 	archive_read_set_seek_callback(input->reader, seek_archive);
+	if (input->password[0] && archive_read_add_passphrase(input->reader, input->password) != ARCHIVE_OK)
+		return XADERR_NOMEMORY;
 	if (archive_read_open(input->reader, input, NULL, read_archive, NULL) != ARCHIVE_OK)
 		return XADERR_FILETYPE;
 	return XADERR_OK;
@@ -95,12 +101,16 @@ static xadERROR extract_linux_entry(struct xadArchiveInfo *info)
 {
 	struct linux_archive *input = info->xai_PrivateClient;
 	struct archive_entry *entry;
+	const char *password = info->xai_Password ? (const char *)info->xai_Password : "";
 	uint64_t target;
 	la_ssize_t size;
 	xadERROR error;
+	BOOL new_password = strcmp(password, input->password) != 0;
 
 	memcpy(&target, info->xai_CurFile->xfi_PrivateInfo, sizeof(target));
-	if (!input->reader || target <= input->ordinal)
+	if (new_password)
+		snprintf(input->password, sizeof(input->password), "%s", password);
+	if (!input->reader || target <= input->ordinal || new_password)
 	{
 		if ((error = start_reader(input)))
 			return error;
@@ -112,14 +122,17 @@ static xadERROR extract_linux_entry(struct xadArchiveInfo *info)
 		++input->ordinal;
 	} while (input->ordinal < target);
 
-	if (archive_entry_is_encrypted(entry) > 0)
-		return XADERR_NOTSUPPORTED;
+	// An encrypted entry needs the password; a wrong one fails the reading
+	if (archive_entry_is_encrypted(entry) > 0 && !input->password[0])
+		return XADERR_PASSWORD;
 	while ((size = archive_read_data(input->reader, input->output, sizeof(input->output))) > 0)
 	{
 		if ((error = xadHookAccess(XADAC_WRITE, size, input->output, info)))
 			return error;
 	}
-	return size < 0 ? XADERR_DECRUNCH : XADERR_OK;
+	if (size < 0)
+		return (archive_entry_is_encrypted(entry) > 0) ? XADERR_PASSWORD : XADERR_DECRUNCH;
+	return XADERR_OK;
 }
 
 static struct xadClient linux_archive_client = {

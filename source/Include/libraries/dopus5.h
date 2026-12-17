@@ -691,6 +691,10 @@ typedef struct
 #define DELETE_FILES (1 << 1)
 #define DELETE_DIRS (1 << 2)
 #define DELETE_SET (1 << 3)
+#ifdef DOPUS_AXRT
+	// Delete for good, not into the Trash of the desktop
+	#define DELETE_PERMANENT (1 << 4)
+#endif
 
 // CFG_SETS		icon_flags
 #define ICONFLAG_DOUNTOICONS (1 << 1)
@@ -1993,6 +1997,11 @@ typedef struct _DOpusAppMessage
 #define PW_FileInc TAG_USER + 14	 // Increment file number
 #define PW_FileSize64 TAG_USER + 15	 // 64bit file size
 #define PW_FileDone64 TAG_USER + 16	 // 64bit File done
+#ifdef DOPUS_AXRT
+	#define PW_Bytes64 TAG_USER + 17	   // 64bit bytes of the whole operation done
+	#define PW_BytesTotal64 TAG_USER + 18  // 64bit bytes of the whole operation (0 unknown)
+	#define PW_Paused TAG_USER + 19		   // Get: ULONG *, TRUE while the user paused it
+#endif
 
 #define PWF_FILENAME (1 << 0)	// Filename display
 #define PWF_FILESIZE (1 << 1)	// Filesize display

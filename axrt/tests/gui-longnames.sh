@@ -8,9 +8,9 @@
 # inside a drawer of a long name; Copy copies a long file and a long drawer
 # with a long file in it, and the destination lister shows the copy whole;
 # a double-click hands the whole path to xdg-open; an in-place edit renames
-# a long file; Delete deletes one. Edits of UTF-8 names and of a UTF-8 path
-# in the path field keep whole characters, also after a click into the field
-# and a paste cut to its size.
+# a long file; Delete PERMANENT deletes one. Edits of UTF-8 names and of a
+# UTF-8 path in the path field keep whole characters, also after a click
+# into the field and a paste cut to its size.
 # Each long entry takes three rows of the lister (gui-wrap.sh).
 # shellcheck source=lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
@@ -115,12 +115,12 @@ step "an in-place edit renames a file of 152 characters" $r
 dismiss
 wait_screen "$(scaled 10)" 1
 
-# Delete b-...: Proceed (p), then Delete (d) in the requester that names the
-# file (before, wider than the screen, it did not open and Delete ended as
-# Aborted); both are dialogs of the desktop
+# Delete PERMANENT of b-...: Proceed (p), then Delete (d) in the requester
+# that names the file (before, wider than the screen, it did not open and
+# Delete ended as Aborted); both are dialogs of the desktop
 click "$BUTTON_NONE"; pause 0.5
 click_row $((ROW1 + 6 * ROW_STEP))
-click "$BUTTON_DELETE"
+dopus_cmd "+Delete PERMANENT"
 gone_b() { [[ ! -e $L/$name_b ]]; }
 r=1; answer_dialog p && answer_dialog d && wait_until "$(scaled 20)" gone_b && r=0
 step "Delete deletes a file of 191 characters (the requester with its name opens)" $r

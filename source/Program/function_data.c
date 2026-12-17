@@ -139,7 +139,11 @@ CommandList commandlist_internal[] = {
 	 MSG_FUNC_DESC_DELETE,
 	 FUNCF_NEED_ENTRIES | FUNCF_CAN_DO_ICONS | FUNCF_ASK_FILTER,
 	 {function_delete},
+#ifdef DOPUS_AXRT
+	 "NAME,QUIET/S,PERMANENT/S",
+#else
 	 "NAME,QUIET/S",
+#endif
 	 "f0"},
 
 	{{0, 0}, FUNC_DELETEFILE, "DeleteFile", 0, FUNCF_PRIVATE, {function_deletefile}, "NAME", "f0"},
@@ -273,6 +277,17 @@ CommandList commandlist_internal[] = {
 	 {function_linux},
 	 "TERMINAL/S,COMMANDLINE/F",
 	 0},
+
+	// Checksum: the sums of the selected files in a window of the desktop
+	// (linux_launch.c)
+	{{0, 0},
+	 FUNC_CHECKSUM,
+	 "Checksum",
+	 0,
+	 FUNCF_NEED_SOURCE | FUNCF_SINGLE_SOURCE | FUNCF_NEED_FILES,
+	 {function_checksum},
+	 0,
+	 0},
 #endif
 
 	{{0, 0},
@@ -319,7 +334,11 @@ CommandList commandlist_internal[] = {
 	 MSG_FUNC_DESC_MAKELINK,
 	 FUNCF_ASK_PATH | FUNCF_NEED_ENTRIES | FUNCF_CAN_DO_ICONS | FUNCF_NEED_DEST | FUNCF_ASK_FILTER,
 	 {function_copy},
+#ifdef DOPUS_AXRT
+	 "NAME,TO,QUIET/S,SOFT/S",
+#else
 	 "NAME,TO,QUIET/S",
+#endif
 	 "f0d1"},
 
 	{{0, 0},
@@ -328,7 +347,11 @@ CommandList commandlist_internal[] = {
 	 MSG_FUNC_DESC_MAKELINKAS,
 	 FUNCF_ASK_PATH | FUNCF_NEED_ENTRIES | FUNCF_CAN_DO_ICONS | FUNCF_NEED_DEST | FUNCF_ASK_FILTER,
 	 {function_copy},
+#ifdef DOPUS_AXRT
+	 "NAME,NEWNAME,TO,QUIET/S,SOFT/S",
+#else
 	 "NAME,NEWNAME,TO,QUIET/S",
+#endif
 	 "f0a1d2"},
 
 	{{0, 0},
@@ -386,7 +409,12 @@ CommandList commandlist_internal[] = {
 	 FUNC_PRINTDIR,
 	 "PrintDir",
 	 MSG_FUNC_DESC_PRINTDIR,
+#ifdef DOPUS_AXRT
+	 // Linux: also the rows of a device list or a buffer list
+	 FUNCF_NEED_SOURCE | FUNCF_SINGLE_SOURCE | FUNCF_SPECIAL_OK,
+#else
 	 FUNCF_NEED_SOURCE | FUNCF_SINGLE_SOURCE,
+#endif
 	 {function_printdir},
 	 0,
 	 0},
@@ -454,7 +482,11 @@ CommandList commandlist_internal[] = {
 	 "NAME,FROM/K,TO/K,BITSON/K,BITSOFF/K,COMPARE/K,MATCHNAME/S,NOMATCHNAME/S,IGNORENAME/S,"
 	 "MATCHDATE/S,NOMATCHDATE/S,IGNOREDATE/S,MATCHBITS/S,NOMATCHBITS/S,IGNOREBITS/S,"
 	 "MATCHCOMPARE/S,NOMATCHCOMPARE/S,IGNORECOMPARE/S,"
-	 "BOTH/S,FILESONLY/S,DIRSONLY/S,EXCLUDE/S,INCLUDE/S",
+	 "BOTH/S,FILESONLY/S,DIRSONLY/S,EXCLUDE/S,INCLUDE/S"
+#ifdef DOPUS_AXRT
+	 ",SIZEMIN/K,SIZEMAX/K,KIND/K,NOMATCHSIZE/S,NOMATCHKIND/S"
+#endif
+	 ,
 	 0},
 
 	{{0, 0}, FUNC_SET, "Set", MSG_FUNC_DESC_SET, FUNCF_WANT_SOURCE, {function_set}, 0, 0},

@@ -7,6 +7,8 @@
 # Counts the rows of the list in the left lister (XWDLINES: the xwdlines tool).
 # A volume has the drive icon of the icon theme before its name, an assign
 # the theme folder with the theme's link emblem over its bottom right corner.
+# A volume shows how full it is, the free space, the space in use and its
+# capacity.
 # In icon mode the volumes show the images of the icon theme of the desktop.
 # shellcheck source=lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
@@ -81,6 +83,18 @@ step "drives and assigns have theme icons, their names line up after them and th
 r=1
 [[ ${#volume_ends[@]} == 2 ]] && ((volume_ends[1] - volume_ends[0] <= 4 && volume_ends[0] - volume_ends[1] <= 4)) && r=0
 step "the volume of / is ROOT (/) in the device list, as long as RAM Disk" $r "(names end at ${volume_ends[*]:-none})"
+
+# The volumes show their capacity after the space in use, as PrintDir prints
+# the rows of the list: "ROOT (/) 40% full, 12G free, 8G in use, 20G total [ext4]".
+# PrintDir takes the device list while its lister is active, so it goes
+# through remote_cmd: the screen menu of dopus_cmd leaves no lister active
+: > "$TEST_WORK/lp.out"
+devlist_listed() { [[ -s $TEST_WORK/lp.out ]]; }
+activate_lister left && remote_cmd PrintDir && wait_until "$(scaled 10)" devlist_listed
+root_row=$(grep -m 1 '^ROOT' "$TEST_WORK/lp.out" | tr -s ' ')
+r=1; [[ $root_row =~ \ in\ use,\ [0-9][^\ ]*\ total\ \[ ]] && r=0
+step "a volume in the device list shows its capacity after the space in use" $r \
+    "(${root_row:-no ROOT row in: $(head -c 400 "$TEST_WORK/lp.out" | tr -s ' \n' ' |')})"
 
 # DeviceList FULL: each place shows its directory of the Linux file system,
 # the type of the file system and the device on its own row

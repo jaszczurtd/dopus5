@@ -64,6 +64,13 @@ typedef struct
 	short compare;	// Compare destination
 	short compare_match;
 	short include;	// Include/exclude
+#ifdef DOPUS_AXRT
+	char size_min[16];	// Smallest size, as text ("10 MB")
+	char size_max[16];	// Largest size
+	short size_match;
+	short kind;	 // Kind of file, SELECT_KIND_*
+	short kind_match;
+#endif
 } SelectData;
 
 #ifndef __amigaos3__
@@ -107,7 +114,14 @@ enum {
 	SELECT_VAR_FILESONLY,
 	SELECT_VAR_DIRSONLY,
 	SELECT_VAR_EXCLUDE,
-	SELECT_VAR_INCLUDE
+	SELECT_VAR_INCLUDE,
+#ifdef DOPUS_AXRT
+	SELECT_VAR_SIZEMIN,
+	SELECT_VAR_SIZEMAX,
+	SELECT_VAR_KIND,
+	SELECT_VAR_NOMATCHSIZE,
+	SELECT_VAR_NOMATCHKIND,
+#endif
 };
 
 #endif

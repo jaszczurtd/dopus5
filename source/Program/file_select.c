@@ -24,6 +24,9 @@ For more information on Directory Opus for Windows please see:
 #include "dopus.h"
 #include "linux_xdnd.h"
 #ifdef DOPUS_AXRT
+	#include "linux_select_host.h"
+#endif
+#ifdef DOPUS_AXRT
 	#include "linux_file_colours.h"
 #endif
 
@@ -55,6 +58,9 @@ short select_select_files(Lister *lister, UWORD qual, short mouse_x, short mouse
 	short retval = 0;
 	Lister *over_lister = 0;
 	DirEntry *over_entry = 0;
+#ifdef DOPUS_AXRT
+	ListerSpring spring = {0, 0, 0};
+#endif
 
 	// If window was not already a source, activate it
 	if (!(lister->flags & (LISTERF_SOURCE | LISTERF_SOURCEDEST_LOCK)))
@@ -276,6 +282,13 @@ short select_select_files(Lister *lister, UWORD qual, short mouse_x, short mouse
 														  mouse_x + lister->window->LeftEdge,
 														  mouse_y + lister->window->TopEdge,
 														  &over_lister);
+#ifdef DOPUS_AXRT
+							// Spring-loaded folders of other listers: a drop
+							// before the next lister_test_drag() goes into the
+							// opened folder
+							if (lister_spring_tick(&spring, lister, over_lister, over_entry, drag_info))
+								over_entry = 0;
+#endif
 						}
 					}
 				}
@@ -648,6 +661,16 @@ short select_select_files(Lister *lister, UWORD qual, short mouse_x, short mouse
 					else
 					{
 						short l, y, a;
+
+#ifdef DOPUS_AXRT
+						// No layer locking, as for the drag of a lister's title.
+						// The windows of AxRT have layers of their own, so the
+						// lock of the screen's layers keeps no lister from
+						// drawing; it only held up the listers that draw the
+						// highlight or open a folder for this drag, and it went
+						// from one process to another with the image
+						drag_info->flags |= DRAGF_NO_LOCK;
+#endif
 
 						// Get x offset
 						drag_offset_x = mouse_x - lister->text_area.rect.MinX;
@@ -2376,6 +2399,10 @@ void select_global_wild(Lister *lister, SelectData *data, PathList *dest_list)
 	unsigned short prot_match[2];
 	short include = ENTF_SELECTED, type = SELECT_ENTRY_BOTH;
 	BOOL get_next = 0;
+#ifdef DOPUS_AXRT
+	unsigned long long size_min = 0, size_max = ~0ULL;
+	BOOL size_valid = 1;
+#endif
 
 	// Get buffer
 	if (!lister)
@@ -2400,6 +2427,14 @@ void select_global_wild(Lister *lister, SelectData *data, PathList *dest_list)
 	// Get protection matches
 	prot_match[0] = (data->bits >> 8) & 0xff;
 	prot_match[1] = data->bits & 0xff;
+
+#ifdef DOPUS_AXRT
+	// Get the size range; a text that is no size matches no file
+	if (data->size_min[0] && !selecthost_size(data->size_min, &size_min))
+		size_valid = 0;
+	if (data->size_max[0] && !selecthost_size(data->size_max, &size_max))
+		size_valid = 0;
+#endif
 
 	// Complex?
 	if (data->type == SELECT_COMPLEX)
@@ -2539,6 +2574,28 @@ void select_global_wild(Lister *lister, SelectData *data, PathList *dest_list)
 					(data->bits_match == SELECT_MATCH_NO_MATCH && match))
 					continue;
 			}
+
+#ifdef DOPUS_AXRT
+			// Size match: a size belongs to a file in a list, not to a directory or an icon
+			if (data->size_match != SELECT_MATCH_IGNORE)
+			{
+				match = (size_valid && entry && entry_type == ENTRY_FILE && entry->de_Size >= size_min &&
+						 entry->de_Size <= size_max);
+				if ((data->size_match == SELECT_MATCH_MATCH && !match) ||
+					(data->size_match == SELECT_MATCH_NO_MATCH && match))
+					continue;
+			}
+
+			// Kind match, by the name as the desktop types it
+			if (data->kind_match != SELECT_MATCH_IGNORE)
+			{
+				match = (entry_type == ENTRY_FILE &&
+						 (data->kind == SELECT_KIND_ANY || selecthost_kind_of_name(entry_name) == data->kind));
+				if ((data->kind_match == SELECT_MATCH_MATCH && !match) ||
+					(data->kind_match == SELECT_MATCH_NO_MATCH && match))
+					continue;
+			}
+#endif
 
 			// Compare match
 			if (data->compare_match != SELECT_MATCH_IGNORE && entry)

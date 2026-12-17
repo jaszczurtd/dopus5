@@ -26,4 +26,20 @@ int dialog_tray_run(const char *title,
 					GdkPixbuf *icon,
 					const struct DialogTrayUpdate *update);
 
+/* The lines DOpus writes to a helper without a window (the icon, the
+   channel of linux_dialog_remote.c): the line read so far */
+struct DialogInputLine
+{
+	char text[64];
+	size_t used;
+};
+
+/* Reads what fd holds and gives each whole line to take (a longer line
+   keeps its start), up to the line for which take returns FALSE. Returns
+   FALSE then, or when the input ended or failed. */
+gboolean dialog_input_lines(int fd,
+							struct DialogInputLine *line,
+							gboolean (*take)(const char *text, void *data),
+							void *data);
+
 #endif

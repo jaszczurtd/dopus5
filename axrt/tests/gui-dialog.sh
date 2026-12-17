@@ -4,9 +4,11 @@
 # (Library/linux_dialog.c, DOpus5/dopus-dialog):
 # the confirmation of Delete (a requester of the function, SimpleRequest)
 # over its lister, answered with Escape (the file stays) and with the key of
-# Delete All (the file goes, no other question); the replace requester (an
+# Proceed (the file goes into the Trash, no other question); the replace
+# requester (an
 # AsyncRequest in a process of its own) answered with Skip and Replace; a
-# long name that fits on the screen; Rename of a Linux name with a colon,
+# long name that fits on the screen (Delete PERMANENT); Rename of a Linux
+# name with a colon,
 # taken unchanged. A helper that shows nothing in five seconds leaves the
 # question to the requester of Intuition, the only place it shows.
 # shellcheck source=lib.sh
@@ -38,17 +40,18 @@ fi
 alive || r=1
 step "the Delete requester is a dialog over its lister; Escape keeps the file" $r
 
-# Delete All (its key d): no other question (Escape left the file selected)
+# Proceed (its key p): into the Trash, no other question (Escape left the
+# file selected)
 goto_dir left "$M/dlg-del"
 click "$BUTTON_NONE"; pause 0.5
 click_row "$ROW1"
 click "$BUTTON_DELETE"
 r=1
-if answer_dialog d && wait_until "$(scaled 20)" settled; then
-    [[ ! -e $M/dlg-del/a.txt ]] && r=0
+if answer_dialog p && wait_until "$(scaled 20)" settled; then
+    trashed "$M/dlg-del/a.txt" && r=0
 fi
 alive || r=1
-step "Delete All in the dialog deletes without another question" $r
+step "Proceed in the dialog moves the file into the Trash without another question" $r
 
 # The replace requester: Skip on a.txt, Replace on b.txt
 for f in a b; do echo "new $f" > "$M/dlg-src/$f.txt"; echo "old $f" > "$M/dlg-dst/$f.txt"; done
@@ -63,14 +66,15 @@ fi
 alive || r=1
 step "the replace requester as a dialog: Skip, then Replace" $r
 
-# A long name with no word break must leave the whole dialog on screen.
+# A long name with no word break must leave the whole dialog on screen: the
+# question of Delete PERMANENT that names the file
 mkdir -p "$M/dlg-wrap"
 long_name=$(printf '%255s' '' | tr ' ' W)
 echo keep > "$M/dlg-wrap/$long_name"
 goto_dir left "$M/dlg-wrap"
 click "$BUTTON_NONE"; pause 0.5
 click_row "$ROW1"
-click "$BUTTON_DELETE"
+dopus_cmd "+Delete PERMANENT"
 r=1
 if answer_dialog p && wait_until "$(scaled 20)" new_dialog; then
     id=$(dialog_window)

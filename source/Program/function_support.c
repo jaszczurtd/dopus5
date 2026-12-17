@@ -52,6 +52,59 @@ short function_check_same_path(char *source_path, char *dest_path)
 	return ret;
 }
 
+// Keep Both: a free name for the new file beside the old one, "name (2).ext"
+// (the name of an earlier copy, "name (2).ext", goes on to "name (3).ext");
+// FALSE when none is free
+static BOOL keep_both_name(char *destination)
+{
+	char *name = FilePart(destination), *ext, *path;
+	LONG count = 1;
+	size_t base;
+	BOOL found = FALSE;
+
+	if (!(path = AllocVec(FUNC_PATH_LEN, MEMF_ANY)))
+		return FALSE;
+
+	// The extension from the last dot, not a leading one
+	if (!(ext = strrchr(name, '.')) || ext == name)
+		ext = name + strlen(name);
+	base = ext - destination;
+
+	// An earlier copy: " (n)" before the extension, up to five digits
+	if (ext - name > 4 && ext[-1] == ')')
+	{
+		char *open = ext - 2;
+
+		while (open > name && open > ext - 7 && *open >= '0' && *open <= '9')
+			--open;
+		if (open < ext - 2 && open - 1 > name && *open == '(' && open[-1] == ' ')
+		{
+			count = atoi(open + 1);
+			base = (open - 1) - destination;
+		}
+	}
+
+	// Count up to a name that does not exist
+	while (!found && ++count < 100000 && base + 10 + strlen(ext) < FUNC_PATH_LEN)
+	{
+		BPTR lock;
+
+		CopyMem(destination, path, base);
+		lsprintf(path + base, " (%ld)", count);
+		strcat(path, ext);
+		if ((lock = Lock(path, ACCESS_READ)))
+			UnLock(lock);
+		else if (IoErr() == ERROR_OBJECT_NOT_FOUND)
+			found = TRUE;
+		else
+			break;
+	}
+	if (found)
+		strcpy(destination, path);
+	FreeVec(path);
+	return found;
+}
+
 // Check that a destination file is ok to write to
 int check_file_destination(FunctionHandle *handle, FunctionEntry *entry, char *destination, short *confirm_flags)
 {
@@ -156,15 +209,16 @@ int check_file_destination(FunctionHandle *handle, FunctionEntry *entry, char *d
 		if ((path = function_path_current(&handle->source_paths)) && path->lister)
 			win = path->lister->window;
 
-		// Show requester
-		ret = SmartAskReplace(win,
-							  GUI->screen_pointer,
-							  handle->ipc,
-							  dest_lock,
-							  handle->d_info,
-							  source_lock,
-							  handle->s_info,
-							  handle->replace_option);
+		// Show requester, unless Replace If Newer answered for all
+		ret = (confirm & COPYF_REPLACE_OLDER) ? REPLACE_IF_NEWER
+											  : SmartAskReplace(win,
+																GUI->screen_pointer,
+																handle->ipc,
+																dest_lock,
+																handle->d_info,
+																source_lock,
+																handle->s_info,
+																handle->replace_option | REPREQF_RULES);
 
 		// Unlock locks
 		UnLock(source_lock);
@@ -173,6 +227,18 @@ int check_file_destination(FunctionHandle *handle, FunctionEntry *entry, char *d
 		// Abort?
 		if (ret == REPLACE_ABORT)
 			return -1;
+
+		// Keep both: the new file goes in under a free name
+		if (ret == REPLACE_KEEP_BOTH)
+			return keep_both_name(destination) ? 1 : 0;
+
+		// Replace If Newer: for this file and the rest, by the dates
+		if (ret == REPLACE_IF_NEWER)
+		{
+			*confirm_flags |= COPYF_REPLACE_OLDER;
+			ret = (CompareDates(&handle->s_info->fib_Date, &handle->d_info->fib_Date) < 0) ? REPLACE_REPLACE
+																						   : REPLACE_LEAVE;
+		}
 
 		// Remember setting
 		handle->replace_option = ret & ~REPLACE_ALL;

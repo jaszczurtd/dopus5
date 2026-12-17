@@ -1806,3 +1806,24 @@ _Colour
 MSG_FILE_COLOUR_COUNT (13615//)
 %ld files and folders
 ;
+MSG_DEVICE_TOTAL (13616//)
+total
+;
+MSG_TRASH_CONFIRM (13617//)
+Move to the Trash:\n\n%ld file(s) and\n%ld drawer(s) (and their contents)?
+;
+MSG_TRASHING (13618//)
+moving to the Trash
+;
+MSG_KEEP_BOTH (13619//)
+Keep Both
+;
+MSG_REPLACE_NEWER (13620//)
+Replace If Newer
+;
+MSG_LISTER_BACK (13621//)
+Back
+;
+MSG_LISTER_FORWARD (13622//)
+Forward
+;

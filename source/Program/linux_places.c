@@ -19,11 +19,14 @@ modify it under the terms of the AROS Public License version 1.1.
  * that directory, RAM Disk: is memory of this process that no Linux program
  * sees, and stays hidden.
  * The places are the list of the user in the Environment (ENVF_LINUX_PLACES,
- * Cfg_Environment.places), else those of the system: the home directory and
+ * Cfg_Environment.places), else those of the system: the home directory,
  * the XDG user directories (Desktop, Documents ... under their localised
- * names). The places and the media become assigns here, so that the rest of
- * DOpus can use them like any other device: non-binding assigns, which keep
- * no directory open. A place named like an assign of the runtime shows that
+ * names), the bookmarks of GTK, Recent, a directory of links to the
+ * recently used files of the desktop, and Trash, the files in the Trash of
+ * the home directory (once a Delete made it). The network locations GVfs mounted
+ * follow the media. The places and the media become assigns here, so that
+ * the rest of DOpus can use them like any other device: non-binding assigns,
+ * which keep no directory open. A place named like an assign of the runtime shows that
  * assign when it names the assign itself (HOME: for HOME); another place and
  * a medium of such a name stay out, so that the device list never shows a
  * directory of the runtime (C: for a medium on /mnt/c). The media stay
@@ -35,6 +38,8 @@ modify it under the terms of the AROS Public License version 1.1.
 #include "linux_places.h"
 #include <dopus/linux_mounts.h>
 #include "linux_places_host.h"
+#include "linux_places_desktop_host.h"
+#include "linux_trash_host.h"
 #include "linux_launch.h"
 
 #define MAX_HOST_PORTS 8
@@ -247,11 +252,30 @@ static BOOL places_path_is_assign(const char *name, const char *path)
 	return strlen(path) == len + 1 && path[len] == ':' && !strnicmp(path, name, len);
 }
 
-// The places of the system: the home directory, then the XDG user directories
+// A place at a host path (from the desktop's file managers)
+static void places_add_host(void *data, const char *name, const char *path)
+{
+	char amiga[PLACE_PATH_LEN];
+
+	if (path[0] != '/' || strlen(path) + 5 >= PLACE_PATH_LEN)
+		return;
+	lsprintf(amiga, "ROOT:%s", path + 1);
+	places_add((PlaceList *)data, name, amiga, FALSE);
+}
+
+// The places of the system: the home directory, the XDG user directories,
+// the bookmarks of GTK, then Recent and Trash
 static void places_read_system(PlaceList *places)
 {
+	char path[PLACE_PATH_LEN];
+
 	places_add(places, "HOME", "HOME:", FALSE);
 	places_read_xdg(places);
+	placeshost_bookmarks(NULL, places_add_host, places);
+	if (placeshost_recent(NULL, NULL, 50, path, sizeof(path)))
+		places_add_host(places, "Recent", path);
+	if (trashhost_home_files(path, sizeof(path)))
+		places_add_host(places, "Trash", path);
 }
 
 // The places of the list of the user in the Environment
@@ -359,6 +383,7 @@ void places_sync(void)
 	else
 		list = system;
 	places_read_mounts(&list);
+	placeshost_gvfs(NULL, places_add_host, &list);
 	host_count = places_host_handlers(host_ports, MAX_HOST_PORTS);
 	if (list.count && !(table = AllocVec(sizeof(PlaceShown) * list.count, MEMF_CLEAR)))
 	{

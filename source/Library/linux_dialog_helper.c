@@ -21,9 +21,13 @@ modify it under the terms of the AROS Public License version 1.1.
  *
  * With --icon it draws an icon of the theme instead (render_icon()), with
  * --scrollbar-theme the scroll bars of the theme for AxRT
- * (linux_scrollbar_theme.c). A request with "tray" puts the icon of DOpus
- * in the tray of the desktop (linux_dialog_tray.c) and checks for a new
- * version of Linux Opus (linux_dialog_update.c).
+ * (linux_scrollbar_theme.c), with --checksum the Checksums window for the
+ * files named (linux_dialog_checksum.c), with --send it sends folders and
+ * commands to the running DOpus (linux_dialog_remote.c). A request with
+ * "tray" puts the icon of DOpus in the tray of the desktop
+ * (linux_dialog_tray.c) and checks for a new version of Linux Opus
+ * (linux_dialog_update.c); one with "remote" takes the folders and commands
+ * of other programs for DOpus (linux_dialog_remote.c).
  *
  * Keys as in the requester of Intuition (Library/simplerequest.c): each
  * button has the first letter of its label that no button before it has
@@ -54,6 +58,9 @@ modify it under the terms of the AROS Public License version 1.1.
 #include "linux_dialog_pie.h"
 #include "linux_dialog_tray.h"
 #include "linux_dialog_udisks.h"
+#include "linux_dialog_checksum.h"
+#include "linux_dialog_rate.h"
+#include "linux_dialog_remote.h"
 
 #define MAX_BUTTONS 16
 #define MAX_LINE (CHOOSER_PATH_HEX + 16)
@@ -118,6 +125,7 @@ static struct
 	gboolean clock;
 	int clock_left, clock_top;
 	gboolean tray;						 /* the icon in the tray, with the labels as its menu */
+	gboolean remote;					 /* the folders and commands of other programs */
 	char *update_version, *update_state; /* of the check for a new version (tray) */
 	gboolean update_check;
 	struct DialogViewer viewer;
@@ -162,6 +170,12 @@ static GQueue pending_matches = G_QUEUE_INIT;
 static guint filter_work;
 static gboolean filter_disconnected;
 static GtkWidget *progress_labels[4], *progress_bars[2];
+/* The bytes of the operation, its speed and the time left (linux_dialog_rate.c) */
+static GtkWidget *progress_rate_label;
+static struct ProgressRate progress_rate;
+static guint64 progress_total;
+static gboolean progress_paused;
+#define PROGRESS_PAUSE 1 /* the response of the Pause button */
 static GtkWidget *clock_label;
 static GtkWidget *form_stack;
 static GtkWidget *finder_entry, *finder_status, *finder_typing;
@@ -292,7 +306,7 @@ static gboolean read_request(void)
 		else
 			value = line + strlen(line);
 		if (!strcmp(line, "show"))
-			return req.chooser || req.progress || req.keyfinder || req.clock || req.panel.kind ||
+			return req.remote || req.chooser || req.progress || req.keyfinder || req.clock || req.panel.kind ||
 				   req.clipboard_directory[0] || req.console || (req.viewer.mode && req.viewer_path[0]) ||
 				   req.count > 0 || (req.about && req.logo && req.logo->len == req.logo_frames);
 		if (!strcmp(line, "pid"))
@@ -325,6 +339,8 @@ static gboolean read_request(void)
 			req.clock = sscanf(value, "%d %d", &req.clock_left, &req.clock_top) == 2;
 		else if (!strcmp(line, "tray"))
 			req.tray = atoi(value) != 0;
+		else if (!strcmp(line, "remote"))
+			req.remote = atoi(value) != 0;
 		else if (!strcmp(line, "update-version"))
 		{
 			g_free(req.update_version);
@@ -817,12 +833,32 @@ static gboolean on_map(GtkWidget *w, GdkEvent *e, gpointer data)
 	return FALSE;
 }
 
+/* The line of the speed, also once a second while nothing comes */
+static gboolean show_progress_rate(gpointer unused)
+{
+	char *text = progress_rate_text(&progress_rate, g_get_monotonic_time(), progress_total);
+
+	(void)unused;
+	gtk_label_set_text(GTK_LABEL(progress_rate_label), text ? text : "");
+	gtk_widget_set_visible(progress_rate_label, text != NULL);
+	g_free(text);
+	return G_SOURCE_CONTINUE;
+}
+
 static void show_progress_state(const char *payload)
 {
 	char **fields = g_strsplit(payload, " ", -1);
 	char decoded[256];
+	guint count = g_strv_length(fields);
 
-	if (g_strv_length(fields) == 7)
+	// The bytes of the operation and their total follow the texts
+	if (count == 9)
+	{
+		progress_total = g_ascii_strtoull(fields[8], NULL, 10);
+		progress_rate_add(&progress_rate, g_get_monotonic_time(), g_ascii_strtoull(fields[7], NULL, 10));
+		show_progress_rate(NULL);
+	}
+	if (count == 7 || count == 9)
 	{
 		for (unsigned int i = 0; i < G_N_ELEMENTS(progress_bars); ++i)
 		{
@@ -3638,14 +3674,33 @@ static GtkWidget *build_form(const char *title)
 
 /************************************ Main ************************************/
 
+/* Pause stops the operation at its next block or file, Resume lets it go on */
+static void toggle_progress_pause(GtkDialog *widget)
+{
+	GtkWidget *button = gtk_dialog_get_widget_for_response(widget, PROGRESS_PAUSE);
+
+	progress_paused = !progress_paused;
+	progress_rate_pause(&progress_rate, g_get_monotonic_time(), progress_paused);
+	if (button)
+		gtk_button_set_label(GTK_BUTTON(button), progress_paused ? "_Resume" : "_Pause");
+	printf("pause %d\n", progress_paused);
+	fflush(stdout);
+	show_progress_rate(NULL);
+}
+
 static void on_progress_response(GtkDialog *widget, int response, gpointer unused)
 {
-	(void)response;
 	(void)unused;
-	if (req.progress != 2)
+	if (req.progress < 2)
 		return;
+	if (response == PROGRESS_PAUSE)
+	{
+		toggle_progress_pause(widget);
+		return;
+	}
 	printf("button 0\n");
 	fflush(stdout);
+	gtk_dialog_set_response_sensitive(widget, PROGRESS_PAUSE, FALSE);
 	gtk_dialog_set_response_sensitive(widget, GTK_RESPONSE_CANCEL, FALSE);
 	gtk_window_set_deletable(GTK_WINDOW(widget), FALSE);
 	req.progress = 1;
@@ -3678,9 +3733,18 @@ static void build_progress(const char *title)
 		gtk_widget_set_no_show_all(progress_bars[i], TRUE);
 		gtk_box_pack_start(GTK_BOX(content), progress_bars[i], FALSE, FALSE, 0);
 	}
-	if (req.progress == 2)
+	progress_rate_label = gtk_label_new(NULL);
+	gtk_label_set_xalign(GTK_LABEL(progress_rate_label), 0);
+	gtk_label_set_ellipsize(GTK_LABEL(progress_rate_label), PANGO_ELLIPSIZE_END);
+	gtk_widget_set_no_show_all(progress_rate_label, TRUE);
+	gtk_box_pack_start(GTK_BOX(content), progress_rate_label, FALSE, FALSE, 0);
+	g_timeout_add_seconds(1, show_progress_rate, NULL);
+	// progress 2: Abort; 3: Pause too, for an owner that waits while paused
+	if (req.progress == 3)
+		gtk_dialog_add_button(GTK_DIALOG(dialog), "_Pause", PROGRESS_PAUSE);
+	if (req.progress >= 2)
 		gtk_dialog_add_button(GTK_DIALOG(dialog), "_Abort", GTK_RESPONSE_CANCEL);
-	gtk_window_set_deletable(GTK_WINDOW(dialog), req.progress == 2);
+	gtk_window_set_deletable(GTK_WINDOW(dialog), req.progress >= 2);
 	g_signal_connect(dialog, "response", G_CALLBACK(on_progress_response), NULL);
 }
 
@@ -3973,6 +4037,17 @@ int main(int argc, char **argv)
 		return scrollbar_theme_main(argc, argv);
 	if (argc > 1 && !strcmp(argv[1], "--icon-file"))
 		return theme_icon_file(argc, argv);
+	if (argc > 1 && !strcmp(argv[1], "--send"))
+		return dialog_remote_send(argc - 2, argv + 2);
+	if (argc > 2 && !strcmp(argv[1], "--checksum"))
+	{
+		// The names stay out of the options of GTK
+		g_set_prgname("dopus-dialog");
+		if (!gtk_init_check(NULL, NULL))
+			return 1;
+		load_app_icon(argv[0]);
+		return dialog_checksum_run(argc - 2, argv + 2);
+	}
 	if (argc == 2 && !strcmp(argv[1], "--icon-theme"))
 	{
 		gchar *name = NULL;
@@ -3990,6 +4065,8 @@ int main(int argc, char **argv)
 	g_set_prgname("dopus-dialog");
 	if (req.tray)
 		return run_tray(argv[0]);
+	if (req.remote)
+		return dialog_remote_run();
 	if (!gtk_init_check(&argc, &argv))
 		return 1;
 	if (req.clipboard_directory[0])

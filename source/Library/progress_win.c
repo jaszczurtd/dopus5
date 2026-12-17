@@ -237,6 +237,8 @@ static BOOL progress_host_draw(ProgressWindow *prog)
 		.info3 = flags & PWF_INFO3 ? prog->pw_Information3 : NULL,
 		.file_percent = flags & PWF_FILESIZE ? progress_percent(prog->pw_FileDone, prog->pw_FileSize) : -1,
 		.total_percent = flags & PWF_GRAPH ? progress_percent(prog->pw_FileNum, prog->pw_FileCount) : -1,
+		.bytes_done = prog->pw_Bytes,
+		.bytes_total = prog->pw_BytesTotal,
 	};
 	return dialoghost_progress_update(prog->pw_Host, &status) != 0;
 }
@@ -255,8 +257,13 @@ static BOOL progress_host_open(ProgressWindow *prog)
 	}
 	if (prog->pw_HostFailed || !linux_dialog_program(program, sizeof(program)))
 		return FALSE;
-	prog->pw_Host = dialoghost_progress(
-		program, prog->pw_Title, (IPTR)prog->pw_OwnerWindow, cancel, latin2, (flags & PWF_CENTER_SCREEN) != 0);
+	prog->pw_Host = dialoghost_progress(program,
+										prog->pw_Title,
+										(IPTR)prog->pw_OwnerWindow,
+										cancel,
+										cancel && (flags & PWF_PAUSE),
+										latin2,
+										(flags & PWF_CENTER_SCREEN) != 0);
 	if (prog->pw_Host)
 		prog->pw_UpdateTimer = L_AllocTimer(UNIT_MICROHZ, NULL);
 	if (!prog->pw_UpdateTimer)
@@ -284,6 +291,10 @@ static ULONG progress_host_tick(ProgressWindow *prog)
 			prog->pw_HostShown = TRUE;
 		if (event == DIALOGHOST_BUTTON)
 			progress_abort(prog);
+		if (event == DIALOGHOST_PAUSE && value)
+			DOPUS_ATOMIC_OR(prog->pw_Flags, PWF_PAUSED);
+		else if (event == DIALOGHOST_PAUSE)
+			DOPUS_ATOMIC_AND(prog->pw_Flags, ~PWF_PAUSED);
 		// A helper that does not show its window within 5 s (as the other
 		// dialogs allow, 125 updates of 40 ms) gives way to the window of
 		// DOpus, which shows the progress and takes the abort
@@ -1122,6 +1133,14 @@ void progress_set(ProgressWindow *prog, struct TagItem *tags)
 		change |= PWF_GRAPH;
 	}
 
+#ifdef DOPUS_AXRT
+	// Bytes of the whole operation (the window of the desktop shows them)
+	if ((tag = FindTagItem(PW_Bytes64, tags)))
+		prog->pw_Bytes = *(UQUAD *)tag->ti_Data;
+	if ((tag = FindTagItem(PW_BytesTotal64, tags)))
+		prog->pw_BytesTotal = *(UQUAD *)tag->ti_Data;
+#endif
+
 	// Change to display needed?
 	if (change && prog->pw_Window)
 	{
@@ -1142,6 +1161,11 @@ void progress_get(ProgressWindow *prog, struct TagItem *tags)
 		if (tag->ti_Data)
 			*((APTR *)tag->ti_Data) = prog->pw_Window;
 	}
+#ifdef DOPUS_AXRT
+	// Paused?
+	if ((tag = FindTagItem(PW_Paused, tags)) && tag->ti_Data)
+		*((ULONG *)tag->ti_Data) = (DOPUS_ATOMIC_LOAD(prog->pw_Flags) & PWF_PAUSED) != 0;
+#endif
 }
 
 // Bar display

@@ -4,6 +4,7 @@
 
 #include <locale.h>
 #include <pthread.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <time.h>
 
@@ -25,15 +26,41 @@ static void init_date_locale(void)
 		date_locale = newlocale(LC_TIME_MASK, "C", NULL);
 }
 
-int linux_date_format(char *buffer, size_t size, int64_t seconds)
+/* The day of a local wall clock time (seconds since 1970), rounded down */
+static int64_t wall_day(int64_t wall_clock)
+{
+	return wall_clock >= 0 ? wall_clock / 86400 : -((-wall_clock + 86399) / 86400);
+}
+
+int linux_date_format_at(char *buffer, size_t size, int64_t seconds, const char *const subst[3], time_t now)
 {
 	time_t wall_clock = seconds + 2922LL * 86400;
-	struct tm date;
+	struct tm date, local;
+	int64_t offset;
+	char time_part[64];
 
 	/* AxRT already applied the host timezone when it read the timestamp.
 	   Use gmtime_r to recover the calendar fields without applying it again. */
 	pthread_once(&date_locale_once, init_date_locale);
-	return date_locale && gmtime_r(&wall_clock, &date) && strftime_l(buffer, size, "%x %X", &date, date_locale);
+	if (!date_locale || !gmtime_r(&wall_clock, &date))
+		return 0;
+	if (subst && localtime_r(&now, &local))
+	{
+		// The day of the stamp against the local day of now
+		offset = wall_day(wall_clock) - wall_day((int64_t)now + local.tm_gmtoff);
+		if (offset >= -1 && offset <= 1 && subst[offset + 1] && *subst[offset + 1] &&
+			strftime_l(time_part, sizeof(time_part), "%X", &date, date_locale))
+		{
+			int length = snprintf(buffer, size, "%s %s", subst[offset + 1], time_part);
+			return length > 0 && (size_t)length < size;
+		}
+	}
+	return strftime_l(buffer, size, "%x %X", &date, date_locale) != 0;
+}
+
+int linux_date_format(char *buffer, size_t size, int64_t seconds, const char *const subst[3])
+{
+	return linux_date_format_at(buffer, size, seconds, subst, time(NULL));
 }
 
 int linux_date_format_host(char *buffer, size_t size, int64_t seconds)

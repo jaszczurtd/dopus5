@@ -1107,6 +1107,23 @@ void environment_resolve_missing_banks(Cfg_Environment *env, struct Window *pare
 }
 
 // Save an environment
+#ifdef DOPUS_AXRT
+void environment_set_show_hidden(short mode)
+{
+	BOOL show = (mode < 0) ? !environment_show_hidden() : (mode != 0);
+
+	if (show == environment_show_hidden())
+		return;
+	if (show)
+		DOPUS_ATOMIC_OR(environment->env->env_lister_flags, ENVLF_SHOW_HIDDEN);
+	else
+		DOPUS_ATOMIC_AND(environment->env->env_lister_flags, (UBYTE)~ENVLF_SHOW_HIDDEN);
+
+	// The main process has every lister filter its entries again
+	send_main_reset_cmd(0, CONFIG_CHANGE_LINUX_HIDDEN, 0);
+}
+#endif
+
 int environment_save(Cfg_Environment *env, char *name, short snapshot, CFG_ENVR *data)
 {
 	APTR iff;

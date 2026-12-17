@@ -41,6 +41,7 @@ struct device_data
 	struct DateStamp date;	// Date
 	short valid;			// Validating?
 #ifdef DOPUS_AXRT
+	char total[27];	 // Capacity string
 	char fsys[16];	// File system (Linux: the type of the mount)
 #else
 	char fsys[6];			// File system
@@ -383,6 +384,9 @@ DOPUS_FUNC(function_devicelist)
 	{
 		short max_name_width = 0, max_dev_width = 0, max_full_width = 0, max_free_width = 0, max_used_width = 0,
 			  need_vol = 0;
+#ifdef DOPUS_AXRT
+		short max_total_width = 0;
+#endif
 		char *dev_format, *asn_format, *dev_val_format;
 		char dev_format_buf[256], dev_val_format_buf[128], asn_format_buf[128];
 		short asn_first_x, asn_multi_x;
@@ -627,6 +631,9 @@ DOPUS_FUNC(function_devicelist)
 							{
 								strcpy(data->free, "?");
 								strcpy(data->used, "?");
+#ifdef DOPUS_AXRT
+								strcpy(data->total, "?");
+#endif
 							}
 							else
 							{
@@ -647,6 +654,16 @@ DOPUS_FUNC(function_devicelist)
 									sizeof(data->used),
 									1,
 									(environment->env->settings.date_flags & DATE_1000SEP) ? GUI->decimal_sep : 0);
+	#ifdef DOPUS_AXRT
+								// The capacity beside free and used space
+								tmp = (UQUAD)(ULONG)info->id_NumBlocks * (UQUAD)(ULONG)info->id_BytesPerBlock;
+								BytesToString64(
+									&tmp,
+									data->total,
+									sizeof(data->total),
+									1,
+									(environment->env->settings.date_flags & DATE_1000SEP) ? GUI->decimal_sep : 0);
+	#endif
 #else
 								BytesToString(
 									((ULONG)info->id_NumBlocks - (ULONG)info->id_NumBlocksUsed) * (ULONG)info->id_BytesPerBlock,
@@ -668,6 +685,10 @@ DOPUS_FUNC(function_devicelist)
 								max_free_width = len;
 							if ((len = lister_get_length(lister, data->used)) > max_used_width)
 								max_used_width = len;
+#ifdef DOPUS_AXRT
+							if ((len = lister_get_length(lister, data->total)) > max_total_width)
+								max_total_width = len;
+#endif
 
 							// Get disk type from DOS list if it's set
 							disktype = dos->dol_misc.dol_volume.dol_DiskType;
@@ -741,6 +762,9 @@ DOPUS_FUNC(function_devicelist)
 		// Build format strings
 		{
 			short name_w, dev_w, full_w, free_w, used_w, pad;
+#ifdef DOPUS_AXRT
+			short total_w;
+#endif
 
 			// Calculate column positions
 			name_w = max_name_width + (pad = lister_get_length(lister, "   "));
@@ -749,7 +773,14 @@ DOPUS_FUNC(function_devicelist)
 					 lister_get_length(lister, GetString(&locale, MSG_FULL));
 			free_w = full_w + max_free_width + lister_get_length(lister, " , ") +
 					 lister_get_length(lister, GetString(&locale, MSG_FREE));
+#ifdef DOPUS_AXRT
+			// Linux: the capacity follows the used space
+			used_w = free_w + max_used_width + lister_get_length(lister, " , ") +
+					 lister_get_length(lister, GetString(&locale, MSG_USED));
+			total_w = used_w + max_total_width + pad + lister_get_length(lister, GetString(&locale, MSG_DEVICE_TOTAL));
+#else
 			used_w = free_w + max_used_width + pad + lister_get_length(lister, GetString(&locale, MSG_USED));
+#endif
 
 			// Build format for main device list. Do this without RawDoFmt
 			// because AROS x64 can consume literal "%%s" fragments as
@@ -768,7 +799,15 @@ DOPUS_FUNC(function_devicelist)
 			devlist_append_column(dev_format, free_w);
 			strcat(dev_format, "%s ");
 			strcat(dev_format, GetString(&locale, MSG_USED));
+#ifdef DOPUS_AXRT
+			strcat(dev_format, ",");
 			devlist_append_column(dev_format, used_w);
+			strcat(dev_format, "%s ");
+			strcat(dev_format, GetString(&locale, MSG_DEVICE_TOTAL));
+			devlist_append_column(dev_format, total_w);
+#else
+			devlist_append_column(dev_format, used_w);
+#endif
 			strcat(dev_format, "[%s]");
 
 			// Used if a device is being validated
@@ -831,6 +870,9 @@ DOPUS_FUNC(function_devicelist)
 									 (IPTR)data->full,
 									 (IPTR)data->free,
 									 (IPTR)data->used,
+#ifdef DOPUS_AXRT
+									 (IPTR)data->total,
+#endif
 									 (IPTR)data->fsys);
 						}
 

@@ -596,6 +596,13 @@ For more information on Directory Opus for Windows please see:
 	#define MSG_FILE_COLOUR_TITLE 13613
 	#define MSG_FILE_COLOUR_LABEL 13614
 	#define MSG_FILE_COLOUR_COUNT 13615
+	#define MSG_DEVICE_TOTAL 13616
+	#define MSG_TRASH_CONFIRM 13617
+	#define MSG_TRASHING 13618
+	#define MSG_KEEP_BOTH 13619
+	#define MSG_REPLACE_NEWER 13620
+	#define MSG_LISTER_BACK 13621
+	#define MSG_LISTER_FORWARD 13622
 
 #endif /* CATCOMP_NUMBERS */
 
@@ -1157,6 +1164,13 @@ For more information on Directory Opus for Windows please see:
 	#define MSG_FILE_COLOUR_TITLE_STR "File Colour"
 	#define MSG_FILE_COLOUR_LABEL_STR "_Colour"
 	#define MSG_FILE_COLOUR_COUNT_STR "%ld files and folders"
+	#define MSG_DEVICE_TOTAL_STR "total"
+	#define MSG_TRASH_CONFIRM_STR "Move to the Trash:\n\n%ld file(s) and\n%ld drawer(s) (and their contents)?"
+	#define MSG_TRASHING_STR "moving to the Trash"
+	#define MSG_KEEP_BOTH_STR "Keep Both"
+	#define MSG_REPLACE_NEWER_STR "Replace If Newer"
+	#define MSG_LISTER_BACK_STR "Back"
+	#define MSG_LISTER_FORWARD_STR "Forward"
 
 #endif /* CATCOMP_STRINGS */
 
@@ -1715,6 +1729,13 @@ static const struct CatCompArrayType CatCompArray[] = {
 	{MSG_FILE_COLOUR_TITLE, (STRPTR)MSG_FILE_COLOUR_TITLE_STR},
 	{MSG_FILE_COLOUR_LABEL, (STRPTR)MSG_FILE_COLOUR_LABEL_STR},
 	{MSG_FILE_COLOUR_COUNT, (STRPTR)MSG_FILE_COLOUR_COUNT_STR},
+	{MSG_DEVICE_TOTAL, (STRPTR)MSG_DEVICE_TOTAL_STR},
+	{MSG_TRASH_CONFIRM, (STRPTR)MSG_TRASH_CONFIRM_STR},
+	{MSG_TRASHING, (STRPTR)MSG_TRASHING_STR},
+	{MSG_KEEP_BOTH, (STRPTR)MSG_KEEP_BOTH_STR},
+	{MSG_REPLACE_NEWER, (STRPTR)MSG_REPLACE_NEWER_STR},
+	{MSG_LISTER_BACK, (STRPTR)MSG_LISTER_BACK_STR},
+	{MSG_LISTER_FORWARD, (STRPTR)MSG_LISTER_FORWARD_STR},
 };
 
 #endif /* CATCOMP_ARRAY */
@@ -2809,7 +2830,21 @@ static const char CatCompBlock[] = {"\x00\x00\x00\x00\x00\x0C" MSG_ABORTED_STR
 									"\x00"
 									"\x00\x00\x35\x2E\x00\x08" MSG_FILE_COLOUR_LABEL_STR
 									"\x00"
-									"\x00\x00\x35\x2F\x00\x16" MSG_FILE_COLOUR_COUNT_STR "\x00"};
+									"\x00\x00\x35\x2F\x00\x16" MSG_FILE_COLOUR_COUNT_STR
+									"\x00"
+									"\x00\x00\x35\x30\x00\x06" MSG_DEVICE_TOTAL_STR
+									"\x00"
+									"\x00\x00\x35\x31\x00\x48" MSG_TRASH_CONFIRM_STR
+									"\x00"
+									"\x00\x00\x35\x32\x00\x14" MSG_TRASHING_STR
+									"\x00"
+									"\x00\x00\x35\x33\x00\x0A" MSG_KEEP_BOTH_STR
+									"\x00"
+									"\x00\x00\x35\x34\x00\x12" MSG_REPLACE_NEWER_STR
+									"\x00\x00"
+									"\x00\x00\x35\x35\x00\x06" MSG_LISTER_BACK_STR
+									"\x00\x00"
+									"\x00\x00\x35\x36\x00\x08" MSG_LISTER_FORWARD_STR "\x00"};
 
 #endif /* CATCOMP_BLOCK */
 

@@ -363,6 +363,75 @@ DirEntry *lister_test_drag(Lister *our_lister, DragInfo *drag, short x, short y,
 	return entry;
 }
 
+#ifdef DOPUS_AXRT
+BOOL lister_spring_tick(ListerSpring *spring, Lister *our_lister, Lister *over_lister, DirEntry *entry, DragInfo *drag)
+{
+	IPCData *ipc = 0;
+	BOOL shown;
+	long x, y;
+	IPTR res;
+
+	// Another folder, or none: the time starts again. The lister the files
+	// come from keeps its folder, since the drop takes its selection
+	if (!entry || !over_lister || over_lister == our_lister || entry != spring->entry || over_lister != spring->lister)
+	{
+		spring->lister = over_lister;
+		spring->entry = entry;
+		spring->ticks = 0;
+		return FALSE;
+	}
+	if (++spring->ticks < LISTER_SPRING_TICKS)
+		return FALSE;
+	spring->entry = 0;
+	spring->ticks = 0;
+
+	// The lister may have closed meanwhile
+	lock_listlock(&GUI->lister_list, FALSE);
+	if (lister_check_valid(over_lister))
+		ipc = over_lister->ipc;
+	unlock_listlock(&GUI->lister_list);
+	if (!ipc)
+		return FALSE;
+
+	// The drag image is hidden while the lister clears its highlight and
+	// starts to read the folder
+	x = drag->sprite.X;
+	y = drag->sprite.Y;
+	if ((shown = (drag->flags & DRAGF_VALID) != 0))
+		HideDragImage(drag);
+	res = IPC_SafeCommand(ipc, LISTER_SPRING_OPEN, 0, 0, 0, REPLY_NO_PORT, &GUI->lister_list);
+	if (shown)
+		ShowDragImage(drag, x, y);
+	return res == TRUE;
+}
+
+BOOL lister_spring_open(Lister *lister)
+{
+	DirEntry *entry = lister->last_highlight;
+	char *path;
+	BOOL ok = 0;
+
+	// A folder of a lister of one panel, not busy, and no handler (FTP)
+	if (!entry || ENTRYTYPE(entry->de_Node.dn_Type) != ENTRY_DIRECTORY || lister_dual_highlight_side(lister) >= 0 ||
+		(lister->flags & (LISTERF_BUSY | LISTERF_LOCK)) || lister->cur_buffer->buf_CustomHandler[0] ||
+		!(path = AllocVec(DOPUS_PATH_SIZE, 0)))
+		return FALSE;
+	buffer_lock(lister->cur_buffer, FALSE);
+	stccpy(path, lister->cur_buffer->buf_Path, DOPUS_PATH_SIZE);
+	ok = AddPart(path, entry->de_Node.dn_Name, DOPUS_PATH_SIZE) && AddPart(path, "", DOPUS_PATH_SIZE);
+	buffer_unlock(lister->cur_buffer);
+
+	// The highlight goes with the folder it marks
+	if (ok)
+	{
+		lister_highlight(lister, -1, -1, 0);
+		read_directory(lister, path, GETDIRF_CANCHECKBUFS | GETDIRF_CANMOVEEMPTY);
+	}
+	FreeVec(path);
+	return ok;
+}
+
+#endif
 static DirEntry *lister_highlight_panel(Lister *lister, short x, short y, DragInfo *drag);
 
 // Highlight an entry if mouse is over it. A dual lister highlights in the

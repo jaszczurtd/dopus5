@@ -16,7 +16,8 @@
 # and selected, in full colour; another opacity keeps that selection, as
 # the listers only draw their icons again (Program/main_reset.c). Option
 # off and Use: both open listers leave
-# them out again (Program/lister_proc.c), Show All included.
+# them out again (Program/lister_proc.c), Show All included. Ctrl+H in a
+# lister and the command Set HIDDEN on|off show and hide them too.
 # shellcheck source=lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 H=$TEST_WORK/hidden
@@ -195,6 +196,30 @@ got=$(rows 1 2 3)
 [[ $got == "afile.txt,zfile.txt,," ]] || r=1
 step "the option off and Use: both listers leave them out again, Show All included" $r \
     "(icons: folder $folder, dimmed $dim, selected $sel, labels $label_off; rows 1 to 3: $got)"
+click "$BUTTON_NONE"; pause 0.5
+
+# Ctrl+H in a lister (no key of the user has it) shows hidden files and
+# folders in every lister and hides them again, as the option does; the
+# command Set HIDDEN on|off does the same
+hidden_rows() {
+    wait_screen "$(scaled 20)" 2
+    got=$(rows "$@")
+}
+read -r -a g <<< "$(lister_window left)"
+xd mousemove $((g[1] + 200)) $((g[2] + 10)) click 1; pause 1
+xd key ctrl+h; hidden_rows 2 3 4
+r=1; [[ $got == ".hfile.txt,afile.txt,zfile.txt," ]] && r=0
+step "Ctrl+H in a lister shows hidden files and folders" $r "(rows 2 to 4: $got)"
+xd mousemove $((g[1] + 200)) $((g[2] + 10)) click 1; pause 1
+xd key ctrl+h; hidden_rows 1 2 3
+r=1; [[ $got == "afile.txt,zfile.txt,," ]] && r=0
+step "and Ctrl+H again leaves them out" $r "(rows 1 to 3: $got)"
+dopus_cmd "+Set HIDDEN on"; hidden_rows 2 3 4
+r=1; [[ $got == ".hfile.txt,afile.txt,zfile.txt," ]] && r=0
+step "Set HIDDEN on shows them" $r "(rows 2 to 4: $got)"
+dopus_cmd "+Set HIDDEN off"; hidden_rows 1 2 3
+r=1; [[ $got == "afile.txt,zfile.txt,," ]] && r=0
+step "Set HIDDEN off leaves them out" $r "(rows 1 to 3: $got)"
 click "$BUTTON_NONE"; pause 0.5
 rm -f "$shot"
 finish gui-hidden

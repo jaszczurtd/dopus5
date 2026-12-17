@@ -46,6 +46,10 @@ ULONG LIBFUNC L_ProgressHook(REG(a0, struct Hook *hook), REG(a2, int skip), REG(
 	switch (xpi->xpi_Mode)
 	{
 	case XADPMODE_ERROR: {
+		// A missing or wrong password of a file: the caller asks for it
+		// (PasswordReq); a disk archive gets no password, so it reports it
+		if (xpi->xpi_Error == XADERR_PASSWORD && !data->disk_unarc)
+			break;
 		sprintf(data->buf,
 				"lister request %s \"%s\" %s|%s",
 				data->lists,

@@ -24,6 +24,7 @@ For more information on Directory Opus for Windows please see:
 #include "dopus.h"
 #ifdef DOPUS_AXRT
 	#include "linux_file_colours.h"
+	#include "linux_trash.h"
 #endif
 
 #define DELETE_UPDATE_TIME 2
@@ -39,6 +40,9 @@ typedef struct
 enum {
 	DELARG_NAME,
 	DELARG_QUIET,
+#ifdef DOPUS_AXRT
+	DELARG_PERMANENT,
+#endif
 };
 
 static char *delfile = "DeleteFile";
@@ -80,6 +84,9 @@ DOPUS_FUNC(function_delete)
 	TimerHandle *timer = 0;
 	ULONG side;
 	char *ptr;
+#ifdef DOPUS_AXRT
+	TrashPlace *trash = 0;
+#endif
 
 	// Find the delete command
 	ptr = delfile;
@@ -144,8 +151,32 @@ DOPUS_FUNC(function_delete)
 	}
 
 #ifdef DOPUS_AXRT
+	// Into the Trash of the desktop, unless the Environment or PERMANENT asks
+	// for a permanent delete or the files have no trash (RAM Disk:, a file
+	// system without a trash of the user): the selected entries whole, one
+	// question at most (nothing is lost)
+	if (!del_trash && !(environment->env->settings.delete_flags & DELETE_PERMANENT) &&
+		!(instruction->funcargs && instruction->funcargs->FA_Arguments[DELARG_PERMANENT]) &&
+		(entry = function_current_entry(handle)) && entry->node.mln_Succ &&
+		function_build_source(handle, entry, source_file) && (trash = linux_trash_for(source_file)))
+	{
+		if ((environment->env->settings.delete_flags & DELETE_ASK) && data->confirm_each)
+		{
+			lsprintf(handle->temp_buffer, GetString(&locale, MSG_TRASH_CONFIRM), handle->file_count, handle->dir_count);
+			if (!function_request(
+					handle, handle->temp_buffer, 0, GetString(&locale, MSG_PROCEED), GetString(&locale, MSG_CANCEL), 0))
+			{
+				function_abort(handle);
+				FreeVec(trash);
+				FreeVec(source_file);
+				return 0;
+			}
+		}
+		confirmed_contents = TRUE;
+	}
+
 	// One confirmation covers the selected directory and its descendants.
-	if (!del_trash && data->confirm_each && handle->dir_count == 1 && !handle->file_count &&
+	if (!trash && !del_trash && data->confirm_each && handle->dir_count == 1 && !handle->file_count &&
 		(environment->env->settings.delete_flags & (DELETE_ASK | DELETE_DIRS)) &&
 		(entry = function_current_entry(handle)) && entry->type > 0 && !(entry->flags & FUNCENTF_LINK) &&
 		*FilePart(entry->name) && function_build_source(handle, entry, source_file) &&
@@ -223,6 +254,10 @@ DOPUS_FUNC(function_delete)
 	handle->instruction_flags = INSTF_RECURSE_DIRS | INSTF_WANT_DIRS | INSTF_WANT_DIRS_END | INSTF_DIR_CLEAR_SIZES;
 #ifdef DOPUS_AXRT
 	handle->instruction_flags |= INSTF_DELETE_SCAN;
+
+	// A drawer goes into the Trash whole
+	if (trash)
+		handle->instruction_flags = 0;
 #endif
 
 	// Turn progress indicator on
@@ -301,6 +336,29 @@ DOPUS_FUNC(function_delete)
 			if (file)
 				*file = ch;
 		}
+
+#ifdef DOPUS_AXRT
+		// Into the Trash
+		if (trash)
+		{
+			if ((ret = linux_trash_move(handle, entry, source_file, trash)) == 1)
+			{
+				entry->flags |= FUNCENTF_REMOVE;
+				file_colours_deleted(source_file);
+			}
+			else
+				file_ok = 0;
+			if (ret == -1)
+			{
+				function_abort(handle);
+				ret = 0;
+				break;
+			}
+			count += function_end_entry(handle, entry, file_ok);
+			ret = 1;
+			continue;
+		}
+#endif
 
 		// Check this isn't an exited directory
 		if (!(entry->flags & FUNCENTF_EXITED))
@@ -556,6 +614,9 @@ DOPUS_FUNC(function_delete)
 
 	// Free data
 	FreeVec(source_file);
+#ifdef DOPUS_AXRT
+	linux_trash_done(trash);
+#endif
 
 #ifdef DOPUS_AXRT
 	if (handle->instruction_flags & INSTF_ABORT_DIR)

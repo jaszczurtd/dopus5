@@ -64,6 +64,9 @@ modify it under the terms of the AROS Public License version 1.1.
 	#define MSG_LINUX_GROUP_PROGRAMS 29040
 	#define MSG_LINUX_GROUP_SESSION 29041
 	#define MSG_LINUX_UPDATE_CHECK 29042  // Environment, the Startup page: the check for a new version
+	#define MSG_LINUX_DELETE_TRASH 29043  // Environment, the Delete page: the Trash of the desktop
+	#define MSG_LINUX_FOLDERS 29044		  // Environment, the Startup page: the program for folders
+	#define MSG_LINUX_FOLDERS_FAILED 29045
 #endif
 
 #endif

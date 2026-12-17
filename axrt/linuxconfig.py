@@ -12,6 +12,10 @@ so the stock ones that call Amiga programs become their Linux counterparts:
 The stock Archive, XAD double-click opens in the current lister and also
 recognizes TAR and compressed streams that the Linux reader supports.
 
+Ctrl+H shows or hides hidden files in a lister, as in the file managers of
+Linux (Program/lister_idcmp.c), while no function has that key; the stock
+HexRead button gives it up and keeps no key.
+
 Only instructions with exactly the stock text change, so those a user wrote
 stay; files that are no button bank or filetype (IFF FORM with FUNC chunks,
 layout in usermenu.py) stay as they are. Prints the number of changed
@@ -38,7 +42,10 @@ LINUX = {
     "newshell": (INST_COMMAND, "Linux TERMINAL"),
 }
 FUNC_HEAD = 22  # CFG_FUNC before the instructions
+FUNC_KEY = 12  # CFG_FUNC.code and CFG_FUNC.qual
 FUNC_TYPE = 16  # CFG_FUNC.func_type
+CTRL_H = struct.pack(">HH", 0x25, 0x0008)  # rawkey H, IEQUALIFIER_CONTROL
+NO_KEY = struct.pack(">HH", 0xFFFF, 0)
 DOUBLE_CLICK = b"\0\x02"
 XAD_TYPE_NAME = b"Archive, XAD"
 XAD_STOCK_PATTERN = b"#?.(7z|lha|lzh|lzx|rar|xz|zip)"
@@ -81,6 +88,9 @@ def convert(path):
             if (xad_type and chunk[FUNC_TYPE:FUNC_TYPE + 2] == DOUBLE_CLICK and
                     chunk[FUNC_HEAD:] == b"XADOpen\0\0\0"):
                 chunk = chunk[:FUNC_HEAD] + b"XADOpenInLister\0\0\0"
+                changed += 1
+            if chunk[FUNC_KEY:FUNC_KEY + 4] == CTRL_H and chunk[FUNC_HEAD:] == b"HexRead\0\0\0":
+                chunk = chunk[:FUNC_KEY] + NO_KEY + chunk[FUNC_KEY + 4:]
                 changed += 1
             chunk, n = convert_func(chunk)
             changed += n

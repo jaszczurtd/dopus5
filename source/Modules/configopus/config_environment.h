@@ -128,6 +128,9 @@ typedef struct
 	// dopus/DOSPatch: after Save or Use, not after Cancel.
 	int autostart_initial;
 	int autostart_state;
+	// The same for the program for folders (Open folders of other programs)
+	int folders_initial;
+	int folders_state;
 
 	// The places of the device list as rows "NAME:path": the list the
 	// editor shows (l_pad set once the native editor answered changed rows)

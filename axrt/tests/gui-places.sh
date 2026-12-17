@@ -18,7 +18,10 @@
 # changes nothing. The editor refuses a place named like an assign of the
 # runtime (Fonts) and takes HOME with HOME:, which the device list shows.
 # Defaults and Save at the end: the saved environment has no list of its own
-# again.
+# again. A local bookmark of GTK then is a place before Recent (and Trash,
+# once a Delete made it), a remote one is not, and Recent shows a recently
+# used file of the desktop (recently-used.xbel;
+# Program/linux_places_desktop_host.c).
 # The device list in the left lister, its rows counted and entered (a double
 # click) with XWDLINES; the editor driven with its keys: Alt+L the list,
 # Alt+N and Alt+I the name and the directory, Alt+A Add, Alt+R Remove, Alt+V
@@ -82,11 +85,12 @@ row_title() {
     pause 2
     lister_title left
 }
-# listing: the entries of the left lister as PrintDir prints them
+# listing: the entries of the left lister as PrintDir prints them; through
+# remote_cmd, which keeps the lister active, so a device list prints too
 listing() {
     : > "$TEST_WORK/lp.out"
     activate_lister left
-    dopus_cmd "+PrintDir"
+    remote_cmd PrintDir
     wait_until "$(scaled 10)" test -s "$TEST_WORK/lp.out"
     cat "$TEST_WORK/lp.out"
 }
@@ -289,6 +293,39 @@ t=$(row_title "$VOLUMES")
 [[ -z $list && $n == "$n0" && $t == "$first0" ]] || r=1
 step "Defaults and Save: the places of the system, no list of its own in the saved environment" $r \
     "($n rows, first place ${t:-?}, saved: $(tr '\n' ' ' <<< "$list" | cut -c1-80))"
+# The bookmarks of GTK and the recently used files of the test HOME, those
+# of other tests put back at the end
+BOOKMARKS=${XDG_CONFIG_HOME:-$HOME/.config}/gtk-3.0/bookmarks
+XBEL=${XDG_DATA_HOME:-$HOME/.local/share}/recently-used.xbel
+file_uri() { python3 -c 'import sys, urllib.parse; print("file://" + urllib.parse.quote(sys.argv[1]))' "$1"; }
+for f in "$BOOKMARKS" "$XBEL"; do
+    [[ -e $f ]] && mv "$f" "$f.places-test"
+done
+mkdir -p "${BOOKMARKS%/*}" "${XBEL%/*}"
+printf '%s Test bookmark\nsftp://example.com/home Remote bookmark\n' "$(file_uri "$P/Stuff dir")" > "$BOOKMARKS"
+printf '<?xml version="1.0" encoding="UTF-8"?>\n<xbel version="1.0">\n<bookmark href="%s" modified="%s"/>\n</xbel>\n' \
+    "$(file_uri "$P/Stuff dir/marker.txt")" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$XBEL"
+n=$(devlist_count)
+names=$(listing)
+# Trash, once a Delete made it, comes after Recent
+after=0; [[ -d $TRASH/files ]] && after=1
+t=$(row_title $((-2 - after)))
+t2=$(row_title $((-1 - after)))
+r=1
+[[ $n == $((n0 + 1)) && $t == *"..Stuff dir" && $t2 == *"..recent" ]] && grep -q "Test bookmark" <<< "$names" &&
+    ! grep -q "Remote bookmark" <<< "$names" && r=0
+step "a local GTK bookmark is a place before Recent, a remote one is not" $r \
+    "($n rows of $((n0 + 1)), ${t:-?}, last ${t2:-?}; bookmarks listed: $(grep -c 'bookmark' <<< "$names"))"
+r=1; listing | grep -q 'marker\.txt' && r=0
+step "Recent shows a recently used file of the desktop" $r
+rm -f "$BOOKMARKS" "$XBEL"
+for f in "$BOOKMARKS" "$XBEL"; do
+    [[ -e $f.places-test ]] && mv "$f.places-test" "$f"
+done
+n=$(devlist_count)
+r=1; [[ $n == "$n0" ]] && r=0
+step "the bookmark gone: the places of the system again" $r "($n rows)"
+
 goto_dir left "$P"
 # a lister a double click in the device list may have opened goes again
 close_new_listers "$listers_before"

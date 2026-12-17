@@ -33,6 +33,32 @@ BUTTON_COPY="754 92"
 BUTTON_DELETE="754 128"
 BUTTON_MAKEDIR="754 224"
 
+# The Trash of the test HOME, where Delete moves files (Program/linux_trash.c).
+# in_trash <path>: a .trashinfo there names path (percent-encoded, its
+# directory resolved) and its item is in files/. trash_keeps: the file system
+# has the free share DOpus keeps (20%, with a margin), so the thread of the
+# Trash empties nothing. trashed <path>: path is gone into the Trash (or the
+# Trash may have emptied it on a full disk)
+TRASH=${XDG_DATA_HOME:-$HOME/.local/share}/Trash
+in_trash() {
+    local info enc
+    enc=$(python3 -c 'import os, sys, urllib.parse
+d, b = os.path.split(sys.argv[1].rstrip("/"))
+print(urllib.parse.quote(os.path.join(os.path.realpath(d), b)))' "$1")
+    for info in "$TRASH"/info/*.trashinfo; do
+        [[ -f $info ]] && grep -qxF "Path=$enc" "$info" || continue
+        info=${info##*/}
+        [[ -e $TRASH/files/${info%.trashinfo} || -L $TRASH/files/${info%.trashinfo} ]] && return 0
+    done
+    return 1
+}
+trash_keeps() {
+    python3 -c 'import os, sys
+s = os.statvfs(sys.argv[1])
+sys.exit(0 if s.f_bavail >= 0.21 * s.f_blocks else 1)' "$HOME"
+}
+trashed() { [[ ! -e $1 && ! -L $1 ]] && { in_trash "$1" || ! trash_keeps; }; }
+
 # places_count: the number of places DOpus shows (device list) and file
 # requesters list (Volumes): ROOT:, HOME:, RAM Disk: (the runtime puts it on a
 # directory of the host, run-tests.sh: AXRT_RAM_DIR), the existing XDG user
@@ -49,6 +75,23 @@ places_count() {
             [[ $dir == "$home" || ! -d $dir ]] || names+=("$(basename "$dir")")
         done < "$home/.config/user-dirs.dirs"
     fi
+    # the bookmarks of GTK (local, existing directories), Recent, Trash once
+    # a Delete made it, and the locations of GVfs
+    # (Program/linux_places_desktop_host.c, Program/linux_trash_host.c)
+    local bookmarks=${XDG_CONFIG_HOME:-$HOME/.config}/gtk-3.0/bookmarks uri label
+    if [[ -r $bookmarks ]]; then
+        while read -r uri label; do
+            [[ $uri == file://* ]] || continue
+            dir=${uri#file://}
+            dir=$(printf '%b' "${dir//%/\\x}")
+            [[ -d $dir ]] && names+=("${label:-$(basename "$dir")}")
+        done < "$bookmarks"
+    fi
+    names+=(Recent)
+    [[ -d $TRASH/files ]] && names+=(Trash)
+    for dir in "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"/gvfs/*/; do
+        [[ -d $dir ]] && names+=("gvfs:${dir%/}")
+    done
     while read -r _ dir _; do
         [[ $dir =~ ^/(media|run/media|mnt)/ ]] && names+=("$(basename "$(printf '%b' "$dir")")")
     done < /proc/self/mounts
@@ -391,8 +434,32 @@ execute_command() {
     wait_until "$(scaled 20)" no_execute_window
 }
 
-# dopus_cmd <text>: run a DOpus command ("+...") through Execute Command
-dopus_cmd() { execute_command ok "$1"; pause 2.5; }
+# remote_cmd <command>: run a DOpus command as Execute Command runs it,
+# through the channel of other programs (dopus-dialog --send,
+# Library/linux_dialog_remote.c). The active lister stays active, so a
+# device or cache list in it is the source of PrintDir.
+remote_cmd() {
+    "$TEST_WORK/../run/DOpus5/dopus-dialog" --send --command "$1" ||
+        echo "remote_cmd: DOpus did not take $1" >&2
+}
+
+# dopus_cmd <text>: run a DOpus command ("+...") through remote_cmd, other
+# lines through Execute Command. Both open the screen menu first (the right
+# button goes up on its first title, which chooses nothing), as Execute
+# Command does: a lister the command opens without a parent opens where
+# DOpus last saw the pointer (Program/lister.c, lister_init_new()), at the
+# top left with room to grow and not over the button bank. The click of
+# screen_menu clears the selection of desktop icons and leaves no lister
+# active: the command takes the source and destination listers.
+dopus_cmd() {
+    if [[ $1 == +* ]]; then
+        screen_menu 15; xd mouseup 3; pause 0.4
+        remote_cmd "${1#+}"
+    else
+        execute_command ok "$1"
+    fi
+    pause 2.5
+}
 
 # Test banks: load_bank <bank file> <name> <button>... writes a bank of
 # tests/bank.py (one column at the top right, with the window flags of the

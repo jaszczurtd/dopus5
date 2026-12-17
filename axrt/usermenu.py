@@ -13,6 +13,7 @@ LZX packer at all). They become:
   Pack zip          Linux TERMINAL zip -r "<name>.zip" "$@"
   Pack 7z           Linux TERMINAL 7z a "<name>.7z" "$@"
   Pack lha          Linux TERMINAL lha a "<name>.lha" "$@"
+  Checksums         Checksum     (MD5, SHA-1, SHA-256, SHA-512 in a window)
 
 The Linux command runs the line in the source directory with the selected
 files as its arguments ("$@"), so no file name passes through the shell as
@@ -41,6 +42,7 @@ NEW = [
     (b"Pack zip", b"Linux TERMINAL zip -r " + ASK + b'.zip" "$@"', 0),
     (b"Pack 7z", b"Linux TERMINAL 7z a " + ASK + b'.7z" "$@"', 0),
     (b"Pack lha", b"Linux TERMINAL lha a " + ASK + b'.lha" "$@"', 0),
+    (b"Checksums", b"Checksum", 0),
 ]
 INST_COMMAND = 0
 

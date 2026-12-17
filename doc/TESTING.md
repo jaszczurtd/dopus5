@@ -75,8 +75,15 @@ failing GUI step leaves a screenshot in `logs/shots`.
   the path field of a lister (`path-text-host.c`), the check for a new
   version (`update-host.c`), start at login
   (`autostart-host.c`), the Information window
-  (`icon-info-host.c`), the scroll bar skin (`scrollbar-theme.c`) and
-  thumbnails (`thumbnail-queue.c`, `thumbnail-content.c`).
+  (`icon-info-host.c`), the scroll bar skin (`scrollbar-theme.c`),
+  thumbnails (`thumbnail-queue.c`, `thumbnail-content.c`), Today and
+  Yesterday in the date column (`date-host.c`), Select by size and kind
+  (`select-host.c`), the places of GTK bookmarks, GVfs and Recent
+  (`places-desktop-host.c`), the Trash and the free space it keeps
+  (`trash-host.c`), folders and commands from other programs and
+  FileManager1 (`remote-host.c`), checksums (`checksum-host.c`) and the
+  speed, time left and total size of the progress window
+  (`progress-host.c`).
 - **gui**: the GUI tests below, driven with `xdotool` on a fresh run
   directory. At the end `SIGTERM` must make DOpus quit with status 0.
 - **quit**: `gui-quit.sh` leaves three file requesters open and `SIGTERM`
@@ -107,14 +114,14 @@ and add the test that precedes the one you check.
 | `lister-session` | open listers come back after a restart (runs on its own) |
 | `scrollbars` | scroll bars of a GTK theme in the lister borders (starts through `run-dopus`) |
 | `update` | the check for a new version against a fake GitHub: the request, one bubble per release closed after 30 s, a click opening the release page, the ETag and 304 after a restart, an hour between checks, the Environment option (starts DOpus itself) |
-| `scenario` | a second lister, copy with dates, delete, makedir, tar and LHA extraction, the type-ahead field |
-| `replace` | the replace requester and its keys |
+| `scenario` | a second lister, copy with dates, delete, makedir, tar and LHA extraction, archives with a password, the type-ahead field |
+| `replace` | the replace requester and its keys, Keep Both, Replace If Newer, Pause and Resume in the progress window |
 | `dialog` | requesters as GTK dialogs over their lister |
 | `rename` | renaming with and without the `.info` file |
 | `stress` | scrolling 400 files, a lister moved over another |
 | `mimeicons` | previews and theme icons in icon listers |
 | `copy-stress` | a background copy of 968 files while shell commands change both directories |
-| `devlist` | the device list shows the places of a Linux file manager |
+| `devlist` | the device list shows the places of a Linux file manager and the capacity of volumes |
 | `open` | double-click, Open With, Copy Path, the path field with Linux paths (`/`, `~`, `..`, history), Wine, pop-up menus above a panel |
 | `ramdisk` | `RAM Disk:` as a host directory shared with Linux programs |
 | `desktop` | the XDG desktop directory on the DOpus desktop |
@@ -129,19 +136,23 @@ and add the test that precedes the one you check.
 | `resize` | the size gadget and the size in the title |
 | `wrap` | long names broken into rows |
 | `longnames` | Linux names beyond 107 characters |
-| `hidden` | hidden files and their opacity |
+| `hidden` | hidden files and their opacity, Ctrl+H and `Set HIDDEN` |
+| `select` | Select by size and kind, Today, Yesterday and Tomorrow in the date column, Back and Forward of a lister |
+| `checksum` | the Checksums window: the sums, Compare and Copy |
+| `trash` | Delete into the Trash, its `.trashinfo`, `RAM Disk:` and the option for permanent deletes, the Trash in the device list |
+| `remote` | folders, files and commands from `run-dopus` and `gio launch`, Open folders of other programs, FileManager1 |
 | `sort` | folders kept A to Z while the files sort by date, also after a reread, a new entry and in the List Format editor |
 | `colours` | colours of files: set and cleared on one and several files, after a reread, a restart, Rename, Move and Delete, in a second lister and from the pop-up menu |
 | `info` | Get sizes and the Information dialog, the space of a disk as a pie |
 | `shell` | shell lines made from AmigaDOS instructions |
 | `shell-batches` | selections split over several shell commands |
 | `filereq` | the GTK file chooser |
-| `drag` | drag and drop with Linux programs (`tests/xdnd-peer.c`) |
+| `drag` | drag and drop with Linux programs (`tests/xdnd-peer.c`), folders of another lister opened by a resting drag |
 | `hotkey` | a global hotkey while another program has the focus |
 | `dialog-input` | keys and text in the GTK helper, values shown as text, the disk pie, the name of a disk through UDisks2 |
 | `windows` | listers among other X11 windows (only with `--wm`) |
 | `frames` | window frames of the desktop (only with `--wm`) |
-| `places` | the Device List editor |
+| `places` | the Device List editor, GTK bookmarks and Recent |
 | `environment` | the GTK Environment editor, Terminal page, colours and fonts switch |
 | `banks` | the GTK editors of banks and file types |
 | `ftp` | the FTP bank and its GTK windows |

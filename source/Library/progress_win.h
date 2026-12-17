@@ -87,6 +87,7 @@ typedef struct _ProgressWindow
 	TimerHandle *pw_UpdateTimer;
 	BOOL pw_HostDirty, pw_HostFailed, pw_HostShown;
 	UWORD pw_HostTicks;	 // Updates since the helper started, until it shows its window
+	UQUAD pw_Bytes, pw_BytesTotal;	// Bytes of the whole operation: done, all (0 unknown)
 #endif
 } ProgressWindow;
 
@@ -97,6 +98,9 @@ typedef struct _ProgressWindow
 #define PWF_ALL (PWF_FILENAME | PWF_FILESIZE | PWF_INFO | PWF_GRAPH)
 
 #define PWF_ABORTED (1 << 16)
+#ifdef DOPUS_AXRT
+	#define PWF_PAUSED (1 << 17)  // The user paused the operation (Pause of the window of the desktop)
+#endif
 
 #define PROGRESS_SET 1000
 #define PROGRESS_GET 1001

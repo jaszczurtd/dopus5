@@ -40,6 +40,9 @@ enum {
 	SET_NOTIFY,
 	SET_LABEL_COLOUR,
 	SET_DUAL,
+#ifdef DOPUS_AXRT
+	SET_HIDDEN,
+#endif
 };
 
 enum {
@@ -63,6 +66,9 @@ char *set_keys[] = {"output",
 					"notify",
 					"labelcolour",
 					"dual",
+#ifdef DOPUS_AXRT
+					"hidden",
+#endif
 					0};
 
 extern char *labelcol_keys[];
@@ -85,6 +91,13 @@ DOPUS_FUNC(function_set)
 		set = SET_DUAL;
 		args = set_args + 5;
 	}
+#ifdef DOPUS_AXRT
+	else if (strnicmp(set_args, "hidden=", 7) == 0)
+	{
+		set = SET_HIDDEN;
+		args = set_args + 7;
+	}
+#endif
 	else if ((set = rexx_match_keyword(&args, set_keys, 0)) == -1)
 		return 0;
 
@@ -346,6 +359,24 @@ DOPUS_FUNC(function_set)
 			IPC_Command(lister->ipc, LISTER_DUAL, mode, 0, 0, 0);
 		}
 		break;
+
+#ifdef DOPUS_AXRT
+	// Hidden files and folders in every lister: "Set HIDDEN on|off|toggle",
+	// toggle without a word
+	case SET_HIDDEN: {
+		short val;
+
+		rexx_skip_space(&args);
+		if (*args == '=')
+		{
+			++args;
+			rexx_skip_space(&args);
+		}
+		val = rexx_match_keyword(&args, dual_mode_keys, 0);
+		environment_set_show_hidden((val == 0 || val == 3) ? 0 : (val == 1 || val == 4) ? 1 : -1);
+	}
+	break;
+#endif
 	}
 
 	// Resort?

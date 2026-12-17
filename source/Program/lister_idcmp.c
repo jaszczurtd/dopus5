@@ -27,6 +27,9 @@ For more information on Directory Opus for Windows please see:
 
 #include "dopus.h"
 #ifdef DOPUS_AXRT
+	#include "linux_lister_nav.h"
+#endif
+#ifdef DOPUS_AXRT
 	#include "linux_path_text_host.h"
 #endif
 
@@ -419,6 +422,31 @@ void lister_process_msg(Lister *lister, struct IntuiMessage *msg)
 
 			// Convert from rawkey
 			ConvertRawKey(msg->Code, msg->Qualifier, &key);
+
+#ifdef DOPUS_AXRT
+			// Ctrl+H shows or hides hidden files and folders, as in the file
+			// managers of Linux, when no key of the user has it (Set HIDDEN);
+			// once a press: not on its release, nor on a repeat
+			if (QualValid(msg->Qualifier) == IEQUALIFIER_CONTROL && !(msg->Code & IECODE_UP_PREFIX) &&
+				!(msg->Qualifier & IEQUALIFIER_REPEAT))
+			{
+				char plain = 0;
+
+				if (ConvertRawKey(msg->Code, 0, &plain) && (plain == 'h' || plain == 'H'))
+				{
+					environment_set_show_hidden(-1);
+					break;
+				}
+			}
+
+			// Alt+Left and Alt+Right: Back and Forward
+			if ((msg->Code == CURSORLEFT || msg->Code == CURSORRIGHT) && (QualValid(msg->Qualifier) & IEQUAL_ANYALT) &&
+				!(QualValid(msg->Qualifier) & ~IEQUAL_ANYALT) && !(msg->Qualifier & IEQUALIFIER_REPEAT))
+			{
+				lister_nav_go(lister, (msg->Code == CURSORLEFT) ? -1 : 1);
+				break;
+			}
+#endif
 
 			// Amiga key down?
 			if (msg->Qualifier & IEQUAL_ANYAMIGA)

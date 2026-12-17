@@ -105,8 +105,7 @@ static struct
 	int count;
 	GVariant *pixmaps; /* IconPixmap */
 	guint input;	   /* the watch of the input */
-	char line[32];	   /* the line of the input so far */
-	size_t used;
+	struct DialogInputLine line;
 } tray;
 
 /******************************** The icon ********************************/
@@ -461,31 +460,46 @@ static void name_lost(GDBusConnection *bus, const char *name, gpointer unused)
 	g_main_loop_quit(tray.loop);
 }
 
-/* The input from DOpus: "quit", or its end */
-static gboolean on_input(gint fd, GIOCondition condition, gpointer unused)
+gboolean dialog_input_lines(int fd,
+							struct DialogInputLine *line,
+							gboolean (*take)(const char *text, void *data),
+							void *data)
 {
-	gboolean quit = FALSE;
 	char buf[64];
 	ssize_t got = read(fd, buf, sizeof(buf));
 
-	(void)condition, (void)unused;
 	if (got < 0 && (errno == EINTR || errno == EAGAIN))
-		return G_SOURCE_CONTINUE;
-	for (ssize_t i = 0; i < got && !quit; ++i)
+		return TRUE;
+	for (ssize_t i = 0; i < got; ++i)
 	{
 		if (buf[i] != '\n')
 		{
-			if (tray.used < sizeof(tray.line) - 1)
-				tray.line[tray.used++] = buf[i];
+			if (line->used < sizeof(line->text) - 1)
+				line->text[line->used++] = buf[i];
 			continue;
 		}
-		tray.line[tray.used] = 0;
-		quit = !strcmp(tray.line, "quit");
-		if (!strncmp(tray.line, "update-check ", 13))
-			dialog_update_switch(atoi(tray.line + 13) != 0);
-		tray.used = 0;
+		line->text[line->used] = 0;
+		line->used = 0;
+		if (!take(line->text, data))
+			return FALSE;
 	}
-	if (got > 0 && !quit)
+	return got > 0;
+}
+
+/* A line from DOpus: "update-check 0|1", or "quit" (FALSE) */
+static gboolean take_line(const char *text, void *unused)
+{
+	(void)unused;
+	if (!strncmp(text, "update-check ", 13))
+		dialog_update_switch(atoi(text + 13) != 0);
+	return strcmp(text, "quit") != 0;
+}
+
+/* The input from DOpus, up to "quit" or its end */
+static gboolean on_input(gint fd, GIOCondition condition, gpointer unused)
+{
+	(void)condition, (void)unused;
+	if (dialog_input_lines(fd, &tray.line, take_line, NULL))
 		return G_SOURCE_CONTINUE;
 	tray.input = 0;
 	g_main_loop_quit(tray.loop);

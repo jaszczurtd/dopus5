@@ -21,8 +21,21 @@ The port is a work in progress. The lists below describe its current state.
   `ROOT (/)` in lister titles and the device list, and `HOME:` is the home
   directory. The device list and the desktop also show the XDG user
   directories, mounted media and the RAM Disk.
+- The device list also shows GTK bookmarks, the locations of GVfs, the
+  files used recently and the Trash, and the capacity of each volume.
 - The path field of a lister shows Linux paths such as `/mnt/nas` and
-  takes them typed, with `~` for the home directory.
+  takes them typed, with `~` for the home directory. Alt+Left and Alt+Right
+  go back and forward through the directories a lister showed, and Ctrl+H
+  shows or hides hidden files.
+- Delete moves files into the Trash of the desktop, which Linux Opus
+  empties from its oldest items while the file system has less than 20%
+  free.
+- Copy offers Keep Both and Replace If Newer when names clash, and its
+  progress window shows the speed and the time left and can pause.
+- Files dragged over a folder of another lister open it after a moment, so
+  one drag reaches a directory a few levels down.
+- Other programs open folders in Linux Opus: `linux-opus <folder>`, the
+  desktop's program for folders and `org.freedesktop.FileManager1`.
 - With **Always sort folders by name** in the List Format editor, folders
   stay in A to Z order while the files sort by date, size or another
   column. Colours given to files and folders with **Set Colour...** stay
@@ -63,7 +76,9 @@ The port is a work in progress. The lists below describe its current state.
 - Over the windows of Linux Opus the mouse pointer is the cursor of the
   desktop, as over any other window.
 - XAD archives open in listers through xadopus, for browsing and
-  extraction.
+  extraction, also encrypted ZIP, 7z and RAR archives after a password.
+- Checksums shows the MD5, SHA-1, SHA-256 and SHA-512 sums of files and
+  finds the file that has a pasted sum.
 - Text on the clipboard of AxRT programs is shared between them and with
   the X11 clipboard.
 - With Wine installed, a double-click on a Windows program starts it in
@@ -79,6 +94,8 @@ The port is a work in progress. The lists below describe its current state.
 - Hotkeys without Control, Alt or Amiga, and the default pop-up key, work
   only while Linux Opus has the focus.
 - The type-ahead field of a lister shows its frame but not the typed text.
+- Files dragged from a Linux program do not open folders of a lister on
+  the way; they go where you drop them.
 - ARexx is outside the scope of the port and has not been tested.
 - The protection bits a lister shows (`rwed`) are the owner's permissions
   of the Linux file, not the permissions of the current user.

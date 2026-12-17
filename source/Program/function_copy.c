@@ -26,6 +26,12 @@ For more information on Directory Opus for Windows please see:
 #include "dopus.h"
 #ifdef DOPUS_AXRT
 	#include "linux_file_colours.h"
+	#include "linux_launch.h"
+	#include "linux_size_host.h"
+
+	// SOFT/S of MakeLink and MakeLinkAs: a symbolic link to the host path
+	#define MAKELINK_SOFT 3
+	#define MAKELINKAS_SOFT 4
 #endif
 
 #define COPY_INITIAL_BUFFER 8192
@@ -106,6 +112,65 @@ typedef struct
 void copy_icon_position(FunctionHandle *handle, char *name, struct DiskObject *icon);
 
 // COPY, etc internal function
+// A hard link to the locked source, or (soft) a symbolic link; FALSE with
+// IoErr() on failure
+static BOOL copy_make_link(char *dest_file, BPTR lock, char *source_file, BOOL soft)
+{
+#ifdef DOPUS_AXRT
+	// The link holds the host path of the source: the runtime writes a path
+	// without a volume as it is
+	if (soft)
+	{
+		char *host;
+		BOOL ok = FALSE;
+
+		if (!(host = AllocVec(1024, MEMF_CLEAR)))
+		{
+			SetIoErr(ERROR_NO_FREE_STORE);
+			return FALSE;
+		}
+		if (!linux_host_name(source_file, host, 1024))
+			SetIoErr(ERROR_OBJECT_NOT_FOUND);
+		else
+			ok = MakeLink(dest_file, (SIPTR)host, TRUE) != 0;
+		FreeVec(host);
+		return ok;
+	}
+#else
+	(void)source_file;
+	(void)soft;
+#endif
+	return MakeLink(dest_file, (SIPTR)lock, FALSE) != 0;
+}
+
+#ifdef DOPUS_AXRT
+// The bytes Copy will read, for the progress window: 0 when they stay
+// unknown (a source on a network file system, or a tree of more than
+// 200000 entries)
+static UQUAD copy_total_bytes(FunctionHandle *handle)
+{
+	FunctionEntry *entry;
+	unsigned long long total = 0;
+	unsigned long left = 200000;
+	char *host;
+
+	if (!(host = AllocVec(DOPUS_PATH_SIZE, MEMF_ANY)))
+		return 0;
+	for (entry = (FunctionEntry *)handle->entry_list.lh_Head; entry->node.mln_Succ;
+		 entry = (FunctionEntry *)entry->node.mln_Succ)
+	{
+		if (!function_build_source(handle, entry, handle->work_buffer) ||
+			!linux_host_name(handle->work_buffer, host, DOPUS_PATH_SIZE) || !sizehost_add(host, &total, &left))
+		{
+			total = 0;
+			break;
+		}
+	}
+	FreeVec(host);
+	return total;
+}
+#endif
+
 DOPUS_FUNC(function_copy)
 {
 	FunctionEntry *entry;
@@ -115,6 +180,7 @@ DOPUS_FUNC(function_copy)
 	char *old_name = 0, *old_name_edit, *new_name, *new_name_edit;
 	char *password = 0, *password_buf;
 	BOOL move_flag = 0, rename_flag = 0, link_flag = 0, no_move_rename = 0, source_same = 0, dragdrop = 0;
+	BOOL soft_link = 0;
 	BOOL change_info = 0;
 	ULONG copy_flags, side;
 #ifdef USE_64BIT
@@ -302,6 +368,13 @@ DOPUS_FUNC(function_copy)
 		if (instruction->funcargs->FA_Arguments[arg])
 			data->confirm_each = COPYF_DELETE_ALL | COPYF_UNPROTECT_ALL;
 
+#ifdef DOPUS_AXRT
+		// Symbolic links?
+		if (function == FUNC_MAKELINK || function == FUNC_MAKELINKAS)
+			soft_link =
+				instruction->funcargs->FA_Arguments[(function == FUNC_MAKELINK) ? MAKELINK_SOFT : MAKELINKAS_SOFT] != 0;
+#endif
+
 		// Copy?
 		if (function == FUNC_COPY)
 		{
@@ -339,6 +412,18 @@ DOPUS_FUNC(function_copy)
 
 	// Build info string
 	function_build_info(handle, 0, 0, 3);
+
+#ifdef DOPUS_AXRT
+	// The bytes to copy, to each destination: the progress window shows the
+	// time left. Copy only: moves and links write no bytes as a rule.
+	if ((function == FUNC_COPY || function == FUNC_COPYAS || function == FUNC_CLONE) && !move_flag)
+	{
+		UQUAD total = copy_total_bytes(handle);
+
+		if (total)
+			function_progress_bytes_total(handle, handle->bytes_done + total * (dest_count ? dest_count : 1));
+	}
+#endif
 
 	// Go through entries
 	while ((entry = function_get_entry(handle)))
@@ -918,7 +1003,7 @@ DOPUS_FUNC(function_copy)
 								}
 
 								// Try to make link
-								if (lock && !(MakeLink(dest_file, (SIPTR)lock, FALSE)))
+								if (lock && !(copy_make_link(dest_file, lock, source_file, soft_link)))
 									error = IoErr();
 
 								// Successful?
@@ -1652,6 +1737,10 @@ int function_copy_file(struct FileInfoBlock *s_info,
 
 					// Subtract from remaining size
 					file_size -= write_size;
+#ifdef DOPUS_AXRT
+					// The bytes of the whole operation
+					handle->bytes_done += write_size;
+#endif
 
 					// Add to total
 					//					total_size+=write_size;

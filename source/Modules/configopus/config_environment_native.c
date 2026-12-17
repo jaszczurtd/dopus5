@@ -319,6 +319,7 @@ static const struct EnvField env_fields[] = {
 	CHECK(MSG_SETTINGS_SUB_DELETE, MSG_SETTINGS_COMMENCING_DELETE, settings.delete_flags, DELETE_ASK),
 	CHECK(MSG_SETTINGS_SUB_DELETE, MSG_SETTINGS_DELETING_FILES, settings.delete_flags, DELETE_FILES),
 	CHECK(MSG_SETTINGS_SUB_DELETE, MSG_SETTINGS_DELETING_DIRS, settings.delete_flags, DELETE_DIRS),
+	INVERTED(MSG_SETTINGS_SUB_DELETE, MSG_LINUX_DELETE_TRASH, settings.delete_flags, DELETE_PERMANENT),
 
 	NUMBER(MSG_SETTINGS_SUB_DIRECTORIES, MSG_SETTINGS_CACHING_MAX_BUFFERS, settings.max_buffer_count, 0, 9999),
 	CHECK(MSG_SETTINGS_SUB_DIRECTORIES, MSG_SETTINGS_DISABLE_CACHING, settings.dir_flags, DIRFLAGS_DISABLE_CACHING),
@@ -485,7 +486,7 @@ struct EnvForm
 	char work[DOPUS_PATH_SIZE];
 };
 
-enum EnvEditKind { ENV_DRIVE_HIDDEN, ENV_SOUND_FILE, ENV_SOUND_VOLUME, ENV_AUTOSTART, ENV_UPDATE_CHECK };
+enum EnvEditKind { ENV_DRIVE_HIDDEN, ENV_SOUND_FILE, ENV_SOUND_VOLUME, ENV_AUTOSTART, ENV_UPDATE_CHECK, ENV_FOLDERS };
 
 struct EnvEdit
 {
@@ -495,7 +496,7 @@ struct EnvEdit
 	{
 		Att_Node *drive;
 		Cfg_SoundEntry *sound;
-		int *autostart;
+		int *state;	 // start at login, the program for folders
 		ULONG *env_flags;
 	} target;
 	BOOL changed;
@@ -513,8 +514,8 @@ static unsigned int prepare_extras(config_env_data *data, struct EnvEdit *edits)
 	unsigned int count = 0;
 	// The Startup page comes last, on a page of its own (the dialog keeps
 	// the fields of a page together): its fields keep their place
-	const BOOL autostart = data->autostart_initial >= 0;
-	const unsigned int limit = EXTRA_FIELDS_MAX - autostart - 1;
+	const BOOL autostart = data->autostart_initial >= 0, folders = data->folders_initial >= 0;
+	const unsigned int limit = EXTRA_FIELDS_MAX - autostart - folders - 1;
 	const char *sounds = GetString(locale, MSG_SETTINGS_SUB_SOUNDLIST);
 	for (Cfg_SoundEntry *sound = (Cfg_SoundEntry *)data->sound_list.mlh_Head;
 		 sound->dse_Node.ln_Succ && count + 2 <= limit;
@@ -545,7 +546,12 @@ static unsigned int prepare_extras(config_env_data *data, struct EnvEdit *edits)
 		edits[count++] = (struct EnvEdit){.kind = ENV_AUTOSTART,
 										  .page = GetString(locale, MSG_LINUX_STARTUP),
 										  .label = GetString(locale, MSG_LINUX_AUTOSTART),
-										  .target.autostart = &data->autostart_state};
+										  .target.state = &data->autostart_state};
+	if (folders)
+		edits[count++] = (struct EnvEdit){.kind = ENV_FOLDERS,
+										  .page = GetString(locale, MSG_LINUX_STARTUP),
+										  .label = GetString(locale, MSG_LINUX_FOLDERS),
+										  .target.state = &data->folders_state};
 	// The check for a new version (Program/linux_tray.c), on until turned off
 	edits[count++] = (struct EnvEdit){.kind = ENV_UPDATE_CHECK,
 									  .page = GetString(locale, MSG_LINUX_STARTUP),
@@ -559,13 +565,13 @@ static void add_extra_field(struct EnvForm *form, unsigned int i, const struct E
 	char *label = form->labels[i];
 	struct DialogField *field = &form->fields[i];
 	*field = (struct DialogField){.page = edit->page, .label = label};
-	if (edit->kind == ENV_AUTOSTART || edit->kind == ENV_UPDATE_CHECK)
+	if (edit->kind == ENV_AUTOSTART || edit->kind == ENV_FOLDERS || edit->kind == ENV_UPDATE_CHECK)
 	{
 		stccpy(label, edit->label, sizeof(form->labels[i]));
 		field->kind = DIALOG_FIELD_CHECK;
 		field->maximum = 1;
-		field->number = edit->kind == ENV_AUTOSTART ? *edit->target.autostart != 0
-													: !(*edit->target.env_flags & ENVF_LINUX_NO_UPDATE_CHECK);
+		field->number = edit->kind == ENV_UPDATE_CHECK ? !(*edit->target.env_flags & ENVF_LINUX_NO_UPDATE_CHECK)
+													   : *edit->target.state != 0;
 	}
 	else if (edit->kind == ENV_DRIVE_HIDDEN)
 	{
@@ -603,10 +609,7 @@ static BOOL read_extra(struct EnvEdit *edit, const char *value)
 	{
 		char *end;
 		long number = strtol(value, &end, 10);
-		if (!*value || *end || number < 0 ||
-			number > (edit->kind == ENV_DRIVE_HIDDEN || edit->kind == ENV_AUTOSTART || edit->kind == ENV_UPDATE_CHECK
-						  ? 1
-						  : 64))
+		if (!*value || *end || number < 0 || number > (edit->kind == ENV_SOUND_VOLUME ? 64 : 1))
 			return FALSE;
 		edit->number = number;
 	}
@@ -621,9 +624,9 @@ static void apply_extras(const struct EnvEdit *edits, unsigned int count)
 		const struct EnvEdit *edit = &edits[i];
 		if (!edit->changed)
 			continue;
-		if (edit->kind == ENV_AUTOSTART)
+		if (edit->kind == ENV_AUTOSTART || edit->kind == ENV_FOLDERS)
 		{
-			*edit->target.autostart = edit->number;
+			*edit->target.state = edit->number;
 			continue;
 		}
 		if (edit->kind == ENV_UPDATE_CHECK)

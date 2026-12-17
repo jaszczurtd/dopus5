@@ -36,6 +36,8 @@ For more information on Directory Opus for Windows please see:
 	#include "linux_session_host.h"
 	#include "linux_file_colours.h"
 	#include "linux_tray.h"
+	#include "linux_remote.h"
+	#include "linux_trash.h"
 	#include <dopus/lister_priority.h>
 #endif
 #include "eliza.h"
@@ -147,6 +149,7 @@ int main(int argc, char **argv)
 	PROG(16);  // Startup final miscellaneous steps
 #ifdef DOPUS_AXRT
 	tray_init();  // The icon in the tray of the desktop
+	remote_init();	// Folders and commands from other programs
 #endif
 
 	// Run main event loop
@@ -626,6 +629,10 @@ void startup_init_gui()
 	GUI->select_data.compare = 0;
 	GUI->select_data.compare_match = SELECT_MATCH_IGNORE;
 	GUI->select_data.include = SELECT_INCLUDE;
+#ifdef DOPUS_AXRT
+	GUI->select_data.size_match = SELECT_MATCH_IGNORE;
+	GUI->select_data.kind_match = SELECT_MATCH_IGNORE;
+#endif
 
 	// Get decimal separator
 	GUI->decimal_sep = (locale.li_Locale) ? locale.li_Locale->loc_GroupSeparator[0] : ',';
@@ -1335,6 +1342,8 @@ void startup_init_notification()
 	// device lists of the listers of the environment that came first
 	places_refresh_device_lists();
 	mime_icons_init();
+	// The Trash keeps TRASH_MIN_FREE of its file systems free
+	linux_trash_start();
 #endif
 
 	GUI->filetype_notify = start_file_notify("DOpus5:Filetypes", NOTIFY_FILETYPES_CHANGED, GUI->appmsg_port);
