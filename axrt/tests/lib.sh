@@ -478,6 +478,16 @@ right_lister() {
     lister_window right > /dev/null
 }
 
+# make_source <lister window>: that lister the source (a click in its name
+# field)
+make_source() {
+    # WINDOW comes from window_shell, SCREEN stays unused
+    # shellcheck disable=SC2034
+    local WINDOW X Y WIDTH HEIGHT SCREEN
+    eval "$(window_shell "$1")" || return 1
+    xd mousemove $((X + 150)) $((Y + 39)) click 1; pause 0.6
+}
+
 # activate_lister <left|right>: a click on the lister's title bar; the
 # functions of a bank then take it as the source
 activate_lister() {

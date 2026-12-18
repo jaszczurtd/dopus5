@@ -112,25 +112,30 @@ if execute_command ok "+Delete \"$(aros_path "$D/list/shortcut")\" QUIET"; then
 fi
 step "Delete by path moves the directory link into the Trash and preserves its target" $r
 
-# The file system returns a colon in this Linux name literally. The scan of
-# Delete PERMANENT must report the unusable component and leave the next
-# selected file alone.
-mkdir -p "$D/colon/bad"
-printf 'literal\n' > "$D/colon/bad/photo:edited.txt"
-printf 'next\n' > "$D/colon/next.txt"
+# A colon in a Linux name is U+F03A for AmigaDOS: Delete PERMANENT deletes
+# the drawer with such a child (Proceed for the selection and for the
+# non-empty drawer) and the next selected file (its own Delete button)
+colon_tree() {
+    mkdir -p "$D/colon/bad"
+    printf 'literal\n' > "$D/colon/bad/photo:edited.txt"
+    printf 'next\n' > "$D/colon/next.txt"
+}
+colon_gone() { [[ ! -e $D/colon/bad && ! -e $D/colon/next.txt ]]; }
+colon_tree
 r=1
 if goto_dir left "$D/colon"; then
     click "$BUTTON_ALL"
     dopus_cmd "+Delete PERMANENT"
-    answer_dialog p && answer_dialog p && wait_until "$(scaled 8)" no_dialog &&
-        wait_screen "$(scaled 8)" 1 && no_dialog && [[ -f $D/colon/bad/photo:edited.txt && -f $D/colon/next.txt ]] && r=0
+    answer_dialog p && answer_dialog p && answer_dialog d && wait_until "$(scaled 8)" colon_gone &&
+        wait_until "$(scaled 8)" no_dialog && r=0
 fi
-step "an unrepresentable child name stops the Delete PERMANENT operation" $r
+step "Delete PERMANENT deletes a drawer with a child name with ':'" $r
 if ! no_dialog; then
     xd key Escape
     wait_until "$(scaled 8)" no_dialog
 fi
 # The Trash takes the drawer whole: nothing below it is read
+colon_tree
 r=1
 if goto_dir left "$D/colon"; then
     click "$BUTTON_ALL"

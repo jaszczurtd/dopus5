@@ -1,4 +1,5 @@
-/* AxRT graphics UTF-8 uses byte offsets and paints complete glyphs. */
+/* AxRT graphics UTF-8 uses byte offsets and paints complete glyphs; U+F03A
+   (a ':' of a Linux name) is drawn as ':'. */
 #include <graphics/utf8text.h>
 #include <intuition/intuition.h>
 #include <proto/diskfont.h>
@@ -106,6 +107,14 @@ int main(void)
 			   (unsigned long)after);
 		status |= !(tail == 2 && after == 1);
 		status |= !same_glyphs(rp, "Szkolenie techniczne", "Szkolenie techniczne - część", 20, x, y + 20);
+		// U+F03A, a ':' of a Linux name (<dos/hostnames.h>), is drawn as ':'
+		status |= !same_glyphs(rp,
+							   "a:b",
+							   "a\xef\x80\xba"
+							   "b",
+							   5,
+							   x + 300,
+							   y + 20);
 
 		const char *desktop_size = getenv("UTF8_DESKTOP_SIZE");
 		if (desktop_size)
@@ -124,6 +133,13 @@ int main(void)
 				status |= !underscore;
 				status |= !same_glyphs(rp, "Szkolenie techniczne", "Szkolenie techniczne - część", 20, x, y + 55);
 				status |= !same_glyphs(rp, "cz\352\266\346", "część", 8, x, y + 110);
+				status |= !same_glyphs(rp,
+									   "a:b",
+									   "a\xef\x80\xba"
+									   "b",
+									   5,
+									   x + 300,
+									   y + 55);
 				SetFont(rp, font);
 				CloseFont(desktop_font);
 			}

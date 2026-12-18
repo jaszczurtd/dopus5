@@ -5,7 +5,8 @@
 # such buttons: the codes put in host paths and names quoted for the shell
 # (names with characters of the shell stay as they are, nothing runs from
 # them, also within $(...) or backquotes in "..."; "./" before a leading
-# "-"), a soft link is the link, {s} and {d} directories, {o-} a name
+# "-"; a ':' of a Linux name stays ':', also in names copied to the
+# clipboard), a soft link is the link, {s} and {d} directories, {o-} a name
 # without its suffix, and a line too long for the maximum line length runs
 # nothing; the flags
 # of the function choose the directory (CD destination), a terminal (output
@@ -20,7 +21,7 @@ D=$W/dest
 TERM_OUT=$TEST_WORK/x-terminal-emulator.out
 rm -rf "$W"; mkdir -p "$S" "$D"; rm -f "$TERM_OUT"
 # shellcheck disable=SC2016 # names with characters of the shell, literally
-for n in '!;touch pwned.txt' '$(touch pwned).txt' '-dash.txt' 'a b.txt' "q'uote.txt"; do echo x > "$S/$n"; done
+for n in '!;touch pwned.txt' '$(touch pwned).txt' '-dash.txt' 'a b.txt' 'c:olon.txt' "q'uote.txt"; do echo x > "$S/$n"; done
 echo x > "$D/target.txt"; ln -s "$D/target.txt" "$S/zlink"
 nothing_ran() { [[ -z $(find "$W" -name 'pwned*') ]]; }
 LONG=$(printf 'x%.0s' $(seq 1 560))
@@ -78,7 +79,7 @@ press() {
 
 press 0
 got() { [[ -s $1 ]]; }
-want="<!;touch pwned.txt><\$(touch pwned).txt><./-dash.txt><a b.txt><q'uote.txt><zlink>"
+want="<!;touch pwned.txt><\$(touch pwned).txt><./-dash.txt><a b.txt><c:olon.txt><q'uote.txt><zlink>"
 r=1; wait_until "$(scaled 10)" got "$S/args.txt" && [[ $(cat "$S/args.txt") == "$want" ]] && nothing_ran && r=0
 step "{O} gives the selected names, quoted for the shell" $r "($(cat "$S/args.txt" 2>/dev/null))"
 
@@ -103,6 +104,18 @@ press 5
 r=1; wait_until "$(scaled 10)" got "$S/links.txt" && grep -qF "<$S/zlink>" "$S/links.txt" &&
     ! grep -qF "target.txt" "$S/links.txt" && r=0
 step "a soft link goes in as the link, not as its target" $r "($(cat "$S/links.txt" 2>/dev/null))"
+r=1; grep -qF "<$S/c:olon.txt>" "$S/links.txt" && r=0
+step "a host path of a name with ':' keeps the ':'" $r "($(cat "$S/links.txt" 2>/dev/null))"
+
+# Shift with Right Amiga (the right Windows key) and C: the names of the
+# selected entries go to the clipboard, which Linux programs get with ':'
+clip_has() { timeout 3 "$CLIPBOARD_PEER" read | grep -qxF "$1"; }
+activate_lister left
+click "$BUTTON_ALL"; pause 1
+xd key shift+Super_R+c
+r=1; wait_until "$(scaled 10)" clip_has 'c:olon.txt' && r=0
+step "names copied to the clipboard keep the ':' of a Linux name" $r \
+    "($(timeout 3 "$CLIPBOARD_PEER" read 2>/dev/null | tr '\n' ' '))"
 
 # A line longer than the maximum line length: nothing runs (the name went
 # in before, the end of the line was left out)

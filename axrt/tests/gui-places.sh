@@ -5,7 +5,8 @@
 # Without a list of its own the device list shows the places of the system
 # in their order, HOME first (not sorted by name). A place added on the page
 # (a name and a directory, typed with "//" and "." the editor cleans up)
-# appears after Use, and entering it shows its directory; moved up, it comes
+# appears after Use, and entering it shows its directory, also for a
+# directory with ':' in its name, as GVfs names its locations; moved up, it comes
 # before the place above it; HOME removed goes from the list. Save writes the
 # list (PLCE chunks, the directory in the home directory on HOME:), Defaults
 # puts the system layout back, and LoadEnvironment of the saved environment
@@ -164,6 +165,23 @@ step "a place added on the Device List page and Use: last in the device list" $r
     "($n rows, last ${t:-?})"
 r=1; listing | grep -q 'marker\.txt' && r=0
 step "entering the new place shows its directory" $r
+
+# A place in a directory with ':' in its name, as GVfs names its locations
+# (AmigaDOS has the ':' as U+F03A): last in the device list, its title
+# with ':', entering it shows its directory; removed again
+mkdir -p "$P/sftp:host=a.example"; echo m > "$P/sftp:host=a.example/colon-marker.txt"
+r=1
+places_page && add_place ColonPlace "$P/sftp:host=a.example" && close_editor alt+u && r=0
+t=$(row_title -1)
+[[ $t == *"..sftp:host=a.example" ]] || r=1
+step "a place in a directory with ':' in its name: last in the device list" $r "(last ${t:-?})"
+r=1; listing | grep -q 'colon-marker\.txt' && r=0
+step "entering that place shows its directory" $r
+r=1
+places_page && place_row End && xd key alt+r && pause 0.5 && close_editor alt+u && r=0
+t=$(row_title -1)
+[[ $t == *"..Stuff dir" ]] || r=1
+step "that place removed: the place before it is last again" $r "(last ${t:-?})"
 
 r=1
 places_page && place_row End && xd key alt+v && pause 0.5 && close_editor alt+u && r=0

@@ -40,15 +40,27 @@ modify it under the terms of the AROS Public License version 1.1.
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <unistd.h>
+#include <dos/hostnames.h>
 #include "linux_dialog_host.h"
 #include "linux_host_env.h"
 #include "linux_filechooser_protocol.h"
+
+/* A changed answer of a form field: as it is, or with the ':' of Linux names
+   back as U+F03A (<dos/hostnames.h>; the helper shows them as ':') after
+   the value of ':' it keeps */
+enum {
+	ANSWER_TEXT,   // as it is
+	ANSWER_PATH,   // "VOLUME:path" (file, directory, path list)
+	ANSWER_PLACE,  // "NAME:VOLUME:path" (place list)
+};
 
 struct DialogHost
 {
 	pid_t pid;
 	int fd;							  // DOpus's end of the socket
 	size_t used;					  // bytes in buf
+	unsigned char answers[DIALOG_FORM_FIELDS_MAX];	// ANSWER_* of each form field
+	char *given[DIALOG_FORM_FIELDS_MAX];			// a text of a form field with U+F03A, as DOpus gave it
 	char buf[CHOOSER_PATH_HEX + 16];  // start of the next line from the helper
 };
 
@@ -90,15 +102,29 @@ static void text_add(Text *t, const char *s, size_t n)
 	t->data[t->len] = 0;
 }
 
+/* Text for the helper, a program of Linux: each U+F03A (a ':' of a Linux
+   name, <dos/hostnames.h>) as ':'. Text itself or *copy (to free) */
+static const char *text_shown(const char *text, char **copy)
+{
+	*copy = NULL;
+	if (!text || !strstr(text, HOSTNAME_COLON_UTF8) || !(*copy = strdup(text)))
+		return text;
+	HostNameFromAmiga(*copy);
+	return *copy;
+}
+
 /* One line "<key> <value>": the value up to its first line end */
 static void text_item(Text *t, const char *key, const char *value)
 {
-	size_t n = strcspn(value ? value : "", "\r\n");
+	char *copy;
+	const char *shown = text_shown(value ? value : "", &copy);
+	size_t n = strcspn(shown, "\r\n");
 
 	text_add(t, key, strlen(key));
 	text_add(t, " ", 1);
-	text_add(t, value ? value : "", n);
+	text_add(t, shown, n);
 	text_add(t, "\n", 1);
+	free(copy);
 }
 
 static void text_number(Text *t, const char *key, unsigned long value, int hex)
@@ -383,20 +409,23 @@ static void text_image(Text *req, const struct DialogField *field)
 
 static void text_path(Text *req, const char *key, const char *path)
 {
-	char *hex;
+	char *hex, *copy;
 	size_t size;
 
 	if (!path)
 		return;
+	path = text_shown(path, &copy);
 	size = strlen(path);
 	if (size >= CHOOSER_PATH_BYTES || !(hex = malloc(size * 2 + 1)))
 	{
 		req->failed = 1;
+		free(copy);
 		return;
 	}
 	chooser_encode(hex, path);
 	text_item(req, key, hex);
 	free(hex);
+	free(copy);
 }
 
 int dialoghost_save_clipboard_image(const char *program, const char *directory)
@@ -601,6 +630,19 @@ DialogHost *dialoghost_form(const char *program, const struct DialogForm *form)
 	text_add(&req, "show\n", 5);
 	d = start(program, &req);
 	free(req.data);
+	for (int i = 0; d && i < form->field_count; ++i)
+	{
+		const struct DialogField *field = form->fields + i;
+
+		d->answers[i] = field->kind == DIALOG_FIELD_PLACE_LIST ? ANSWER_PLACE
+						: field->kind == DIALOG_FIELD_FILE || field->kind == DIALOG_FIELD_DIRECTORY ||
+								field->kind == DIALOG_FIELD_PATH_LIST
+							? ANSWER_PATH
+							: ANSWER_TEXT;
+		if ((dialog_field_is_text(field->kind) || field->kind == DIALOG_FIELD_BUTTON) && field->text &&
+			strstr(field->text, HOSTNAME_COLON_UTF8))
+			d->given[i] = strdup(field->text);
+	}
 	return d;
 }
 
@@ -753,13 +795,20 @@ int dialoghost_progress_update(DialogHost *dialog, const struct DialogProgress *
 
 	for (size_t i = 0; i < sizeof(parts) / sizeof(parts[0]); i++)
 	{
-		const char *part = parts[i] ? parts[i] : "";
+		char *copy;
+		const char *part = text_shown(parts[i] ? parts[i] : "", &copy);
 		size_t size = strlen(part);
-		if (used + 2 * size + 3 > sizeof(message))
+		int fits = used + 2 * size + 3 <= sizeof(message);
+
+		if (fits)
+		{
+			message[used++] = ' ';
+			chooser_encode(message + used, part);
+			used += 2 * size;
+		}
+		free(copy);
+		if (!fits)
 			return 0;
-		message[used++] = ' ';
-		chooser_encode(message + used, part);
-		used += 2 * size;
 	}
 	used +=
 		snprintf(message + used, sizeof(message) - used, " %llu %llu\n", progress->bytes_done, progress->bytes_total);
@@ -770,6 +819,41 @@ int dialoghost_progress_update(DialogHost *dialog, const struct DialogProgress *
 }
 
 /************************************ Answer ************************************/
+
+/* The answer of form field i in path (capacity bytes) as AmigaDOS has it:
+   the text DOpus gave when the helper gives it back unchanged, else each ':'
+   after the ones its ANSWER_* keeps as U+F03A, when that fits */
+static void answer_names(const DialogHost *d, int i, char *path, unsigned long capacity)
+{
+	char *rest = path, *mapped;
+	int keep = d->answers[i], same;
+	size_t size;
+
+	if (d->given[i] && strlen(d->given[i]) < capacity && (mapped = strdup(d->given[i])))
+	{
+		HostNameFromAmiga(mapped);
+		same = !strcmp(mapped, path);
+		free(mapped);
+		if (same)
+		{
+			strcpy(path, d->given[i]);
+			return;
+		}
+	}
+	if (!keep)
+		return;
+	while (keep-- > 0 && rest)
+		if ((rest = strchr(rest, ':')))
+			rest++;
+	if (!rest || !strchr(rest, ':'))
+		return;
+	size = HostNameAmigaLength(rest) + 1;
+	if ((unsigned long)(rest - path) + size > capacity || !(mapped = malloc(size)))
+		return;
+	HostNameToAmiga(mapped, size, rest);
+	strcpy(rest, mapped);
+	free(mapped);
+}
 
 /* A whole line in the buffer: its event; the line leaves the buffer */
 static int take_line(DialogHost *d, int *value, char *path, unsigned long capacity)
@@ -850,12 +934,14 @@ static int take_line(DialogHost *d, int *value, char *path, unsigned long capaci
 		*value = strtol(start, &data, 10);
 		if (data == start || *data != ' ' || !chooser_decode(path, data + 1, capacity))
 			event = DIALOGHOST_GONE;
-		else if (d->buf[0] == 'f')
-			event = DIALOGHOST_FIELD;
 		else if (d->buf[0] == 'a')
 			event = DIALOGHOST_ACTION;
 		else
-			event = d->buf[4] == 's' ? DIALOGHOST_ITEMS : DIALOGHOST_ITEM;
+		{
+			if (*value >= 0 && *value < DIALOG_FORM_FIELDS_MAX && strncmp(d->buf, "items ", 6))
+				answer_names(d, *value, path, capacity);
+			event = d->buf[0] == 'f' ? DIALOGHOST_FIELD : d->buf[4] == 's' ? DIALOGHOST_ITEMS : DIALOGHOST_ITEM;
+		}
 	}
 	memmove(d->buf, d->buf + len, d->used - len);
 	d->used -= len;
@@ -943,5 +1029,7 @@ void dialoghost_stop(DialogHost *d)
 		kill(d->pid, SIGTERM);
 		hostenv_reap(d->pid);
 	}
+	for (int i = 0; i < DIALOG_FORM_FIELDS_MAX; ++i)
+		free(d->given[i]);
 	free(d);
 }

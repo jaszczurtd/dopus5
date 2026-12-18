@@ -35,6 +35,7 @@ modify it under the terms of the AROS Public License version 1.1.
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#include <dos/hostnames.h>
 #include "linux_launch_host.h"
 #include "../Library/linux_host_env.h"
 
@@ -520,7 +521,8 @@ int launchhost_full_name(const char *dir, const char *cut, long position, char *
 	size_t n = strlen(cut);
 	struct dirent *d;
 	DIR *dp;
-	char match[256];
+	// names as AmigaDOS has them, each ':' as U+F03A
+	char amiga[NAME_MAX * HOSTNAME_COLON_SIZE + 1], match[sizeof(amiga)];
 	int found = -1;
 
 	if (!n || !(dp = opendir(dir)))
@@ -528,19 +530,26 @@ int launchhost_full_name(const char *dir, const char *cut, long position, char *
 	errno = 0;
 	while ((d = readdir(dp)))
 	{
-		size_t len = strlen(d->d_name);
+		size_t len = HostNameToAmiga(amiga, sizeof(amiga), d->d_name);
 
-		if (len < n || strncmp(d->d_name, cut, n) != 0)
+		if (len < n || strncmp(amiga, cut, n) != 0)
 			continue;
 		if (position && telldir(dp) != position)
 			continue;
-		if (found >= 0 || len >= sizeof(match) || size <= 0 || len >= (size_t)size)
+		if (found >= 0 || size <= 0)
 		{
 			found = -1;
 			break;
 		}
-		memcpy(match, d->d_name, len + 1);
-		found = len != n;
+		// Longer than out with its ':' as three bytes each: the entry keeps
+		// its cut name, which the handler takes back to the whole name
+		if (len >= sizeof(amiga) || len >= (size_t)size)
+			found = 0;
+		else
+		{
+			memcpy(match, amiga, len + 1);
+			found = len != n;
+		}
 		if (position)
 			break;
 	}

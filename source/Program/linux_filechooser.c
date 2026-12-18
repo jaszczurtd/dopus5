@@ -51,6 +51,17 @@ static char *selection_copy_string(const char *text)
 	return copy;
 }
 
+// A Linux name as AmigaDOS reads it (each ':' as U+F03A)
+static char *selection_copy_name(const char *name)
+{
+	size_t size = HostNameAmigaLength(name) + 1;
+	char *copy = AllocVec(size, 0);
+
+	if (copy)
+		HostNameToAmiga(copy, size, name);
+	return copy;
+}
+
 static BOOL add_path(struct Selection *selection, char *path, const struct DialogChooser *choice)
 {
 	char drawer[DOPUS_PATH_SIZE];
@@ -68,9 +79,8 @@ static BOOL add_path(struct Selection *selection, char *path, const struct Dialo
 			return FALSE;
 		file[-1] = 0;
 	}
-	strcpy(drawer, "ROOT:");
-	if (path[0])
-		strcat(drawer, path + 1);
+	if (!linux_root_path(drawer, sizeof(drawer), path[0] ? path : "/"))
+		return FALSE;
 	if (!selection->drawer)
 		selection->drawer = selection_copy_string(drawer);
 	if (!selection->drawer || strcmp(drawer, selection->drawer))
@@ -90,7 +100,7 @@ static BOOL add_path(struct Selection *selection, char *path, const struct Dialo
 		selection->files = files;
 		selection->capacity = capacity;
 	}
-	if (!(selection->files[selection->count] = selection_copy_string(file)))
+	if (!(selection->files[selection->count] = selection_copy_name(file)))
 		return FALSE;
 	selection->count++;
 	return TRUE;
@@ -108,11 +118,18 @@ static BOOL chooser_pattern(struct ChooserBuffers *buffers, const char *pattern)
 	return TRUE;
 }
 
-static BOOL chooser_matches(const struct AxrtFileChooser *request, const struct ChooserBuffers *buffers, char *name)
+// Does the Linux name match the patterns (AmigaDOS text, each ':' as U+F03A)?
+static BOOL chooser_matches(const struct AxrtFileChooser *request,
+							const struct ChooserBuffers *buffers,
+							const char *host)
 {
-	return (!buffers->compiled[0] || MatchPatternNoCase((STRPTR)buffers->compiled, name)) &&
-		   (!request->accept_pattern || MatchPatternNoCase((STRPTR)request->accept_pattern, name)) &&
-		   (!request->reject_pattern || !MatchPatternNoCase((STRPTR)request->reject_pattern, name));
+	char *name = selection_copy_name(host);
+	BOOL match = name && (!buffers->compiled[0] || MatchPatternNoCase((STRPTR)buffers->compiled, name)) &&
+				 (!request->accept_pattern || MatchPatternNoCase((STRPTR)request->accept_pattern, name)) &&
+				 (!request->reject_pattern || !MatchPatternNoCase((STRPTR)request->reject_pattern, name));
+
+	FreeVec(name);
+	return match;
 }
 
 static BOOL chooser_paths(const struct AxrtFileChooser *request, char *program, char *folder, char *initial)
@@ -144,7 +161,7 @@ static BOOL chooser_paths(const struct AxrtFileChooser *request, char *program, 
 		strcpy(initial, folder);
 		if (initial[strlen(initial) - 1] != '/')
 			strcat(initial, "/");
-		strcat(initial, request->file);
+		HostNameFromAmiga(strcat(initial, request->file) + strlen(folder));
 	}
 	return TRUE;
 }

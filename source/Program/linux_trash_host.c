@@ -871,14 +871,26 @@ static void each_one(const char *trash, SeenTrashes *seen, void (*fn)(const char
 	fn(trash, data);
 }
 
-void trashhost_each(const char *mounts, void (*fn)(const char *trash, void *data), void *data)
+/* The kind of the file system of a line of mounts: TRASH_LOCAL for a block
+   device, TRASH_REMOTE for a network share, 0 for the rest (automount
+   points, file systems in memory and of the kernel) */
+static int mount_kind(const char *line)
+{
+	if (!strncmp(line, "/dev/", 5))
+		return TRASH_LOCAL;
+	if (!strncmp(line, "//", 2) || memchr(line, ':', strcspn(line, " ")))
+		return TRASH_REMOTE;
+	return 0;
+}
+
+void trashhost_each(const char *mounts, int kinds, void (*fn)(const char *trash, void *data), void *data)
 {
 	// On the heap: the tasks of DOpus have small stacks
 	char *line = malloc(PATH_MAX + 256), *trash = malloc(PATH_MAX);
 	SeenTrashes seen = {{0}, {0}, 0};
 	FILE *f;
 
-	if (line && trash && home_trash(trash, PATH_MAX))
+	if (line && trash && (kinds & TRASH_LOCAL) && home_trash(trash, PATH_MAX))
 		each_one(trash, &seen, fn, data);
 	if (line && trash && (f = fopen(mounts ? mounts : "/proc/self/mounts", "r")))
 	{
@@ -889,7 +901,7 @@ void trashhost_each(const char *mounts, void (*fn)(const char *trash, void *data
 			struct stat st;
 
 			// device mountpoint type options ...
-			if (strncmp(line, "/dev/", 5) || !(point = strchr(line, ' ')) || !(end = strchr(++point, ' ')))
+			if (!(kinds & mount_kind(line)) || !(point = strchr(line, ' ')) || !(end = strchr(++point, ' ')))
 				continue;
 			*end = 0;
 			mount_unescape(point);
@@ -906,50 +918,129 @@ void trashhost_each(const char *mounts, void (*fn)(const char *trash, void *data
 	free(trash);
 }
 
-/* Sets *data (an int) when files/ of trash has an entry */
-static void any_item(const char *trash, void *data)
+/* The entries of files/ of trash, counted up to most */
+static long trash_items(const char *trash, long most)
 {
-	char *files;
+	char *files = malloc(PATH_MAX);
 	struct dirent *entry;
+	long items = 0;
 	DIR *d;
 
-	if (*(int *)data || !(files = malloc(PATH_MAX)))
-		return;
-	if (fit(files, PATH_MAX, "%s/files", trash) && (d = opendir(files)))
+	if (files && fit(files, PATH_MAX, "%s/files", trash) && (d = opendir(files)))
 	{
-		while ((entry = readdir(d)))
+		while (items < most && (entry = readdir(d)))
 			if (strcmp(entry->d_name, ".") && strcmp(entry->d_name, ".."))
-			{
-				*(int *)data = 1;
-				break;
-			}
+				items++;
 		closedir(d);
 	}
 	free(files);
+	return items;
 }
 
-int trashhost_full(const char *mounts)
+/* Sets *data (an int) when files/ of trash has an entry */
+static void any_item(const char *trash, void *data)
+{
+	if (!*(int *)data)
+		*(int *)data = trash_items(trash, 1) > 0;
+}
+
+int trashhost_full(const char *mounts, int kinds)
 {
 	int full = 0;
 
-	trashhost_each(mounts, any_item, &full);
+	trashhost_each(mounts, kinds, any_item, &full);
 	return full;
 }
 
-/************************************ The thread ************************************/
+typedef struct
+{
+	TrashUsed *used;
+	int max, count;
+	char home[PATH_MAX];
+} UsedTrashes;
+
+/* The top directory of trash, $topdir/.Trash-<uid> or $topdir/.Trash/<uid>,
+   into top ("/" for the root); "" for the trash in the home directory */
+static void trash_top(const char *trash, const char *home, char *top, size_t len)
+{
+	const char *end = strrchr(trash, '/');
+
+	top[0] = 0;
+	if (!end || !strcmp(trash, home))
+		return;
+	if (strncmp(end, "/.Trash-", 8))
+		while (end > trash && *--end != '/')
+			;
+	snprintf(top, len, "%.*s", end > trash ? (int)(end - trash) : 1, end > trash ? trash : "/");
+}
+
+static void used_one(const char *trash, void *data)
+{
+	UsedTrashes *all = data;
+	long items = trash_items(trash, LONG_MAX);
+
+	if (!items)
+		return;
+	if (all->count < all->max)
+	{
+		TrashUsed *one = all->used + all->count;
+
+		if (!fit(one->files, sizeof(one->files), "%s/files", trash))
+			return;
+		one->items = items;
+		trash_top(trash, all->home, one->top, sizeof(one->top));
+	}
+	all->count++;
+}
+
+int trashhost_used(const char *mounts, int kinds, TrashUsed *used, int max)
+{
+	UsedTrashes *all = malloc(sizeof(UsedTrashes));
+	int count;
+
+	if (!all)
+		return 0;
+	all->used = used;
+	all->max = used ? max : 0;
+	all->count = 0;
+	if (!home_trash(all->home, sizeof(all->home)))
+		all->home[0] = 0;
+	trashhost_each(mounts, kinds, used_one, all);
+	count = all->count;
+	free(all);
+	return count;
+}
+
+/************************************ The threads ************************************/
+
+/* A thread of the Trash: one for the local trashes and one for those of
+   network shares, so that a share that does not answer holds neither the
+   local trashes nor DOpus */
+typedef struct
+{
+	pthread_t thread;
+	pthread_cond_t cond;
+	int kinds;
+	double min_free;
+	unsigned interval;
+	char *mounts;
+	int kicked, empty, stopping, done, left;  // under watch_lock
+} WatchThread;
+
+// The trashes of network shares in the list of the thread for them
+#define REMOTE_USED_MAX 16
 
 static pthread_mutex_t watch_lock = PTHREAD_MUTEX_INITIALIZER;
-static pthread_cond_t watch_cond;
-static pthread_t watch_thread;
-static int watch_running, watch_kicked, watch_stopping, watch_empty;
-static double watch_min_free;
-static unsigned watch_interval;
-static char *watch_mounts;
-static long watch_max_age;	// __atomic: set from the tasks of DOpus
+static pthread_cond_t watch_done = PTHREAD_COND_INITIALIZER;  // a thread ended
+static WatchThread *watch_threads[2];						  // under watch_lock: local, remote
+static TrashUsed *watch_remote;								  // under watch_lock
+static int watch_remote_count;								  // under watch_lock
+static long watch_max_age;									  // __atomic: set from the tasks of DOpus
 
 typedef struct
 {
 	int kicked, empty;
+	const WatchThread *thread;
 } WatchPass;
 
 static void keep_free(const char *trash, void *data)
@@ -962,10 +1053,49 @@ static void keep_free(const char *trash, void *data)
 	else
 	{
 		removed = trashhost_expire(trash, time(NULL), __atomic_load_n(&watch_max_age, __ATOMIC_RELAXED));
-		removed += trashhost_purge(trash, watch_min_free, NULL, NULL);
+		removed += trashhost_purge(trash, pass->thread->min_free, NULL, NULL);
 	}
 	if (pass->kicked || removed)
 		trashhost_update_sizes(trash);
+}
+
+/* The thread for network shares: the list of their trashes with items for
+   DOpus, which does not look into them itself */
+static void remote_publish(const WatchThread *thread)
+{
+	TrashUsed *used = malloc(sizeof(TrashUsed) * REMOTE_USED_MAX), *old;
+	int count = used ? trashhost_used(thread->mounts, TRASH_REMOTE, used, REMOTE_USED_MAX) : 0;
+
+	pthread_mutex_lock(&watch_lock);
+	if (thread->stopping)
+		old = used;
+	else
+	{
+		old = watch_remote;
+		watch_remote = used;
+		watch_remote_count = count;
+	}
+	pthread_mutex_unlock(&watch_lock);
+	free(old);
+}
+
+int trashhost_watch_remote_used(TrashUsed *used, int max)
+{
+	int count;
+
+	pthread_mutex_lock(&watch_lock);
+	count = watch_remote_count;
+	if (used && watch_remote)
+	{
+		int copy = count < REMOTE_USED_MAX ? count : REMOTE_USED_MAX;
+
+		if (copy > max)
+			copy = max;
+		if (copy > 0)
+			memcpy(used, watch_remote, sizeof(TrashUsed) * (size_t)copy);
+	}
+	pthread_mutex_unlock(&watch_lock);
+	return count;
 }
 
 void trashhost_watch_max_age(long seconds)
@@ -974,77 +1104,113 @@ void trashhost_watch_max_age(long seconds)
 	trashhost_watch_kick();
 }
 
+static void watch_free(WatchThread *thread)
+{
+	pthread_cond_destroy(&thread->cond);
+	free(thread->mounts);
+	free(thread);
+}
+
 static void *watch_main(void *arg)
 {
-	WatchPass pass = {1, 0};
+	WatchThread *thread = arg;
+	WatchPass pass = {1, 0, thread};
 
-	(void)arg;
 	pthread_mutex_lock(&watch_lock);
-	while (!watch_stopping)
+	while (!thread->stopping)
 	{
 		struct timespec until;
 
 		pthread_mutex_unlock(&watch_lock);
-		trashhost_each(watch_mounts, keep_free, &pass);
+		trashhost_each(thread->mounts, thread->kinds, keep_free, &pass);
+		if (thread->kinds == TRASH_REMOTE)
+			remote_publish(thread);
 		pthread_mutex_lock(&watch_lock);
 
 		clock_gettime(CLOCK_MONOTONIC, &until);
-		until.tv_sec += watch_interval;
-		while (!watch_kicked && !watch_stopping)
-			if (pthread_cond_timedwait(&watch_cond, &watch_lock, &until) == ETIMEDOUT)
+		until.tv_sec += thread->interval;
+		while (!thread->kicked && !thread->stopping)
+			if (pthread_cond_timedwait(&thread->cond, &watch_lock, &until) == ETIMEDOUT)
 				break;
-		pass.kicked = watch_kicked;
-		pass.empty = watch_empty;
-		watch_kicked = watch_empty = 0;
+		pass.kicked = thread->kicked;
+		pass.empty = thread->empty;
+		thread->kicked = thread->empty = 0;
 	}
+	thread->done = 1;
+	// The stop no longer waits for it (a share that did not answer)
+	if (thread->left)
+		watch_free(thread);
+	else
+		pthread_cond_broadcast(&watch_done);
 	pthread_mutex_unlock(&watch_lock);
 	return NULL;
 }
 
+static WatchThread *watch_new(int kinds, double min_free, unsigned interval, const char *mounts)
+{
+	WatchThread *thread = calloc(1, sizeof(*thread));
+	pthread_condattr_t attr;
+
+	if (!thread || (mounts && !(thread->mounts = strdup(mounts))))
+	{
+		free(thread);
+		return NULL;
+	}
+	thread->kinds = kinds;
+	thread->min_free = min_free;
+	thread->interval = interval ? interval : TRASH_CHECK_INTERVAL;
+	pthread_condattr_init(&attr);
+	pthread_condattr_setclock(&attr, CLOCK_MONOTONIC);
+	pthread_cond_init(&thread->cond, &attr);
+	pthread_condattr_destroy(&attr);
+	return thread;
+}
+
 int trashhost_watch_start(double min_free, unsigned interval, const char *mounts)
 {
-	pthread_condattr_t attr;
 	sigset_t all, old;
-	int err;
+	int err = 0, i;
 
 	pthread_mutex_lock(&watch_lock);
-	if (watch_running)
+	if (watch_threads[0])
 	{
 		pthread_mutex_unlock(&watch_lock);
 		return 0;
 	}
-	watch_min_free = min_free;
-	watch_interval = interval ? interval : TRASH_CHECK_INTERVAL;
-	watch_kicked = watch_stopping = watch_empty = 0;
-	free(watch_mounts);
-	watch_mounts = mounts ? strdup(mounts) : NULL;
-	pthread_condattr_init(&attr);
-	pthread_condattr_setclock(&attr, CLOCK_MONOTONIC);
-	pthread_cond_init(&watch_cond, &attr);
-	pthread_condattr_destroy(&attr);
 
-	// No signal of the runtime goes to this thread
+	// No signal of the runtime goes to these threads
 	sigfillset(&all);
 	pthread_sigmask(SIG_SETMASK, &all, &old);
-	err = pthread_create(&watch_thread, NULL, watch_main, NULL);
+	for (i = 0; i < 2 && !err; i++)
+	{
+		WatchThread *thread = watch_new(i ? TRASH_REMOTE : TRASH_LOCAL, min_free, interval, mounts);
+
+		if (!thread)
+			err = ENOMEM;
+		else if ((err = pthread_create(&thread->thread, NULL, watch_main, thread)))
+			watch_free(thread);
+		else
+			watch_threads[i] = thread;
+	}
 	pthread_sigmask(SIG_SETMASK, &old, NULL);
-	if (err)
-		pthread_cond_destroy(&watch_cond);
-	else
-		watch_running = 1;
 	pthread_mutex_unlock(&watch_lock);
+	if (err)
+		trashhost_watch_stop();
 	return err;
 }
 
 static void watch_wake(int empty)
 {
+	int i;
+
 	pthread_mutex_lock(&watch_lock);
-	if (watch_running)
-	{
-		watch_kicked = 1;
-		watch_empty |= empty;
-		pthread_cond_signal(&watch_cond);
-	}
+	for (i = 0; i < 2; i++)
+		if (watch_threads[i])
+		{
+			watch_threads[i]->kicked = 1;
+			watch_threads[i]->empty |= empty;
+			pthread_cond_signal(&watch_threads[i]->cond);
+		}
 	pthread_mutex_unlock(&watch_lock);
 }
 
@@ -1060,20 +1226,47 @@ void trashhost_watch_empty(void)
 
 void trashhost_watch_stop(void)
 {
+	WatchThread *threads[2];
+	struct timespec until;
+	int i;
+
 	pthread_mutex_lock(&watch_lock);
-	if (!watch_running)
+	memcpy(threads, watch_threads, sizeof(threads));
+	memset(watch_threads, 0, sizeof(watch_threads));
+	for (i = 0; i < 2; i++)
+		if (threads[i])
+		{
+			threads[i]->stopping = 1;
+			pthread_cond_signal(&threads[i]->cond);
+		}
+	clock_gettime(CLOCK_REALTIME, &until);
+	until.tv_sec += TRASH_STOP_WAIT;
+	for (i = 0; i < 2; i++)
 	{
-		pthread_mutex_unlock(&watch_lock);
-		return;
+		WatchThread *thread = threads[i];
+
+		if (!thread)
+			continue;
+		while (!thread->done)
+			if (pthread_cond_timedwait(&watch_done, &watch_lock, &until) == ETIMEDOUT)
+				break;
+		// Held by a share that does not answer: it frees itself when the
+		// share answers, or ends with the process
+		if (!thread->done)
+		{
+			thread->left = 1;
+			pthread_detach(thread->thread);
+			threads[i] = NULL;
+		}
 	}
-	watch_stopping = 1;
-	pthread_cond_signal(&watch_cond);
+	free(watch_remote);
+	watch_remote = NULL;
+	watch_remote_count = 0;
 	pthread_mutex_unlock(&watch_lock);
-	pthread_join(watch_thread, NULL);
-	pthread_mutex_lock(&watch_lock);
-	watch_running = 0;
-	pthread_cond_destroy(&watch_cond);
-	free(watch_mounts);
-	watch_mounts = NULL;
-	pthread_mutex_unlock(&watch_lock);
+	for (i = 0; i < 2; i++)
+		if (threads[i])
+		{
+			pthread_join(threads[i]->thread, NULL);
+			watch_free(threads[i]);
+		}
 }

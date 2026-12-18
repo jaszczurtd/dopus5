@@ -101,9 +101,9 @@ static MimeIcon *load_image(const char *hostpath)
 	struct DiskObject *source;
 
 	// icon.library wants the AmigaDOS name without .info; the host root is ROOT:
-	if (hostpath[0] != '/' || !(name = AllocVec(strlen(hostpath) + 5, MEMF_ANY)))
+	if (hostpath[0] != '/' || !(name = AllocVec(linux_root_length(hostpath) + 1, MEMF_ANY)))
 		return NULL;
-	lsprintf(name, "ROOT:%s", hostpath + 1);
+	linux_root_path(name, linux_root_length(hostpath) + 1, hostpath);
 	if ((ext = isicon(name)))
 		*ext = 0;
 	if ((source = GetDiskObject((STRPTR)name)))

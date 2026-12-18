@@ -12,6 +12,8 @@ modify it under the terms of the AROS Public License version 1.1.
 #define DOPUS_LINUX_LAUNCH_H
 
 #ifdef DOPUS_AXRT
+	#include <dopus/linux_names.h>
+
 // Host path of a file or drawer on the Linux file system (ROOT:); FALSE for
 // one elsewhere (RAM Disk:) or a path longer than len
 BOOL linux_host_path(const char *name, char *out, LONG len);

@@ -158,10 +158,11 @@ static void places_read_xdg(PlaceList *places)
 		*end = 0;
 
 		if (!strncmp(value, "$HOME/", 6) && value[6])
-			lsprintf(path, "HOME:%s", value + 6);
-		else if (value[0] == '/' && value[1])
-			lsprintf(path, "ROOT:%s", value + 1);
-		else
+		{
+			if (!linux_amiga_path(path, sizeof(path), "HOME:", value + 6))
+				continue;
+		}
+		else if (value[0] != '/' || !value[1] || !linux_root_path(path, sizeof(path), value))
 			continue;
 
 		// Assign name: the directory's own (localised) name
@@ -193,10 +194,8 @@ static void places_read_mounts(PlaceList *places)
 		*end = 0;
 		linux_mount_unescape(point);
 
-		if (!places_media_dir(point))
+		if (!places_media_dir(point) || !linux_root_path(path, sizeof(path), point))
 			continue;
-
-		lsprintf(path, "ROOT:%s", point + 1);
 		places_add(places, places_basename(point), path, TRUE);
 	}
 
@@ -257,10 +256,8 @@ static void places_add_host(void *data, const char *name, const char *path)
 {
 	char amiga[PLACE_PATH_LEN];
 
-	if (path[0] != '/' || strlen(path) + 5 >= PLACE_PATH_LEN)
-		return;
-	lsprintf(amiga, "ROOT:%s", path + 1);
-	places_add((PlaceList *)data, name, amiga, FALSE);
+	if (linux_root_path(amiga, sizeof(amiga), path))
+		places_add((PlaceList *)data, name, amiga, FALSE);
 }
 
 // The places of the system: the home directory, the XDG user directories,

@@ -1605,7 +1605,7 @@ static void on_chooser_response(GtkDialog *widget, int response, gpointer unused
 
 		if (!chooser_path_fits(path, req.path_capacity, req.chooser == DIALOG_CHOOSER_FOLDER) ||
 			(req.chooser != DIALOG_CHOOSER_FOLDER && !file_matches_path(path, TRUE)))
-			error = "Choose a file or directory with a shorter path, no colon, and a name that matches the filter.";
+			error = "Choose a file or directory with a shorter path and a name that matches the filter.";
 		else if (folder && selection_folder && strcmp(folder, selection_folder))
 			error = "Choose files from a single directory.";
 		if (error)
@@ -2286,8 +2286,6 @@ static void on_form_response(GtkDialog *widget, int response, gpointer unused)
 			entry_error = "Enter a name without '/' or ':'.";
 		else if (field->disk_object && changed && !*value)
 			entry_error = "Enter a name.";
-		else if (v.host_path && strchr(v.host_path + 5, ':'))
-			entry_error = "Choose a path without ':'.";
 		if (entry_error)
 		{
 			GtkWidget *parent = gtk_widget_get_parent(field->container);
@@ -2789,9 +2787,9 @@ static char *place_shown(const char *path)
 /* The AmigaDOS path of a directory typed or chosen: HOME: for the home
    directory and what is in it, ROOT: for another absolute path; an AmigaDOS
    path (with a colon after its device) stays. A Linux path loses "." and
-   ".." and repeated slashes first: AmigaDOS reads "//" as the parent. NULL
-   when it is none of them, has a control character or a colon in a name,
-   or is too long. */
+   ".." and repeated slashes first: AmigaDOS reads "//" as the parent. A
+   colon in a name stays (DOpus gives it to AmigaDOS as U+F03A). NULL when
+   it is none of them, has a control character or is too long. */
 static char *place_path(const struct FormField *field, const char *text)
 {
 	const char *home = place_home();
@@ -2827,7 +2825,7 @@ static char *place_path(const struct FormField *field, const char *text)
 	g_free(trimmed);
 	if (path)
 	{
-		gboolean valid = strlen(path) <= (size_t)field->maximum && strchr(path, ':') == strrchr(path, ':');
+		gboolean valid = strlen(path) <= (size_t)field->maximum;
 		for (const char *c = path; valid && *c; ++c)
 			valid = (unsigned char)*c >= ' ';
 		if (!valid)

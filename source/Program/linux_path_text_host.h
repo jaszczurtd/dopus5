@@ -25,7 +25,8 @@ modify it under the terms of the AROS Public License version 1.1.
 size_t pathtext_on_root(const char *path);
 
 /* path (AmigaDOS) as it shows: a path on ROOT: (pathtext_on_root()) as
-   "/x", any other path as it is.
+   "/x", each U+F03A of its names (a ':' of a Linux name, <dos/hostnames.h>)
+   as ':', any other path as it is.
    Returns the length of the text in out, or -1 when it does not fit in
    size bytes (out is then empty). */
 int pathtext_shown(const char *path, char *out, size_t size);
@@ -33,7 +34,8 @@ int pathtext_shown(const char *path, char *out, size_t size);
 /* A path typed in (or taken from the history) as AmigaDOS: an absolute
    Linux path ("/x"), "~" and "~/x" (in home, an absolute Linux path; not
    used when 0) as "ROOT:x", cleaned up as Linux would: repeated "/", "."
-   and ".." components (".." of "/" stays "/"); a trailing "/" stays. Any
+   and ".." components (".." of "/" stays "/"); a trailing "/" stays; each
+   ':' of a name as U+F03A. Any
    other text as it is, so "ROOT:x", "RAM Disk:x" and "ftp://" work as
    before. out is not text. Returns the length of the text in out, or -1
    when it does not fit in size bytes (out is then empty). */

@@ -9,7 +9,8 @@
 # group), Delete deletes for good; on again, into the Trash. The place Trash
 # of the device list shows the files in the Trash. The Trash of the desktop
 # is an icon with the full or empty image of the icon theme that opens the
-# trash, takes dropped files and empties each trash; items older than the
+# trash that holds items (from a list when more than one does), takes
+# dropped files and empties each trash; items older than the
 # age of the Environment go. While the file
 # system has less than 20% free, the thread of the Trash may empty it at
 # once: the checks of the Trash then only see the files go. After
@@ -142,6 +143,19 @@ trash_image() { (($(theme_pixels "$1") >= 48 * 48 / 2)); }
 # days), then Use
 trash_age() { gtk_env_page_keys 5 1 "$@" alt+u; }
 digits() { local k; for ((k = 0; k < ${#1}; k++)); do printf '%s\n' "${1:k:1}"; done; }
+# other_trash: a trash of the user at the top of a mounted block device,
+# $topdir/.Trash-<uid> (a directory of the user, not a link); "" for none
+other_trash() {
+    local dev top rest
+    while read -r dev top rest; do
+        [[ $dev == /dev/* ]] || continue
+        top=$(printf '%b' "$top"); [[ $top == / ]] && top=
+        if [[ -d $top/.Trash-$UID && -O $top/.Trash-$UID && ! -L $top/.Trash-$UID ]]; then
+            echo "$top/.Trash-$UID"
+            return
+        fi
+    done < /proc/self/mounts
+}
 empty_trash() { [[ -z $(ls -A "$TRASH/files" 2>/dev/null) && -z $(ls -A "$TRASH/info" 2>/dev/null) ]]; }
 
 if trash_keeps; then
@@ -167,6 +181,40 @@ if trash_keeps; then
     step "a double-click on it opens the trash in a lister" $r "(icon at ${tx:-?},${ty:-?})"
     close_new_listers "$listers_before"
     wait_screen "$(scaled 10)" 1
+
+    # With items in more than one trash a double-click asks which one to
+    # open: a list of the dialog helper (the home directory first, the first
+    # row chosen), and the lister of the one picked opens. That needs a trash
+    # of the user at the top of another mount (made for the test by the
+    # administrator, as /.Trash-<uid>); without one, skipped.
+    other=$(other_trash)
+    if [[ -n $other ]]; then
+        mkdir -p "$other/files" "$other/info"; echo x > "$other/files/dopus-trash-list"
+        trash_list() { named_dialog '^Open the Trash of which disk'; }
+        listers_before=$(lister_ids)
+        xd mousemove "$tx" "$ty" click --repeat 2 --delay 120 1
+        r=1; wait_until "$(scaled 20)" trash_list && r=0
+        step "items in two trashes: a double-click lists the trashes" $r
+        # the new lister made the source: PrintDir lists its entries, the
+        # item of that trash
+        r=1
+        if [[ -n $(trash_list) ]]; then
+            xd windowfocus "$(trash_list)"; pause 0.5; xd key Down Return
+            if wait_until "$(scaled 20)" trash_lister; then
+                pause 2
+                make_source "$(comm -13 <(echo "$listers_before") <(lister_ids) | head -n 1)"
+                : > "$TEST_WORK/lp.out"
+                remote_cmd PrintDir
+                wait_until "$(scaled 10)" test -s "$TEST_WORK/lp.out" && grep -q 'dopus-trash-list' "$TEST_WORK/lp.out" && r=0
+            fi
+        fi
+        step "the trash picked from the list opens in a lister" $r "($other)"
+        rm -f "$other/files/dopus-trash-list"
+        close_new_listers "$listers_before"
+        wait_screen "$(scaled 10)" 1
+    else
+        echo "SKIP the list of trashes: no trash of the user at the top of another mount"
+    fi
 
     plant old 40
     plant week 10

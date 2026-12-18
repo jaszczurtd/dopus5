@@ -2,7 +2,7 @@
 #include <dopus/common.h>
 #include <dos/dosextens.h>
 #include <proto/dos.h>
-#include <strings.h>
+#include <dopus/linux_names.h>
 
 #include "linux_dialog.h"
 
@@ -19,12 +19,7 @@ BOOL linux_dialog_program(char *path, int size)
 	if (!lock)
 		return FALSE;
 
-	BOOL found = NameFromLock(lock, path, size) && !strncasecmp(path, "ROOT:", 5);
+	BOOL found = NameFromLock(lock, path, size) && linux_host_of_root(path);
 	UnLock(lock);
-	if (found)
-	{
-		memmove(path + 1, path + 5, strlen(path + 5) + 1);
-		path[0] = '/';
-	}
 	return found;
 }

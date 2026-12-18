@@ -23,6 +23,7 @@ modify it under the terms of the AROS Public License version 1.1.
 
 #include "dopus.h"
 #include "linux_remote.h"
+#include <dopus/linux_names.h>
 #include "../Library/linux_dialog.h"
 #include "../Library/linux_dialog_host.h"
 #include "../Library/linux_remote_host.h"
@@ -33,20 +34,27 @@ static BOOL remote_quit;		 // remote_cleanup() came (remote_lock)
 static int remote_state;		 // 0 off, 1 task running, 2 task ended
 
 /* ScanDir for the Linux path, NEW and with CONTAINER to show an item
-   (AllocVec); NULL when the path has no AmigaDOS name on ROOT: (a colon).
-   The path goes in quotes: "{" doubles for the parser of functions, and
-   "*" escapes "*" and '"' for ReadArgs. */
+   (AllocVec); NULL for a path that is not absolute. The path goes on ROOT:
+   in quotes, each ':' of its names as U+F03A (<dos/hostnames.h>): "{"
+   doubles for the parser of functions, and "*" escapes "*" and '"' for
+   ReadArgs. */
 static char *remote_scandir(const char *path, BOOL show)
 {
 	const char *start = show ? "ScanDir NEW CONTAINER \"ROOT:" : "ScanDir NEW \"ROOT:";
 	char *command, *out;
 
-	if (path[0] != '/' || strchr(path, ':') || !(command = AllocVec(strlen(start) + 2 * strlen(path) + 2, MEMF_ANY)))
+	if (path[0] != '/' || !(command = AllocVec(strlen(start) + HOSTNAME_COLON_SIZE * strlen(path) + 2, MEMF_ANY)))
 		return NULL;
 	strcpy(command, start);
 	out = command + strlen(start);
 	for (const char *p = path + 1; *p; p++)
 	{
+		if (*p == ':')
+		{
+			memcpy(out, HOSTNAME_COLON_UTF8, HOSTNAME_COLON_SIZE);
+			out += HOSTNAME_COLON_SIZE;
+			continue;
+		}
 		if (*p == '{')
 			*out++ = '{';
 		else if (*p == '*' || *p == '"')

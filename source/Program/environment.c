@@ -35,6 +35,7 @@ For more information on Directory Opus for Windows please see:
 	#include "linux_places_host.h"
 	#include "linux_session.h"
 	#include "../Library/linux_dialog_host.h"
+	#include <dopus/linux_names.h>
 #endif
 
 static int write_env_string(APTR, char *, ULONG);
@@ -463,9 +464,8 @@ static void environment_linux_desktop(Cfg_Environment *env)
 
 	// The Linux root is the volume ROOT:
 	if (!stricmp(cfg->desktop_location, "DOpus5:Desktop/") && placeshost_user_dir("DESKTOP", host, sizeof(host)) &&
-		host[0] == '/' && strlen(host) + 6 < sizeof(path))
+		linux_root_path(path, sizeof(path) - 1, host))
 	{
-		lsprintf(path, "ROOT:%s", host + 1);
 		if (path[strlen(path) - 1] != '/')
 			strcat(path, "/");
 		if (!(lock = Lock(path, ACCESS_READ)))

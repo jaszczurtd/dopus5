@@ -68,6 +68,7 @@ For more information on Directory Opus for Windows please see:
 #include "ftp_util.h"
 #ifdef DOPUS_AXRT
 	#include "ftp_native.h"
+	#include <dopus/linux_names.h>
 #endif
 
 #define FTP_ADDRBOOK_MIN_SAVED_WIDTH 320
@@ -4152,9 +4153,8 @@ static BOOL native_file_response(struct window_params *wp)
 
 	native_suspend(wp);
 	native->file_action = -1;
-	if (event == DIALOGHOST_PATH && host_path[0] == '/')
+	if (event == DIALOGHOST_PATH && linux_root_path(path, sizeof(path), host_path))
 	{
-		snprintf(path, sizeof(path), "ROOT:%s", host_path + 1);
 		dg->dg_native_file = path;
 		if (wp->wp_type == WT_ADR)
 			native_book_command(wp, action, NULL);

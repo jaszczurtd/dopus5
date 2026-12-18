@@ -113,19 +113,6 @@ static LONG function_recurse_dir_error(FunctionHandle *handle, LONG error)
 	return -1;
 }
 
-// A name with ':' in a drawer of the tree: AmigaDOS takes what comes before
-// the ':' for a volume, so no function can reach the entry. TRUE to leave
-// it out, FALSE to abort
-static BOOL function_skip_colon_name(FunctionHandle *handle, char *name)
-{
-	char trunc[35];
-
-	get_trunc_filename(name, trunc);
-	lsprintf(handle->work_buffer, GetString(&locale, MSG_COLON_NAME), (IPTR)trunc);
-	return function_request(
-			   handle, handle->work_buffer, 0, GetString(&locale, MSG_SKIP), GetString(&locale, MSG_ABORT), 0) != 0;
-}
-
 // MatchNext locks children by the truncated name in its FileInfoBlock.
 // Keep the full path and a separate enumeration lock for each directory.
 static LONG function_recurse_next(FunctionHandle *handle)
@@ -1246,20 +1233,6 @@ FunctionEntry *function_get_entry(FunctionHandle *handle)
 			{
 				char *name = function_anchor_name(handle, full_name, handle->anchor->ap_Info.fib_DirEntryType > 0);
 
-#ifdef DOPUS_AXRT
-				// AddPart treats a colon in a Linux filename as a new volume.
-				// Delete fails as a whole; the others leave it out or abort
-				if (name && strchr(name, ':'))
-				{
-					if (handle->instruction_flags & INSTF_DELETE_SCAN)
-						handle->recurse_return = ERROR_INVALID_COMPONENT_NAME;
-					else if (function_skip_colon_name(handle, name))
-						handle->recurse_return = function_recurse_next(handle);
-					else
-						handle->recurse_return = ERROR_BREAK;
-					continue;
-				}
-#endif
 				// Fill out path
 				strcpy(handle->recurse_path, handle->anchor_path + strlen(handle->source_path));
 				if (!name || !AddPart(handle->recurse_path, name, FUNC_PATH_LEN) ||

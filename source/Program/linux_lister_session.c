@@ -59,8 +59,7 @@ static struct SessionFile *open_session(Cfg_Environment *env, BOOL write)
 	if (file && name && linux_host_path(env->path, name, DOPUS_PATH_SIZE) &&
 		session_host_lister_path(name, file->path, write ? file->temporary : NULL, DOPUS_PATH_SIZE - 4))
 	{
-		strcpy(name, "ROOT:");
-		strcat(name, (write ? file->temporary : file->path) + 1);
+		linux_root_path(name, DOPUS_PATH_SIZE, write ? file->temporary : file->path);
 		file->iff = IFFOpen(name, write ? IFF_WRITE : IFF_READ, ID_LSES);
 		if (!file->iff && write)
 			session_host_publish_listers(file->temporary, file->path, FALSE);

@@ -176,11 +176,9 @@ static void clipboard_add_file(const char *path, int directory, int link, void *
 	size_t parent_len;
 	BPTR lock;
 
-	if (paste->failed || strchr(path, ':') || strlen(path) + sizeof("ROOT:") - 1 > FUNC_PATH_LEN)
+	if (paste->failed || !linux_root_path(paste->name, FUNC_PATH_LEN, path))
 		return;
 
-	strcpy(paste->name, "ROOT:");
-	strcpy(paste->name + sizeof("ROOT:") - 1, path + 1);
 	leaf = (char *)FilePart(paste->name);
 	parent_len = leaf - paste->name;
 	char first = *leaf;

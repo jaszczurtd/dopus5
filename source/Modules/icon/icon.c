@@ -2573,9 +2573,10 @@ static struct DiskObject *icon_volume_theme(const struct VolumeInfo *v)
 	if (linux_dialog_program(path->host, sizeof(path->host)))
 		mimehost_set_renderer(path->host);
 	// A PNG named .info, which icon.library reads as an icon
-	if (mimehost_named_icon_file(names, count, path->host, sizeof(path->host)) && path->host[0] == '/')
+	if (mimehost_named_icon_file(names, count, path->host, sizeof(path->host)) &&
+		linux_root_path(path->name, sizeof(path->name), path->host))
 	{
-		size_t length = snprintf(path->name, sizeof(path->name), "ROOT:%s", path->host + 1);
+		size_t length = strlen(path->name);
 		if (length > 5 && !stricmp(path->name + length - 5, ".info"))
 		{
 			path->name[length - 5] = 0;

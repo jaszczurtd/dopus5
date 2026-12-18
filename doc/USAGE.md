@@ -178,6 +178,23 @@ renewed when the desktop's list changes. Each volume row shows how full the
 volume is, the free space, the space in use and the capacity, and
 **PrintDir** prints the rows of a device list as they are.
 
+Linux names may contain `:`, which AmigaDOS reads as the end of a volume
+name. The runtime hands each `:` of a Linux name to AmigaDOS programs as
+the character U+F03A and turns it back into `:` on the Linux side, so DOpus
+lists, opens, copies, moves, renames and deletes such files and directories,
+for example the GVfs locations `sftp:host=...`. Listers, window titles, the
+path field and the GTK dialogs show `:`, and the names that a button puts
+into a command line of the Linux shell or that a lister copies to the
+clipboard have it too. Limits:
+
+- A name typed in a requester or in a lister still may not contain `:`.
+- A Linux name that already contains U+F03A appears with `:` in its place.
+- A name of more than 255 bytes when each `:` counts three, as in AmigaDOS,
+  appears cut after 107 bytes; a copy gets that shorter name.
+- A relative symbolic link whose target starts with a name with `:` (no
+  `/` before the `:`) opens as a link to a volume of that name. Copy still
+  copies it as a link to the same target.
+
 `RAM Disk:` is a directory in memory of Linux, `/dev/shm/axrt-ram-<uid>` (or
 `AXRT_RAM_DIR`): all AxRT programs of the user share it and Linux programs
 see its files. It empties when the computer restarts and, with the default
@@ -370,30 +387,43 @@ wakes her again and `quit` closes the console.
   time left.
 - Delete moves files and directories into the Trash of the desktop
   (freedesktop.org), where file managers show them and can put them back.
+  A file on another disk than the home directory goes into the Trash of
+  its own disk, `.Trash-<uid>` at the top of that disk, as in file managers.
+  The Trashes of the user are that of the home directory and those of the
+  mounted disks and network shares (SMB, NFS, SSHFS); a share that the
+  system mounts only on access counts once it is mounted.
   A file system without a Trash of the user, `RAM Disk:` and `Delete
   PERMANENT` delete for good, as does turning off **Move deleted files to
   the Trash** on the Delete page of the Environment. `Delete TRASH` moves
   into the Trash even with that option off, and a file whose disk has no
-  Trash then stays where it is. While a file system with a Trash has less
-  than 20% free, Linux Opus empties that Trash from its oldest items until
-  20% is free again, after a Delete and every five minutes. At the same times it removes the items deleted longer ago than
-  **Remove files from the Trash after** (Delete page of the Environment,
-  30 days at first) from every Trash of the user; with the option off they
-  stay until the space runs short.
+  Trash then stays where it is. While a disk or a network share with a
+  Trash has less than 20% free, Linux Opus empties that Trash from its
+  oldest items until 20% is free again, after a Delete and every five
+  minutes. At the same times it removes
+  the items deleted longer ago than **Remove files from the Trash after**
+  (Delete page of the Environment, 30 days at first) from every Trash of
+  the user; with the option off they stay until the space runs short.
 - The **Trash** icon next to the disks of the desktop shows the empty or
   full trash image of the icon theme; it is full while any Trash of the
-  user, on any disk, holds an item. A double-click opens the Trash of the
-  home directory in a lister. Files dropped on the icon go into the Trash
+  user, on any disk, holds an item. Linux Opus looks into the Trash of a
+  network share only after a Delete and every five minutes, so an item
+  another program puts there shows within five minutes. A share that does
+  not answer holds up neither the desktop nor the Trash of the local disks,
+  and delays quitting by three seconds at most. A double-click opens the
+  Trash that holds items in a lister, the Trash of the home directory when
+  none does.
+  When the Trashes of more than one disk hold items, a list asks which one
+  to open: each disk with the number of its items, the home directory
+  first. Files dropped on the icon go into the Trash
   without a question, as `Delete QUIET TRASH` does, and **Empty Trash** in
   its pop-up menu deletes the items of every Trash of the user for good,
   after a question.
 - Copy and Move of a directory reach every file of its tree, also names
-  that differ only in case, names with the characters of AmigaDOS patterns
-  and names longer than 107 bytes. A symbolic link copies as a link to the
-  same target, as `cp -a` does, and Copy does not go into a linked
-  directory. AxRT keeps `:` for volume names, so a file or directory with
-  `:` in its name cannot be copied: Copy offers **Skip** or **Abort** for it
-  and copies the rest.
+  that differ only in case, names with the characters of AmigaDOS patterns,
+  names longer than 107 bytes and names with `:` (see
+  [Volumes and places](#volumes-and-places)). A symbolic link copies as a
+  link to the same target, as `cp -a` does, and Copy does not go into a
+  linked directory.
 - `MakeLink SOFT` and `MakeLinkAs SOFT` make a symbolic link instead of a
   hard link.
 - **Checksums** in the User Menu (the command `Checksum`) shows the MD5,

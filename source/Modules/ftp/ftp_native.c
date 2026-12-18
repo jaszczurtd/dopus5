@@ -5,6 +5,7 @@
 #include "ftp_addrsupp.h"
 #include "ftp_native.h"
 #include <dopus/linux_frames.h>
+#include <dopus/linux_names.h>
 
 static BOOL open_form(struct window_params *wp, struct DialogForm *form)
 {
@@ -349,14 +350,9 @@ DialogHost *ftp_native_file(const char *path, int title, BOOL save)
 		folder[length] = 0;
 	}
 	BPTR lock = Lock(folder, ACCESS_READ);
-	BOOL have_folder = lock && NameFromLock(lock, host, sizeof(host)) && !strncasecmp(host, "ROOT:", 5);
+	BOOL have_folder = lock && NameFromLock(lock, host, sizeof(host)) && linux_host_of_root(host);
 	if (lock)
 		UnLock(lock);
-	if (have_folder)
-	{
-		memmove(host + 1, host + 5, strlen(host + 5) + 1);
-		host[0] = '/';
-	}
 	if (!linux_dialog_program(program, sizeof(program)))
 		return NULL;
 

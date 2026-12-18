@@ -5,11 +5,11 @@
 # longer than a FileInfoBlock holds (two of them alike in their first 107
 # characters), a deep path, UTF-8 and Latin-1 names, symbolic links (to a
 # file, to a drawer, dangling, a loop), which copy as links, a drawer of
-# 3000 files and an empty one: each copies whole, with no question. A name
-# with a colon, which AmigaDOS cannot reach, asks once and is left out; the
-# rest of its drawer copies. Last the whole tree is copied at once. Each
-# requester is saved as a screenshot and skipped; the copy is compared with
-# its source.
+# 3000 files and an empty one, names with ':' (a file, a drawer and a file
+# in it, a link with ':' in its name and target), which AmigaDOS has with
+# U+F03A: each copies whole, with no question. Last the whole tree is copied
+# at once. A requester would be saved as a screenshot and skipped; the copy
+# is compared with its source.
 # shellcheck source=lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 T=$TEST_WORK/tree
@@ -34,8 +34,9 @@ make_tree() {
     for i in '~tilde.pcb' 'a~b' '(paren)' '[bracket]' 'hash#x' 'quest?x' 'star*x' 'pct%x' "quote'x" 'pipe|x'; do
         echo "$i" > "$S/names/$i"
     done
-    mkdir -p "$S/colon"
-    echo c > "$S/colon/colon:x"; echo a > "$S/colon/after"
+    mkdir -p "$S/colon/sftp:host=a.example"
+    echo c > "$S/colon/colon:x"; echo a > "$S/colon/after"; echo i > "$S/colon/sftp:host=a.example/in:side"
+    ln -s colon:x "$S/colon/link:to"
     echo j > "$S/names/json [names]*?/f"; echo c > "$S/names/cli-check #% "$'\xc5\xbc/f'
     p="$S/long/L1-$(part long-drawer 10)end/L2-$(part long-drawer 9)end"
     mkdir -p "$p"; echo deep > "$p/F-$(part long-name 12)end.txt"
@@ -88,12 +89,11 @@ copy_one() {
 }
 
 # compare <name> <source> <copy> <requesters expected>: the copy is its
-# source, but for the name with a colon
+# source
 compare() {
     diff -r --no-dereference "$2" "$3" > "$TEST_WORK/copy-tree-$1.diff" 2>&1
-    grep -v "^Only in $S/colon: colon:x\$" "$TEST_WORK/copy-tree-$1.diff" > "$TEST_WORK/copy-tree-$1.rest"
     r=1
-    [[ ! -s $TEST_WORK/copy-tree-$1.rest && $asked == "$4" ]] && r=0
+    [[ ! -s $TEST_WORK/copy-tree-$1.diff && $asked == "$4" ]] && r=0
     step "Copy of $1: the same as its source, $4 requesters" $r \
         "($asked requesters, $(wc -l < "$TEST_WORK/copy-tree-$1.diff") lines of differences)"
     sed -n 1,12p "$TEST_WORK/copy-tree-$1.diff" | LC_ALL=C sed 's/[^[:print:]\t]/?/g'
@@ -103,14 +103,13 @@ row=0
 for c in case colon deep empty links long many names utf8; do
     copy_one "$c" $row
     row=$((row + 1))
-    n=0; [[ $c == colon ]] && n=1
-    compare "$c" "$S/$c" "$D/$c" $n
+    compare "$c" "$S/$c" "$D/$c" 0
 done
 
 # The whole tree at once, from its parent drawer
 r=1; goto_dir left "$T" && goto_dir right "$D2" && r=0
 step "the listers show the parent of the tree and a new destination" $r
 copy_one all 0
-compare all "$S" "$D2/src" 1
+compare all "$S" "$D2/src" 0
 
 finish gui-copy-tree

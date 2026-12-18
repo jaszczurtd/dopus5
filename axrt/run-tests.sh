@@ -977,7 +977,7 @@ if want probes; then
     left=$(comm -13 <(echo "$scripts_before") <(tmp_scripts) | grep -c .)
     record "probes leave no temporary script of Execute in T: (/tmp) ($left left)" "$([[ $left == 0 ]] && echo 0 || echo 1)"
     # starting Linux programs: a host program on the host part of DOpus
-    if gcc -O2 -g -Wall -I"$repo/source/Program" -I"$repo/source/Library" "$tests/launch-host.c" \
+    if gcc -O2 -g -Wall -I"$repo/source/Program" -I"$repo/source/Library" -idirafter "$sdk/include" "$tests/launch-host.c" \
         "$repo/source/Program/linux_launch_host.c" "$repo/source/Library/linux_host_env.c" -lpthread \
         -o "$work/probes/launch-host" > "$logs/probe-launch-host-build.log" 2>&1 &&
         gcc -shared -fPIC -o "$work/probes/libempty.so" -x c /dev/null >> "$logs/probe-launch-host-build.log" 2>&1; then
@@ -1021,7 +1021,7 @@ if want probes; then
     echo "$([[ $status == 0 ]] && echo PASS || echo FAIL) probe file-colours-host"
 
     # paths of listers in the notation of Linux (the path field), host code
-    if gcc -O2 -g -Wall -I"$repo/source/Program" "$tests/path-text-host.c" \
+    if gcc -O2 -g -Wall -I"$repo/source/Program" -idirafter "$sdk/include" "$tests/path-text-host.c" \
         "$repo/source/Program/linux_path_text_host.c" -o "$work/probes/path-text-host" \
         > "$logs/probe-path-text-host-build.log" 2>&1; then
         "$work/probes/path-text-host" > "$logs/probe-path-text-host.log" 2>&1 < /dev/null
@@ -1079,6 +1079,12 @@ if want probes; then
     host_probe progress-host "$repo/source/Library/linux_dialog_rate.c" "$repo/source/Program/linux_size_host.c" \
         $(pkg-config --cflags --libs glib-2.0)
 
+    # the names that DOpus hands to the GTK helper and takes back: a ':' of
+    # a Linux name (U+F03A in AmigaDOS) in titles, text fields, the progress
+    # window and the answers of forms
+    host_probe dialog-host "$repo/source/Library/linux_dialog_host.c" "$repo/source/Library/linux_host_env.c" \
+        -idirafter "$sdk/include" -lpthread
+
     # what Copy finds at a name on the host (the case of a name counts, a
     # link is itself) and the soft links it copies as links
     host_probe copy-host "$repo/source/Program/linux_copy_host.c"
@@ -1098,7 +1104,7 @@ if want probes; then
     echo "$([[ $status == 0 ]] && echo PASS || echo FAIL) probe update-host"
 
     # applications for Open With and the XDG desktop directory, host code
-    if gcc -O2 -g -Wall -I"$repo/source/Program" -I"$repo/source/Library" "$tests/apps-host.c" "$repo/source/Program/linux_apps_host.c" \
+    if gcc -O2 -g -Wall -I"$repo/source/Program" -I"$repo/source/Library" -idirafter "$sdk/include" "$tests/apps-host.c" "$repo/source/Program/linux_apps_host.c" \
         "$repo/source/Program/linux_mime_host.c" "$repo/source/Program/linux_icon_temp.c" "$repo/source/Program/linux_launch_host.c" "$repo/source/Library/linux_host_env.c" \
         "$repo/source/Program/linux_places_host.c" -lpthread -o "$work/probes/apps-host" \
         > "$logs/probe-apps-host-build.log" 2>&1; then

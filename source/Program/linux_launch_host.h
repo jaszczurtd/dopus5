@@ -73,8 +73,11 @@ int launchhost_script(const char *program,
 					  int wait);
 
 /* Resolve a FileInfoBlock name using its AxRT directory position, when
-   available. Returns 1 and fills out for a longer name, 0 for an exact
-   match, -1 when the entry cannot be identified uniquely or does not fit. */
+   available. cut and out are names as AmigaDOS has them, each ':' of a
+   Linux name as U+F03A (<dos/hostnames.h>). Returns 1 and fills out for a
+   longer name, 0 for an exact match or a name too long for out (the entry
+   keeps cut, which the handler takes back to the whole name), -1 when the
+   entry cannot be identified uniquely. */
 int launchhost_full_name(const char *dir, const char *cut, long position, char *out, int size);
 int launchhost_directory_exists(const char *path);
 

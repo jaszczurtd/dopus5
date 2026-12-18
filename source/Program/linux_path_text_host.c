@@ -8,6 +8,7 @@ modify it under the terms of the AROS Public License version 1.1.
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <dos/hostnames.h>
 #include "linux_path_text_host.h"
 
 #define ROOT_VOLUME "ROOT:"
@@ -56,11 +57,11 @@ int pathtext_shown(const char *path, char *out, size_t size)
 		return pathtext_none(out, size);
 	out[0] = '/';
 	int len = pathtext_copy(out + 1, size - 1, path + skip, strlen(path + skip));
-	return len < 0 ? pathtext_none(out, size) : len + 1;
+	return len < 0 ? pathtext_none(out, size) : (int)HostNameFromAmiga(out + 1) + 1;
 }
 
 // Adds the components of an absolute Linux path to out (after "ROOT:"),
-// cleaned up; FALSE when they do not fit
+// cleaned up, each ':' of a name as U+F03A; FALSE when they do not fit
 static int pathtext_add(char *out, size_t size, size_t *len, const char *path)
 {
 	while (*path)
@@ -84,12 +85,20 @@ static int pathtext_add(char *out, size_t size, size_t *len, const char *path)
 		else
 		{
 			size_t need = n + (*len > ROOT_LENGTH);
+			for (size_t i = 0; i < n; i++)
+				need += path[i] == ':' ? HOSTNAME_COLON_SIZE - 1 : 0;
 			if (*len + need >= size)
 				return 0;
 			if (*len > ROOT_LENGTH)
 				out[(*len)++] = '/';
-			memcpy(out + *len, path, n);
-			*len += n;
+			for (size_t i = 0; i < n; i++)
+				if (path[i] == ':')
+				{
+					memcpy(out + *len, HOSTNAME_COLON_UTF8, HOSTNAME_COLON_SIZE);
+					*len += HOSTNAME_COLON_SIZE;
+				}
+				else
+					out[(*len)++] = path[i];
 		}
 		path += n;
 	}

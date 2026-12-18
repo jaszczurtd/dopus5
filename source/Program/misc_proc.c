@@ -767,6 +767,24 @@ IPC_EntryCode(misc_proc)
 		case MENU_LINUX_TRASH_DROP:
 			icon_function((BackdropInfo *)startup->data, 0, 0, def_function_trash, 0);
 			break;
+
+		// A double-click on the Trash of the desktop while more than one
+		// Trash holds items: a lister for the one picked from a list
+		case MENU_LINUX_TRASH_OPEN: {
+			char path[256];
+			Lister *lister;
+
+			if (linux_trash_choose(path, sizeof(path), TRUE, startup->window) == LINUX_TRASH_OPEN &&
+				(lister = lister_open_new(path, 0, startup->window, 0)))
+				IPC_Command(lister->ipc,
+							LISTER_INIT,
+							LISTERF_ACTIVATE |
+								((environment->env->lister_options & LISTEROPTF_DUAL_DEFAULT) ? LISTERF_DUAL : 0),
+							GUI->screen_pointer,
+							0,
+							0);
+		}
+		break;
 #endif
 
 		// Delete/Put Away objects

@@ -1827,9 +1827,6 @@ Back
 MSG_LISTER_FORWARD (13622//)
 Forward
 ;
-MSG_COLON_NAME (13623//)
-'%s' cannot be reached:\nAmigaDOS reads the ':' in its name\nas the end of a volume name.
-;
 MSG_LINUX_TRASH_NONE (13624//)
 '%s' has no Trash on its disk:\nnothing was deleted.
 ;
@@ -1847,4 +1844,13 @@ Directory...
 ;
 MSG_LINUX_DELETE_CONFIRM (13629//)
 Warning: you cannot get back\nwhat you delete! OK to delete:\n\nFiles: %ld\nDirectories (and their contents): %ld
+;
+MSG_LINUX_TRASH_CHOOSE (13630//)
+Open the Trash of which disk?
+;
+MSG_LINUX_TRASH_HOME (13631//)
+Home directory
+;
+MSG_LINUX_TRASH_ITEMS (13632//)
+%s (items: %ld)
 ;

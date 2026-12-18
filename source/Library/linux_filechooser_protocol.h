@@ -9,13 +9,17 @@
 #define CHOOSER_PATH_HEX (2 * CHOOSER_PATH_BYTES + 1)
 #define CHOOSER_PATTERN_BYTES 257
 
+/* Does the Linux path fit capacity bytes as DOpus gets it: ROOT: for the
+   initial slash, each ':' of a name as U+F03A (three bytes)? */
 static inline int chooser_path_fits(const char *path, unsigned int capacity, int folder)
 {
-	unsigned long length = strlen(path);
+	unsigned long length = strlen(path), amiga = length;
 	unsigned int separator = folder && length > 1 && path[length - 1] != '/';
+	const char *colon;
 
-	return path[0] == '/' && length < CHOOSER_PATH_BYTES && !strchr(path, ':') &&
-		   length + 4 + separator < capacity;  // ROOT: replaces the initial slash
+	for (colon = strchr(path, ':'); colon; colon = strchr(colon + 1, ':'))
+		amiga += 2;
+	return path[0] == '/' && length < CHOOSER_PATH_BYTES && amiga + 4 + separator < capacity;
 }
 
 static inline void chooser_encode(char *out, const char *path)

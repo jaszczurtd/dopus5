@@ -55,6 +55,17 @@ BOOL linux_trash_changed(void);
 
 // Empty Trash of the icon: the thread of the Trash empties each trash
 void linux_trash_empty(void);
+
+	// What linux_trash_choose() found
+	#define LINUX_TRASH_OPEN 1	// path is the Trash to open
+	#define LINUX_TRASH_ASK 2	// more than one Trash holds items, ask was FALSE
+
+// A double-click on the Trash of the desktop: path (len bytes) becomes the
+// DOpus path of the Trash to open, the one that holds items, the Trash of
+// the home directory when none does. When more than one does, the user
+// picks one from a list over window, with ask TRUE (not from the desktop
+// task, which the list would hold up). 0: cancelled, or no path fits
+short linux_trash_choose(char *path, size_t len, BOOL ask, struct Window *window);
 #endif
 
 #endif

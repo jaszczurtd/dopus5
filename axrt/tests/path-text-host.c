@@ -3,7 +3,9 @@
    takes a typed Linux path ("/x", "~", "~/x") as ROOT:, cleaned up as Linux
    would (repeated "/", "." and ".."; a trailing "/" stays); other volumes, assigns and ftp://
    paths stay as they are, and a text that does not fit gives -1 and an
-   empty result. Prints "result: PASS" when every check passes. */
+   empty result. A ':' of a Linux name is U+F03A in the AmigaDOS path
+   (<dos/hostnames.h>) and ':' in the text. Prints "result: PASS" when every
+   check passes. */
 #include <stdio.h>
 #include <string.h>
 #include "linux_path_text_host.h"
@@ -80,6 +82,15 @@ int main(int argc, char **argv)
 	shown("ROOT:abc", 5, "/abc");
 	shown("ROOT:abcd", 5, 0);
 	shown("RAM Disk:", 9, 0);
+	// U+F03A of names shows as ':'; other volumes stay as they are
+	shown("ROOT:run/user/1000/gvfs/sftp\xef\x80\xbahost=a/x\xef\x80\xbay", 512, "/run/user/1000/gvfs/sftp:host=a/x:y");
+	shown("ROOT:a\xef\x80\xba", 7, "/a:");
+	shown(
+		"RAM Disk:a\xef\x80\xba"
+		"b",
+		512,
+		"RAM Disk:a\xef\x80\xba"
+		"b");
 
 	entered("/", HOME, 512, "ROOT:");
 	entered("/mnt/nas", HOME, 512, "ROOT:mnt/nas");
@@ -109,6 +120,15 @@ int main(int argc, char **argv)
 	entered("/abc/", HOME, 9, 0);
 	entered("/", HOME, 5, 0);
 	entered("~/x", "/home/a-long-home", 12, 0);
+	// ':' of names as U+F03A, also in home; it counts three bytes
+	entered("/tmp/old:tmp/../a:b",
+			HOME,
+			512,
+			"ROOT:tmp/a\xef\x80\xba"
+			"b");
+	entered("~/x:y", "/home/u:v", 512, "ROOT:home/u\xef\x80\xbav/x\xef\x80\xbay");
+	entered("/a:", HOME, 10, "ROOT:a\xef\x80\xba");
+	entered("/a:", HOME, 9, 0);
 
 	printf("result: %s\n", failed ? "FAIL" : "PASS");
 	return failed ? 1 : 0;

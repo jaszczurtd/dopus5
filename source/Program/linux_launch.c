@@ -35,20 +35,26 @@ modify it under the terms of the AROS Public License version 1.1.
 
 // The Linux path of an AmigaDOS name (as NameFromLock() gives it): the Linux
 // root is the volume ROOT:, assigns resolve to it; RAM Disk: is a directory
-// of the host when the runtime shares it with Linux programs
+// of the host when the runtime shares it with Linux programs. Each U+F03A of
+// the names goes back to ':' (linux_names.h)
 static BOOL linux_launch_to_host(const char *name, char *out, LONG len)
 {
+	size_t dir;
+
 	if (!strnicmp(name, "ROOT:", 5) && strlen(name + 5) + 2 <= (size_t)len)
 	{
 		out[0] = '/';
-		strcpy(out + 1, name + 5);
+		HostNameFromAmiga(strcpy(out + 1, name + 5));
 		return TRUE;
 	}
 	if (!strnicmp(name, "RAM Disk:", 9) && placeshost_ram_dir(out, len) &&
-		strlen(out) + 1 + strlen(name + 9) < (size_t)len)
+		(dir = strlen(out)) + 1 + strlen(name + 9) < (size_t)len)
 	{
 		if (name[9])
-			lsprintf(out + strlen(out), "/%s", name + 9);
+		{
+			lsprintf(out + dir, "/%s", name + 9);
+			HostNameFromAmiga(out + dir);
+		}
 		return TRUE;
 	}
 	return FALSE;
@@ -117,7 +123,8 @@ int linux_whole_path(char *path, LONG size)
 		UnLock(root);
 	}
 
-	// Name by name: one of 107 characters as its longer entry on the host
+	// Name by name: one of 107 characters as its longer entry on the host;
+	// host gets the names of Linux (linux_names.h), out those of AmigaDOS
 	slash = (colon[1] && path[strlen(path) - 1] == '/');
 	for (comp = colon + 1; ok && *comp;)
 	{
@@ -148,7 +155,7 @@ int linux_whole_path(char *path, LONG size)
 		{
 			if (host[strlen(host) - 1] != '/')
 				strcat(host, "/");
-			strcat(host, name);
+			HostNameFromAmiga(strcpy(host + strlen(host), name));
 			if (out[strlen(out) - 1] != ':')
 				strcat(out, "/");
 			strcat(out, name);
@@ -219,7 +226,7 @@ BOOL linux_host_name(const char *name, char *out, LONG len)
 		{
 			if (out[strlen(out) - 1] != '/')
 				strcat(out, "/");
-			strcat(out, leaf);
+			HostNameFromAmiga(strcpy(out + strlen(out), leaf));
 		}
 		else
 			ok = FALSE;
@@ -363,10 +370,9 @@ int linux_shell_add(char *buf, int max, const char *path, const char *name, BOOL
 	if (slash && n && dopus[n - 1] != '/' && dopus[n - 1] != ':')
 		strcpy(dopus + n, "/");
 
-	// With a drawer or a volume: the host path; a name alone stays relative,
-	// with "./" before a "-" that would make it an option. Nothing (an empty
-	// path) is no name: a lock on "" is the current directory
-	text = dopus;
+	// With a drawer or a volume: the host path; a name alone stays relative
+	// (its Linux name), with "./" before a "-" that would make it an option.
+	// Nothing (an empty path) is no name: a lock on "" is the current directory
 	if (!*dopus)
 	{
 		FreeVec(dopus);
@@ -381,14 +387,15 @@ int linux_shell_add(char *buf, int max, const char *path, const char *name, BOOL
 		}
 		text = host;
 	}
-	else if (dopus[0] == '-')
+	else
 	{
 		if (strlen(dopus) + 3 > LAUNCH_PATH_LEN)
 		{
 			FreeVec(dopus);
 			return -1;
 		}
-		lsprintf(host, "./%s", dopus);
+		lsprintf(host, dopus[0] == '-' ? "./%s" : "%s", dopus);
+		HostNameFromAmiga(host);
 		text = host;
 	}
 	added = linux_shell_quote(buf, max, text, start, closed);
@@ -915,9 +922,8 @@ static void linux_open_with_start(const LinuxApp *app, const char *path, char *d
 	host_drawer(path, dir);
 	if (appshost_launch(app->desktop, dir, path) != 0)
 		DisplayBeep(GUI->screen_pointer);
-	else if (strlen(app->desktop) + 5 < LAUNCH_PATH_LEN)
+	else if (linux_root_path(history, LAUNCH_PATH_LEN, app->desktop))
 	{
-		lsprintf(history, "ROOT:%s", app->desktop + 1);
 		if (!linux_open_with_listed(history))
 			add_open_with(history);
 	}

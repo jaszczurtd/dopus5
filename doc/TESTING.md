@@ -64,7 +64,8 @@ failing GUI step leaves a screenshot in `logs/shots`.
 
 - **probes**: small AxRT programs in `tests/probes/*.c`, each checking
   runtime behaviour that DOpus relies on: exec lists, messages, signals and
-  `Forbid()`, timers, file metadata and 64-bit positions, change
+  `Forbid()`, timers, file metadata and 64-bit positions, Linux names with
+  `:` (`colonnames.c`), change
   notifications, datatypes, icons with ARGB images saved and read back, the
   clipboard, `RAM:`, `ChangeWindowBox()`, the modules of the run directory,
   the start watchdog and more. `run-tests.sh` builds every `.c` file there
@@ -81,10 +82,13 @@ failing GUI step leaves a screenshot in `logs/shots`.
   Yesterday in the date column (`date-host.c`), Select by size and kind
   (`select-host.c`), the places of GTK bookmarks, GVfs and Recent
   (`places-desktop-host.c`), the Trash, the free space it keeps, the age of
-  the files it keeps and Empty Trash (`trash-host.c`), directories and commands from other programs and
-  FileManager1 (`remote-host.c`), checksums (`checksum-host.c`) and the
+  the files it keeps, the trashes that hold items, the trashes of network
+  shares, which only the thread looks into, and Empty Trash (`trash-host.c`),
+  directories and commands from other programs and FileManager1
+  (`remote-host.c`), checksums (`checksum-host.c`) and the
   speed, time left and total size of the progress window
-  (`progress-host.c`).
+  (`progress-host.c`) and the names with `:` that DOpus hands to the GTK
+  helper and takes back from it (`dialog-host.c`).
 - **gui**: the GUI tests below, driven with `xdotool` on a fresh run
   directory. At the end `SIGTERM` must make DOpus quit with status 0.
 - **quit**: `gui-quit.sh` leaves three file requesters open and `SIGTERM`
@@ -115,7 +119,7 @@ and add the test that precedes the one you check.
 | `lister-session` | open listers come back after a restart (runs on its own) |
 | `scrollbars` | scroll bars of a GTK theme in the lister borders (starts through `run-dopus`) |
 | `update` | the check for a new version against a fake GitHub: the request, one bubble per release closed after 30 s, a click opening the release page, the ETag and 304 after a restart, an hour between checks, the Environment option (starts DOpus itself) |
-| `scenario` | a second lister, copy with dates, delete, makedir, tar and LHA extraction, archives with a password, the type-ahead field |
+| `scenario` | a second lister, copy with dates, delete (also of names with `:`), makedir, tar and LHA extraction, archives with a password, the type-ahead field |
 | `replace` | the replace requester and its keys, Keep Both, Replace If Newer, Pause and Resume in the progress window |
 | `dialog` | requesters as GTK dialogs over their lister |
 | `rename` | renaming with and without the `.info` file |
@@ -137,15 +141,16 @@ and add the test that precedes the one you check.
 | `resize` | the size gadget and the size in the title |
 | `wrap` | long names broken into rows |
 | `longnames` | Linux names beyond 107 characters |
+| `copy-tree` | Copy of directory trees with Linux names: case, AmigaDOS pattern characters, long and deep names, UTF-8 and Latin-1, links, 3000 files, names with `:` |
 | `hidden` | hidden files and their opacity, Ctrl+H and `Set HIDDEN` |
 | `select` | Select by size and kind, Today, Yesterday and Tomorrow in the date column, Back and Forward of a lister |
 | `checksum` | the Checksums window: the sums, Compare and Copy |
-| `trash` | Delete into the Trash, its `.trashinfo`, `RAM Disk:` and the option for permanent deletes, the Trash in the device list, the Trash icon on the desktop (empty and full image, open, drop, Empty Trash) and the age limit of the Environment |
+| `trash` | Delete into the Trash, its `.trashinfo`, `RAM Disk:` and the option for permanent deletes, the Trash in the device list, the Trash icon on the desktop (empty and full image, open, the list of trashes that hold items when there is a trash on another mount, drop, Empty Trash) and the age limit of the Environment |
 | `remote` | directories, files and commands from `run-dopus` and `gio launch`, Open directories of other programs, FileManager1 |
 | `sort` | directories kept A to Z while the files sort by date, also after a reread, a new entry and in the List Format editor |
 | `colours` | colours of files: set and cleared on one and several files, after a reread, a restart, Rename, Move and Delete, in a second lister and from the pop-up menu |
 | `info` | Get sizes and the Information dialog, the space of a disk as a pie |
-| `shell` | shell lines made from AmigaDOS instructions |
+| `shell` | shell lines made from AmigaDOS instructions, with names quoted for the shell (also names with `:`) |
 | `shell-batches` | selections split over several shell commands |
 | `filereq` | the GTK file chooser |
 | `drag` | drag and drop with Linux programs (`tests/xdnd-peer.c`), directories of another lister opened by a resting drag |
@@ -153,7 +158,7 @@ and add the test that precedes the one you check.
 | `dialog-input` | keys and text in the GTK helper, values shown as text, the disk pie, the name of a disk through UDisks2 |
 | `windows` | listers among other X11 windows (only with `--wm`) |
 | `frames` | window frames of the desktop (only with `--wm`) |
-| `places` | the Device List editor, GTK bookmarks and Recent |
+| `places` | the Device List editor (also a directory with `:` in its name), GTK bookmarks and Recent |
 | `environment` | the GTK Environment editor, Terminal page, colours and fonts switch, Set... of Default Format, the codes of Status Text, Test of a sound |
 | `banks` | the GTK editors of banks and file types |
 | `ftp` | the FTP bank and its GTK windows |

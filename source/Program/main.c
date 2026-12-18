@@ -38,6 +38,7 @@ For more information on Directory Opus for Windows please see:
 	#include "linux_tray.h"
 	#include "linux_remote.h"
 	#include "linux_trash.h"
+	#include <dopus/linux_names.h>
 	#include <dopus/lister_priority.h>
 #endif
 #include "eliza.h"
@@ -1235,11 +1236,10 @@ void startup_init_environment()
 	if (profile && profile[0] == '/')
 	{
 		// The assign keeps the Environment name within the IFF path limit.
-		char *path = AllocVec(strlen(profile) + sizeof("ROOT:"), 0);
+		char *path = AllocVec(linux_root_length(profile) + 1, 0);
 		if (path)
 		{
-			strcpy(path, "ROOT:");
-			strcat(path, profile + 1);
+			linux_root_path(path, linux_root_length(profile) + 1, profile);
 			BPTR lock = Lock(path, ACCESS_READ);
 			FreeVec(path);
 			if (lock)

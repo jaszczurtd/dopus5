@@ -18,6 +18,7 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <dos/hostnames.h>
 #include "linux_launch_host.h"
 #include "linux_host_env.h"
 
@@ -102,6 +103,41 @@ static void check_long_names(const char *dir)
 	for (int i = 0; i < 3; i++)
 	{
 		snprintf(path, sizeof(path), "%s/%s", dir, names[i]);
+		unlink(path);
+	}
+
+	// A name with ':' as AmigaDOS has it, cut at 107 bytes: its ':' is
+	// U+F03A (<dos/hostnames.h>), three bytes, in the cut and in the result
+	char amiga[3 * 121 + 1];
+	memset(names[0], 'c', 60);
+	names[0][60] = ':';
+	memset(names[0] + 61, 'd', 60);
+	names[0][121] = 0;
+	HostNameToAmiga(amiga, sizeof(amiga), names[0]);
+	memcpy(prefix, amiga, sizeof(prefix) - 1);
+	snprintf(path, sizeof(path), "%s/%s", dir, names[0]);
+	write_file(path, "fixture\n", 0644);
+	check(launchhost_full_name(dir, prefix, 0, out, sizeof(out)) == 1 && !strcmp(out, amiga),
+		  "a cut name with ':' gives its whole name with U+F03A");
+	unlink(path);
+
+	// 254 bytes with one ':', 256 as AmigaDOS has it: too long for out, the
+	// entry keeps its cut name (not an error for the whole directory)
+	{
+		char longer[3 * 255 + 1];
+
+		memset(names[0], 'e', 254);
+		names[0][100] = ':';
+		names[0][254] = 0;
+		HostNameToAmiga(longer, sizeof(longer), names[0]);
+		memcpy(prefix, longer, sizeof(prefix) - 1);
+		snprintf(path, sizeof(path), "%s/%s", dir, names[0]);
+		write_file(path, "fixture\n", 0644);
+		strcpy(out, "untouched");
+		check(launchhost_full_name(dir, prefix, 0, out, sizeof(out)) == 0 && !strcmp(out, "untouched"),
+			  "a name too long with its U+F03A keeps its cut name");
+		check(launchhost_full_name(dir, prefix, 0, longer, sizeof(longer)) == 1 && strlen(longer) == 256,
+			  "and gives its whole name where it fits");
 		unlink(path);
 	}
 }

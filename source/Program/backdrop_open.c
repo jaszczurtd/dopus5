@@ -22,6 +22,9 @@ For more information on Directory Opus for Windows please see:
 */
 
 #include "dopus.h"
+#ifdef DOPUS_AXRT
+	#include "linux_trash.h"
+#endif
 
 // Open a backdrop object
 void backdrop_object_open(BackdropInfo *info,
@@ -116,6 +119,24 @@ void backdrop_object_open(BackdropInfo *info,
 			AddPart(path, object->name, 256);
 			AddPart(path, "", 256);
 		}
+
+#ifdef DOPUS_AXRT
+		// The Trash of the desktop: the Trash that holds items; with more
+		// of them the misc process asks which, not the task of the desktop
+		if (object->linux_trash)
+		{
+			short found = linux_trash_choose(path, sizeof(path), FALSE, 0);
+
+			if (found == LINUX_TRASH_ASK)
+				misc_startup("dopus_trash_open", MENU_LINUX_TRASH_OPEN, info->window, 0, TRUE);
+			if (found != LINUX_TRASH_OPEN)
+			{
+				CurrentDir(old);
+				UnLock(lock);
+				return;
+			}
+		}
+#endif
 
 		// If shift isn't down, look for already open
 		if (!(qual & IEQUAL_ANYSHIFT))

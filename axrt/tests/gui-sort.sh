@@ -68,15 +68,6 @@ press() {
         done
     done
 }
-# make_source <lister window>: that lister the source (a click in its name
-# field)
-make_source() {
-    # WINDOW comes from window_shell, SCREEN stays unused
-    # shellcheck disable=SC2034
-    local WINDOW X Y WIDTH HEIGHT SCREEN
-    eval "$(window_shell "$1")" || return 1
-    xd mousemove $((X + 150)) $((Y + 39)) click 1; pause 0.6
-}
 # order: the entries of the source lister in list order
 order() {
     rm -f "$W/order"

@@ -13,6 +13,8 @@ modify it under the terms of the AROS Public License version 1.1.
 
 #ifdef DOPUS_AXRT
 
+	#include <dopus/linux_names.h>
+
 /* Shared by the program (Program/linux_places.c, the device list, the
    launch of Linux programs) and the Disk Info and Icon modules: AxRT shows
    the Linux root as ROOT:, so the list of mounts is ROOT:proc/self/mounts.
@@ -99,7 +101,8 @@ linux_mount_of(const char *path, char *source, short slen, char *type, short tle
 /* The Linux path of an AmigaDOS name (as NameFromLock() gives it) on the
    Linux file system: "ROOT:x" gives "/x", "RAM Disk:x" the directory of the
    host that RAM Disk: is on (DOpus sets dopus/LinuxRamDisk, linux_places.c)
-   and x in it. FALSE for other volumes */
+   and x in it, each U+F03A of x as ':' (linux_names.h). FALSE for other
+   volumes */
 static inline BOOL linux_mount_host_path(const char *name, char *out, short len)
 {
 	short n;
@@ -108,6 +111,7 @@ static inline BOOL linux_mount_host_path(const char *name, char *out, short len)
 	{
 		out[0] = '/';
 		linux_mount_copy(out + 1, name + 5, len - 1);
+		HostNameFromAmiga(out + 1);
 		return TRUE;
 	}
 	if (strncmp(name, "RAM Disk:", 9) || GetVar("dopus/LinuxRamDisk", out, len, GVF_GLOBAL_ONLY) <= 0 || out[0] != '/')
@@ -116,6 +120,7 @@ static inline BOOL linux_mount_host_path(const char *name, char *out, short len)
 	{
 		out[n++] = '/';
 		linux_mount_copy(out + n, name + 9, len - n);
+		HostNameFromAmiga(out + n);
 	}
 	return TRUE;
 }
@@ -126,15 +131,19 @@ static inline BOOL linux_mount_to_host(const char *name, char *out, LONG len)
 	return len > 0 && len <= 0x7fff && linux_mount_host_path(name, out, (short)len);
 }
 
-/* A component of a path of exactly the length of a name in a FileInfoBlock:
-   perhaps a longer name of Linux, which the runtime cuts at 107 characters */
+/* A component of a path that has, as AmigaDOS has it (each ':' of a Linux
+   name as U+F03A, linux_names.h), exactly the length of a name in a
+   FileInfoBlock: perhaps a longer name of Linux, which the runtime cuts at
+   107 bytes */
 static inline BOOL linux_mount_cut_component(const char *path)
 {
 	while (*path)
 	{
-		size_t n = strcspn(path, "/");
+		size_t n = strcspn(path, "/"), amiga = n;
 
-		if (n == MAXFILENAMELENGTH - 1)
+		for (size_t i = 0; i < n; i++)
+			amiga += path[i] == ':' ? HOSTNAME_COLON_SIZE - 1 : 0;
+		if (amiga == MAXFILENAMELENGTH - 1)
 			return TRUE;
 		path += n;
 		if (*path)
@@ -182,7 +191,7 @@ static inline BOOL linux_mount_object_path(const char *name,
 			{
 				if (out[strlen(out) - 1] != '/')
 					strcat(out, "/");
-				strcat(out, colon + 1);
+				HostNameFromAmiga(strcpy(out + strlen(out), colon + 1));
 				ok = TRUE;
 			}
 			UnLock(lock);

@@ -24,6 +24,7 @@ For more information on Directory Opus for Windows please see:
 #include "play.h"
 #ifdef DOPUS_AXRT
 	#include "play_host.h"
+	#include <dopus/linux_names.h>
 #endif
 #include <devices/audio.h>
 #include <dopus/common.h>
@@ -185,7 +186,8 @@ static void play_host_waiter(play_data *data, struct Task *parent)
 	Permit();
 }
 
-// Host path of a file on the AxRT root volume ("ROOT:x/y" is "/x/y")
+// Host path of a file on the AxRT root volume ("ROOT:x/y" is "/x/y",
+// linux_host_of_root())
 static BOOL play_host_path(const char *file, char *buf, int size)
 {
 	BPTR lock;
@@ -196,10 +198,9 @@ static BOOL play_host_path(const char *file, char *buf, int size)
 		return FALSE;
 	if ((lock = Lock((STRPTR)file, ACCESS_READ)))
 	{
-		if (NameFromLock(lock, name, 1024) && !strncmp(name, "ROOT:", 5) && (int)strlen(name + 5) + 2 <= size)
+		if (NameFromLock(lock, name, 1024) && linux_host_of_root(name) && (int)strlen(name) < size)
 		{
-			buf[0] = '/';
-			strcpy(buf + 1, name + 5);
+			strcpy(buf, name);
 			ok = TRUE;
 		}
 		UnLock(lock);

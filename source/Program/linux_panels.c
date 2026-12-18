@@ -189,10 +189,7 @@ void linux_bank_restore(Buttons *buttons, BOOL visible)
 
 static BOOL panel_dos_path(const char *host, char path[256])
 {
-	if (!chooser_path_fits(host, DIALOG_PANEL_PATH_BYTES, FALSE))
-		return FALSE;
-	lsprintf(path, "ROOT:%s", host + 1);
-	return TRUE;
+	return chooser_path_fits(host, DIALOG_PANEL_PATH_BYTES, FALSE) && linux_root_path(path, 256, host);
 }
 
 static void bank_drop_add(Buttons *buttons, int field, const char *host)

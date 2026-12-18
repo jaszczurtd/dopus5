@@ -603,13 +603,15 @@ For more information on Directory Opus for Windows please see:
 	#define MSG_REPLACE_NEWER 13620
 	#define MSG_LISTER_BACK 13621
 	#define MSG_LISTER_FORWARD 13622
-	#define MSG_COLON_NAME 13623
 	#define MSG_LINUX_TRASH_NONE 13624
 	#define MSG_LINUX_TRASH_NAME 13625
 	#define MSG_LINUX_EMPTY_TRASH 13626
 	#define MSG_LINUX_NEW_DIRECTORY 13627
 	#define MSG_LINUX_MAKEDIR_MENU 13628
 	#define MSG_LINUX_DELETE_CONFIRM 13629
+	#define MSG_LINUX_TRASH_CHOOSE 13630
+	#define MSG_LINUX_TRASH_HOME 13631
+	#define MSG_LINUX_TRASH_ITEMS 13632
 
 #endif /* CATCOMP_NUMBERS */
 
@@ -1178,8 +1180,6 @@ For more information on Directory Opus for Windows please see:
 	#define MSG_REPLACE_NEWER_STR "Replace If Newer"
 	#define MSG_LISTER_BACK_STR "Back"
 	#define MSG_LISTER_FORWARD_STR "Forward"
-	#define MSG_COLON_NAME_STR \
-		"'%s' cannot be reached:\nAmigaDOS reads the ':' in its name\nas the end of a volume name."
 	#define MSG_LINUX_TRASH_NONE_STR "'%s' has no Trash on its disk:\nnothing was deleted."
 	#define MSG_LINUX_TRASH_NAME_STR "Trash"
 	#define MSG_LINUX_EMPTY_TRASH_STR "The files in the Trash of every disk\nwill be lost for good.\nEmpty the Trash?"
@@ -1188,6 +1188,9 @@ For more information on Directory Opus for Windows please see:
 	#define MSG_LINUX_DELETE_CONFIRM_STR                                                                      \
 		"Warning: you cannot get back\nwhat you delete! OK to delete:\n\nFiles: %ld\nDirectories (and their " \
 		"contents): %ld"
+	#define MSG_LINUX_TRASH_CHOOSE_STR "Open the Trash of which disk?"
+	#define MSG_LINUX_TRASH_HOME_STR "Home directory"
+	#define MSG_LINUX_TRASH_ITEMS_STR "%s (items: %ld)"
 
 #endif /* CATCOMP_STRINGS */
 
@@ -1753,13 +1756,15 @@ static const struct CatCompArrayType CatCompArray[] = {
 	{MSG_REPLACE_NEWER, (STRPTR)MSG_REPLACE_NEWER_STR},
 	{MSG_LISTER_BACK, (STRPTR)MSG_LISTER_BACK_STR},
 	{MSG_LISTER_FORWARD, (STRPTR)MSG_LISTER_FORWARD_STR},
-	{MSG_COLON_NAME, (STRPTR)MSG_COLON_NAME_STR},
 	{MSG_LINUX_TRASH_NONE, (STRPTR)MSG_LINUX_TRASH_NONE_STR},
 	{MSG_LINUX_TRASH_NAME, (STRPTR)MSG_LINUX_TRASH_NAME_STR},
 	{MSG_LINUX_EMPTY_TRASH, (STRPTR)MSG_LINUX_EMPTY_TRASH_STR},
 	{MSG_LINUX_NEW_DIRECTORY, (STRPTR)MSG_LINUX_NEW_DIRECTORY_STR},
 	{MSG_LINUX_MAKEDIR_MENU, (STRPTR)MSG_LINUX_MAKEDIR_MENU_STR},
 	{MSG_LINUX_DELETE_CONFIRM, (STRPTR)MSG_LINUX_DELETE_CONFIRM_STR},
+	{MSG_LINUX_TRASH_CHOOSE, (STRPTR)MSG_LINUX_TRASH_CHOOSE_STR},
+	{MSG_LINUX_TRASH_HOME, (STRPTR)MSG_LINUX_TRASH_HOME_STR},
+	{MSG_LINUX_TRASH_ITEMS, (STRPTR)MSG_LINUX_TRASH_ITEMS_STR},
 };
 
 #endif /* CATCOMP_ARRAY */
@@ -2870,8 +2875,6 @@ static const char CatCompBlock[] = {"\x00\x00\x00\x00\x00\x0C" MSG_ABORTED_STR
 									"\x00\x00"
 									"\x00\x00\x35\x36\x00\x08" MSG_LISTER_FORWARD_STR
 									"\x00"
-									"\x00\x00\x35\x37\x00\x58" MSG_COLON_NAME_STR
-									"\x00"
 									"\x00\x00\x35\x38\x00\x34" MSG_LINUX_TRASH_NONE_STR
 									"\x00"
 									"\x00\x00\x35\x39\x00\x06" MSG_LINUX_TRASH_NAME_STR
@@ -2882,7 +2885,13 @@ static const char CatCompBlock[] = {"\x00\x00\x00\x00\x00\x0C" MSG_ABORTED_STR
 									"\x00\x00"
 									"\x00\x00\x35\x3C\x00\x0E" MSG_LINUX_MAKEDIR_MENU_STR
 									"\x00\x00"
-									"\x00\x00\x35\x3D\x00\x6E" MSG_LINUX_DELETE_CONFIRM_STR "\x00"};
+									"\x00\x00\x35\x3D\x00\x6E" MSG_LINUX_DELETE_CONFIRM_STR
+									"\x00"
+									"\x00\x00\x35\x3E\x00\x1E" MSG_LINUX_TRASH_CHOOSE_STR
+									"\x00"
+									"\x00\x00\x35\x3F\x00\x10" MSG_LINUX_TRASH_HOME_STR
+									"\x00\x00"
+									"\x00\x00\x35\x40\x00\x10" MSG_LINUX_TRASH_ITEMS_STR "\x00"};
 
 #endif /* CATCOMP_BLOCK */
 

@@ -34,6 +34,7 @@ rm -rf "$P"; mkdir -p "$P/source"
 BANK=$P/chooser.bank
 mkdir -p "$P/pick with spaces"
 printf 'chosen\n' > "$P/pick with spaces/open sample.txt"
+printf 'colon\n' > "$P/pick with spaces/a:colon.txt"
 eval_bank() {
     eval "$(test_bank_window "Chooser test")"
     bx=$((X + WIDTH * 3 / 4))
@@ -146,6 +147,16 @@ if [[ $bank_open == 0 ]]; then
         cancel_chooser
     fi
     step "Open returns the selected path with spaces" $r
+
+    rm -f "$P/open.txt"
+    press 0
+    r=1
+    if focus_chooser 'Pick a file'; then
+        chooser_location "$P/pick with spaces/a:colon.txt"
+        wait_until "$(scaled 15)" got "$P/open.txt" && [[ $(cat "$P/open.txt") == colon ]] && r=0
+        cancel_chooser
+    fi
+    step "Open returns a selected file with ':' in its name" $r
 
     press 1
     r=1

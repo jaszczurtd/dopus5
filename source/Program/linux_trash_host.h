@@ -20,6 +20,10 @@ modify it under the terms of the AROS Public License version 1.1.
 /* How often the Trash is checked without a Delete, in seconds */
 #define TRASH_CHECK_INTERVAL 300
 
+/* How long trashhost_watch_stop() waits for a thread of the Trash, in
+   seconds */
+#define TRASH_STOP_WAIT 3
+
 typedef struct
 {
 	char dir[4096]; /* the trash directory: files/, info/, directorysizes */
@@ -96,34 +100,67 @@ int trashhost_home_files(char *out, size_t len);
    Trash of the desktop of DOpus); 0 or an errno */
 int trashhost_home_make(char *out, size_t len);
 
-/* Calls fn for each existing trash directory of the user: the trash in the
-   home directory, then those at the top of the block devices mounts lists
-   (a file in the form of /proc/self/mounts; NULL for that one) */
-void trashhost_each(const char *mounts, void (*fn)(const char *trash, void *data), void *data);
+/* The kinds of trashes of trashhost_each() */
+#define TRASH_LOCAL 1  /* the home directory and the block devices */
+#define TRASH_REMOTE 2 /* network shares: //server/share (SMB), server:path (NFS, SSHFS) */
+#define TRASH_ALL (TRASH_LOCAL | TRASH_REMOTE)
 
-/* 1 when files/ of a trash of trashhost_each() has an entry */
-int trashhost_full(const char *mounts);
+/* Calls fn for each existing trash directory of the user of kinds: the
+   trash in the home directory, then those at the top of the block devices
+   and of the network shares mounts lists (a file in the form of
+   /proc/self/mounts; NULL for that one). An automount point is no share:
+   its file system shows in mounts once it is mounted. */
+void trashhost_each(const char *mounts, int kinds, void (*fn)(const char *trash, void *data), void *data);
+
+/* 1 when files/ of a trash of trashhost_each() of kinds has an entry */
+int trashhost_full(const char *mounts, int kinds);
+
+/* A trash that holds items: its files/, its top directory ("" for the
+   trash in the home directory) and the number of entries in files/ */
+typedef struct
+{
+	char files[4096];
+	char top[4096];
+	long items;
+} TrashUsed;
+
+/* The trashes of trashhost_each() of kinds that hold items, in its order:
+   the first max of them into used (NULL for none). Returns how many there
+   are, also beyond max. */
+int trashhost_used(const char *mounts, int kinds, TrashUsed *used, int max);
 
 /* Removes every item of trash with its .trashinfo, and the .trashinfo
    files without an item; an item that cannot be removed keeps its
    .trashinfo. Returns the number of items removed. */
 int trashhost_empty(const char *trash);
 
-/* A thread that removes the items of each trash older than the age of
-   trashhost_watch_max_age() and empties the oldest items while its file
-   system has less than min_free free: at the start, every interval seconds
-   and after trashhost_watch_kick(), which also brings directorysizes up to
-   date (as does a removal). mounts as for trashhost_each(). Returns 0 or an
-   errno. */
+/* Two threads, one for the local trashes (TRASH_LOCAL) and one for those
+   of network shares (TRASH_REMOTE), so that a share that does not answer
+   holds neither the local trashes nor DOpus. They remove the items of each
+   trash older than the age of trashhost_watch_max_age(), and empty the
+   oldest items of a trash while its file system (also a network share)
+   has less than min_free free: at the start, every interval seconds and after
+   trashhost_watch_kick(), which also brings directorysizes up to date (as
+   does a removal). mounts as for trashhost_each(). Returns 0 or an errno.
+   trashhost_watch_stop() waits at most TRASH_STOP_WAIT seconds for them: a
+   thread held by a share that does not answer then ends with the
+   process. */
 int trashhost_watch_start(double min_free, unsigned interval, const char *mounts);
 void trashhost_watch_kick(void);
 void trashhost_watch_stop(void);
 
-/* The thread empties each trash (trashhost_empty()) at once */
+/* The threads empty each trash (trashhost_empty()), local and remote, at once */
 void trashhost_watch_empty(void);
 
-/* The age for trashhost_expire() in the thread, in seconds (0: none, as at
-   first); the thread checks each trash at once when it runs */
+/* The trashes of network shares that held items at the last pass of their
+   thread, as trashhost_used() (TRASH_REMOTE) gives them; 0 while it does
+   not run. Only that thread looks into the shares, so that a look every
+   few seconds neither keeps a share of the automounter mounted nor waits
+   for a server that does not answer. */
+int trashhost_watch_remote_used(TrashUsed *used, int max);
+
+/* The age for trashhost_expire() in the threads, in seconds (0: none, as at
+   first); they check each trash at once when they run */
 void trashhost_watch_max_age(long seconds);
 
 #endif
