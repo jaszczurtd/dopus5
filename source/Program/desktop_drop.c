@@ -427,43 +427,59 @@ BOOL desktop_drop_on_object(BackdropInfo *info, DOpusAppMessage **msg, BackdropO
 				UnLock(lock);
 			}
 
-			// Get destination path
-			if ((lock = backdrop_icon_lock(drop_obj)))
-			{
-				short action;
-
-				// Get path
-				DevNameFromLockDopus(lock, name + 512, 512);
-				UnLock(lock);
-
-				// Is object a left-out?
-				if (drop_obj->type == BDO_LEFT_OUT)
-				{
-					// Add left-out name
-					AddPart(name + 512, drop_obj->name, 512);
-				}
-
-				// Get filetype action
-				if (qual & IEQUALIFIER_CONTROL)
-					action = FTTYPE_CTRL_DRAGDROP;
-				else if (qual & (IEQUALIFIER_LALT | IEQUALIFIER_RALT))
-					action = FTTYPE_ALT_DRAGDROP;
-				else
-					action = FTTYPE_DRAG_DROP;
-
-				// Do filetype action on files
-				function_launch(FUNCTION_FILETYPE,
+#ifdef DOPUS_AXRT
+			// The Trash of the desktop: Delete moves the files into it
+			if (drop_obj->linux_trash)
+				function_launch(FUNCTION_RUN_FUNCTION_EXTERNAL,
+								def_function_trash,
 								0,
-								action,
-								FUNCF_DRAG_DROP | FUNCF_ICONS,
+								FUNCF_ICONS | FUNCF_RESCAN_DESKTOP | FUNCF_DRAG_DROP,
 								0,
 								0,
 								name,
-								name + 512,
+								0,
 								arg_array,
 								0,
 								(Buttons *)CopyAppMessage(*msg, global_memory_pool));
-			}
+			else
+#endif
+				// Get destination path
+				if ((lock = backdrop_icon_lock(drop_obj)))
+				{
+					short action;
+
+					// Get path
+					DevNameFromLockDopus(lock, name + 512, 512);
+					UnLock(lock);
+
+					// Is object a left-out?
+					if (drop_obj->type == BDO_LEFT_OUT)
+					{
+						// Add left-out name
+						AddPart(name + 512, drop_obj->name, 512);
+					}
+
+					// Get filetype action
+					if (qual & IEQUALIFIER_CONTROL)
+						action = FTTYPE_CTRL_DRAGDROP;
+					else if (qual & (IEQUALIFIER_LALT | IEQUALIFIER_RALT))
+						action = FTTYPE_ALT_DRAGDROP;
+					else
+						action = FTTYPE_DRAG_DROP;
+
+					// Do filetype action on files
+					function_launch(FUNCTION_FILETYPE,
+									0,
+									action,
+									FUNCF_DRAG_DROP | FUNCF_ICONS,
+									0,
+									0,
+									name,
+									name + 512,
+									arg_array,
+									0,
+									(Buttons *)CopyAppMessage(*msg, global_memory_pool));
+				}
 		}
 	}
 	else

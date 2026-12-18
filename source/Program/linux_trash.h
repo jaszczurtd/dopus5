@@ -26,10 +26,35 @@ short linux_trash_move(FunctionHandle *handle, FunctionEntry *entry, const char 
 // free space at once
 void linux_trash_done(TrashPlace *place);
 
+// The AmigaDOS error of an errno of the functions of the host here and of
+// Copy (linux_copy_host.h); 0 for none and for a fault AmigaDOS has no
+// code for
+LONG linux_host_error(int err);
+
 // The thread that keeps TRASH_MIN_FREE of each file system with a trash
-// free, from the start of DOpus to its end
+// free and removes the files older than the age of the Environment, from
+// the start of DOpus to its end
 void linux_trash_start(void);
 void linux_trash_stop(void);
+
+// The age of the Environment changed: the thread checks the Trash at once
+void linux_trash_retention(void);
+
+	// The Trash of the desktop (an icon next to the disks)
+	#define LINUX_TRASH_EMPTY 1
+	#define LINUX_TRASH_FULL 2
+
+// The DOpus path of the trash in the home directory (made when missing) and
+// whether a trash of the user holds files: LINUX_TRASH_EMPTY or
+// LINUX_TRASH_FULL; 0 when there is none (the path does not fit len)
+short linux_trash_desktop(char *name, size_t len);
+
+// From the task of the session every 2 s: TRUE when a trash filled or
+// emptied since the last look (also at the first)
+BOOL linux_trash_changed(void);
+
+// Empty Trash of the icon: the thread of the Trash empties each trash
+void linux_trash_empty(void);
 #endif
 
 #endif

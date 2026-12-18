@@ -212,6 +212,12 @@ BOOL backdrop_popup(BackdropInfo *info, short x, short y, UWORD qual, long bpfla
 		// Good disk?
 		if (object->type == BDO_DISK)
 			flags |= BPF_DISK;
+#ifdef DOPUS_AXRT
+
+		// The Trash of the desktop: Open and Empty Trash
+		if (object->linux_trash)
+			flags |= BPF_TRASH;
+#endif
 
 		// Was icon selected, and is shift held down?
 		if (object->state && (qual & IEQUAL_ANYSHIFT))
@@ -696,6 +702,15 @@ BOOL backdrop_popup(BackdropInfo *info, short x, short y, UWORD qual, long bpfla
 			case MENU_ICON_PUT_AWAY: {
 				iconopen_packet *packet;
 
+#ifdef DOPUS_AXRT
+				// The Trash of the desktop: its question in a process (no
+				// packet), one at a time
+				if (res == MENU_EMPTY_TRASH && object && object->linux_trash)
+				{
+					misc_startup("dopus_empty_trash", MENU_EMPTY_TRASH, info->window, 0, 1);
+					break;
+				}
+#endif
 				// Get packet
 				if ((packet = get_icon_packet(info, object, 0, 0)))
 				{
@@ -1622,8 +1637,12 @@ void popup_default_menu(BackdropInfo *info, PopUpHandle *menu, short *extnum)
 	// Separator
 	PopUpSeparator(menu);
 
-	// New drawer
+	// New drawer (Linux: a directory)
+#ifdef DOPUS_AXRT
+	PopUpNewItem(menu, MSG_LINUX_NEW_DIRECTORY, MENU_ICON_MAKEDIR, flags & ~POPUPF_DISABLED);
+#else
 	PopUpNewItem(menu, MSG_LISTER_NEW_DRAWER, MENU_ICON_MAKEDIR, flags & ~POPUPF_DISABLED);
+#endif
 
 	// New file
 	PopUpNewItem(menu, MSG_LISTER_NEW_FILE, MENU_ICON_MAKEFILE, flags & ~POPUPF_DISABLED);
@@ -1754,6 +1773,12 @@ MatchHandle *popup_build_icon_menu(BackdropInfo *info,
 	// Fix type for bad disks
 	if (object && object->type == BDO_BAD_DISK)
 		object_type = WBKICK;
+#ifdef DOPUS_AXRT
+
+	// The Trash of the desktop: none of the items of modules for disks
+	if (object && object->linux_trash)
+		object_type = WBGARBAGE;
+#endif
 
 	// Open - ghosted for bad disks
 	PopUpNewItem(menu,
@@ -1781,6 +1806,12 @@ MatchHandle *popup_build_icon_menu(BackdropInfo *info,
 
 	// Add separator
 	PopUpSeparator(menu);
+#ifdef DOPUS_AXRT
+
+	// The Trash of the desktop keeps a place of its own
+	if (object && object->linux_trash)
+		assign = 0;
+#endif
 
 	// Snapshot - ghosted for bad, and maybe appicon, and assigns, and temp leftouts
 	PopUpNewItem(menu,
@@ -1887,8 +1918,11 @@ MatchHandle *popup_build_icon_menu(BackdropInfo *info,
 					 MENU_ICON_FORMAT,
 					 (flags & (BPF_NOFORMAT | BPF_WRITEPROT)) ? POPUPF_DISABLED : assign);
 
-		// Disk information
+		// Disk information (not on Linux: Information above shows the disk
+		// with its space, icon_volume_native() in Modules/icon/icon.c)
+#ifndef DOPUS_AXRT
 		PopUpNewItem(menu, MSG_ICON_DISKINFO, MENU_ICON_DISKINFO, bad);
+#endif
 
 		// Eject
 		PopUpNewItem(menu, MSG_ICON_EJECT, MENU_ICON_EJECT, (flags & BPF_NOEJECT) ? POPUPF_DISABLED : assign);

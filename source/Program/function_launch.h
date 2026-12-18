@@ -283,7 +283,7 @@ typedef struct _FunctionHandle
 
 	BPTR recurse_cd;  // Current dir for recursing
 #ifdef DOPUS_AXRT
-	struct FunctionDeleteDir *delete_dirs;
+	struct FunctionRecurseDir *recurse_dirs;
 #endif
 
 	IPTR temp_key;	// Key for temp files
@@ -465,7 +465,7 @@ typedef struct _FunctionReturn
 #define INSTF_REPEAT (1 << 6)			 // Repeating this instruction
 #define INSTF_ABORT_DIR (1 << 7)		 // Abort this directory
 #ifdef DOPUS_AXRT
-	#define INSTF_DELETE_SCAN (1 << 8)	// Delete traverses with locks on whole names
+	#define INSTF_DELETE_SCAN (1 << 8)	// Delete: a tree read in part fails it
 #endif
 
 // Other flags

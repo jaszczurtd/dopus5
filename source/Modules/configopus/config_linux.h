@@ -20,7 +20,6 @@ modify it under the terms of the AROS Public License version 1.1.
 	#define MSG_LINUX_DESKTOP_FRAMES 9003  // Environment, Lister Display: the window frames of the desktop
 	#define MSG_LINUX_NAME_ROWS 9004	   // Environment, Lister Display: most rows of a long name
 	#define MSG_LINUX_SIZE_UNITS 9005	   // Environment, Lister Display: sizes in KB, MB, GB...
-	#define MSG_LINUX_OTHER_SETTINGS 29001
 	#define MSG_LINUX_MAIN_BUSY 29002
 	#define MSG_LINUX_DESKTOP_LAYOUT 29004
 	#define MSG_LINUX_DESKTOP_BORDER 29005
@@ -65,8 +64,11 @@ modify it under the terms of the AROS Public License version 1.1.
 	#define MSG_LINUX_GROUP_SESSION 29041
 	#define MSG_LINUX_UPDATE_CHECK 29042  // Environment, the Startup page: the check for a new version
 	#define MSG_LINUX_DELETE_TRASH 29043  // Environment, the Delete page: the Trash of the desktop
-	#define MSG_LINUX_FOLDERS 29044		  // Environment, the Startup page: the program for folders
+	#define MSG_LINUX_FOLDERS 29044		  // Environment, the Startup page: the program for directories
 	#define MSG_LINUX_FOLDERS_FAILED 29045
+	#define MSG_LINUX_TRASH_EXPIRE 29046	   // Environment, the Delete page: files leave the Trash at an age
+	#define MSG_LINUX_TRASH_DAYS 29047		   // beside it: the age in days
+	#define MSG_LINUX_DESKTOP_DIRECTORY 29048  // Environment, the Desktop page: Desktop Folder of the Amiga
 #endif
 
 #endif

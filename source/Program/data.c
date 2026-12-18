@@ -153,6 +153,9 @@ Cfg_Function *def_function_all = 0;
 Cfg_Function *def_function_rename = 0;
 Cfg_Function *def_function_delete = 0;
 Cfg_Function *def_function_delete_quiet = 0;
+#ifdef DOPUS_AXRT
+Cfg_Function *def_function_trash = 0;
+#endif
 Cfg_Function *def_function_makedir = 0;
 Cfg_Function *def_function_makefile = 0;
 Cfg_Function *def_function_copy = 0;

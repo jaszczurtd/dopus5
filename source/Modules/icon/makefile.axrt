@@ -1,10 +1,11 @@
 # AxRT build of this component; shared rules and variables in axrt.mk.
 include makefile.objs
 COMMON_OBJS   += icon_disk_linux.o icon_info_host.o linux_mime_host.o linux_icon_temp.o linux_date_host.o \
-                 linux_dialog_host.o linux_dialog_program.o linux_dialog_ipc.o linux_host_env.o
+                 linux_dialog_host.o linux_dialog_program.o linux_dialog_ipc.o linux_host_env.o linux_places_host.o
 vpath linux_mime_host.c ../../Program
 vpath linux_icon_temp.c ../../Program
 vpath linux_date_host.c ../../Program
+vpath linux_places_host.c ../../Program
 vpath linux_dialog_host.c ../../Library
 vpath linux_dialog_program.c ../../Library
 vpath linux_dialog_ipc.c ../../Library

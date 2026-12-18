@@ -28,5 +28,11 @@ int placeshost_ram_dir(char *out, int len);
 #define PLACESHOST_OPTICAL 2
 #define PLACESHOST_REMOVABLE 3
 int placeshost_media_kind(const char *source);
+/* The names of the theme icons for a volume of the desktop without an icon
+   of its own on a drive of that kind (PLACESHOST_*), in the order the
+   theme is asked for them: *names gets them, the result is their number.
+   The desktop (Program/backdrop.c) and the icon editor of the volume
+   (Modules/icon/icon.c) show the same image */
+int placeshost_volume_icon_names(int kind, const char *const **names);
 
 #endif

@@ -140,7 +140,7 @@ CommandList commandlist_internal[] = {
 	 FUNCF_NEED_ENTRIES | FUNCF_CAN_DO_ICONS | FUNCF_ASK_FILTER,
 	 {function_delete},
 #ifdef DOPUS_AXRT
-	 "NAME,QUIET/S,PERMANENT/S",
+	 "NAME,QUIET/S,PERMANENT/S,TRASH/S",
 #else
 	 "NAME,QUIET/S",
 #endif

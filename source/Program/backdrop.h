@@ -69,6 +69,7 @@ typedef struct _BackdropObject
 	struct DesktopThumbnail *thumbnail;
 	struct DiskObject *thumbnail_source;
 	struct DesktopSidecar *sidecar;
+	UBYTE linux_trash;	// The Trash of the desktop: LINUX_TRASH_EMPTY or _FULL
 #endif
 } BackdropObject;
 

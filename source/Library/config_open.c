@@ -1519,6 +1519,9 @@ BOOL LIBFUNC L_OpenEnvironment(REG(a0, char *name), REG(a1, struct OpenEnvironme
 				data->env.env_icon_grid_y = AROS_BE2WORD(data->env.env_icon_grid_y);
 				data->env.env_wheel_scroll_lines = AROS_BE2WORD(data->env.env_wheel_scroll_lines);
 				data->env.env_pad_15 = AROS_BE2WORD(data->env.env_pad_15);
+	#ifdef DOPUS_AXRT
+				data->env.env_trash_days = AROS_BE2WORD(data->env.env_trash_days);
+	#endif
 
 				for (i = 0; i < 4; i++)
 					data->env.env_BackgroundFlags[i] = AROS_BE2WORD(data->env.env_BackgroundFlags[i]);

@@ -171,7 +171,7 @@ static int native_lister_format(IPCData *ipc,
 											   .number = !!(pending.sort.sort_flags & SORT_REVERSE)};
 		// Applies when Group entries keeps the directories apart from the files
 		fields[DIRS_BY_NAME] = (struct DialogField){.page = "Sorting",
-													.label = "Always sort folders by _name",
+													.label = "Always sort directories by _name",
 													.kind = DIALOG_FIELD_CHECK,
 													.number = !!(pending.sort.sort_flags & SORT_DIRS_BY_NAME)};
 		for (int i = ICONS; i <= INHERIT; ++i)

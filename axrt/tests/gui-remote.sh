@@ -6,7 +6,7 @@
 # without a second DOpus; with a file it shows the file selected in a new
 # lister of its folder (Print hands it to lp), with --command it runs a
 # command of DOpus. gio launch of the desktop entry of the run directory
-# with a folder does the same. Open folders of other programs
+# with a folder does the same. Open directories of other programs
 # (Environment, Startup page) makes that entry the default for folders in
 # the user's mimeapps.list and DOpus takes org.freedesktop.FileManager1 on
 # the bus of the run: ShowItems shows a file selected, ShowFolders opens a
@@ -87,10 +87,10 @@ step "gio launch of the desktop entry with a folder opens it in the running DOpu
     "($(tr '\n' ' ' < "$R/run.log" 2>/dev/null))"
 close_new_listers "$before"
 
-# Open folders of other programs (Library/linux_autostart_host.c) on the
+# Open directories of other programs (Library/linux_autostart_host.c) on the
 # Startup page: the first of Session, the third group from the end (End, Up
-# and Up), Alt+F, then the key that closes the editor
-folders_option() { gtk_env_keys End Up Up alt+f "$1"; }
+# and Up), Alt+D, then the key that closes the editor
+folders_option() { gtk_env_keys End Up Up alt+d "$1"; }
 manager_owned() {
     [[ $(gdbus call --session --dest org.freedesktop.DBus --object-path /org/freedesktop/DBus \
         --method org.freedesktop.DBus.NameHasOwner org.freedesktop.FileManager1 2>/dev/null) == "(true,)" ]]
@@ -104,7 +104,7 @@ printf '[Default Applications]\ninode/directory=dopus-test-folders.desktop;\n' >
 r=1
 manager_free && folders_option alt+u && wait_until "$(scaled 10)" folders_default "$ENTRY" &&
     wait_until "$(scaled 10)" manager_owned && r=0
-step "Open folders of other programs and Use: the default for folders, and DOpus takes FileManager1" $r \
+step "Open directories of other programs and Use: the default for folders, and DOpus takes FileManager1" $r \
     "($(tr '\n' '|' < "$LIST"))"
 r=1
 [[ -f $COPY ]] && grep -qx 'NoDisplay=true' "$COPY" && grep -q '%U' "$COPY" && r=0

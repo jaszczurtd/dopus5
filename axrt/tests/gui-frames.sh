@@ -2,7 +2,7 @@
 # gui-frames.sh: the window frames of the Linux desktop, under the window
 # manager (run-tests.sh --wm). A requester of DOpus closed from the window
 # manager (as the panel closes it) is cancelled: the file of a Delete stays.
-# Frames of the Linux Desktop (Environment, Lister Display; AxRT
+# Frames of the Linux Desktop (Environment, Fonts and Frames; AxRT
 # WA_HostDecoration) turned on: the listers open again in the frame of the
 # window manager (_NET_FRAME_EXTENTS with a top), and so does the
 # Environment editor; maximised from the window manager and back, the left
@@ -67,18 +67,11 @@ if ! no_dialog; then
     wait_until "$(scaled 5)" no_dialog
 fi
 
-# The option on: the editor in the frames of Intuition (its height for the
-# points inside it later), then the listers in the frame of the window
-# manager
+# The option on (Alt+R on Fonts and Frames, the first tab of Appearance, and
+# Use): the listers in the frame of the window manager
+frames_option() { gtk_env_page_keys 1 0 alt+r alt+u; }
 r=1
-if open_env_editor; then
-    plain_height=$HEIGHT
-    env_page "$ENV_LISTER_PAGE"
-    env_click "${ENV_LINUX_FRAMES[@]}"; pause 0.5
-    env_click 239 "$ENV_BUTTONS_Y"
-    wait_until "$(scaled 20)" no_env_editor && wait_until "$(scaled 30)" left_framed &&
-        wait_until "$(scaled 5)" var_is 1 && r=0
-fi
+frames_option && wait_until "$(scaled 30)" left_framed && wait_until "$(scaled 5)" var_is 1 && r=0
 step "Frames of the Linux Desktop on: the listers open in the frame of the window manager, dopus/LinuxFrames 1" \
     $r "(title bar $(top_extent "$(left_lister)"), variable $(cat "$FRAMES_VAR" 2>/dev/null))"
 pause 2
@@ -106,68 +99,14 @@ maximize_keeps_title() (
 r=1; maximize_keeps_title "$(left_lister)" && r=0
 step "maximising by double-click keeps the directory title while the button is down" $r
 
-# The palette stays above its editor when the blocked editor is clicked.
-# Use changes the preview and Cancel leaves that colour in place.
-palette_window() { xd search --onlyvisible --name '^Select Colours$' 2>/dev/null | head -n 1; }
-no_palette_window() { [[ -z $(palette_window) ]]; }
-open_palette() {
-    env_click $((WIDTH * 3 / 4)) $((HEIGHT - 62 + ENV_DY))
-    wait_until "$(scaled 10)" palette_window
-}
-colour_preview() {
-    screen_part $((X + WIDTH * 3 / 4 - 50)) $((Y + HEIGHT / 2 - 22)) 100 44 | md5sum
-}
-palette_click() (
-    eval "$(window_shell "$1")"
-    xd mousemove $((X + $2)) $((Y + HEIGHT - $3)) click 1
-)
-check_palette() {
-    local editor initial palette parent preview
-
-    editor=$(env_editor)
-    env_page 9 # Lister Colours
-    env_click $((WIDTH / 3 + 6)) 103 # Directories
-    pause 0.5
-    initial=$(colour_preview)
-    open_palette || return 1
-    palette=$(palette_window)
-    parent=$(xprop -id "$palette" WM_TRANSIENT_FOR 2>/dev/null | sed -n 's/.*# //p')
-    [[ -n $parent ]] && (( parent == editor )) || return 1
-    palette_click "$palette" 64 85 # saturated blue foreground
-    env_click 70 79 # click the blocked editor, then Use in the palette
-    pause 0.5
-    palette_click "$palette" 45 16
-    wait_until "$(scaled 10)" no_palette_window || return 1
-    pause 0.3
-    preview=$(colour_preview)
-    [[ $preview != "$initial" ]] || return 1
-
-    open_palette || return 1
-    palette=$(palette_window)
-    palette_click "$palette" 28 85 # a different foreground
-    palette_click "$palette" 145 16
-    wait_until "$(scaled 10)" no_palette_window || return 1
-    pause 0.3
-    [[ $(colour_preview) == "$preview" ]]
-}
-
-# The Environment editor in that frame: its top border is thinner, the
-# points inside it are higher up by the difference; Cancel closes it.
+# The Environment editor in that frame; Cancel closes it.
 r=1
-if open_env_editor; then
-    ENV_DY=$((plain_height - HEIGHT))
-    framed "$(env_editor)" && ((ENV_DY > 0)) && r=0
-    p=1; check_palette && p=0
-    step "the directory colour palette stays over Environment and Use and Cancel update the preview correctly" $p
-    if ! no_palette_window; then
-        wmctrl -i -c "$(palette_window)"
-        wait_until "$(scaled 10)" no_palette_window
-    fi
-    env_click 427 "$ENV_BUTTONS_Y"
+if gtk_env_open; then
+    framed "$(gtk_env_editor)" && r=0
+    xd key Escape
     wait_until "$(scaled 20)" no_env_editor || r=1
 fi
-step "the Environment editor opens in the frame of the window manager and closes with Cancel" $r \
-    "(top border thinner by ${ENV_DY:-?})"
+step "the Environment editor opens in the frame of the window manager and closes with Cancel" $r
 
 # Open Information from the popup of the ROOT disk icon.
 r=1
@@ -299,14 +238,7 @@ step "a lister in the frame of the window manager closes from it" $r
 
 # The option off again, from the editor in the frame of the window manager
 r=1
-if open_env_editor; then
-    env_page "$ENV_LISTER_PAGE"
-    env_click "${ENV_LINUX_FRAMES[@]}"; pause 0.5
-    env_click 239 "$ENV_BUTTONS_Y"
-    wait_until "$(scaled 20)" no_env_editor && wait_until "$(scaled 30)" left_plain &&
-        wait_until "$(scaled 5)" var_is 0 && r=0
-fi
-ENV_DY=0
+frames_option && wait_until "$(scaled 30)" left_plain && wait_until "$(scaled 5)" var_is 0 && r=0
 step "Frames of the Linux Desktop off: the listers in the frames of Intuition, dopus/LinuxFrames 0" $r \
     "(title bar $(top_extent "$(left_lister)"), variable $(cat "$FRAMES_VAR" 2>/dev/null))"
 pause 2

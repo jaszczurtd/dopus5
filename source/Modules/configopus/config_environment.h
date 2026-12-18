@@ -175,6 +175,7 @@ void _config_env_size_instructions(struct Window *window, UWORD);
 void _config_env_reset_palette(config_env_data *data);
 void _config_env_load_palette(config_env_data *data);
 void _config_env_update_listersize(config_env_data *data);
+Att_List *config_env_codes(long first, long last);
 void _config_env_status_list(ObjectList *list, ULONG id, long, long);
 void _config_env_clock_format_list(ObjectList *list, ULONG id, long, long);
 void _config_env_fix_font_pens(config_env_data *data);

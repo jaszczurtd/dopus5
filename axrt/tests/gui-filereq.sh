@@ -53,17 +53,22 @@ load_bank "$BANK" "Chooser test" \
 step "the test bank opens" $r
 bank_open=$r
 
+# Browse... of the desktop picture (Backgrounds, the second tab of Desktop:
+# Alt+D, then Tab to the button) opens the chooser of GTK over the
+# Environment editor; Escape cancels it, Escape again the editor
+picker() { named_dialog '^Choose a file$'; }
+no_picker() { [[ -z $(picker) ]]; }
 r=1
-if open_env_editor; then
-    env_page 0
-    env_click 222 73
-    if focus_chooser; then
-        cancel_chooser && r=0
+if gtk_env_page 3 1; then
+    xd key alt+d Tab Return
+    if wait_until "$(scaled 20)" picker && focus_gtk_window "$(picker)"; then
+        xd key Escape
+        wait_until "$(scaled 5)" no_picker && r=0
     fi
-    env_click 427 "$ENV_BUTTONS_Y"
-    wait_until "$(scaled 20)" no_env_editor
+    focus_gtk_window "$(gtk_env_editor)" && xd key Escape
+    wait_until "$(scaled 20)" no_env_editor || r=1
 fi
-step "the Environment background button opens the Linux chooser and Escape cancels it" $r
+step "Browse... of the desktop picture in the Environment editor opens the chooser and Escape cancels it" $r
 
 window_gone() { ! windows_now | grep -qx "$1"; }
 close_lister() {

@@ -3,6 +3,7 @@
 #include "config_environment.h"
 #include "config_linux.h"
 #include "config_native.h"
+#include <proto/module.h>
 #include <dopus/lister_priority.h>
 #include <dopus/lister_spacing.h>
 #include "../../Library/linux_dialog.h"
@@ -13,7 +14,7 @@
 #include <stddef.h>
 #include <stdlib.h>
 
-enum { ENV_SAVE, ENV_USE, ENV_CANCEL, ENV_OTHER };
+enum { ENV_SAVE, ENV_USE, ENV_CANCEL };
 enum {
 	VALUE_DIRECT,
 	VALUE_ROW_SPACING,
@@ -36,6 +37,7 @@ enum {
 	VALUE_LISTER_WIDTH,
 	VALUE_LISTER_HEIGHT,
 	VALUE_ICON_PEN,
+	VALUE_TRASH_DAYS,
 };
 
 char *strstri(char *string, char *substring);
@@ -252,10 +254,7 @@ static const struct EnvField env_fields[] = {
 		  display_options,
 		  DISPOPTF_SHOW_DATATYPES_FIRST),
 	CHECK(MSG_ENVIRONMENT_SUB_DESKTOP, MSG_ENVIRONMENT_OPTIONS_ENABLE_SHORTCUTS, env_flags, ENVF_ENABLE_SHORTCUTS),
-	ENV_TEXT_FIELD(MSG_ENVIRONMENT_SUB_DESKTOP,
-				   MSG_ENVIRONMENT_DESKTOP_LOCATION,
-				   desktop_location,
-				   DIALOG_FIELD_DIRECTORY),
+	ENV_TEXT_FIELD(MSG_ENVIRONMENT_SUB_DESKTOP, MSG_LINUX_DESKTOP_DIRECTORY, desktop_location, DIALOG_FIELD_DIRECTORY),
 	CHECK(MSG_ENVIRONMENT_SUB_DESKTOP, MSG_ENVIRONMENT_DESKTOP_ENABLE, env_flags, ENVF_DESKTOP_FOLDER),
 	{MSG_ENVIRONMENT_SUB_DESKTOP,
 	 MSG_ENVIRONMENT_DESKTOP_DEFAULT,
@@ -307,6 +306,17 @@ static const struct EnvField env_fields[] = {
 	 VALUE_LISTER_HEIGHT,
 	 0,
 	 NULL},
+	// The list format of new listers: Set... opens its editor
+	// (listerformat.module, edit_default_format())
+	{MSG_ENVIRONMENT_SUB_LISTER_DEFAULT,
+	 MSG_ENVIRONMENT_DEFAULT_FORMAT,
+	 MEMBER(list_format),
+	 DIALOG_FIELD_BUTTON,
+	 0,
+	 0,
+	 VALUE_DIRECT,
+	 0,
+	 NULL},
 
 	CHECK(MSG_SETTINGS_SUB_COPY, MSG_SETTINGS_UPDATE_FREE_SPACE, settings.copy_flags, COPY_UPDATE),
 	CHECK(MSG_SETTINGS_SUB_COPY, MSG_SETTINGS_SET_ARCHIVE_BIT, settings.copy_flags, COPY_ARC),
@@ -320,6 +330,18 @@ static const struct EnvField env_fields[] = {
 	CHECK(MSG_SETTINGS_SUB_DELETE, MSG_SETTINGS_DELETING_FILES, settings.delete_flags, DELETE_FILES),
 	CHECK(MSG_SETTINGS_SUB_DELETE, MSG_SETTINGS_DELETING_DIRS, settings.delete_flags, DELETE_DIRS),
 	INVERTED(MSG_SETTINGS_SUB_DELETE, MSG_LINUX_DELETE_TRASH, settings.delete_flags, DELETE_PERMANENT),
+	// The age at which files leave the Trash of the desktop, also those of
+	// other programs (Program/linux_trash.c); 0 is ENV_TRASH_DAYS
+	INVERTED(MSG_SETTINGS_SUB_DELETE, MSG_LINUX_TRASH_EXPIRE, env_flags, ENVF_LINUX_TRASH_KEEP),
+	{MSG_SETTINGS_SUB_DELETE,
+	 MSG_LINUX_TRASH_DAYS,
+	 MEMBER(env_trash_days),
+	 DIALOG_FIELD_NUMBER,
+	 1,
+	 3650,
+	 VALUE_TRASH_DAYS,
+	 0,
+	 NULL},
 
 	NUMBER(MSG_SETTINGS_SUB_DIRECTORIES, MSG_SETTINGS_CACHING_MAX_BUFFERS, settings.max_buffer_count, 0, 9999),
 	CHECK(MSG_SETTINGS_SUB_DIRECTORIES, MSG_SETTINGS_DISABLE_CACHING, settings.dir_flags, DIRFLAGS_DISABLE_CACHING),
@@ -471,10 +493,14 @@ static const struct EnvField env_fields[] = {
 
 #define FIELD_COUNT (sizeof(env_fields) / sizeof(env_fields[0]))
 
+#define ENV_CODES_MAX 64
+
 struct EnvForm
 {
 	struct DialogField fields[DIALOG_FORM_FIELDS_MAX];
 	const char *choices[FIELD_COUNT][5];
+	const char *codes[2][ENV_CODES_MAX]; /* of Status Text and Clock Format */
+	char test[32];						 /* the caption of the Test buttons of the sounds */
 	char labels[DIALOG_FORM_FIELDS_MAX][128];
 	char popkey[128];
 	struct DialogPen pens[LAST_PEN + 1];
@@ -486,7 +512,15 @@ struct EnvForm
 	char work[DOPUS_PATH_SIZE];
 };
 
-enum EnvEditKind { ENV_DRIVE_HIDDEN, ENV_SOUND_FILE, ENV_SOUND_VOLUME, ENV_AUTOSTART, ENV_UPDATE_CHECK, ENV_FOLDERS };
+enum EnvEditKind {
+	ENV_DRIVE_HIDDEN,
+	ENV_SOUND_FILE,
+	ENV_SOUND_VOLUME,
+	ENV_SOUND_TEST, /* a button beside the volume that plays the file (test_sound()) */
+	ENV_AUTOSTART,
+	ENV_UPDATE_CHECK,
+	ENV_FOLDERS
+};
 
 struct EnvEdit
 {
@@ -518,14 +552,11 @@ static unsigned int prepare_extras(config_env_data *data, struct EnvEdit *edits)
 	const unsigned int limit = EXTRA_FIELDS_MAX - autostart - folders - 1;
 	const char *sounds = GetString(locale, MSG_SETTINGS_SUB_SOUNDLIST);
 	for (Cfg_SoundEntry *sound = (Cfg_SoundEntry *)data->sound_list.mlh_Head;
-		 sound->dse_Node.ln_Succ && count + 2 <= limit;
+		 sound->dse_Node.ln_Succ && count + 3 <= limit;
 		 sound = (Cfg_SoundEntry *)sound->dse_Node.ln_Succ)
-	{
-		edits[count++] =
-			(struct EnvEdit){.kind = ENV_SOUND_FILE, .page = sounds, .label = sound->dse_Name, .target.sound = sound};
-		edits[count++] =
-			(struct EnvEdit){.kind = ENV_SOUND_VOLUME, .page = sounds, .label = sound->dse_Name, .target.sound = sound};
-	}
+		for (int kind = ENV_SOUND_FILE; kind <= ENV_SOUND_TEST; ++kind)
+			edits[count++] =
+				(struct EnvEdit){.kind = kind, .page = sounds, .label = sound->dse_Name, .target.sound = sound};
 	const char *drives = GetString(locale, MSG_ENVIRONMENT_HIDDEN_DRIVES);
 	// Only the drives hidden on the desktop: it shows no DOS devices on AxRT
 	// (places_shown() in Program/linux_places.c), so the drives hidden while
@@ -588,6 +619,18 @@ static void add_extra_field(struct EnvForm *form, unsigned int i, const struct E
 		field->maximum = sizeof(edit->target.sound->dse_Sound) - 1;
 		field->text = edit->target.sound->dse_Sound;
 	}
+	else if (edit->kind == ENV_SOUND_TEST)
+	{
+		// On the row of the volume, with the file and the volume of the form:
+		// the two fields before it (prepare_extras()), whose 1-based indices
+		// are i - 1 and i
+		snprintf(label, sizeof(form->labels[i]), "%s - %s", edit->label, form->test);
+		field->kind = DIALOG_FIELD_BUTTON;
+		field->text = form->test;
+		field->text_options = DIALOG_TEXT_BESIDE;
+		field->action_fields[0] = i - 1;
+		field->action_fields[1] = i;
+	}
 	else
 	{
 		snprintf(label, sizeof(form->labels[i]), "%s - %s", edit->label, GetString(locale, MSG_LINUX_SOUND_VOLUME));
@@ -599,6 +642,9 @@ static void add_extra_field(struct EnvForm *form, unsigned int i, const struct E
 
 static BOOL read_extra(struct EnvEdit *edit, const char *value)
 {
+	// The Test button of a sound changes nothing
+	if (edit->kind == ENV_SOUND_TEST)
+		return TRUE;
 	if (edit->kind == ENV_SOUND_FILE)
 	{
 		if (strlen(value) >= sizeof(edit->file))
@@ -702,6 +748,10 @@ static BOOL read_field(CFG_ENVR *config, const struct EnvField *field, char *val
 		config_env_parse_popkey(config, value);
 		return TRUE;
 	}
+	// A button (Set... of Default Format) answers only its number: the
+	// format it edits is not that number
+	if (field->kind == DIALOG_FIELD_BUTTON)
+		return TRUE;
 	if (field->kind == DIALOG_FIELD_FONT)
 		return read_font(config, field->bit, value);
 	if (dialog_field_is_text(field->kind))
@@ -854,12 +904,9 @@ static DialogHost *open_form(const char *program,
 							 const struct EnvEdit *edits,
 							 unsigned int extra_count)
 {
-	const char *buttons[] = {GetString(locale, MSG_SAVE),
-							 GetString(locale, MSG_USE),
-							 GetString(locale, MSG_CANCEL),
-							 GetString(locale, MSG_LINUX_OTHER_SETTINGS)};
+	const char *buttons[] = {GetString(locale, MSG_SAVE), GetString(locale, MSG_USE), GetString(locale, MSG_CANCEL)};
 	struct EnvForm *form_data = AllocVec(sizeof(*form_data), MEMF_CLEAR);
-	int linux_fonts = 0, backgrounds = 0, desktop_popup = 0, frames = 0, show_hidden = 0;
+	int linux_fonts = 0, backgrounds = 0, desktop_popup = 0, frames = 0, show_hidden = 0, trash_expire = 0;
 	int path_count = 0, place_count, default_count;
 	const Att_Node *node;
 	const char **paths = NULL;
@@ -868,6 +915,20 @@ static DialogHost *open_form(const char *program,
 	const char **place_list = place_rows(places, &place_count);
 	const char **defaults = place_rows(places_system, &default_count);
 	struct DialogField *fields = form_data->fields;
+	// The codes of the status text of the listers and of the clock
+	Att_List *codes[2] = {config_env_codes(MSG_STATUSBAR_CODE_FIRST, MSG_STATUSBAR_CODE_LAST),
+						  config_env_codes(MSG_CLOCKFORMAT_CODE_FIRST, MSG_CLOCKFORMAT_CODE_LAST)};
+	int code_count[2] = {0, 0};
+	for (int which = 0; which < 2; ++which)
+		for (node = codes[which] ? (Att_Node *)codes[which]->list.lh_Head : NULL;
+			 node && node->node.ln_Succ && code_count[which] < ENV_CODES_MAX;
+			 node = (Att_Node *)node->node.ln_Succ)
+			form_data->codes[which][code_count[which]++] = node->node.ln_Name;
+	// The caption of the Test buttons of the sounds, without its key: the
+	// page has one for each sound
+	stccpy(form_data->test, GetString(locale, MSG_SETTINGS_TEST), sizeof(form_data->test));
+	for (char *mark; (mark = strchr(form_data->test, '_'));)
+		memmove(mark, mark + 1, strlen(mark));
 
 	for (node = (Att_Node *)path_list->list.lh_Head; node->node.ln_Succ; node = (Att_Node *)node->node.ln_Succ)
 		++path_count;
@@ -909,6 +970,18 @@ static DialogHost *open_form(const char *program,
 			out->number = PLACES_NAME_LEN - 1;
 			continue;
 		}
+		if (field->kind == DIALOG_FIELD_BUTTON)
+		{
+			out->text = GetString(locale, MSG_ENVIRONMENT_FORMAT_SET);
+			continue;
+		}
+		if (field->label == MSG_ENVIRONMENT_LISTER_STATUS || field->label == MSG_ENVIRONMENT_CLOCK_FORMAT)
+		{
+			int which = field->label == MSG_ENVIRONMENT_CLOCK_FORMAT;
+			out->text_options = DIALOG_TEXT_CODES;
+			out->choices = form_data->codes[which];
+			out->choice_count = code_count[which];
+		}
 		if (field->label == MSG_LINUX_DESKTOP_FONTS)
 			linux_fonts = i + 1;
 		else if (field->label == MSG_LINUX_DESKTOP_FRAMES)
@@ -928,6 +1001,13 @@ static DialogHost *open_form(const char *program,
 		else if (field->label == MSG_LINUX_HIDDEN_OPACITY)
 		{
 			out->require_toggle = show_hidden;
+			out->text_options = DIALOG_TEXT_BESIDE;
+		}
+		else if (field->label == MSG_LINUX_TRASH_EXPIRE)
+			trash_expire = i + 1;
+		else if (field->label == MSG_LINUX_TRASH_DAYS)
+		{
+			out->require_toggle = trash_expire;
 			out->text_options = DIALOG_TEXT_BESIDE;
 		}
 		else if (field->label == MSG_ENVIRONMENT_HIDE_PADLOCK || field->label == MSG_ENVIRONMENT_VOSTY_ZOOM)
@@ -1038,6 +1118,8 @@ static DialogHost *open_form(const char *program,
 				number = number >= 252 ? number - 248 : number <= LAST_PEN - 4 ? number + 4 : 0;
 			else if (field->encoding == VALUE_NAME_ROWS && !number)
 				number = 3;
+			else if (field->encoding == VALUE_TRASH_DAYS && !number)
+				number = ENV_TRASH_DAYS;
 			else if (field->encoding == VALUE_LISTER_WIDTH && number < 64)
 				number = 320;
 			else if (field->encoding == VALUE_LISTER_HEIGHT && number < 32)
@@ -1104,7 +1186,7 @@ static DialogHost *open_form(const char *program,
 		.title = GetString(locale, MSG_ENVIRONMENT_TITLE),
 		.buttons = buttons,
 		.fields = fields,
-		.button_count = 4,
+		.button_count = 3,
 		.field_count = EXTRA_FIELDS_START + extra_count,
 		.default_button = -1,
 		.cancel_button = ENV_CANCEL,
@@ -1119,11 +1201,53 @@ static DialogHost *open_form(const char *program,
 			form_data->font_directory, sizeof(form_data->font_directory), form_data->work, sizeof(form_data->work)),
 	};
 	DialogHost *dialog = dialoghost_form(program, &form);
+	Att_RemList(codes[0], 0);
+	Att_RemList(codes[1], 0);
 	FreeVec(paths);
 	FreeVec(place_list);
 	FreeVec(defaults);
 	FreeVec(form_data);
 	return dialog;
+}
+
+// Set... of Default Format: the editor of listerformat.module, over the form,
+// changes the list format the form saves or uses. Without the IPC of this
+// process, whose messages its loop takes, the editor ends on IPCSIG_QUIT
+static void edit_default_format(config_env_data *data, ListFormat *format)
+{
+	struct Library *ModuleBase = OpenLibrary("DOpus5:Modules/listerformat.module", LIB_VERSION);
+
+	if (ModuleBase)
+	{
+		Module_Entry((struct List *)format, NULL, NULL, data->main_ipc, 0, 0);
+		CloseLibrary(ModuleBase);
+	}
+}
+
+// Test of a sound: values are its file and its volume in the form, each
+// with a new line after it; play.module plays them without a window
+static void test_sound(config_env_data *data, char *values)
+{
+	enum { PLAY_QUIET = 1 }; /* PLAYF_QUIET of Modules/play/play.h */
+	char *end = strchr(values, '\n');
+	struct Library *ModuleBase;
+
+	if (!end || end == values)
+		return;
+	*end = 0;
+	long volume = strtol(end + 1, NULL, 10);
+	if (volume < 0 || volume > 64)
+		volume = 64;
+	if ((ModuleBase = OpenLibrary("DOpus5:Modules/play.module", LIB_VERSION)))
+	{
+		struct Node node = {.ln_Name = values};
+		struct List list;
+
+		NewList(&list);
+		AddTail(&list, &node);
+		Module_Entry(&list, NULL, NULL, data->main_ipc, 0, PLAY_QUIET | (volume << 8));
+		CloseLibrary(ModuleBase);
+	}
 }
 
 static void normalize_font_name(char *name, const char *old, size_t capacity)
@@ -1283,7 +1407,7 @@ BOOL config_env_native(config_env_data *data,
 				*result = CONFIG_NO_CHANGE;
 				handled = TRUE;
 			}
-			else if (!items_to_receive && (value == ENV_SAVE || value == ENV_USE || value == ENV_OTHER))
+			else if (!items_to_receive && (value == ENV_SAVE || value == ENV_USE))
 			{
 				const int fonts_to_normalize[] = {FONT_DIRS, FONT_ICONS, FONT_WINDOW_ICONS};
 				for (unsigned int i = 0; i < sizeof(fonts_to_normalize) / sizeof(fonts_to_normalize[0]); ++i)
@@ -1310,9 +1434,18 @@ BOOL config_env_native(config_env_data *data,
 					data->places->list.l_pad = 1;
 					places = NULL;
 				}
-				handled = value != ENV_OTHER;
+				handled = TRUE;
 				*result = value == ENV_SAVE ? CONFIG_OK | CONFIG_SAVE : CONFIG_OK;
 			}
+			break;
+		case DIALOGHOST_ACTION:
+			// A button in a page: the form stays up
+			if (value >= 0 && (unsigned int)value < FIELD_COUNT && env_fields[value].kind == DIALOG_FIELD_BUTTON)
+				edit_default_format(data, &pending->list_format);
+			else if ((unsigned int)value >= EXTRA_FIELDS_START &&
+					 (unsigned int)value < EXTRA_FIELDS_START + extra_count &&
+					 edits[value - EXTRA_FIELDS_START].kind == ENV_SOUND_TEST)
+				test_sound(data, field_value);
 			break;
 		case DIALOGHOST_CODE:
 			*result = CONFIG_NO_CHANGE;

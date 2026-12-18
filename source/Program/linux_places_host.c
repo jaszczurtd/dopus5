@@ -158,3 +158,27 @@ int placeshost_media_kind(const char *source)
 	}
 	return removable ? PLACESHOST_REMOVABLE : PLACESHOST_DISK;
 }
+
+int placeshost_volume_icon_names(int kind, const char *const **names)
+{
+	static const char *const disk[] = {"drive-harddisk"};
+	static const char *const usb[] = {"drive-removable-media-usb", "drive-removable-media", "drive-harddisk"};
+	static const char *const optical[] = {"media-optical", "drive-optical", "drive-harddisk"};
+	static const char *const removable[] = {"drive-removable-media", "media-removable", "drive-harddisk"};
+
+	switch (kind)
+	{
+	case PLACESHOST_USB:
+		*names = usb;
+		return 3;
+	case PLACESHOST_OPTICAL:
+		*names = optical;
+		return 3;
+	case PLACESHOST_REMOVABLE:
+		*names = removable;
+		return 3;
+	default:
+		*names = disk;
+		return 1;
+	}
+}

@@ -249,12 +249,14 @@ else
 fi
 
 # An archive lister has a virtual path. With Workbench icon positions
-# enabled, closing it must leave DOpus running.
+# enabled, closing it must leave DOpus running. icon_positions turns Store
+# icon positions in .info files (Icon Settings; it has no key, the search
+# shows its row) over and Uses it
 icon_positions() {
-    open_env_editor || return 1
-    env_page 8
-    env_click 244 178; pause 0.5
-    env_click 239 "$ENV_BUTTONS_Y"
+    gtk_env_open || return 1
+    gtk_env_find "store icon positions"
+    gtk_env_first_row
+    xd key alt+u
     wait_until "$(scaled 20)" no_env_editor
 }
 zip=archive_with_a_basename_longer_than_32.zip

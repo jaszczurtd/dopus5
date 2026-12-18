@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 # gui-media.sh: a medium mounted under /mnt appears on the desktop, as on the
-# desktop of a Linux session (Program/linux_places.c). The hidden list of the
-# Desktop page of the Environment editor lists it: selected there, the medium
-# goes from the desktop, and comes back when taken off the list; a right-click
-# with Shift on its selected icon hides it as well; Eject hands it to gio
-# mount -e. DOpus keeps no directory
+# desktop of a Linux session (Program/linux_places.c). Hidden disks and media
+# of the Environment editor lists it: selected there, the medium goes from
+# the desktop, and comes back when taken off the list; a right-click with
+# Shift on its selected icon hides it as well. Information shows its Linux
+# path; its Edit icon... edits the icon in GTK with the image the desktop
+# shows and saves Disk.info. Eject hands it to gio mount -e. DOpus keeps no
+# directory
 # of the medium open: it unmounts while DOpus runs. DOpus runs in a mount
 # namespace of its own (run-tests.sh), where tests/mountns.py mounts a tmpfs
 # as the medium. Compares the strip of the screen with the disk icons, top
@@ -32,14 +34,13 @@ step "the medium shows drive-removable-media of the icon theme" $r "(${n:-0} pix
 screen_part 0 0 205 75 > "$TEST_WORK/media-shown.pnm"
 shown=$(md5sum < "$TEST_WORK/media-shown.pnm")
 
-# hidden_row: Settings/Environment..., the Desktop page (fourth in the page
-# list), a click on the first row of the hidden list (the list is sorted:
+# hidden_row: Settings/Environment..., Hidden disks and media (the second
+# tab of Devices and Places), a click on its first row (the list is sorted:
 # DOpusTestMedia: comes before EMU: and RAM:), then Save
 hidden_row() {
-    open_env_editor || return 1
-    env_click 33 $((42 + 16 * 3)); pause 1.5
-    env_click 250 87; pause 0.5
-    env_click 49 "$ENV_BUTTONS_Y"
+    gtk_env_page 4 1 || return 1
+    gtk_env_first_row
+    xd key alt+s
     wait_until "$(scaled 20)" no_env_editor
 }
 
@@ -68,7 +69,7 @@ pause 1
 
 # Information on a Linux mount must use the mount, even though its assign
 # resolves to a directory of ROOT: in AxRT.
-r=1; volume_icon=1
+r=1; volume_icon=1; image=1; no_label=1
 medium_root="/proc/$DOPUS_PID/root$MEDIUM"
 if [[ -n $mx ]]; then
     mkdir -p "$medium_root/Disk" && printf 'keep\n' > "$medium_root/Disk/keep"
@@ -83,24 +84,68 @@ if [[ -n $mx ]]; then
             xd key Tab; pause 0.3
         done
         [[ " ${fields[*]} " == *" $MEDIUM "* && " ${fields[*]} " == *" tmpfs "* ]] && r=0
+        # Edit icon...: the icon in GTK, with the image of the desktop (the
+        # pixels of drive-removable-media in the window of the editor); Icon
+        # label off (Alt+L) and Save write Disk.info, with no label
+        # (ICONF_NO_LABEL, bit 27 of do_Gadget.UserData at offset 44)
         xd key alt+e
-        disk_editor() { named_window "DOpusTestMedia: [(]Volume[)]"; }
-        if wait_until "$(scaled 12)" disk_editor; then
-            read -r -a editor <<< "$(disk_editor)"
-            xd mousemove --window "${editor[0]}" 40 "$((editor[4] - 12))" click 1
+        icon_editor() { named_dialog "^Icon: ${MEDIUM##*/}:?$"; }
+        no_icon_editor() { [[ -z $(icon_editor) ]]; }
+        if wait_until "$(scaled 12)" icon_editor && pause 1 && focus_gtk_window "$(icon_editor)"; then
+            editor_pixels=$(xwd -silent -id "$(icon_editor)" > "$TEST_WORK/icon-editor.xwd" &&
+                python3 "$THEME_PY" count "$TEST_WORK/icon-editor.xwd" |
+                awk '$1 == "drive-removable-media" { print $2 }')
+            ((${editor_pixels:-0} >= 48 * 48 / 2)) && image=0
+            xd key alt+l; pause 0.3
+            xd key alt+s
             if wait_until "$(scaled 8)" test -s "$medium_root/Disk.info" &&
                 [[ $(cat "$medium_root/Disk/keep") == keep ]]; then
                 volume_icon=0
+                user_data=$(od -An -tu4 --endian=big -j44 -N4 "$medium_root/Disk.info" | tr -d ' ')
+                ((${user_data:-0} >> 27 & 1)) && no_label=0
             fi
-            if disk_editor > /dev/null; then
-                xd mousemove --window "${editor[0]}" 16 16 click 1
-            fi
+            wait_until "$(scaled 8)" no_icon_editor || volume_icon=1
         fi
         pause 1
     fi
 fi
 step "Icons/Information shows the selected medium's Linux path and file system" $r
+step "Edit icon shows the icon in GTK with the image of the desktop" $image \
+    "(${editor_pixels:-no} pixels of drive-removable-media in the editor)"
 step "Edit icon saves the volume to Disk.info alongside a drawer named Disk" $volume_icon
+step "Icon label off in the icon editor goes into Disk.info" $no_label "(UserData ${user_data:-?})"
+# Hidden and shown again, the desktop reads that Disk.info: the same image
+r=1; n2=
+if ((volume_icon == 0)) && hidden_row && wait_until "$(scaled 20)" is "$empty" && pause 1 &&
+    hidden_row && wait_until "$(scaled 20)" isnt "$empty"; then
+    pause 2
+    n2=$(theme_pixels drive-removable-media)
+    [[ ${n2:-0} -ge $((48 * 48 / 2)) ]] && r=0
+fi
+step "shown again with its Disk.info, the medium keeps the image of the desktop" $r "(${n2:-0} pixels)"
+pause 1
+
+# The menu of the medium's icon (Program/backdrop_popup.c) has Information...
+# (with the pie of the disk) and no Disk Information...: right under Format
+# Disk... comes Eject Disk, where the old menu had Disk Information...
+# Released on that row, the menu hands the medium to gio mount -e
+: > "$TEST_WORK/gio.log"
+ejected() { grep -qF "|mount -e $MEDIUM" "$TEST_WORK/gio.log" 2>/dev/null; }
+r=1
+if [[ -n $mx ]]; then
+    before_popup=$(windows_now)
+    xd mousemove "$mx" "$my"; pause 0.3; xd mousedown 3
+    disk_popup() { new_windows "$before_popup" | head -n 1 | grep .; }
+    if wait_until "$(scaled 5)" disk_popup && pause 1; then
+        eval "$(window_shell "$(disk_popup)")"
+        xd mousemove $((X + WIDTH / 2)) $((Y + 134)); pause 0.5
+    fi
+    xd mouseup 3
+    wait_until "$(scaled 10)" ejected && r=0
+fi
+step "the menu of the medium's icon has Eject right under Format (no Disk Information)" $r \
+    "($(tail -n 1 "$TEST_WORK/gio.log" 2>/dev/null))"
+pause 1
 
 # Icons/Eject on its selected icon: the desktop's eject, gio mount -e on its
 # directory (Program/linux_launch.c; the gio of run-tests.sh only records)

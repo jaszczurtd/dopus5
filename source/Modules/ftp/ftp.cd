@@ -1127,3 +1127,9 @@ Explicit FTPS
 MSG_FTP_CONNECTION_SFTP (//)
 SFTP (SSH)
 ;
+MSG_FTP_FILES_LABEL (1347//)
+Files:
+;
+MSG_FTP_DIRS_LABEL (1348//)
+Directories (and their contents):
+;

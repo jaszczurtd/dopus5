@@ -37,6 +37,9 @@ For more information on Directory Opus for Windows please see:
 	#include "icon_disk_linux.h"
 	#include "icon_info_host.h"
 	#include <dopus/linux_mounts.h>
+	#include <Program/linux_mime_host.h>
+	#include <Program/linux_places.h>
+	#include <Program/linux_places_host.h>
 	#include "../../Library/linux_dialog.h"
 	#include "../../Library/linux_dialog_host.h"
 	#include <dopus/linux_frames.h>
@@ -2115,38 +2118,59 @@ static int native_ipc(DialogHost *dialog, void *context)
 	return stay ? LINUX_DIALOG_CONTINUE : LINUX_DIALOG_INTERRUPTED;
 }
 
+// A volume of the desktop on Linux: its AmigaDOS and Linux paths, the name
+// to show, and when it is on a Linux mount (mounted) the device, file system
+// and mount point of that mount
+struct VolumeInfo
+{
+	char dos_path[ICONHOST_PATH], host_path[ICONHOST_PATH], device[ICONHOST_PATH], mount[ICONHOST_PATH];
+	char type[64], created[64], title[ICONHOST_PATH + 16];
+	char used_key[128], free_key[128];
+	const char *display;
+	struct IconHostSpace space;
+	BOOL mounted;
+	// The icon editor (icon_volume_edit()): Disk.info, an error of saving it
+	// and the dialog helper that tells it
+	char file[ICONHOST_PATH + 16], message[ICONHOST_PATH + 128], program[ICONHOST_PATH];
+};
+
+// The volume of name (with its colon). Desktop icons pass ":" with the
+// selected disk as the current directory; for Linux mounts that directory
+// can lie below the root of an AxRT volume
+static BOOL icon_volume_find(const char *name, struct VolumeInfo *v)
+{
+	const BOOL current = !strcmp(name, ":");
+	if (!linux_mount_object_path(current ? "" : name,
+								 v->dos_path,
+								 sizeof(v->dos_path),
+								 v->host_path,
+								 sizeof(v->host_path),
+								 linux_mount_to_host))
+		return FALSE;
+	v->display = current ? v->dos_path : name;
+	if (current && *FilePart(v->dos_path))
+		v->display = FilePart(v->dos_path);
+	v->mounted = linux_mount_of(
+		v->host_path, v->device, sizeof(v->device), v->type, sizeof(v->type), v->mount, sizeof(v->mount));
+	return TRUE;
+}
+
+	// What icon_volume_native() gives for Edit icon...
+	#define ICON_VOLUME_EDIT 3
+
 static short icon_volume_native(icon_data *data, const char *name, struct Node *next)
 {
-	struct VolumeInfo
-	{
-		char dos_path[ICONHOST_PATH], host_path[ICONHOST_PATH], device[ICONHOST_PATH], mount[ICONHOST_PATH];
-		char type[64], created[64], title[ICONHOST_PATH + 16];
-		char used_key[128], free_key[128];
-		struct IconHostSpace space;
-	} *v = AllocVec(sizeof(*v), MEMF_CLEAR);
+	struct VolumeInfo *v = AllocVec(sizeof(*v), MEMF_CLEAR);
 	short result = -1;
-	// Desktop icons pass ":" with the selected disk as the current directory.
-	// For Linux mounts that directory can lie below the root of an AxRT volume.
-	const BOOL current = !strcmp(name, ":");
-	if (v &&
-		linux_mount_object_path(current ? "" : name,
-								v->dos_path,
-								sizeof(v->dos_path),
-								v->host_path,
-								sizeof(v->host_path),
-								linux_mount_to_host) &&
-		iconhost_disk_space(v->host_path, data->decimal_sep, &v->space))
+	if (v && icon_volume_find(name, v) && iconhost_disk_space(v->host_path, data->decimal_sep, &v->space))
 	{
-		const char *display = current ? v->dos_path : name;
-		if (current && *FilePart(v->dos_path))
-			display = FilePart(v->dos_path);
+		const char *display = v->display;
 		snprintf(v->title, sizeof(v->title), "Information: %s", display);
 		struct DialogField fields[9];
 		int count = 0;
 		native_text(&fields[count++], "Volume", display);
 		native_text(&fields[count++], "Location", v->host_path);
-		if (linux_mount_of(
-				v->host_path, v->device, sizeof(v->device), v->type, sizeof(v->type), v->mount, sizeof(v->mount)))
+		if (v->mounted)
 		{
 			// A medium of the desktop: its name may change through UDisks2
 			if (iconhost_media_label(v->host_path, v->device, v->mount, v->space.read_only, NULL))
@@ -2201,7 +2225,9 @@ static short icon_volume_native(icon_data *data, const char *name, struct Node *
 								  .cancel_button = cancel ? 2 : 0,
 								  .changes_only = TRUE};
 		int button = linux_dialog_form_loop(&form, NULL, NULL, native_ipc, data);
-		if (button != -1 && button != 1)
+		if (button == 1)
+			result = ICON_VOLUME_EDIT;
+		else if (button != -1)
 			result = button == 0 ? 1 : 0;
 	}
 	FreeVec(v);
@@ -2496,18 +2522,24 @@ static void icon_load_object(icon_data *data, char *name)
 }
 
 #ifdef DOPUS_AXRT
-// A volume has two separate names: its root for information and Disk.info
-// for icon I/O. A file or drawer named Disk must never supply a default icon.
-static void icon_load_volume(icon_data *data, const char *name)
+// A volume has two separate names: its root for information (data->path)
+// and Disk.info for icon I/O (data->name, without .info). A file or drawer
+// named Disk must never supply a default icon.
+static BOOL icon_volume_names(icon_data *data, const char *name)
 {
 	BPTR root = Lock(!strcmp(name, ":") ? "" : name, ACCESS_READ);
 	if (!root)
-		return;
+		return FALSE;
 	BOOL resolved = NameFromLock(root, data->path, sizeof(data->path)) &&
 					DevNameFromLockDopus(root, data->name, sizeof(data->name)) &&
 					AddPart(data->name, "Disk", sizeof(data->name));
 	UnLock(root);
-	if (!resolved)
+	return resolved;
+}
+
+static void icon_load_volume(icon_data *data, const char *name)
+{
+	if (!icon_volume_names(data, name))
 		return;
 	data->icon = GetCachedDiskObject(data->name, GCDOF_NOCACHE);
 	if (!data->icon && !stricmp(data->name, "RAM Disk:Disk"))
@@ -2516,6 +2548,216 @@ static void icon_load_volume(icon_data *data, const char *name)
 		data->icon = GetCachedDefDiskObject(WBDISK | GCDOF_NOCACHE);
 	if (data->icon)
 		data->icon->do_Type = WBDISK;
+}
+#endif
+
+#ifdef DOPUS_AXRT
+// The image of the icon theme the desktop shows for a volume without an icon
+// of its own (backdrop_linux_volume_icon() in Program/backdrop.c), as an
+// icon; NULL when the theme has none
+static struct DiskObject *icon_volume_theme(const struct VolumeInfo *v)
+{
+	const char *const *names;
+	const int kind = v->mounted && places_media_dir(v->host_path) ? placeshost_media_kind(v->device) : PLACESHOST_DISK;
+	const int count = placeshost_volume_icon_names(kind, &names);
+	struct DiskObject *icon = NULL;
+	struct
+	{
+		char host[ICONHOST_PATH], name[ICONHOST_PATH + 8];
+	} *path = AllocVec(sizeof(*path), MEMF_ANY);
+
+	if (!path)
+		return NULL;
+	// Icons the theme has only as SVG: the dialog helper draws them, as for
+	// the desktop (mime_icons_init() in Program/linux_mime.c)
+	if (linux_dialog_program(path->host, sizeof(path->host)))
+		mimehost_set_renderer(path->host);
+	// A PNG named .info, which icon.library reads as an icon
+	if (mimehost_named_icon_file(names, count, path->host, sizeof(path->host)) && path->host[0] == '/')
+	{
+		size_t length = snprintf(path->name, sizeof(path->name), "ROOT:%s", path->host + 1);
+		if (length > 5 && !stricmp(path->name + length - 5, ".info"))
+		{
+			path->name[length - 5] = 0;
+			icon = GetDiskObject(path->name);
+		}
+	}
+	FreeVec(path);
+	return icon;
+}
+
+// The image of an icon for a form (DIALOG_FIELD_IMAGE), four bytes A, R, G,
+// B for each pixel in *pixels (to free): its ARGB image, else its image with
+// a palette; FALSE without either. *argb: the ARGB image of the icon
+static BOOL icon_form_image(struct DiskObject *icon, struct DialogField *field, UBYTE **pixels, ULONG **argb)
+{
+	ULONG width = 0, height = 0, pens = 0;
+	LONG transparent = -1;
+	UBYTE *chunky = NULL;
+	const struct ColorRegister *palette = NULL;
+
+	*argb = NULL;
+	*pixels = NULL;
+	IconControl(icon,
+				ICONCTRLA_GetWidth,
+				(IPTR)&width,
+				ICONCTRLA_GetHeight,
+				(IPTR)&height,
+				ICONCTRLA_GetARGBImageData1,
+				(IPTR)argb,
+				TAG_DONE);
+	if (!*argb)
+		IconControl(icon,
+					ICONCTRLA_GetImageData1,
+					(IPTR)&chunky,
+					ICONCTRLA_GetPalette1,
+					(IPTR)&palette,
+					ICONCTRLA_GetPaletteSize1,
+					(IPTR)&pens,
+					ICONCTRLA_GetTransparentColor1,
+					(IPTR)&transparent,
+					TAG_DONE);
+	if (!width || !height || width > DIALOG_IMAGE_MAX || height > DIALOG_IMAGE_MAX ||
+		(!*argb && (!chunky || !palette)) || !(*pixels = AllocVec(width * height * 4, MEMF_CLEAR)))
+		return FALSE;
+	if (*argb)
+		CopyMem(*argb, *pixels, width * height * 4);
+	else
+		for (ULONG i = 0; i < width * height; ++i)
+			if (chunky[i] != transparent && chunky[i] < pens)
+			{
+				UBYTE *pixel = *pixels + i * 4;
+				pixel[0] = 255;
+				pixel[1] = palette[chunky[i]].red;
+				pixel[2] = palette[chunky[i]].green;
+				pixel[3] = palette[chunky[i]].blue;
+			}
+	*field = (struct DialogField){.page = "",
+								  .label = "Image",
+								  .kind = DIALOG_FIELD_IMAGE,
+								  .image = *pixels,
+								  .image_width = width,
+								  .image_height = height};
+	return TRUE;
+}
+
+// Disk.info of the volume (data->name) with the image of shown (argb, else
+// its own images) and flags. The AOS form of icon.library keeps the border
+// and the label (its PNG form has no place for them): a new icon or one in
+// PNG form takes it, with the same image
+static BOOL icon_volume_save(icon_data *data, struct DiskObject *shown, BOOL own, ULONG *argb, ULONG flags)
+{
+	struct DiskObject *base = own ? shown : GetDefDiskObject(WBDISK), *icon;
+	ULONG width = 0, height = 0;
+	BOOL ok = FALSE;
+
+	if (!base || !(icon = DupDiskObject(base, TAG_END)))
+	{
+		if (base != shown)
+			FreeDiskObject(base);
+		return FALSE;
+	}
+	if (base != shown)
+		FreeDiskObject(base);
+	if (argb && IconControl(shown, ICONCTRLA_GetWidth, (IPTR)&width, ICONCTRLA_GetHeight, (IPTR)&height, TAG_DONE) &&
+		width && height)
+	{
+		IconControl(icon,
+					ICONCTRLA_SetImageData1,
+					(IPTR)NULL,
+					ICONCTRLA_SetImageData2,
+					(IPTR)NULL,
+					ICONCTRLA_SetWidth,
+					width,
+					ICONCTRLA_SetHeight,
+					height,
+					ICONCTRLA_SetARGBImageData1,
+					(IPTR)argb,
+					ICONCTRLA_SetARGBImageData2,
+					(IPTR)argb,
+					TAG_DONE);
+		icon->do_Gadget.Width = width;
+		icon->do_Gadget.Height = height;
+	}
+	icon->do_Type = WBDISK;
+	SetIconFlags(icon, flags);
+	ok = PutDiskObject(data->name, icon);
+	FreeDiskObject(icon);
+	return ok;
+}
+
+// Edit icon... of the Information window of a volume: its icon in GTK, with
+// the image the desktop shows (its Disk.info, else the image of the icon
+// theme), its border and its label. Save writes Disk.info, with the image
+// it shows. 1 saved, 0 cancelled, -1 when it cannot show
+static short icon_volume_edit(icon_data *data, const char *name)
+{
+	enum { IMAGE, BORDER, LABEL, FILE_NAME, FIELDS };
+	enum { SAVE, CANCEL };
+	struct VolumeInfo *v = AllocVec(sizeof(*v), MEMF_CLEAR);
+	struct DiskObject *own = NULL, *shown = NULL;
+	UBYTE *pixels = NULL;
+	ULONG *argb = NULL;
+	short result = -1;
+
+	if (v && icon_volume_find(name, v) && icon_volume_names(data, name) &&
+		(shown = (own = GetDiskObject(data->name)) ? own : icon_volume_theme(v)))
+	{
+		const char *buttons[] = {GetString(locale, MSG_ICON_SAVE), GetString(locale, MSG_ICON_CANCEL)};
+		char numbers[3][12], *values[FIELDS] = {numbers[0], numbers[1], numbers[2], v->file};
+		const size_t capacities[FIELDS] = {sizeof(numbers[0]), sizeof(numbers[1]), sizeof(numbers[2]), sizeof(v->file)};
+		struct DialogField fields[FIELDS];
+		ULONG flags = GetIconFlags(shown);
+		const BOOL border = (flags & ICONF_BORDER_OFF)	? FALSE
+							: (flags & ICONF_BORDER_ON) ? TRUE
+														: !(GetLibraryFlags() & LIBDF_BORDERS_OFF);
+		const BOOL label = !(flags & ICONF_NO_LABEL);
+		int count = 0;
+
+		if (icon_form_image(shown, &fields[IMAGE], &pixels, &argb))
+			++count;
+		fields[count++] = (struct DialogField){
+			.page = "", .label = "Icon _border", .kind = DIALOG_FIELD_CHECK, .maximum = 1, .number = border};
+		fields[count++] = (struct DialogField){
+			.page = "", .label = "Icon _label", .kind = DIALOG_FIELD_CHECK, .maximum = 1, .number = label};
+		snprintf(v->file, sizeof(v->file), "%s%sDisk.info", v->host_path, *FilePart(v->host_path) ? "/" : "");
+		native_text(&fields[count++], "Saved as", v->file);
+		snprintf(v->title, sizeof(v->title), "Icon: %s", v->display);
+		struct DialogForm form = {.title = v->title,
+								  .buttons = buttons,
+								  .fields = fields,
+								  .field_count = count,
+								  .button_count = 2,
+								  .default_button = SAVE,
+								  .cancel_button = CANCEL};
+		// Without an image (images 0) the answers start at the border
+		const int images = count - (FIELDS - 1);
+		int button = linux_dialog_form_loop(&form, values + 1 - images, capacities + 1 - images, native_ipc, data);
+		result = button == SAVE ? 1 : button == -1 ? -1 : 0;
+		if (button == SAVE)
+		{
+			flags &= ~(ICONF_BORDER_OFF | ICONF_BORDER_ON | ICONF_NO_LABEL);
+			if (atoi(numbers[1]) != border)
+				flags |= atoi(numbers[1]) ? ((GetLibraryFlags() & LIBDF_BORDERS_OFF) ? ICONF_BORDER_ON : 0)
+										  : ICONF_BORDER_OFF;
+			else
+				flags |= GetIconFlags(shown) & (ICONF_BORDER_OFF | ICONF_BORDER_ON);
+			if (!atoi(numbers[2]))
+				flags |= ICONF_NO_LABEL;
+			if (!icon_volume_save(data, shown, own != NULL, argb, flags))
+			{
+				Fault(IoErr(), (STRPTR)v->file, v->message, sizeof(v->message));
+				if (linux_dialog_program(v->program, sizeof(v->program)))
+					native_message(data, v->program, v->title, v->message, linux_fonts_on());
+				result = 0;
+			}
+		}
+	}
+	if (shown)
+		FreeDiskObject(shown);
+	FreeVec(pixels);
+	FreeVec(v);
+	return result;
 }
 #endif
 
@@ -2528,6 +2770,9 @@ short icon_info(icon_data *data, char *name, struct Node *next)
 	if (len && name[len - 1] == ':')
 	{
 		ret = icon_volume_native(data, name, next);
+		// Edit icon...: the icon in GTK too
+		if (ret == ICON_VOLUME_EDIT)
+			ret = icon_volume_edit(data, name);
 		if (ret >= 0)
 			return ret;
 		icon_load_volume(data, name);

@@ -1079,6 +1079,10 @@ if want probes; then
     host_probe progress-host "$repo/source/Library/linux_dialog_rate.c" "$repo/source/Program/linux_size_host.c" \
         $(pkg-config --cflags --libs glib-2.0)
 
+    # what Copy finds at a name on the host (the case of a name counts, a
+    # link is itself) and the soft links it copies as links
+    host_probe copy-host "$repo/source/Program/linux_copy_host.c"
+
     # the check for a new version without the network, host code
     if gcc -O2 -g -Wall -Wextra -I"$repo/source/Library" "$tests/update-host.c" \
         "$repo/source/Library/linux_update_host.c" -o "$work/probes/update-host" \
@@ -1256,6 +1260,14 @@ if want gui; then
     # what is missing
     mkdir -p "$TEST_WORK/colours/drawer" && echo x > "$TEST_WORK/colours/drawer/zfile"
     printf '0000AA %s\n' "$TEST_WORK/colours/drawer/zfile" > "$run/DOpus5/System/file-colours"
+    # The Trash icon of the desktop has a snapshot in the top right corner
+    # (a DPOS chunk of the position list, Program/position.c: x 1200, y 7,
+    # label and name "Trash"). The tests find the disks in a strip of two
+    # icons at the left, with the next medium third and clear of the left
+    # lister; without a snapshot the Trash would take that place
+    { printf 'FORM\0\0\0\x3cOPUSDPOS\0\0\0\x2f\x04\xb0\0\x07\0\0\0\0Trash'
+        head -c 27 /dev/zero; printf 'Trash'; head -c 3 /dev/zero
+    } > "$run/DOpus5/System/position-info"
     if start_dopus "$log" "${mount_ns[@]}" "${start_cmd[@]}"; then
         # A fresh Xvfb has no window manager to create the property atoms.
         # XChangeProperty with None logs BadAtom and leaves the window bare.
@@ -1295,6 +1307,7 @@ if want gui; then
         gui_test "$log" gui-colours.sh
         gui_test "$log" gui-info.sh
         gui_test "$log" gui-longnames.sh
+        gui_test "$log" gui-copy-tree.sh
         gui_test "$log" gui-shell.sh
         gui_test "$log" gui-shell-batches.sh
         gui_test "$log" gui-filereq.sh

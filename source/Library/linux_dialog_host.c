@@ -344,6 +344,43 @@ DialogHost *dialoghost_start(const char *program,
 	return d;
 }
 
+/* hex: the n bytes of src as hexadecimal digits (2 * n + 1 bytes) */
+static void hex_bytes(char *hex, const unsigned char *src, size_t n)
+{
+	static const char digits[] = "0123456789abcdef";
+
+	for (size_t i = 0; i < n; ++i)
+	{
+		hex[i * 2] = digits[src[i] >> 4];
+		hex[i * 2 + 1] = digits[src[i] & 15];
+	}
+	hex[n * 2] = 0;
+}
+
+/* The pixels of an image field: "image <width> <height>", then a line
+   "image-row" of hexadecimal bytes for each row */
+static void text_image(Text *req, const struct DialogField *field)
+{
+	char spec[32];
+	size_t row = (size_t)field->image_width * 4;
+	char *hex;
+
+	if (!field->image || field->image_width < 1 || field->image_width > DIALOG_IMAGE_MAX || field->image_height < 1 ||
+		field->image_height > DIALOG_IMAGE_MAX || !(hex = malloc(row * 2 + 1)))
+	{
+		req->failed = 1;
+		return;
+	}
+	snprintf(spec, sizeof(spec), "%d %d", field->image_width, field->image_height);
+	text_item(req, "image", spec);
+	for (int y = 0; y < field->image_height; ++y)
+	{
+		hex_bytes(hex, field->image + y * row, row);
+		text_item(req, "image-row", hex);
+	}
+	free(hex);
+}
+
 static void text_path(Text *req, const char *key, const char *path)
 {
 	char *hex;
@@ -524,12 +561,19 @@ DialogHost *dialoghost_form(const char *program, const struct DialogForm *form)
 			snprintf(spec, sizeof(spec), "%d", field->pen_field);
 			text_item(&req, "pen-field", spec);
 		}
-		if (dialog_field_is_text(field->kind))
+		if (dialog_field_is_text(field->kind) || field->kind == DIALOG_FIELD_BUTTON)
 			text_path(&req, "value", field->text);
 		if (field->device)
 			text_path(&req, "device", field->device);
+		if (field->kind == DIALOG_FIELD_IMAGE)
+			text_image(&req, field);
+		if (field->action_fields[0] || field->action_fields[1])
+		{
+			snprintf(spec, sizeof(spec), "%d %d", field->action_fields[0], field->action_fields[1]);
+			text_item(&req, "action-fields", spec);
+		}
 		if (field->kind == DIALOG_FIELD_PATH_LIST || field->kind == DIALOG_FIELD_PLACE_LIST ||
-			(field->text_options & DIALOG_TEXT_HISTORY))
+			(field->text_options & (DIALOG_TEXT_HISTORY | DIALOG_TEXT_CODES)))
 		{
 			for (int choice = 0; choice < field->choice_count; ++choice)
 				text_path(&req, "path-choice", field->choices[choice]);
@@ -675,7 +719,6 @@ int dialoghost_form_accept(DialogHost *dialog)
 
 DialogHost *dialoghost_about(const char *program, const struct DialogAbout *about)
 {
-	static const char digits[] = "0123456789abcdef";
 	Text req = {0};
 	DialogHost *d;
 	char dimensions[64];
@@ -692,13 +735,7 @@ DialogHost *dialoghost_about(const char *program, const struct DialogAbout *abou
 	text_item(&req, "logo", dimensions);
 	for (unsigned int frame = 0; frame < about->frames; ++frame)
 	{
-		const unsigned char *src = about->logo + frame * frame_size;
-		for (size_t i = 0; i < frame_size; ++i)
-		{
-			hex[i * 2] = digits[src[i] >> 4];
-			hex[i * 2 + 1] = digits[src[i] & 15];
-		}
-		hex[frame_size * 2] = 0;
+		hex_bytes(hex, about->logo + frame * frame_size, frame_size);
 		text_item(&req, "logo-frame", hex);
 	}
 	text_add(&req, "show\n", 5);
@@ -804,7 +841,8 @@ static int take_line(DialogHost *d, int *value, char *path, unsigned long capaci
 		event = chooser_decode(path, d->buf + 6, capacity) ? DIALOGHOST_MATCH : DIALOGHOST_GONE;
 	else if (path && !strncmp(d->buf, "pattern ", 8))
 		event = chooser_decode(path, d->buf + 8, capacity) ? DIALOGHOST_PATTERN : DIALOGHOST_GONE;
-	else if (path && (!strncmp(d->buf, "field ", 6) || !strncmp(d->buf, "items ", 6) || !strncmp(d->buf, "item ", 5)))
+	else if (path && (!strncmp(d->buf, "field ", 6) || !strncmp(d->buf, "items ", 6) || !strncmp(d->buf, "item ", 5) ||
+					  !strncmp(d->buf, "action ", 7)))
 	{
 		char *data;
 		char *start = strchr(d->buf, ' ') + 1;
@@ -814,6 +852,8 @@ static int take_line(DialogHost *d, int *value, char *path, unsigned long capaci
 			event = DIALOGHOST_GONE;
 		else if (d->buf[0] == 'f')
 			event = DIALOGHOST_FIELD;
+		else if (d->buf[0] == 'a')
+			event = DIALOGHOST_ACTION;
 		else
 			event = d->buf[4] == 's' ? DIALOGHOST_ITEMS : DIALOGHOST_ITEM;
 	}

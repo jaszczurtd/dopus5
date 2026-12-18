@@ -168,10 +168,11 @@ unsigned long LIBFUNC L_Config_Environment(REG(a0, Cfg_Environment *env),
 	env_init_sounds(data);
 	data->autostart_initial = data->autostart_state = autostarthost_state();
 	data->folders_initial = data->folders_state = foldershost_state();
-	if (config_env_native(data, screen, pen_table, &success, &quit_msg))
-		goto apply;
-#endif
-
+	// The editor of the Linux desktop is the only one: the classic editor is
+	// not built on AxRT. Without its helper nothing changes
+	if (!config_env_native(data, screen, pen_table, &success, &quit_msg))
+		success = CONFIG_NO_CHANGE;
+#else
 	// Snapshot the dopus/DOSPatch ENVARC: var so the Lister Display
 	// checkbox reflects the current state.  The variable is read by
 	// libinit.c at dopus5.library open time (see LIBDF_DOS_PATCH); the
@@ -198,7 +199,7 @@ unsigned long LIBFUNC L_Config_Environment(REG(a0, Cfg_Environment *env),
 	// Store graphics library
 	// data->GfxBase=(struct Library *)GfxBase;
 
-#ifndef FUNKOFF
+	#ifndef FUNKOFF
 	// Allocate font requesters
 	data->font_req = AllocAslRequestTags(ASL_FontRequest,
 										 ASLFO_TitleText,
@@ -304,12 +305,6 @@ unsigned long LIBFUNC L_Config_Environment(REG(a0, Cfg_Environment *env),
 		for (a = 0; _environment_iconsettings_labels[a]; a++)
 		{
 			char buf[40], *ptr;
-	#ifdef DOPUS_AXRT
-			// Not Cache icon images: icon.library 44 of AxRT draws the icons
-			// and the cache of DOpus stays unused (Library/icon_cache.c)
-			if (a == 0)
-				continue;
-	#endif
 			strcpy(buf, GetString(locale, _environment_iconsettings_labels[a]));
 			for (ptr = buf; *ptr; ptr++)
 			{
@@ -323,7 +318,7 @@ unsigned long LIBFUNC L_Config_Environment(REG(a0, Cfg_Environment *env),
 		}
 	}
 
-#endif
+	#endif
 
 	// Build sub-option list, open display. The lists above must exist first:
 	// the window opens straight onto the first page of the sorted list, which
@@ -334,20 +329,14 @@ unsigned long LIBFUNC L_Config_Environment(REG(a0, Cfg_Environment *env),
 		return 0;
 	}
 
-#ifndef FUNKOFF
+	#ifndef FUNKOFF
 	// Build sound list (needs the window for its pens)
-	#ifdef DOPUS_AXRT
-	for (Cfg_SoundEntry *sound = (Cfg_SoundEntry *)data->sound_list.mlh_Head; sound->dse_Node.ln_Succ;
-		 sound = (Cfg_SoundEntry *)sound->dse_Node.ln_Succ)
-		sound->dse_Node.lve_Pen = DRAWINFO(data->window)->dri_Pens[HIGHLIGHTTEXTPEN];
-	#else
 	env_init_sounds(data);
-	#endif
 
 	// Opened on the Sounds page (it can sort first too)? Show the list now
 	if (data->option == ENVIRONMENT_SOUNDLIST && data->option_list)
 		_config_env_set(data, ENVIRONMENT_SOUNDLIST);
-#endif
+	#endif
 
 	// Event loop
 	FOREVER
@@ -586,10 +575,10 @@ unsigned long LIBFUNC L_Config_Environment(REG(a0, Cfg_Environment *env),
 						// See if we have an option already
 						if (data->option_list)
 						{
-#ifndef FUNKOFF
+	#ifndef FUNKOFF
 							// Store gadget values
 							_config_env_store(data, data->option);
-#endif
+	#endif
 
 							// Free objects
 							FreeObjectList(data->option_list);
@@ -604,14 +593,14 @@ unsigned long LIBFUNC L_Config_Environment(REG(a0, Cfg_Environment *env),
 						data->option_list =
 							AddObjectList(data->window, _environment_options[data->option_node->data].objects);
 
-#ifndef FUNKOFF
+	#ifndef FUNKOFF
 						// Initialise gadgets
 						if (data->option_list)
 							_config_env_set(data, data->option);
-#endif
+	#endif
 						break;
 
-#ifndef FUNKOFF
+	#ifndef FUNKOFF
 					// New screen mode selected
 					case GAD_ENVIRONMENT_SCREENMODE_MODE: {
 						Att_Node *node;
@@ -833,9 +822,9 @@ unsigned long LIBFUNC L_Config_Environment(REG(a0, Cfg_Environment *env),
 					// Edit list format
 					case GAD_ENVIRONMENT_LISTER_EDIT_FORMAT: {
 						struct Library *ModuleBase = NULL;
-	#ifdef __amigaos4__
+		#ifdef __amigaos4__
 						struct ModuleIFace *IModule = NULL;
-	#endif
+		#endif
 
 						// Make window busy
 						SetWindowBusy(data->window);
@@ -852,9 +841,9 @@ unsigned long LIBFUNC L_Config_Environment(REG(a0, Cfg_Environment *env),
 										 0,
 										 0);
 
-	#ifdef __amigaos4__
+		#ifdef __amigaos4__
 							DropInterface((struct Interface *)IModule);
-	#endif
+		#endif
 							CloseLibrary(ModuleBase);
 						}
 						else
@@ -974,10 +963,8 @@ unsigned long LIBFUNC L_Config_Environment(REG(a0, Cfg_Environment *env),
 					// Output device
 					case GAD_ENVIRONMENT_OUTPUT_DEVICE:
 
-	#ifndef DOPUS_AXRT
-						// Check valid device (on Linux the field holds the terminal)
+						// Check valid device
 						config_env_check_device(data);
-	#endif
 						break;
 
 					// Pop-up list for status bar text
@@ -1099,25 +1086,6 @@ unsigned long LIBFUNC L_Config_Environment(REG(a0, Cfg_Environment *env),
 							data->option_list, GAD_ENVIRONMENT_HIDDEN_DRIVES, data->desktop_drives[msg_copy.Code]);
 						break;
 
-	#ifdef DOPUS_AXRT
-					// The fonts of the Linux desktop on or off
-					case GAD_ENVIRONMENT_LINUX_FONTS:
-						_config_env_linux_fonts(data, (BOOL)(msg_copy.Code != 0));
-						if (msg_copy.Code)
-							data->config->env_flags |= ENVF_LINUX_FONTS;
-						else
-							data->config->env_flags &= ~ENVF_LINUX_FONTS;
-						break;
-
-					// The window frames of the Linux desktop on or off
-					case GAD_ENVIRONMENT_LINUX_FRAMES:
-						if (msg_copy.Code)
-							data->config->env_flags |= ENVF_LINUX_FRAMES;
-						else
-							data->config->env_flags &= ~ENVF_LINUX_FRAMES;
-						break;
-	#endif
-
 					// Desktop popup enable/disable
 					case GAD_ENVIRONMENT_DESKTOP_ENABLE:
 
@@ -1205,7 +1173,7 @@ unsigned long LIBFUNC L_Config_Environment(REG(a0, Cfg_Environment *env),
 						config_env_test_sound(data);
 						break;
 
-#endif
+	#endif
 
 					// Open, etc
 					case BUTTONEDIT_MENU_OPEN:
@@ -1247,7 +1215,7 @@ unsigned long LIBFUNC L_Config_Environment(REG(a0, Cfg_Environment *env),
 					}
 					break;
 
-#ifndef FUNKOFF
+	#ifndef FUNKOFF
 				// Mouse move
 				case IDCMP_MOUSEMOVE:
 
@@ -1355,7 +1323,7 @@ unsigned long LIBFUNC L_Config_Environment(REG(a0, Cfg_Environment *env),
 						ClearWindowBusy(data->window);
 					}
 					break;
-#endif
+	#endif
 				}
 
 				// Reply to any outstanding message
@@ -1372,15 +1340,15 @@ unsigned long LIBFUNC L_Config_Environment(REG(a0, Cfg_Environment *env),
 		Wait(((data->window) ? 1 << data->window->UserPort->mp_SigBit : 0) |
 			 ((data->app_port) ? 1 << data->app_port->mp_SigBit : 0) | 1 << ipc->command_port->mp_SigBit);
 	}
+#endif
 
 #ifndef FUNKOFF
+	#ifndef DOPUS_AXRT
 	// Close.. see if we have an option open
 	if (data->option_list)
 		_config_env_store(data, data->option);
-
-	#ifdef DOPUS_AXRT
-apply:
 	#endif
+
 	// If not successful, restore palette
 	if (!success)
 	{
@@ -1482,6 +1450,12 @@ apply:
 		// tray icon learns it (Program/linux_tray.c)
 		if ((data->config->env_flags ^ env->env->env_flags) & ENVF_LINUX_NO_UPDATE_CHECK)
 			change_flags[1] |= CONFIG_CHANGE_LINUX_UPDATE;
+
+		// The age at which files leave the Trash: the thread of the Trash
+		// learns it (Program/linux_trash.c)
+		if (((data->config->env_flags ^ env->env->env_flags) & ENVF_LINUX_TRASH_KEEP) ||
+			data->config->env_trash_days != env->env->env_trash_days)
+			change_flags[1] |= CONFIG_CHANGE_LINUX_TRASH;
 	#endif
 
 		if (lister_spacing_pixels(data->config->env_lister_spacing) !=

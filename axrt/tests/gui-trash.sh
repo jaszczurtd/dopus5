@@ -7,7 +7,10 @@
 # has no trash: its files go for good. With the option of the Delete page
 # of the Environment editor off (Move deleted files to the Trash, Files
 # group), Delete deletes for good; on again, into the Trash. The place Trash
-# of the device list shows the files in the Trash. While the file
+# of the device list shows the files in the Trash. The Trash of the desktop
+# is an icon with the full or empty image of the icon theme that opens the
+# trash, takes dropped files and empties each trash; items older than the
+# age of the Environment go. While the file
 # system has less than 20% free, the thread of the Trash may empty it at
 # once: the checks of the Trash then only see the files go. After
 # gui-checksum.sh.
@@ -115,6 +118,121 @@ if trash_keeps; then
     fi
 fi
 step "the place Trash of the device list shows the files in the Trash" $r
+
+# The Trash of the desktop (Program/backdrop_devices.c): an icon next to the
+# disks with the image of the icon theme (tests/theme.py): user-trash-full
+# while a trash of the user holds files (looked at every 2 s), user-trash
+# when empty. A double-click opens the trash in a lister. Items as old as
+# the age of the Delete page of the Environment (Remove files from the Trash
+# after, 30 days at first) or older go, also those of other programs, when
+# the age changes and every five minutes. Files dropped on the icon from a
+# lister go into the Trash, as with Delete; Empty Trash of its menu asks
+# and empties each trash of the user.
+# plant <name> <days>: an item of another program, deleted that long ago
+plant() {
+    mkdir -p "$TRASH/files" "$TRASH/info"
+    echo "$1" > "$TRASH/files/$1"
+    printf '[Trash Info]\nPath=/planted/%s\nDeletionDate=%s\n' "$1" \
+        "$(date -d "-$2 days" +%Y-%m-%dT%H:%M:%S)" > "$TRASH/info/$1.trashinfo"
+}
+planted() { [[ -e $TRASH/files/$1 && -e $TRASH/info/$1.trashinfo ]]; }
+gone() { [[ ! -e $TRASH/files/$1 && ! -e $TRASH/info/$1.trashinfo ]]; }
+trash_image() { (($(theme_pixels "$1") >= 48 * 48 / 2)); }
+# trash_age <keys...>: keys on the Delete page (alt+r the option, alt+y the
+# days), then Use
+trash_age() { gtk_env_page_keys 5 1 "$@" alt+u; }
+digits() { local k; for ((k = 0; k < ${#1}; k++)); do printf '%s\n' "${1:k:1}"; done; }
+empty_trash() { [[ -z $(ls -A "$TRASH/files" 2>/dev/null) && -z $(ls -A "$TRASH/info" 2>/dev/null) ]]; }
+
+if trash_keeps; then
+    plant young 1
+    r=1; wait_until "$(scaled 10)" trash_image user-trash-full && r=0
+    step "the Trash of the desktop shows the full image of the icon theme" $r \
+        "($(theme_pixels user-trash-full) pixels of user-trash-full, $(theme_pixels user-trash) of user-trash)"
+
+    read -r tx ty <<< "$(theme_centre user-trash-full)"
+    listers_before=$(lister_ids)
+    trash_lister() {
+        local id
+        for id in $(comm -13 <(echo "$listers_before") <(lister_ids)); do
+            [[ $(xd getwindowname "$id" 2>/dev/null) == *files ]] && return 0
+        done
+        return 1
+    }
+    r=1
+    if [[ -n $tx ]]; then
+        xd mousemove "$tx" "$ty" click --repeat 2 --delay 120 1
+        wait_until "$(scaled 20)" trash_lister && r=0
+    fi
+    step "a double-click on it opens the trash in a lister" $r "(icon at ${tx:-?},${ty:-?})"
+    close_new_listers "$listers_before"
+    wait_screen "$(scaled 10)" 1
+
+    plant old 40
+    plant week 10
+    mapfile -t keys < <(digits 7)
+    r=1
+    trash_age alt+y ctrl+a "${keys[@]}" && wait_until "$(scaled 20)" gone old && gone week && planted young && r=0
+    step "Remove files from the Trash after 7 days: the older items go, also of other programs" $r
+
+    plant old 40
+    r=1; trash_age alt+r && pause 3 && planted old && planted young && r=0
+    step "the option off: they stay" $r
+
+    mapfile -t keys < <(digits 30)
+    r=1
+    trash_age alt+r alt+y ctrl+a "${keys[@]}" && wait_until "$(scaled 20)" gone old && planted young && r=0
+    step "on again with 30 days: the item of 40 days goes" $r
+
+    # rows: drop.txt, the Polish name
+    echo drop > "$T/drop.txt"
+    goto_dir left "$T"
+    wait_screen "$(scaled 10)" 1
+    r=1
+    if [[ -n $tx ]]; then
+        drag "$LIST_X" "$ROW1" "$tx" "$ty"
+        wait_until "$(scaled 20)" trashed "$T/drop.txt" && no_dialog && r=0
+    fi
+    step "a file dropped on it from a lister goes into the Trash, no question" $r
+
+    # The menu of the icon: Open, Information (off), Snapshot, Unsnapshot,
+    # Empty Trash, then the items of the file types of disks (Get sizes,
+    # Find file...); Empty Trash is the fifth line of text, separators are
+    # lines of a pixel or two. Its question, then the empty image. The drop
+    # left the lister active: a click on the icon makes the desktop the
+    # window of the right button
+    lines=0
+    r=1
+    if [[ -n $tx ]]; then
+        xd mousemove "$tx" "$ty" click 1; pause 1
+        before_popup=$(windows_now)
+        trash_popup() { new_windows "$before_popup" | head -n 1 | grep .; }
+        xd mousedown 3
+        if wait_until "$(scaled 5)" trash_popup && pause 1 &&
+            xwd -id "$(trash_popup)" -silent > "$TEST_WORK/trash-menu.xwd"; then
+            eval "$(window_shell "$(trash_popup)")"
+            texts=()
+            while read -r top bottom; do
+                ((bottom - top >= 4)) && texts+=("$top $bottom")
+            done < <("$XWDLINES" "$TEST_WORK/trash-menu.xwd" 8 4 $((WIDTH / 2 - 8)) $((HEIGHT - 10)) pos)
+            lines=${#texts[@]}
+            if ((lines >= 5)); then
+                read -r top bottom <<< "${texts[4]}"
+                xd mousemove --window "$(trash_popup)" 40 $(((top + bottom) / 2)); pause 0.5
+            fi
+        fi
+        xd mouseup 3
+        # a click on the free desktop below the listers takes the selection
+        # off the icon, which a selected icon draws in lighter colours
+        answer_dialog e && wait_until "$(scaled 30)" empty_trash &&
+            xd mousemove 640 760 click 1 && pause 1 &&
+            wait_until "$(scaled 10)" trash_image user-trash && r=0
+    fi
+    step "Empty Trash of its menu asks, empties the Trash and the icon shows the empty image" $r \
+        "($lines lines of text in the menu, $(ls -A "$TRASH/files" 2>/dev/null | wc -l) items left)"
+else
+    echo "SKIP the Trash of the desktop: less than 21% free on $HOME"
+fi
 goto_dir left "$T"
 
 finish gui-trash

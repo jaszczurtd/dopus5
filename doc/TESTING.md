@@ -65,9 +65,10 @@ failing GUI step leaves a screenshot in `logs/shots`.
 - **probes**: small AxRT programs in `tests/probes/*.c`, each checking
   runtime behaviour that DOpus relies on: exec lists, messages, signals and
   `Forbid()`, timers, file metadata and 64-bit positions, change
-  notifications, datatypes, the clipboard, `RAM:`, `ChangeWindowBox()`, the
-  modules of the run directory, the start watchdog and more. `run-tests.sh`
-  builds every `.c` file there as a probe; shared code lives in `probe.h`.
+  notifications, datatypes, icons with ARGB images saved and read back, the
+  clipboard, `RAM:`, `ChangeWindowBox()`, the modules of the run directory,
+  the start watchdog and more. `run-tests.sh` builds every `.c` file there
+  as a probe; shared code lives in `probe.h`.
   The part also builds and runs the host tests, plain Linux programs that
   check the `*_host.c` code in fixtures: starting programs (`launch-host.c`), the
   desktop's applications (`apps-host.c`), sound playback (`play-host.c`),
@@ -79,8 +80,8 @@ failing GUI step leaves a screenshot in `logs/shots`.
   thumbnails (`thumbnail-queue.c`, `thumbnail-content.c`), Today and
   Yesterday in the date column (`date-host.c`), Select by size and kind
   (`select-host.c`), the places of GTK bookmarks, GVfs and Recent
-  (`places-desktop-host.c`), the Trash and the free space it keeps
-  (`trash-host.c`), folders and commands from other programs and
+  (`places-desktop-host.c`), the Trash, the free space it keeps, the age of
+  the files it keeps and Empty Trash (`trash-host.c`), directories and commands from other programs and
   FileManager1 (`remote-host.c`), checksums (`checksum-host.c`) and the
   speed, time left and total size of the progress window
   (`progress-host.c`).
@@ -126,7 +127,7 @@ and add the test that precedes the one you check.
 | `ramdisk` | `RAM Disk:` as a host directory shared with Linux programs |
 | `desktop` | the XDG desktop directory on the DOpus desktop |
 | `themeicons` | icon theme images on the desktop for objects without an icon |
-| `media` | a medium mounted under `/mnt` (needs user and mount namespaces) |
+| `media` | a medium mounted under `/mnt`: hidden from the Environment, its Information and GTK icon editor with the image of the desktop, its menu and Eject (needs user and mount namespaces) |
 | `label` | a new name for a medium under `/media/<user>/` through UDisks2, Volume to read for a disk under `/mnt` (needs user and mount namespaces) |
 | `images` | PNG and JPEG in the toolbar, in Show and as icons |
 | `gone` | a lister whose directory another program deletes; rereads that change nothing |
@@ -139,26 +140,26 @@ and add the test that precedes the one you check.
 | `hidden` | hidden files and their opacity, Ctrl+H and `Set HIDDEN` |
 | `select` | Select by size and kind, Today, Yesterday and Tomorrow in the date column, Back and Forward of a lister |
 | `checksum` | the Checksums window: the sums, Compare and Copy |
-| `trash` | Delete into the Trash, its `.trashinfo`, `RAM Disk:` and the option for permanent deletes, the Trash in the device list |
-| `remote` | folders, files and commands from `run-dopus` and `gio launch`, Open folders of other programs, FileManager1 |
-| `sort` | folders kept A to Z while the files sort by date, also after a reread, a new entry and in the List Format editor |
+| `trash` | Delete into the Trash, its `.trashinfo`, `RAM Disk:` and the option for permanent deletes, the Trash in the device list, the Trash icon on the desktop (empty and full image, open, drop, Empty Trash) and the age limit of the Environment |
+| `remote` | directories, files and commands from `run-dopus` and `gio launch`, Open directories of other programs, FileManager1 |
+| `sort` | directories kept A to Z while the files sort by date, also after a reread, a new entry and in the List Format editor |
 | `colours` | colours of files: set and cleared on one and several files, after a reread, a restart, Rename, Move and Delete, in a second lister and from the pop-up menu |
 | `info` | Get sizes and the Information dialog, the space of a disk as a pie |
 | `shell` | shell lines made from AmigaDOS instructions |
 | `shell-batches` | selections split over several shell commands |
 | `filereq` | the GTK file chooser |
-| `drag` | drag and drop with Linux programs (`tests/xdnd-peer.c`), folders of another lister opened by a resting drag |
+| `drag` | drag and drop with Linux programs (`tests/xdnd-peer.c`), directories of another lister opened by a resting drag |
 | `hotkey` | a global hotkey while another program has the focus |
 | `dialog-input` | keys and text in the GTK helper, values shown as text, the disk pie, the name of a disk through UDisks2 |
 | `windows` | listers among other X11 windows (only with `--wm`) |
 | `frames` | window frames of the desktop (only with `--wm`) |
 | `places` | the Device List editor, GTK bookmarks and Recent |
-| `environment` | the GTK Environment editor, Terminal page, colours and fonts switch |
+| `environment` | the GTK Environment editor, Terminal page, colours and fonts switch, Set... of Default Format, the codes of Status Text, Test of a sound |
 | `banks` | the GTK editors of banks and file types |
 | `ftp` | the FTP bank and its GTK windows |
 | `scripts` | the GTK Scripts editor |
 | `clipboard` | Paste from Clipboard with images and files (`tests/clipboard-peer.c`) |
-| `dual` | a dual lister opened without listers, a Linux path typed into a panel and shown in both path fields, and a folder made in the drawer of its other panel going in by name |
+| `dual` | a dual lister opened without listers, a Linux path typed into a panel and shown in both path fields, and a directory made in its other panel going in by name |
 | `tray` | the icon in the tray of a panel that comes up later and again: its picture and menu, New Lister, Environment..., About..., Quit... with Cancel, a click on the icon with listers (behind another window with `--wm`) and with none (runs last) |
 
 Helpers: `lib.sh` holds the shared steps, `windows.sh` finds DOpus windows,

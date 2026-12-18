@@ -34,6 +34,9 @@ ICONS = {
     # desktop file (Icon=, gui-themeicons.sh)
     'drive-harddisk': (20, 230, 230),
     'drive-removable-media': (230, 120, 160),
+    # the Trash of the desktop, empty and full (gui-trash.sh)
+    'user-trash': (110, 230, 190),
+    'user-trash-full': (230, 60, 60),
     # the corner of the assign icon in a device list (Program/linux_mime.c):
     # no channel at 0 or 255, so a wrong alpha byte changes the colour
     'emblem-symbolic-link': (40, 200, 130),
@@ -66,6 +69,7 @@ def make(data):
     import os
     base = os.path.join(data, 'icons', 'hicolor')
     dirs = {'folder': 'places', 'user-home': 'places', 'folder-documents': 'places',
+            'user-trash': 'places', 'user-trash-full': 'places',
             'drive-harddisk': 'devices', 'drive-removable-media': 'devices',
             'dopus-test-app': 'apps', 'emblem-symbolic-link': 'emblems'}
     for sub in ('mimetypes', 'places', 'devices', 'apps', 'emblems'):

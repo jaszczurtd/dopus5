@@ -129,14 +129,14 @@ expect "back to Directories First: the folders A to Z again" "adir bbdir bdir cd
 press "By key"
 expect "dirsbyname off: the folders by date again" "bbdir bdir adir cdir dfile efile afile cfile bfile"
 
-# Always sort folders by name in the List Format editor (on the Sorting
+# Always sort directories by name in the List Format editor (on the Sorting
 # page, which the search shows), and Save for the drawer
 format_editor() { gtk_window_named 'List Format'; }
 no_format_editor() { [[ -z $(format_editor) ]]; }
 focus_format_editor() { focus_gtk_window "$(format_editor)"; }
 r=1
 if dopus_cmd "+Configure" && wait_until "$(scaled 15)" focus_format_editor; then
-    xd key ctrl+f; xd type --delay 25 "folders"; pause 0.5
+    xd key ctrl+f; xd type --delay 25 "directories"; pause 0.5
     xd key alt+n; pause 0.3
     xd key alt+s
     wait_until "$(scaled 10)" no_format_editor && r=0
@@ -144,7 +144,7 @@ fi
 pause 1
 got=$(order)
 [[ $got == "adir bbdir bdir cdir dfile efile afile cfile bfile" ]] || r=1
-step "Always sort folders by name and Save in the List Format editor" $r "(order: $got)"
+step "Always sort directories by name and Save in the List Format editor" $r "(order: $got)"
 
 # The first lister with the flag off again; a new lister reads the drawer
 # with the saved format

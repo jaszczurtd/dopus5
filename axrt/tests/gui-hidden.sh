@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # gui-hidden.sh: hidden files and folders (names starting with a dot, which
 # the emul-handler of AxRT gives the H bit) in listers, after gui-wrap.sh.
-# By default a lister leaves them out. Show hidden files and folders on the
+# By default a lister leaves them out. Show hidden files and directories on the
 # Lister Display page of the Environment (in GTK) and Use, with the lister on
 # the drawer above, show them when it goes back to the drawer, kept in the
 # buffer cache (Program/buffers.c, lister_dir.c): the name, the other
@@ -77,7 +77,7 @@ goto_dir left "$TEST_WORK" && gtk_env_keys alt+w alt+u && wait_screen "$(scaled 
 wait_screen "$(scaled 20)" 2
 got=$(rows 2 3 4)
 [[ $got == ".hfile.txt,afile.txt,zfile.txt," ]] || r=1
-step "Show hidden files and folders and Use: the drawer from the buffer cache shows them" $r "(rows 2 to 4: $got)"
+step "Show hidden files and directories and Use: the drawer from the buffer cache shows them" $r "(rows 2 to 4: $got)"
 
 # rows: .hdir, pdir, .hfile.txt, afile.txt (row 8 is empty)
 click "$BUTTON_NONE"; pause 0.5

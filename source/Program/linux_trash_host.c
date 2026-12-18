@@ -122,6 +122,22 @@ static int trash_dirs(const char *trash)
 	return err;
 }
 
+int trashhost_home_make(char *out, size_t len)
+{
+	char *trash = malloc(PATH_MAX);
+	int err = ENAMETOOLONG;
+
+	if (!trash)
+		return ENOMEM;
+	if (home_trash(trash, PATH_MAX) && fit(out, len, "%s/files", trash))
+	{
+		make_parents(trash);
+		err = trash_dirs(trash);
+	}
+	free(trash);
+	return err;
+}
+
 /* The last part of path, without the slashes at its end; its length */
 static const char *last_part(const char *path, size_t *len)
 {
@@ -446,6 +462,8 @@ int trashhost_fault(int err)
 		return TRASH_FAULT_DEVICE;
 	case ENOMEM:
 		return TRASH_FAULT_MEMORY;
+	case EEXIST:
+		return TRASH_FAULT_EXISTS;
 	}
 	return TRASH_FAULT_OTHER;
 }
@@ -583,9 +601,22 @@ static void free_items(TrashItem *items, int count)
 	free(items);
 }
 
-int trashhost_purge(const char *trash, double min_free, TrashFreeShare free_share, void *data)
+/* Removes the item name of trash, files/ and its .trashinfo: 1 when it is
+   gone */
+static int remove_item(const char *trash, const char *name)
 {
 	char path[PATH_MAX], info[PATH_MAX];
+
+	// Never a shortened path: it could name another item
+	if (!fit(path, sizeof(path), "%s/files/%s", trash, name) ||
+		!fit(info, sizeof(info), "%s/info/%s" INFO_SUFFIX, trash, name) || !remove_tree(path))
+		return 0;
+	unlink(info);
+	return 1;
+}
+
+int trashhost_purge(const char *trash, double min_free, TrashFreeShare free_share, void *data)
+{
 	TrashItem *items;
 	double share;
 	int count, i, removed = 0;
@@ -599,12 +630,80 @@ int trashhost_purge(const char *trash, double min_free, TrashFreeShare free_shar
 	{
 		if (i && ((share = free_share(trash, data)) < 0 || share >= min_free))
 			break;
-		// Never a shortened path: it could name another item
-		if (!fit(path, sizeof(path), "%s/files/%s", trash, items[i].name) ||
-			!fit(info, sizeof(info), "%s/info/%s" INFO_SUFFIX, trash, items[i].name) || !remove_tree(path))
+		removed += remove_item(trash, items[i].name);
+	}
+	free_items(items, count);
+	return removed;
+}
+
+int trashhost_empty(const char *trash)
+{
+	// On the heap: the tasks of DOpus have small stacks
+	char *path = malloc(PATH_MAX), *item = malloc(PATH_MAX);
+	struct dirent *entry;
+	struct stat st;
+	int removed = 0;
+	DIR *d;
+
+	// Each item with its .trashinfo
+	if (path && item && fit(path, PATH_MAX, "%s/files", trash) && (d = opendir(path)))
+	{
+		while ((entry = readdir(d)))
+			if (strcmp(entry->d_name, ".") && strcmp(entry->d_name, ".."))
+				removed += remove_item(trash, entry->d_name);
+		closedir(d);
+	}
+
+	// The .trashinfo files left without their item
+	if (path && item && fit(path, PATH_MAX, "%s/info", trash) && (d = opendir(path)))
+	{
+		while ((entry = readdir(d)))
+		{
+			size_t len = strlen(entry->d_name), base = len - (sizeof(INFO_SUFFIX) - 1);
+
+			if (len > sizeof(INFO_SUFFIX) - 1 && !strcmp(entry->d_name + base, INFO_SUFFIX) &&
+				fit(item, PATH_MAX, "%s/files/%.*s", trash, (int)base, entry->d_name) && lstat(item, &st) &&
+				errno == ENOENT && fit(item, PATH_MAX, "%s/info/%s", trash, entry->d_name))
+				unlink(item);
+		}
+		closedir(d);
+	}
+	free(path);
+	free(item);
+	return removed;
+}
+
+/* The moment of a DeletionDate, local time; -1 for none */
+static time_t deletion_time(const char *date)
+{
+	struct tm tm = {0};
+	const char *end;
+
+	if (!*date || !(end = strptime(date, "%Y-%m-%dT%H:%M:%S", &tm)) || *end)
+		return -1;
+	tm.tm_isdst = -1;
+	return mktime(&tm);
+}
+
+int trashhost_expire(const char *trash, time_t now, long max_age)
+{
+	TrashItem *items;
+	int count, i, removed = 0;
+
+	if (max_age <= 0)
+		return 0;
+	items = read_items(trash, &count);
+	for (i = 0; i < count; i++)
+	{
+		time_t when = deletion_time(items[i].date);
+
+		// Oldest first: the items after a younger one are younger; one
+		// without a date (first) stays
+		if (when < 0)
 			continue;
-		unlink(info);
-		removed++;
+		if (now - when < max_age)
+			break;
+		removed += remove_item(trash, items[i].name);
 	}
 	free_items(items, count);
 	return removed;
@@ -774,33 +873,67 @@ static void each_one(const char *trash, SeenTrashes *seen, void (*fn)(const char
 
 void trashhost_each(const char *mounts, void (*fn)(const char *trash, void *data), void *data)
 {
-	char line[PATH_MAX + 256], trash[PATH_MAX];
+	// On the heap: the tasks of DOpus have small stacks
+	char *line = malloc(PATH_MAX + 256), *trash = malloc(PATH_MAX);
 	SeenTrashes seen = {{0}, {0}, 0};
 	FILE *f;
 
-	if (home_trash(trash, sizeof(trash)))
+	if (line && trash && home_trash(trash, PATH_MAX))
 		each_one(trash, &seen, fn, data);
-	if (!(f = fopen(mounts ? mounts : "/proc/self/mounts", "r")))
-		return;
-	while (fgets(line, sizeof(line), f))
+	if (line && trash && (f = fopen(mounts ? mounts : "/proc/self/mounts", "r")))
 	{
-		char *point, *end;
-		const char *top;
-		struct stat st;
+		while (fgets(line, PATH_MAX + 256, f))
+		{
+			char *point, *end;
+			const char *top;
+			struct stat st;
 
-		// device mountpoint type options ...
-		if (strncmp(line, "/dev/", 5) || !(point = strchr(line, ' ')) || !(end = strchr(++point, ' ')))
-			continue;
-		*end = 0;
-		mount_unescape(point);
-		top = point[1] ? point : "";
-		if (fit(trash, sizeof(trash), "%s/.Trash", top) && !lstat(trash, &st) && S_ISDIR(st.st_mode) &&
-			(st.st_mode & S_ISVTX) && fit(trash, sizeof(trash), "%s/.Trash/%u", top, (unsigned)getuid()))
-			each_one(trash, &seen, fn, data);
-		if (fit(trash, sizeof(trash), "%s/.Trash-%u", top, (unsigned)getuid()))
-			each_one(trash, &seen, fn, data);
+			// device mountpoint type options ...
+			if (strncmp(line, "/dev/", 5) || !(point = strchr(line, ' ')) || !(end = strchr(++point, ' ')))
+				continue;
+			*end = 0;
+			mount_unescape(point);
+			top = point[1] ? point : "";
+			if (fit(trash, PATH_MAX, "%s/.Trash", top) && !lstat(trash, &st) && S_ISDIR(st.st_mode) &&
+				(st.st_mode & S_ISVTX) && fit(trash, PATH_MAX, "%s/.Trash/%u", top, (unsigned)getuid()))
+				each_one(trash, &seen, fn, data);
+			if (fit(trash, PATH_MAX, "%s/.Trash-%u", top, (unsigned)getuid()))
+				each_one(trash, &seen, fn, data);
+		}
+		fclose(f);
 	}
-	fclose(f);
+	free(line);
+	free(trash);
+}
+
+/* Sets *data (an int) when files/ of trash has an entry */
+static void any_item(const char *trash, void *data)
+{
+	char *files;
+	struct dirent *entry;
+	DIR *d;
+
+	if (*(int *)data || !(files = malloc(PATH_MAX)))
+		return;
+	if (fit(files, PATH_MAX, "%s/files", trash) && (d = opendir(files)))
+	{
+		while ((entry = readdir(d)))
+			if (strcmp(entry->d_name, ".") && strcmp(entry->d_name, ".."))
+			{
+				*(int *)data = 1;
+				break;
+			}
+		closedir(d);
+	}
+	free(files);
+}
+
+int trashhost_full(const char *mounts)
+{
+	int full = 0;
+
+	trashhost_each(mounts, any_item, &full);
+	return full;
 }
 
 /************************************ The thread ************************************/
@@ -808,23 +941,42 @@ void trashhost_each(const char *mounts, void (*fn)(const char *trash, void *data
 static pthread_mutex_t watch_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t watch_cond;
 static pthread_t watch_thread;
-static int watch_running, watch_kicked, watch_stopping;
+static int watch_running, watch_kicked, watch_stopping, watch_empty;
 static double watch_min_free;
 static unsigned watch_interval;
 static char *watch_mounts;
+static long watch_max_age;	// __atomic: set from the tasks of DOpus
+
+typedef struct
+{
+	int kicked, empty;
+} WatchPass;
 
 static void keep_free(const char *trash, void *data)
 {
-	int kicked = *(int *)data;
+	const WatchPass *pass = data;
+	int removed;
 
-	trashhost_purge(trash, watch_min_free, NULL, NULL);
-	if (kicked)
+	if (pass->empty)
+		removed = trashhost_empty(trash);
+	else
+	{
+		removed = trashhost_expire(trash, time(NULL), __atomic_load_n(&watch_max_age, __ATOMIC_RELAXED));
+		removed += trashhost_purge(trash, watch_min_free, NULL, NULL);
+	}
+	if (pass->kicked || removed)
 		trashhost_update_sizes(trash);
+}
+
+void trashhost_watch_max_age(long seconds)
+{
+	__atomic_store_n(&watch_max_age, seconds, __ATOMIC_RELAXED);
+	trashhost_watch_kick();
 }
 
 static void *watch_main(void *arg)
 {
-	int kicked = 1;
+	WatchPass pass = {1, 0};
 
 	(void)arg;
 	pthread_mutex_lock(&watch_lock);
@@ -833,7 +985,7 @@ static void *watch_main(void *arg)
 		struct timespec until;
 
 		pthread_mutex_unlock(&watch_lock);
-		trashhost_each(watch_mounts, keep_free, &kicked);
+		trashhost_each(watch_mounts, keep_free, &pass);
 		pthread_mutex_lock(&watch_lock);
 
 		clock_gettime(CLOCK_MONOTONIC, &until);
@@ -841,8 +993,9 @@ static void *watch_main(void *arg)
 		while (!watch_kicked && !watch_stopping)
 			if (pthread_cond_timedwait(&watch_cond, &watch_lock, &until) == ETIMEDOUT)
 				break;
-		kicked = watch_kicked;
-		watch_kicked = 0;
+		pass.kicked = watch_kicked;
+		pass.empty = watch_empty;
+		watch_kicked = watch_empty = 0;
 	}
 	pthread_mutex_unlock(&watch_lock);
 	return NULL;
@@ -862,7 +1015,7 @@ int trashhost_watch_start(double min_free, unsigned interval, const char *mounts
 	}
 	watch_min_free = min_free;
 	watch_interval = interval ? interval : TRASH_CHECK_INTERVAL;
-	watch_kicked = watch_stopping = 0;
+	watch_kicked = watch_stopping = watch_empty = 0;
 	free(watch_mounts);
 	watch_mounts = mounts ? strdup(mounts) : NULL;
 	pthread_condattr_init(&attr);
@@ -883,15 +1036,26 @@ int trashhost_watch_start(double min_free, unsigned interval, const char *mounts
 	return err;
 }
 
-void trashhost_watch_kick(void)
+static void watch_wake(int empty)
 {
 	pthread_mutex_lock(&watch_lock);
 	if (watch_running)
 	{
 		watch_kicked = 1;
+		watch_empty |= empty;
 		pthread_cond_signal(&watch_cond);
 	}
 	pthread_mutex_unlock(&watch_lock);
+}
+
+void trashhost_watch_kick(void)
+{
+	watch_wake(0);
+}
+
+void trashhost_watch_empty(void)
+{
+	watch_wake(1);
 }
 
 void trashhost_watch_stop(void)

@@ -66,6 +66,12 @@ void icon_rename(IPCData *ipc, BackdropInfo *info, BackdropObject *icon)
 	for (object = (BackdropObject *)info->objects.list.lh_TailPred; object->node.ln_Pred;
 		 object = (BackdropObject *)object->node.ln_Pred)
 	{
+#ifdef DOPUS_AXRT
+		// The Trash of the desktop keeps its name
+		if (object->linux_trash)
+			continue;
+#endif
+
 		// Correct type?
 		if (object->type != BDO_APP_ICON && object->type != BDO_BAD_DISK && !(object->flags & BDOF_CACHE))
 		{

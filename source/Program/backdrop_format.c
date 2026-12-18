@@ -39,6 +39,10 @@ void backdrop_format(BackdropInfo *info, BackdropObject *icon)
 		// Disk?
 		if (object->type != BDO_DISK && object->type != BDO_BAD_DISK)
 			continue;
+#ifdef DOPUS_AXRT
+		if (object->linux_trash)
+			continue;
+#endif
 
 		// Selected or supplied?
 		if ((!icon && object->state) || icon == object)

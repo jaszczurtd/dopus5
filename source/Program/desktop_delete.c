@@ -41,6 +41,12 @@ void desktop_delete(IPCData *ipc, BackdropInfo *info, BackdropObject *only_one)
 	// Go through backdrop list
 	while ((object = backdrop_next_object(info, object, only_one)))
 	{
+#ifdef DOPUS_AXRT
+		// The Trash of the desktop is no assign
+		if (object->linux_trash)
+			continue;
+#endif
+
 		// Group?
 		if (object->type == BDO_GROUP)
 			++groupcount;

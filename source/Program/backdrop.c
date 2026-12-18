@@ -30,6 +30,7 @@ For more information on Directory Opus for Windows please see:
 	#include "linux_places.h"
 	#include "linux_places_host.h"
 	#include "linux_thumbnail_host.h"
+	#include "linux_trash.h"
 #endif
 
 // Create a new backdrop handle
@@ -343,22 +344,11 @@ void backdrop_free_icon(BackdropInfo *info, struct DiskObject *icon)
 // RAM Disk: and a bad disk as hard disks
 static struct DiskObject *backdrop_linux_volume_icon(BackdropObject *object, struct DiskObject *icon)
 {
-	static const char *const disk[] = {"drive-harddisk"};
-	static const char *const usb[] = {"drive-removable-media-usb", "drive-removable-media", "drive-harddisk"};
-	static const char *const optical[] = {"media-optical", "drive-optical", "drive-harddisk"};
-	static const char *const removable[] = {"drive-removable-media", "media-removable", "drive-harddisk"};
+	const char *const *names;
+	int count = placeshost_volume_icon_names(
+		(object->type == BDO_DISK) ? places_media_kind(object->device_name) : PLACESHOST_DISK, &names);
 
-	switch ((object->type == BDO_DISK) ? places_media_kind(object->device_name) : PLACESHOST_DISK)
-	{
-	case PLACESHOST_USB:
-		return named_icon_apply(icon, usb, 3);
-	case PLACESHOST_OPTICAL:
-		return named_icon_apply(icon, optical, 3);
-	case PLACESHOST_REMOVABLE:
-		return named_icon_apply(icon, removable, 3);
-	default:
-		return named_icon_apply(icon, disk, 1);
-	}
+	return named_icon_apply(icon, names, count);
 }
 #endif
 
@@ -408,6 +398,22 @@ void backdrop_get_icon(BackdropInfo *info, BackdropObject *object, short flags)
 				object->icon = backdrop_linux_volume_icon(object, object->icon);
 #endif
 		}
+#ifdef DOPUS_AXRT
+
+		// The Trash of the desktop: the image of the icon theme, full or empty
+		else if (object->linux_trash)
+		{
+			static const char *const full[] = {"user-trash-full", "user-trash"};
+
+			if (!object->icon && (object->icon = GetCachedDefDiskObject(WBDISK)))
+			{
+				object->icon = named_icon_apply(object->icon,
+												(object->linux_trash == LINUX_TRASH_FULL) ? full : full + 1,
+												(object->linux_trash == LINUX_TRASH_FULL) ? 2 : 1);
+				object->flags |= BDOF_FAKE_ICON;
+			}
+		}
+#endif
 
 		// Default directory icon?
 		else if (flags & GETICON_DEFDIR)

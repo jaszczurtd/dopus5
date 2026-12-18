@@ -60,6 +60,7 @@ enum {
 	TRASH_FAULT_NAME,
 	TRASH_FAULT_DEVICE,
 	TRASH_FAULT_MEMORY,
+	TRASH_FAULT_EXISTS,
 	TRASH_FAULT_OTHER
 };
 int trashhost_fault(int err);
@@ -76,6 +77,11 @@ typedef double (*TrashFreeShare)(const char *path, void *data);
    removed. */
 int trashhost_purge(const char *trash, double min_free, TrashFreeShare free_share, void *data);
 
+/* Removes the items of trash whose DeletionDate (local time) is max_age
+   seconds or more before now; an item without a valid date stays, and so
+   does every item for max_age 0. Returns the number of items removed. */
+int trashhost_expire(const char *trash, time_t now, long max_age);
+
 /* Brings directorysizes of trash up to date: a line "size mtime name" for
    each directory in files/ that has its .trashinfo (size in bytes of the
    blocks used, as du -B1; mtime of the .trashinfo), no line for an item
@@ -86,17 +92,38 @@ void trashhost_update_sizes(const char *trash);
    Delete); 0 when the path does not fit */
 int trashhost_home_files(char *out, size_t len);
 
+/* trashhost_home_files(), with the trash made when it is missing (the
+   Trash of the desktop of DOpus); 0 or an errno */
+int trashhost_home_make(char *out, size_t len);
+
 /* Calls fn for each existing trash directory of the user: the trash in the
    home directory, then those at the top of the block devices mounts lists
    (a file in the form of /proc/self/mounts; NULL for that one) */
 void trashhost_each(const char *mounts, void (*fn)(const char *trash, void *data), void *data);
 
-/* A thread that empties the oldest items of each trash while its file
+/* 1 when files/ of a trash of trashhost_each() has an entry */
+int trashhost_full(const char *mounts);
+
+/* Removes every item of trash with its .trashinfo, and the .trashinfo
+   files without an item; an item that cannot be removed keeps its
+   .trashinfo. Returns the number of items removed. */
+int trashhost_empty(const char *trash);
+
+/* A thread that removes the items of each trash older than the age of
+   trashhost_watch_max_age() and empties the oldest items while its file
    system has less than min_free free: at the start, every interval seconds
    and after trashhost_watch_kick(), which also brings directorysizes up to
-   date. mounts as for trashhost_each(). Returns 0 or an errno. */
+   date (as does a removal). mounts as for trashhost_each(). Returns 0 or an
+   errno. */
 int trashhost_watch_start(double min_free, unsigned interval, const char *mounts);
 void trashhost_watch_kick(void);
 void trashhost_watch_stop(void);
+
+/* The thread empties each trash (trashhost_empty()) at once */
+void trashhost_watch_empty(void);
+
+/* The age for trashhost_expire() in the thread, in seconds (0: none, as at
+   first); the thread checks each trash at once when it runs */
+void trashhost_watch_max_age(long seconds);
 
 #endif

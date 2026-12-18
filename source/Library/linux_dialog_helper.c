@@ -86,6 +86,8 @@ struct FormField
 	/* DIALOG_TEXT_DISK_LABEL: the device file of the file system, and its
 	   object of UDisks2 when UDisks2 can change its name */
 	char *device, *disk_object;
+	GdkPixbuf *image;	  /* DIALOG_FIELD_IMAGE */
+	int action_fields[2]; /* DIALOG_FIELD_BUTTON: the fields whose values go with a click */
 };
 
 /* An entry of the list of pages of a form ("group", then "tab" for each of
@@ -145,6 +147,8 @@ static struct
 	char *form_page, *form_label, *form_value, *form_device;
 	GPtrArray *form_groups; /* struct FormGroup, the entries of the list of pages */
 	GPtrArray *form_choices, *form_defaults, *form_reserved;
+	GdkPixbuf *form_image; /* the image of the next field, form_image_rows of its rows so far */
+	int form_image_rows, form_action_fields[2];
 	int form_cancel, form_changes_only, form_toggle, form_pen_field, preferences_window;
 	unsigned int form_focus;
 	int action_choice, inactive_value;
@@ -206,6 +210,42 @@ static char *read_line(void)
 	return line;
 }
 
+/* out: the n bytes of hex, which has exactly 2 * n hexadecimal digits */
+static gboolean hex_decode(unsigned char *out, const char *hex, size_t n)
+{
+	if (strlen(hex) != n * 2)
+		return FALSE;
+	for (size_t i = 0; i < n; ++i)
+	{
+		int hi = chooser_digit(hex[i * 2]);
+		int lo = chooser_digit(hex[i * 2 + 1]);
+		if (hi < 0 || lo < 0)
+			return FALSE;
+		out[i] = hi * 16 + lo;
+	}
+	return TRUE;
+}
+
+/* A row of the image of the next field: pixels of four bytes A, R, G, B */
+static gboolean add_image_row(const char *hex)
+{
+	if (!req.form_image || req.form_image_rows >= gdk_pixbuf_get_height(req.form_image))
+		return FALSE;
+	int width = gdk_pixbuf_get_width(req.form_image);
+	unsigned char *row =
+		gdk_pixbuf_get_pixels(req.form_image) + req.form_image_rows * gdk_pixbuf_get_rowstride(req.form_image);
+	unsigned char *argb = g_malloc(width * 4);
+	gboolean ok = hex_decode(argb, hex, width * 4);
+	for (int x = 0; ok && x < width; ++x)
+	{
+		memcpy(row + x * 4, argb + x * 4 + 1, 3);
+		row[x * 4 + 3] = argb[x * 4];
+	}
+	g_free(argb);
+	req.form_image_rows += ok;
+	return ok;
+}
+
 /* The original logo uses two word-aligned, big-endian bitplanes. */
 static gboolean add_logo_frame(const char *hex)
 {
@@ -214,19 +254,11 @@ static gboolean add_logo_frame(const char *hex)
 		return FALSE;
 	unsigned int row_bytes = ((req.logo_width + 15) / 16) * 2;
 	unsigned int plane_size = row_bytes * req.logo_height;
-	if (strlen(hex) != plane_size * 4)
-		return FALSE;
 	unsigned char *planes = g_malloc(plane_size * 2);
-	for (unsigned int i = 0; i < plane_size * 2; ++i)
+	if (!hex_decode(planes, hex, plane_size * 2))
 	{
-		int hi = chooser_digit(hex[i * 2]);
-		int lo = chooser_digit(hex[i * 2 + 1]);
-		if (hi < 0 || lo < 0)
-		{
-			g_free(planes);
-			return FALSE;
-		}
-		planes[i] = hi * 16 + lo;
+		g_free(planes);
+		return FALSE;
 	}
 	GdkPixbuf *frame = gdk_pixbuf_new(GDK_COLORSPACE_RGB, TRUE, 8, req.logo_width, req.logo_height);
 	int stride = gdk_pixbuf_get_rowstride(frame);
@@ -534,6 +566,25 @@ static gboolean read_request(void)
 			g_free(req.form_value);
 			req.form_value = g_strdup(decoded);
 		}
+		else if (!strcmp(line, "image"))
+		{
+			int width, height;
+			if (req.form_image || sscanf(value, "%d %d", &width, &height) != 2 || width < 1 ||
+				width > DIALOG_IMAGE_MAX || height < 1 || height > DIALOG_IMAGE_MAX)
+				return FALSE;
+			req.form_image = gdk_pixbuf_new(GDK_COLORSPACE_RGB, TRUE, 8, width, height);
+			req.form_image_rows = 0;
+		}
+		else if (!strcmp(line, "image-row"))
+		{
+			if (!add_image_row(value))
+				return FALSE;
+		}
+		else if (!strcmp(line, "action-fields"))
+		{
+			if (sscanf(value, "%d %d", &req.form_action_fields[0], &req.form_action_fields[1]) != 2)
+				return FALSE;
+		}
 		else if (!strcmp(line, "device"))
 		{
 			char decoded[CHOOSER_PATH_BYTES];
@@ -556,9 +607,13 @@ static gboolean read_request(void)
 					   &field->maximum,
 					   &field->number,
 					   &field->text_options) < 4 ||
-				field->kind < DIALOG_FIELD_CHECK || field->kind > DIALOG_FIELD_PIE ||
+				field->kind < DIALOG_FIELD_CHECK || field->kind > DIALOG_FIELD_BUTTON ||
 				field->minimum > field->maximum + (field->kind == DIALOG_FIELD_LIST) ||
 				(dialog_field_is_text(field->kind) && (!req.form_value || field->maximum >= CHOOSER_PATH_BYTES)) ||
+				(field->kind == DIALOG_FIELD_BUTTON && !req.form_value) ||
+				(field->kind == DIALOG_FIELD_IMAGE) !=
+					(req.form_image && req.form_image_rows == gdk_pixbuf_get_height(req.form_image)) ||
+				(field->kind != DIALOG_FIELD_BUTTON && (req.form_action_fields[0] || req.form_action_fields[1])) ||
 				(field->kind == DIALOG_FIELD_PATH_LIST && field->maximum >= CHOOSER_PATH_BYTES) ||
 				(field->kind == DIALOG_FIELD_PLACE_LIST && !place_rows_valid(field)) ||
 				(field->kind != DIALOG_FIELD_PLACE_LIST && (req.form_defaults || req.form_reserved)) ||
@@ -579,6 +634,9 @@ static gboolean read_request(void)
 			field->label = g_steal_pointer(&req.form_label);
 			field->text = g_steal_pointer(&req.form_value);
 			field->device = g_steal_pointer(&req.form_device);
+			field->image = g_steal_pointer(&req.form_image);
+			memcpy(field->action_fields, req.form_action_fields, sizeof(field->action_fields));
+			memset(req.form_action_fields, 0, sizeof(req.form_action_fields));
 			field->choices = g_steal_pointer(&req.form_choices);
 			field->defaults = g_steal_pointer(&req.form_defaults);
 			field->reserved = g_steal_pointer(&req.form_reserved);
@@ -1547,9 +1605,9 @@ static void on_chooser_response(GtkDialog *widget, int response, gpointer unused
 
 		if (!chooser_path_fits(path, req.path_capacity, req.chooser == DIALOG_CHOOSER_FOLDER) ||
 			(req.chooser != DIALOG_CHOOSER_FOLDER && !file_matches_path(path, TRUE)))
-			error = "Choose a file or folder with a shorter path, no colon, and a name that matches the filter.";
+			error = "Choose a file or directory with a shorter path, no colon, and a name that matches the filter.";
 		else if (folder && selection_folder && strcmp(folder, selection_folder))
-			error = "Choose files from a single folder.";
+			error = "Choose files from a single directory.";
 		if (error)
 		{
 			if (!filter_disconnected)
@@ -2087,6 +2145,96 @@ static void disk_label_done(const char *error, gpointer data)
 	g_free(name);
 }
 
+/* What a field of a form answers now (form_answer()): its text or number
+   in value, and whether that differs from what it started with; the
+   strings to free with form_answer_free() */
+struct FormAnswer
+{
+	const char *value;
+	char number[32];
+	gboolean changed;
+	char *initial, *host_path, *font;
+};
+
+static void form_answer(struct FormField *field, struct FormAnswer *v)
+{
+	int selected = 0;
+
+	*v = (struct FormAnswer){.value = v->number};
+	switch (field->kind)
+	{
+	case DIALOG_FIELD_CHECK:
+		selected = gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(field->input));
+		break;
+	case DIALOG_FIELD_NUMBER:
+		gtk_spin_button_update(GTK_SPIN_BUTTON(field->input));
+		selected = gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(field->input));
+		break;
+	case DIALOG_FIELD_COMBO:
+		selected = field->minimum + gtk_combo_box_get_active(GTK_COMBO_BOX(field->input));
+		break;
+	case DIALOG_FIELD_METER:
+	case DIALOG_FIELD_PIE:
+	case DIALOG_FIELD_IMAGE:
+	case DIALOG_FIELD_BUTTON:
+		selected = field->number;
+		break;
+	case DIALOG_FIELD_COLOR:
+		/* with a pen, the field may show the pen's colour instead of its own */
+		selected = field->pen_field ? field->custom : chooser_value(field->input);
+		break;
+	case DIALOG_FIELD_LIST: {
+		GtkTreeModel *model;
+		GtkTreeIter row;
+		GtkTreeSelection *selection = gtk_tree_view_get_selection(GTK_TREE_VIEW(field->input));
+		selected = field->minimum - 1;
+		if (gtk_tree_selection_get_selected(selection, &model, &row))
+		{
+			GtkTreePath *path = gtk_tree_model_get_path(model, &row);
+			selected = field->minimum + gtk_tree_path_get_indices(path)[0];
+			gtk_tree_path_free(path);
+		}
+		break;
+	}
+	case DIALOG_FIELD_FONT:
+		v->font = font_field_value(field);
+		v->value = v->font ? v->font : field->text;
+		break;
+	case DIALOG_FIELD_TEXT:
+	case DIALOG_FIELD_FILE:
+	case DIALOG_FIELD_DIRECTORY:
+		if (!GTK_IS_ENTRY(field->input))
+		{
+			v->value = field->text;
+			break;
+		}
+		v->value = gtk_entry_get_text(GTK_ENTRY(field->input));
+		v->initial = to_utf8(field->text);
+		if (!strcmp(v->value, v->initial))
+			v->value = field->text;
+		else if ((field->kind == DIALOG_FIELD_FILE || field->kind == DIALOG_FIELD_DIRECTORY) && v->value[0] == '/')
+		{
+			v->host_path = g_strconcat("ROOT:", v->value + 1, NULL);
+			v->value = v->host_path;
+		}
+		break;
+	}
+	if (dialog_field_is_text(field->kind))
+		v->changed = strcmp(v->value, field->text) != 0;
+	else
+	{
+		v->changed = selected != field->number;
+		snprintf(v->number, sizeof(v->number), "%d", selected);
+	}
+}
+
+static void form_answer_free(struct FormAnswer *v)
+{
+	g_free(v->initial);
+	g_free(v->host_path);
+	g_free(v->font);
+}
+
 static void on_form_response(GtkDialog *widget, int response, gpointer unused)
 {
 	(void)widget;
@@ -2106,86 +2254,20 @@ static void on_form_response(GtkDialog *widget, int response, gpointer unused)
 	for (unsigned int i = 0; i < req.field_count; ++i)
 	{
 		struct FormField *field = req.fields + i;
-		char number[32], hex[CHOOSER_PATH_HEX];
-		const char *value = number;
-		char *initial = NULL;
-		int selected = 0;
-		char *host_path = NULL, *font = NULL;
+		char hex[CHOOSER_PATH_HEX];
+		struct FormAnswer v;
 		if (field->kind == DIALOG_FIELD_PATH_LIST || field->kind == DIALOG_FIELD_PLACE_LIST)
 		{
 			append_form_paths(reply, field, i);
 			continue;
 		}
 
-		switch (field->kind)
-		{
-		case DIALOG_FIELD_CHECK:
-			selected = gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(field->input));
-			break;
-		case DIALOG_FIELD_NUMBER:
-			gtk_spin_button_update(GTK_SPIN_BUTTON(field->input));
-			selected = gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(field->input));
-			break;
-		case DIALOG_FIELD_COMBO:
-			selected = field->minimum + gtk_combo_box_get_active(GTK_COMBO_BOX(field->input));
-			break;
-		case DIALOG_FIELD_METER:
-		case DIALOG_FIELD_PIE:
-			selected = field->number;
-			break;
-		case DIALOG_FIELD_COLOR:
-			/* with a pen, the field may show the pen's colour instead of its own */
-			selected = field->pen_field ? field->custom : chooser_value(field->input);
-			break;
-		case DIALOG_FIELD_LIST: {
-			GtkTreeModel *model;
-			GtkTreeIter row;
-			GtkTreeSelection *selection = gtk_tree_view_get_selection(GTK_TREE_VIEW(field->input));
-			selected = field->minimum - 1;
-			if (gtk_tree_selection_get_selected(selection, &model, &row))
-			{
-				GtkTreePath *path = gtk_tree_model_get_path(model, &row);
-				selected = field->minimum + gtk_tree_path_get_indices(path)[0];
-				gtk_tree_path_free(path);
-			}
-			break;
-		}
-		case DIALOG_FIELD_FONT:
-			font = font_field_value(field);
-			value = font ? font : field->text;
-			break;
-		case DIALOG_FIELD_TEXT:
-		case DIALOG_FIELD_FILE:
-		case DIALOG_FIELD_DIRECTORY:
-			if (!GTK_IS_ENTRY(field->input))
-			{
-				value = field->text;
-				break;
-			}
-			value = gtk_entry_get_text(GTK_ENTRY(field->input));
-			initial = to_utf8(field->text);
-			if (!strcmp(value, initial))
-				value = field->text;
-			else if ((field->kind == DIALOG_FIELD_FILE || field->kind == DIALOG_FIELD_DIRECTORY) && value[0] == '/')
-			{
-				host_path = g_strconcat("ROOT:", value + 1, NULL);
-				value = host_path;
-			}
-			break;
-		}
-		gboolean changed;
-		if (dialog_field_is_text(field->kind))
-			changed = strcmp(value, field->text) != 0;
-		else
-		{
-			changed = selected != field->number;
-			snprintf(number, sizeof(number), "%d", selected);
-		}
+		form_answer(field, &v);
+		const char *value = v.value;
+		const gboolean changed = v.changed;
 		if (req.form_changes_only && !changed)
 		{
-			g_free(initial);
-			g_free(host_path);
-			g_free(font);
+			form_answer_free(&v);
 			continue;
 		}
 		const char *entry_error = NULL;
@@ -2204,7 +2286,7 @@ static void on_form_response(GtkDialog *widget, int response, gpointer unused)
 			entry_error = "Enter a name without '/' or ':'.";
 		else if (field->disk_object && changed && !*value)
 			entry_error = "Enter a name.";
-		else if (host_path && strchr(host_path + 5, ':'))
+		else if (v.host_path && strchr(v.host_path + 5, ':'))
 			entry_error = "Choose a path without ':'.";
 		if (entry_error)
 		{
@@ -2221,9 +2303,7 @@ static void on_form_response(GtkDialog *widget, int response, gpointer unused)
 				GTK_ENTRY(field->input), GTK_ENTRY_ICON_SECONDARY, "dialog-error-symbolic");
 			gtk_entry_set_icon_tooltip_text(GTK_ENTRY(field->input), GTK_ENTRY_ICON_SECONDARY, entry_error);
 			gtk_widget_grab_focus(field->input);
-			g_free(initial);
-			g_free(host_path);
-			g_free(font);
+			form_answer_free(&v);
 			g_string_free(reply, TRUE);
 			g_free(label);
 			disk_label.field = NULL;
@@ -2237,9 +2317,7 @@ static void on_form_response(GtkDialog *widget, int response, gpointer unused)
 		}
 		chooser_encode(hex, value);
 		g_string_append_printf(reply, "field %u %s\n", i, hex);
-		g_free(initial);
-		g_free(host_path);
-		g_free(font);
+		form_answer_free(&v);
 	}
 	if (disk_label.field)
 	{
@@ -2252,6 +2330,89 @@ static void on_form_response(GtkDialog *widget, int response, gpointer unused)
 	fputs(reply->str, stdout);
 	g_string_free(reply, TRUE);
 	answer("button", response);
+}
+
+/* A button in a form page (DIALOG_FIELD_BUTTON): "action <index> <hex>"
+   with the values of its fields, each ending in a new line; the form stays */
+static void form_button_clicked(GtkButton *button, gpointer data)
+{
+	struct FormField *field = data;
+	GString *values = g_string_new(NULL);
+
+	(void)button;
+	for (unsigned int i = 0; i < G_N_ELEMENTS(field->action_fields); ++i)
+	{
+		int source = field->action_fields[i];
+		if (source < 1 || source > (int)req.field_count || req.fields[source - 1].kind == DIALOG_FIELD_PATH_LIST ||
+			req.fields[source - 1].kind == DIALOG_FIELD_PLACE_LIST)
+			continue;
+		struct FormAnswer v;
+		form_answer(req.fields + source - 1, &v);
+		g_string_append(values, v.value);
+		g_string_append_c(values, '\n');
+		form_answer_free(&v);
+	}
+	if (values->len < CHOOSER_PATH_BYTES)
+	{
+		char hex[CHOOSER_PATH_HEX];
+		chooser_encode(hex, values->str);
+		printf("action %u %s\n", (unsigned int)(field - req.fields), hex);
+		fflush(stdout);
+	}
+	g_string_free(values, TRUE);
+}
+
+/* A code of the menu of a text field (DIALOG_TEXT_CODES) at its cursor */
+static void insert_form_code(GtkMenuItem *item, gpointer entry)
+{
+	const char *code = g_object_get_data(G_OBJECT(item), "code");
+	int position;
+
+	gtk_editable_delete_selection(GTK_EDITABLE(entry));
+	position = gtk_editable_get_position(GTK_EDITABLE(entry));
+	gtk_editable_insert_text(GTK_EDITABLE(entry), code, -1, &position);
+	gtk_entry_grab_focus_without_selecting(GTK_ENTRY(entry));
+	gtk_editable_set_position(GTK_EDITABLE(entry), position);
+}
+
+/* The menu button of a text field with codes: an entry for each choice,
+   "<code>\t<what it shows>", which puts the code in */
+static GtkWidget *form_codes_button(struct FormField *field, const char *name)
+{
+	GtkWidget *menu = gtk_menu_new(), *button = gtk_menu_button_new();
+	char *accessible = g_strdup_printf("Codes for %s", name);
+
+	for (unsigned int i = 0; field->choices && i < field->choices->len; ++i)
+	{
+		char *choice = to_utf8(g_ptr_array_index(field->choices, i));
+		size_t length = strcspn(choice, "\t");
+		char *text =
+			choice[length] ? g_strdup_printf("%.*s    %s", (int)length, choice, choice + length + 1) : g_strdup(choice);
+		GtkWidget *item = gtk_menu_item_new_with_label(text);
+		g_object_set_data_full(G_OBJECT(item), "code", g_strndup(choice, length), g_free);
+		g_signal_connect(item, "activate", G_CALLBACK(insert_form_code), field->input);
+		gtk_menu_shell_append(GTK_MENU_SHELL(menu), item);
+		g_free(text);
+		g_free(choice);
+	}
+	gtk_widget_show_all(menu);
+	gtk_button_set_label(GTK_BUTTON(button), "Codes");
+	gtk_menu_button_set_popup(GTK_MENU_BUTTON(button), menu);
+	atk_object_set_name(gtk_widget_get_accessible(button), accessible);
+	g_free(accessible);
+	return button;
+}
+
+static GtkWidget *form_button(struct FormField *field, const char *name)
+{
+	char *text = to_utf8(field->text);
+	GtkWidget *button = gtk_button_new_with_mnemonic(text);
+
+	atk_object_set_name(gtk_widget_get_accessible(button), name);
+	gtk_widget_set_halign(button, GTK_ALIGN_START);
+	g_signal_connect(button, "clicked", G_CALLBACK(form_button_clicked), field);
+	g_free(text);
+	return button;
 }
 
 static gboolean set_form_path(struct FormField *field, GtkEntry *entry, const char *path, gboolean folder)
@@ -2330,7 +2491,7 @@ static void browse_form_path(GtkButton *button, gpointer user_data)
 		action = GTK_FILE_CHOOSER_ACTION_SELECT_FOLDER;
 	else if (save)
 		action = GTK_FILE_CHOOSER_ACTION_SAVE;
-	GtkWidget *picker = gtk_file_chooser_dialog_new(folder ? "Choose a folder"
+	GtkWidget *picker = gtk_file_chooser_dialog_new(folder ? "Choose a directory"
 													: save ? "Save a file"
 														   : "Choose a file",
 													GTK_WINDOW(dialog),
@@ -2836,7 +2997,7 @@ static void browse_place(GtkButton *button, gpointer user_data)
 {
 	(void)button;
 	struct FormField *field = user_data;
-	GtkWidget *picker = gtk_file_chooser_dialog_new("Choose a folder",
+	GtkWidget *picker = gtk_file_chooser_dialog_new("Choose a directory",
 													GTK_WINDOW(dialog),
 													GTK_FILE_CHOOSER_ACTION_SELECT_FOLDER,
 													"_Cancel",
@@ -3331,7 +3492,7 @@ static GtkWidget *build_form(const char *title)
 	GtkWidget *message = NULL;
 	const char *page = NULL;
 	int row = 0, column = 0;
-	gboolean pen_row = FALSE;
+	gboolean pen_row = FALSE, beside_button = FALSE;
 	GtkWidget *line = NULL; /* the row of a check box with a field beside it */
 
 	prepare_disk_labels();
@@ -3422,6 +3583,16 @@ static GtkWidget *build_form(const char *title)
 			add_path_editor(field, GTK_GRID(grid), row);
 		else if (field->kind == DIALOG_FIELD_PLACE_LIST)
 			add_place_editor(field, GTK_GRID(grid), row);
+		else if (field->kind == DIALOG_FIELD_BUTTON && (field->text_options & DIALOG_TEXT_BESIDE) && row && !column)
+		{
+			// After the field of the row before, where Browse... would be
+			char *name = to_utf8(field->label);
+			field->input = form_button(field, name);
+			gtk_grid_attach(GTK_GRID(grid), field->input, 2, row - 1, 1, 1);
+			field->row = row - 1;
+			beside_button = TRUE;
+			g_free(name);
+		}
 		else if (field->kind == DIALOG_FIELD_CHECK)
 		{
 			field->input = gtk_check_button_new_with_mnemonic(caption);
@@ -3469,6 +3640,14 @@ static GtkWidget *build_form(const char *title)
 				}
 				gtk_combo_box_set_active(GTK_COMBO_BOX(field->input), field->number - field->minimum);
 			}
+			else if (field->kind == DIALOG_FIELD_IMAGE)
+			{
+				field->input = gtk_image_new_from_pixbuf(field->image);
+				gtk_widget_set_halign(field->input, GTK_ALIGN_START);
+				gtk_widget_set_valign(label, GTK_ALIGN_START);
+			}
+			else if (field->kind == DIALOG_FIELD_BUTTON)
+				field->input = form_button(field, gtk_label_get_text(GTK_LABEL(label)));
 			else if (field->kind == DIALOG_FIELD_PIE)
 			{
 				char *used = to_utf8(g_ptr_array_index(field->choices, 0));
@@ -3547,6 +3726,14 @@ static GtkWidget *build_form(const char *title)
 			}
 			else
 				gtk_grid_attach(GTK_GRID(grid), field->input, column + 1, row, 1, 1);
+			if (field->kind == DIALOG_FIELD_TEXT && (field->text_options & DIALOG_TEXT_CODES) &&
+				GTK_IS_ENTRY(field->input))
+				gtk_grid_attach(GTK_GRID(grid),
+								form_codes_button(field, gtk_label_get_text(GTK_LABEL(label))),
+								2,
+								field->row,
+								1,
+								1);
 			if (field->kind == DIALOG_FIELD_FILE || field->kind == DIALOG_FIELD_DIRECTORY)
 			{
 				if (field->text_options & DIALOG_TEXT_DROP_PATH)
@@ -3572,6 +3759,8 @@ static GtkWidget *build_form(const char *title)
 		}
 		if (field->beside)
 			line = NULL;  // on the row of the check box, which went on already
+		else if (beside_button)
+			beside_button = FALSE;
 		else if (pen_row && field->kind != DIALOG_FIELD_CHECK)
 			column += 2;
 		else
@@ -4217,7 +4406,9 @@ int main(int argc, char **argv)
 			g_ptr_array_unref(req.fields[i].reserved);
 		g_free(req.fields[i].device);
 		g_free(req.fields[i].disk_object);
+		g_clear_object(&req.fields[i].image);
 	}
+	g_clear_object(&req.form_image);
 	g_free(req.keyfinder);
 	g_free(req.console);
 	g_free(req.viewer_search);

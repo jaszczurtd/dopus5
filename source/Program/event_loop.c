@@ -26,6 +26,7 @@ For more information on Directory Opus for Windows please see:
 #include "dopus.h"
 #ifdef DOPUS_AXRT
 	#include "linux_thumbnail_host.h"
+	#include "linux_trash.h"
 	#include "linux_tray.h"
 	#include <dopus/lister_priority.h>
 #endif
@@ -400,8 +401,10 @@ void event_loop()
 				environment_resolve_missing_banks(environment, GUI->window);
 #ifdef DOPUS_AXRT
 				// A loaded environment may turn the check for a new
-				// version on or off
+				// version on or off, and change the age at which
+				// files leave the Trash
 				tray_update_check();
+				linux_trash_retention();
 #endif
 				break;
 

@@ -404,6 +404,17 @@ void backdrop_drop_object(BackdropInfo *info, BackdropObject *on_object)
 		return;
 	}
 
+#ifdef DOPUS_AXRT
+	// The Trash of the desktop: the selected files of the desktop go into it,
+	// in a process (the list is locked here)
+	if (on_object->linux_trash)
+	{
+		misc_startup("dopus_icon_trash", MENU_LINUX_TRASH_DROP, info->window, info, 0);
+		FreeVec(buf);
+		return;
+	}
+#endif
+
 	// Only support dropping on disks at the moment
 	if ((on_object->type != BDO_DISK && on_object->type != BDO_BAD_DISK) ||
 		on_object->flags & (BDOF_ASSIGN | BDOF_CACHE))

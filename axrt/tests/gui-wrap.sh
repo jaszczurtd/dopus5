@@ -72,30 +72,24 @@ else
     step "test setup gives the left lister keyboard focus before End" 1
 fi
 
-# Environment, Lister Display, Name rows (beside Striped Rows): 1 row per
-# name, saved without pressing Enter; then 3 again
-lister_display_integer() {
-    local value=$1 button=$2
-    shift 2
-    open_env_editor || return 1
-    env_page "$ENV_LISTER_PAGE"; pause 1
-    env_click "$@"; pause 0.3
-    xd key End BackSpace BackSpace BackSpace; xd type "$value"; pause 0.5
-    env_click "$button" "$ENV_BUTTONS_Y"
-    wait_until "$(scaled 20)" no_env_editor && pause 3 && wait_screen "$(scaled 20)" 2 || return 1
-}
+# Environment, Lister Display, Name rows (Alt+N): 1 row per name, saved
+# without pressing Enter; then 3 again. name_rows <rows> <key that closes
+# the editor>
 name_rows() {
-    lister_display_integer "$1" "$2" "${ENV_NAME_ROWS[@]}" || return 1
+    gtk_env_open || return 1
+    xd key alt+n ctrl+a; xd type "$1"; pause 0.5
+    xd key "$2"
+    wait_until "$(scaled 20)" no_env_editor && pause 3 && wait_screen "$(scaled 20)" 2 || return 1
     # back to the top of the list (Home of a PC keyboard)
     click_row "$ROW1"; pause 0.5; xd key Home; wait_screen "$(scaled 10)" 1
 }
 r=1
-if name_rows 1 49; then
+if name_rows 1 alt+s; then
     e3=$(row_entry 3)
     [[ $e3 == "$long_c" ]] && r=0
 fi
 step "Save takes Name rows without Enter: every name in one row" $r "(row 3: ${e3:-none})"
-r=1; name_rows 3 239 && e3=$(row_entry 3) && [[ $e3 == "$long_b" ]] && r=0
+r=1; name_rows 3 alt+u && e3=$(row_entry 3) && [[ $e3 == "$long_b" ]] && r=0
 step "and 3 again: the names break into rows" $r "(row 3: ${e3:-none})"
 
 # Page Down and Page Up of a PC keyboard (AROS raw keys 0x49, 0x48): a page
@@ -158,11 +152,21 @@ row_pitch() {
         awk '{ first = second; second = last; last = $1 }
              END { if (NR < 3 || last - second != second - first) exit 1; print last - second }'
 }
-row_spacing() { lister_display_integer "$1" "$2" 233 288; }
+# row_spacing <pixels> <key that closes the editor>: Row spacing (px) of
+# Lister Display, which has no key (S is the key of Save): the search shows
+# its row first, a click goes into its number
+row_spacing() {
+    gtk_env_open || return 1
+    gtk_env_find "row spacing"
+    xd mousemove $((X + 265)) $((Y + 81)) click 1; pause 0.3
+    xd key ctrl+a; xd type "$1"; pause 0.5
+    xd key "$2"
+    wait_until "$(scaled 20)" no_env_editor && pause 3 && wait_screen "$(scaled 20)" 2
+}
 
 r=1; goto_dir left "$S" && wait_screen "$(scaled 10)" 1 && pitch=$(row_pitch) && [[ $pitch == 10 ]] && r=0
 step "an old environment uses the default two pixels of row spacing" $r "(${pitch:-?} pixels per row)"
-r=1; row_spacing 8 49 && pitch=$(row_pitch) && [[ $pitch == 16 ]] && r=0
+r=1; row_spacing 8 alt+s && pitch=$(row_pitch) && [[ $pitch == 16 ]] && r=0
 step "Save applies eight pixels of row spacing without Enter" $r "(${pitch:-?} pixels per row)"
 
 # Rows of 16 pixels are twice as high as topaz 8, whose text sits in their
@@ -187,13 +191,13 @@ if goto_dir left "$T" && wait_screen "$(scaled 10)" 1 && heights=$(date_heights)
 fi
 step "the date of a name in two rows is whole between them" $r "(${heights:-?} pixels of ink, two rows and one)"
 goto_dir left "$S" && wait_screen "$(scaled 10)" 1
-r=1; row_spacing 0 239 && pitch=$(row_pitch) && [[ $pitch == 8 ]] && r=0
+r=1; row_spacing 0 alt+u && pitch=$(row_pitch) && [[ $pitch == 8 ]] && r=0
 step "Use applies zero spacing to the open lister" $r "(${pitch:-?} pixels per row)"
 env_file=$(realpath -m "$TEST_WORK/../run/DOpus5/Environment/default")
 dopus_cmd "+LoadEnvironment $(aros_path "$env_file")"
 r=1; goto_dir left "$S" && wait_screen "$(scaled 10)" 1 && pitch=$(row_pitch) && [[ $pitch == 16 ]] && r=0
 step "loading the environment restores the saved row spacing" $r "(${pitch:-?} pixels per row)"
-r=1; row_spacing 2 49 && pitch=$(row_pitch) && [[ $pitch == 10 ]] && r=0
+r=1; row_spacing 2 alt+s && pitch=$(row_pitch) && [[ $pitch == 10 ]] && r=0
 step "restoring the default returns to ten pixels per row" $r "(${pitch:-?} pixels per row)"
 
 # An ASCII parent lets the test navigate with the mouse into a UTF-8
@@ -253,7 +257,15 @@ sizes_made=0
 for s in b-2.6M:2726297 c-1M:1048575 d-1.5G:1610612736 e-2T:2199023255552; do
     truncate -s "${s#*:}" "$Z/${s%%:*}" || sizes_made=1
 done
-ENV_SIZE_UNITS=(358 288)
+# size_units: Sizes in units (Lister Display) over and Use; it has no key
+# (U is the key of Use), the search shows its row
+size_units() {
+    gtk_env_open || return 1
+    gtk_env_find "sizes in units"
+    gtk_env_first_row
+    xd key alt+u
+    wait_until "$(scaled 20)" no_env_editor
+}
 # size_of <file>: its Size column in a PrintDir listing of the drawer
 listing() {
     : > "$TEST_WORK/lp.out"
@@ -268,14 +280,14 @@ if [[ $sizes_made == 0 ]] && goto_dir left "$Z" && wait_screen "$(scaled 10)" 1 
 fi
 step "the Size column shows bytes" $r "(b-2.6M: $(size_of b-2.6M))"
 r=1
-if env_option "$ENV_LISTER_PAGE" "${ENV_SIZE_UNITS[@]}" && pause 2 && listing; then
+if size_units && pause 2 && listing; then
     [[ $(size_of a-512) == 512B && $(size_of b-2.6M) =~ ^2[.,]6MB$ && $(size_of c-1M) == 1MB &&
         $(size_of d-1.5G) =~ ^1[.,]5GB$ && $(size_of e-2T) == 2TB ]] && r=0
 fi
 step "Sizes in units shows 512B, 2.6MB, 1MB (not 1024KB), 1.5GB and 2TB" $r \
     "($(for f in a-512 b-2.6M c-1M d-1.5G e-2T; do printf '%s ' "$(size_of $f)"; done))"
 r=1
-if env_option "$ENV_LISTER_PAGE" "${ENV_SIZE_UNITS[@]}" && pause 2 && listing; then
+if size_units && pause 2 && listing; then
     [[ $(size_of e-2T | tr -dc 0-9) == 2199023255552 ]] && r=0
 fi
 step "and off again: bytes" $r "(e-2T: $(size_of e-2T))"

@@ -40,6 +40,7 @@ typedef struct DialogHost DialogHost;
 #define DIALOGHOST_LINE 15	   /* a line entered in a console, in path */
 #define DIALOGHOST_REMOTE 16   /* a line of another program (RemoteKind in *value), its text in path */
 #define DIALOGHOST_PAUSE 17	   /* the Pause button of a progress window: *value 1 paused, 0 going on */
+#define DIALOGHOST_ACTION 18   /* a button in a form (DIALOG_FIELD_BUTTON): *value its field, path the values */
 #define DIALOGHOST_GONE 4	 /* the helper ended without an answer */
 
 /* Is program (a host path) a file DOpus may run? */
@@ -160,7 +161,21 @@ enum DialogFieldKind {
 	   and maximum 1, and choices name the used and the free part, each as
 	   "<name>\t<amount>". It answers nothing. */
 	DIALOG_FIELD_PIE,
+	/* A picture (an icon): image_width by image_height pixels in image,
+	   four bytes each in the order A, R, G, B (as icon.library gives
+	   them), at most DIALOG_IMAGE_MAX on a side. It answers its number. */
+	DIALOG_FIELD_IMAGE,
+	/* A button in the page: text is its caption (with a mnemonic), label
+	   its name for the search and for screen readers. A click gives
+	   DIALOGHOST_ACTION with its index and, in path, the values of the
+	   fields of action_fields as the form would answer them, each ending
+	   in a new line; the form stays up. With DIALOG_TEXT_BESIDE it goes on
+	   the row of the field before it, after that field. It answers its
+	   number. */
+	DIALOG_FIELD_BUTTON,
 };
+
+#define DIALOG_IMAGE_MAX 256
 
 /* The font of the Linux desktop that linuxfonts.py makes at each start */
 #define LINUX_DESKTOP_FONT "Linux Desktop.font"
@@ -198,6 +213,12 @@ struct DialogField
 	   mounted file system whose name (label) it shows, as /proc/self/mounts
 	   gives it */
 	const char *device;
+	/* DIALOG_FIELD_IMAGE: its pixels */
+	const unsigned char *image;
+	int image_width, image_height;
+	/* DIALOG_FIELD_BUTTON: 1-based indices of the fields whose values go
+	   with a click (0: none) */
+	int action_fields[2];
 };
 
 /* A pen the colour fields of a form can show: rgb (0xRRGGBB), or the colour
@@ -229,6 +250,9 @@ enum DialogTextOption {
 	   first and tells that it shows once the medium is mounted again;
 	   otherwise the field shows its text to read only */
 	DIALOG_TEXT_DISK_LABEL = 4096,
+	/* A text field with a menu of codes to put in at the cursor: choices
+	   (choice_count of them), each "<code>\t<what it shows>" */
+	DIALOG_TEXT_CODES = 8192,
 };
 
 /* An entry of the list of pages of a form: its pages are the tabs of a

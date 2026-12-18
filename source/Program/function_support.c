@@ -23,6 +23,9 @@ For more information on Directory Opus for Windows please see:
 
 #include "dopus.h"
 #include "replace.h"
+#ifdef DOPUS_AXRT
+	#include "linux_copy.h"
+#endif
 
 // Check that source and destination paths are different
 short function_check_same_path(char *source_path, char *dest_path)
@@ -109,7 +112,7 @@ static BOOL keep_both_name(char *destination)
 int check_file_destination(FunctionHandle *handle, FunctionEntry *entry, char *destination, short *confirm_flags)
 {
 	BPTR lock, dest_lock = 0;
-	short confirm;
+	short confirm, source_type = entry->type;
 	char name[35];
 
 	// Get confirm flags
@@ -120,19 +123,43 @@ int check_file_destination(FunctionHandle *handle, FunctionEntry *entry, char *d
 		return 1;
 
 	// If destination doesn't exist it's ok
+#ifdef DOPUS_AXRT
+	// Only a name of exactly this spelling is in the way: Lock() finds one
+	// that differs in case too, which Linux keeps apart. A soft link, which
+	// Copy copies as a link, is a file here, never a drawer to copy into
+	int kind = linux_name_kind(destination);
+
+	if (kind == COPYHOST_NONE)
+		return 1;
+	if (entry->flags & FUNCENTF_LINK)
+		source_type = ENTRY_FILE;
+	if (kind == COPYHOST_LINK)
+	{
+		BOOL ask = source_type < 0 && !(confirm & COPYF_SKIP_ALL) && !(confirm & COPYF_DELETE_ALL);
+
+		if (!linux_examine_name(destination, handle->d_info, ask ? &dest_lock : 0))
+			return 1;
+		handle->d_info->fib_DirEntryType = ST_LINKFILE;
+	}
+	else if (!(lock = Lock(destination, ACCESS_READ)))
+		return 1;
+	else
+#else
 	if (!(lock = Lock(destination, ACCESS_READ)))
 		return 1;
+#endif
+	{
+		// Get destination info
+		Examine(lock, handle->d_info);
 
-	// Get destination info
-	Examine(lock, handle->d_info);
+		// Get parent directory if we need it
+		if (handle->d_info->fib_DirEntryType < 0 && source_type < 0 && !(confirm & COPYF_SKIP_ALL) &&
+			!(confirm & COPYF_DELETE_ALL))
+			dest_lock = ParentDir(lock);
 
-	// Get parent directory if we need it
-	if (handle->d_info->fib_DirEntryType < 0 && entry->type < 0 && !(confirm & COPYF_SKIP_ALL) &&
-		!(confirm & COPYF_DELETE_ALL))
-		dest_lock = ParentDir(lock);
-
-	// Unlock lock
-	UnLock(lock);
+		// Unlock lock
+		UnLock(lock);
+	}
 
 	// Get truncated filename
 	get_trunc_filename(FilePart(destination), name);
@@ -141,7 +168,7 @@ int check_file_destination(FunctionHandle *handle, FunctionEntry *entry, char *d
 	if (handle->d_info->fib_DirEntryType > 0)
 	{
 		// If source is also a directory, that's fine, we can return
-		if (entry->type > 0)
+		if (source_type > 0)
 			return 1;
 
 		// Can't copy a file over a directory
@@ -155,7 +182,7 @@ int check_file_destination(FunctionHandle *handle, FunctionEntry *entry, char *d
 	}
 
 	// Destination must be a file; is source a directory?
-	if (entry->type > 0)
+	if (source_type > 0)
 	{
 		int ret;
 

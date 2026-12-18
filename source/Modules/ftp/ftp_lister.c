@@ -111,6 +111,18 @@ For more information on Directory Opus for Windows please see:
 #include "ftp_addrsupp_protos.h"
 #include "ftp_protect.h"
 
+// The question before a delete: how many files and directories
+#ifdef DOPUS_AXRT
+	// Linux: each count after its label
+	#define FTP_DELETE_FORMAT "%s\n%s:\n\n%s %ld\n%s %ld\n%s %s?"
+	#define FTP_DELETE_COUNTS(files, dirs) \
+		FR_MsgNum, MSG_FTP_FILES_LABEL, AR_Message, files, FR_MsgNum, MSG_FTP_DIRS_LABEL, AR_Message, dirs
+#else
+	#define FTP_DELETE_FORMAT "%s\n%s:\n\n%ld %s\n%ld %s\n%s %s?"
+	#define FTP_DELETE_COUNTS(files, dirs) \
+		AR_Message, files, FR_MsgNum, MSG_FTP_FILES_AND, AR_Message, dirs, FR_MsgNum, MSG_FTP_DRAWERS
+#endif
+
 /********************************/
 
 //
@@ -1705,19 +1717,12 @@ static void lister_delete(struct ftp_node *ftpnode, IPCMessage *msg)
 				// Show requester
 				confirm_commence = lister_request_tags(ftpnode,
 													   FR_FormatString,
-													   "%s\n%s:\n\n%ld %s\n%ld %s\n%s %s?",
+													   FTP_DELETE_FORMAT,
 													   FR_MsgNum,
 													   MSG_FTP_WARNING_CANT_GET_BACK,
 													   FR_MsgNum,
 													   MSG_FTP_OK_TO_DELETE,
-													   AR_Message,
-													   fm->fm_filecount,
-													   FR_MsgNum,
-													   MSG_FTP_FILES_AND,
-													   AR_Message,
-													   fm->fm_dircount,
-													   FR_MsgNum,
-													   MSG_FTP_DRAWERS,
+													   FTP_DELETE_COUNTS(fm->fm_filecount, fm->fm_dircount),
 													   FR_MsgNum,
 													   MSG_FTP_FROM,
 													   AR_Message,

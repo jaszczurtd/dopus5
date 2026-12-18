@@ -1302,6 +1302,9 @@ void startup_init_commands()
 	def_function_rename = new_default_function("rename", global_memory_pool);
 	def_function_delete = new_default_function("delete", global_memory_pool);
 	def_function_delete_quiet = new_default_function("delete quiet", global_memory_pool);
+#ifdef DOPUS_AXRT
+	def_function_trash = new_default_function("delete quiet trash", global_memory_pool);
+#endif
 	def_function_makedir = new_default_function("makedir", global_memory_pool);
 	def_function_makefile = new_default_function("makefile", global_memory_pool);
 	def_function_copy = new_default_function("copy", global_memory_pool);

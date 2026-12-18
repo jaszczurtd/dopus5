@@ -75,8 +75,15 @@ static LONG trash_error(int fault)
 		return ERROR_RENAME_ACROSS_DEVICES;
 	case TRASH_FAULT_MEMORY:
 		return ERROR_NO_FREE_STORE;
+	case TRASH_FAULT_EXISTS:
+		return ERROR_OBJECT_EXISTS;
 	}
 	return 0;
+}
+
+LONG linux_host_error(int err)
+{
+	return trash_error(trashhost_fault(err));
 }
 
 short linux_trash_move(FunctionHandle *handle, FunctionEntry *entry, const char *name, TrashPlace *place)
@@ -115,12 +122,63 @@ void linux_trash_done(TrashPlace *place)
 	}
 }
 
+// The age at which files leave the Trash, in seconds; 0: they stay
+static long trash_max_age(void)
+{
+	CFG_ENVR *env = environment->env;
+
+	if (env->env_flags & ENVF_LINUX_TRASH_KEEP)
+		return 0;
+	return (long)(env->env_trash_days ? env->env_trash_days : ENV_TRASH_DAYS) * 24 * 60 * 60;
+}
+
 void linux_trash_start(void)
 {
+	trashhost_watch_max_age(trash_max_age());
 	trashhost_watch_start(TRASH_MIN_FREE, TRASH_CHECK_INTERVAL, 0);
+}
+
+void linux_trash_retention(void)
+{
+	trashhost_watch_max_age(trash_max_age());
 }
 
 void linux_trash_stop(void)
 {
 	trashhost_watch_stop();
+}
+
+static short trash_state(void)
+{
+	return trashhost_full(NULL) ? LINUX_TRASH_FULL : LINUX_TRASH_EMPTY;
+}
+
+short linux_trash_desktop(char *name, size_t len)
+{
+	char *host = AllocVec(DOPUS_PATH_SIZE, MEMF_ANY);
+	short state = 0;
+
+	if (host && !trashhost_home_make(host, DOPUS_PATH_SIZE) && strlen(host) + sizeof("ROOT:") - 1 < len)
+	{
+		lsprintf(name, "ROOT:%s", host + 1);
+		state = trash_state();
+	}
+	FreeVec(host);
+	return state;
+}
+
+BOOL linux_trash_changed(void)
+{
+	static short seen;
+	short state = trash_state();
+
+	if (state == seen)
+		return FALSE;
+	seen = state;
+	return TRUE;
+}
+
+void linux_trash_empty(void)
+{
+	trashhost_watch_empty();
 }

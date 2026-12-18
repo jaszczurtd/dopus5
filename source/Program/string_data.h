@@ -603,6 +603,13 @@ For more information on Directory Opus for Windows please see:
 	#define MSG_REPLACE_NEWER 13620
 	#define MSG_LISTER_BACK 13621
 	#define MSG_LISTER_FORWARD 13622
+	#define MSG_COLON_NAME 13623
+	#define MSG_LINUX_TRASH_NONE 13624
+	#define MSG_LINUX_TRASH_NAME 13625
+	#define MSG_LINUX_EMPTY_TRASH 13626
+	#define MSG_LINUX_NEW_DIRECTORY 13627
+	#define MSG_LINUX_MAKEDIR_MENU 13628
+	#define MSG_LINUX_DELETE_CONFIRM 13629
 
 #endif /* CATCOMP_NUMBERS */
 
@@ -1163,14 +1170,24 @@ For more information on Directory Opus for Windows please see:
 	#define MSG_LISTER_CLEAR_COLOUR_STR "Clear Colour"
 	#define MSG_FILE_COLOUR_TITLE_STR "File Colour"
 	#define MSG_FILE_COLOUR_LABEL_STR "_Colour"
-	#define MSG_FILE_COLOUR_COUNT_STR "%ld files and folders"
+	#define MSG_FILE_COLOUR_COUNT_STR "%ld files and directories"
 	#define MSG_DEVICE_TOTAL_STR "total"
-	#define MSG_TRASH_CONFIRM_STR "Move to the Trash:\n\n%ld file(s) and\n%ld drawer(s) (and their contents)?"
+	#define MSG_TRASH_CONFIRM_STR "Move to the Trash:\n\nFiles: %ld\nDirectories (and their contents): %ld"
 	#define MSG_TRASHING_STR "moving to the Trash"
 	#define MSG_KEEP_BOTH_STR "Keep Both"
 	#define MSG_REPLACE_NEWER_STR "Replace If Newer"
 	#define MSG_LISTER_BACK_STR "Back"
 	#define MSG_LISTER_FORWARD_STR "Forward"
+	#define MSG_COLON_NAME_STR \
+		"'%s' cannot be reached:\nAmigaDOS reads the ':' in its name\nas the end of a volume name."
+	#define MSG_LINUX_TRASH_NONE_STR "'%s' has no Trash on its disk:\nnothing was deleted."
+	#define MSG_LINUX_TRASH_NAME_STR "Trash"
+	#define MSG_LINUX_EMPTY_TRASH_STR "The files in the Trash of every disk\nwill be lost for good.\nEmpty the Trash?"
+	#define MSG_LINUX_NEW_DIRECTORY_STR "New Directory..."
+	#define MSG_LINUX_MAKEDIR_MENU_STR "Directory..."
+	#define MSG_LINUX_DELETE_CONFIRM_STR                                                                      \
+		"Warning: you cannot get back\nwhat you delete! OK to delete:\n\nFiles: %ld\nDirectories (and their " \
+		"contents): %ld"
 
 #endif /* CATCOMP_STRINGS */
 
@@ -1736,6 +1753,13 @@ static const struct CatCompArrayType CatCompArray[] = {
 	{MSG_REPLACE_NEWER, (STRPTR)MSG_REPLACE_NEWER_STR},
 	{MSG_LISTER_BACK, (STRPTR)MSG_LISTER_BACK_STR},
 	{MSG_LISTER_FORWARD, (STRPTR)MSG_LISTER_FORWARD_STR},
+	{MSG_COLON_NAME, (STRPTR)MSG_COLON_NAME_STR},
+	{MSG_LINUX_TRASH_NONE, (STRPTR)MSG_LINUX_TRASH_NONE_STR},
+	{MSG_LINUX_TRASH_NAME, (STRPTR)MSG_LINUX_TRASH_NAME_STR},
+	{MSG_LINUX_EMPTY_TRASH, (STRPTR)MSG_LINUX_EMPTY_TRASH_STR},
+	{MSG_LINUX_NEW_DIRECTORY, (STRPTR)MSG_LINUX_NEW_DIRECTORY_STR},
+	{MSG_LINUX_MAKEDIR_MENU, (STRPTR)MSG_LINUX_MAKEDIR_MENU_STR},
+	{MSG_LINUX_DELETE_CONFIRM, (STRPTR)MSG_LINUX_DELETE_CONFIRM_STR},
 };
 
 #endif /* CATCOMP_ARRAY */
@@ -2830,12 +2854,12 @@ static const char CatCompBlock[] = {"\x00\x00\x00\x00\x00\x0C" MSG_ABORTED_STR
 									"\x00"
 									"\x00\x00\x35\x2E\x00\x08" MSG_FILE_COLOUR_LABEL_STR
 									"\x00"
-									"\x00\x00\x35\x2F\x00\x16" MSG_FILE_COLOUR_COUNT_STR
+									"\x00\x00\x35\x2F\x00\x1A" MSG_FILE_COLOUR_COUNT_STR
 									"\x00"
 									"\x00\x00\x35\x30\x00\x06" MSG_DEVICE_TOTAL_STR
 									"\x00"
-									"\x00\x00\x35\x31\x00\x48" MSG_TRASH_CONFIRM_STR
-									"\x00"
+									"\x00\x00\x35\x31\x00\x46" MSG_TRASH_CONFIRM_STR
+									"\x00\x00"
 									"\x00\x00\x35\x32\x00\x14" MSG_TRASHING_STR
 									"\x00"
 									"\x00\x00\x35\x33\x00\x0A" MSG_KEEP_BOTH_STR
@@ -2844,7 +2868,21 @@ static const char CatCompBlock[] = {"\x00\x00\x00\x00\x00\x0C" MSG_ABORTED_STR
 									"\x00\x00"
 									"\x00\x00\x35\x35\x00\x06" MSG_LISTER_BACK_STR
 									"\x00\x00"
-									"\x00\x00\x35\x36\x00\x08" MSG_LISTER_FORWARD_STR "\x00"};
+									"\x00\x00\x35\x36\x00\x08" MSG_LISTER_FORWARD_STR
+									"\x00"
+									"\x00\x00\x35\x37\x00\x58" MSG_COLON_NAME_STR
+									"\x00"
+									"\x00\x00\x35\x38\x00\x34" MSG_LINUX_TRASH_NONE_STR
+									"\x00"
+									"\x00\x00\x35\x39\x00\x06" MSG_LINUX_TRASH_NAME_STR
+									"\x00"
+									"\x00\x00\x35\x3A\x00\x4E" MSG_LINUX_EMPTY_TRASH_STR
+									"\x00\x00"
+									"\x00\x00\x35\x3B\x00\x12" MSG_LINUX_NEW_DIRECTORY_STR
+									"\x00\x00"
+									"\x00\x00\x35\x3C\x00\x0E" MSG_LINUX_MAKEDIR_MENU_STR
+									"\x00\x00"
+									"\x00\x00\x35\x3D\x00\x6E" MSG_LINUX_DELETE_CONFIRM_STR "\x00"};
 
 #endif /* CATCOMP_BLOCK */
 

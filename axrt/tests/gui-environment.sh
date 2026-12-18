@@ -13,9 +13,9 @@
 # writes nothing. On the Lister Colours page of that editor a colour shows
 # the colour of its pen as the lister draws it and follows the pen number;
 # custom on shows the custom colour, which Use with custom off keeps.
-# Fonts of the Linux Desktop (Lister Display of the classic editor)
-# turned on and off change the font of the button bank at once and tell the
-# next start (dopus/LinuxFonts). An option of the look the AROS port applies,
+# Fonts of the Linux Desktop (Fonts and Frames) turned on and off change
+# the font of the button bank at once and tell the next start
+# (dopus/LinuxFonts). An option of the look the AROS port applies,
 # turned off, stays off after LoadEnvironment (the look is applied once per
 # environment, ENVF_LOOK_HARMONISED). The environments of the package have
 # colours of their own (axrt/envcolours.py), which that look leaves; the
@@ -26,11 +26,14 @@
 # runtime has neither the prefs file nor its editor; with the option on,
 # DOpus ignored its own background pictures). The Environment editor has no
 # fields AxRT leaves without effect (Maximum Filename Length, Cache icon
-# images, the drives hidden without a disk, the priorities of the listers);
-# Use on Icon Settings in the classic editor keeps Cache icon images as
-# they are. The font of the listers is one font field in GTK: another size
-# makes a font, which Save writes. The listers keep the highest priority
-# whatever the Environment says (where AxRT maps priorities to nice
+# images, the drives hidden without a disk, the priorities of the listers)
+# and no Other pages (the classic editor is gone); Use keeps Cache icon
+# images as they are. The font of the listers is one font field in GTK:
+# another size makes a font, which Save writes. Set... of Default Format
+# opens the List Format editor, whose Use and then Save change the default
+# format; the code menu of Status Text puts a code at the cursor; Test
+# beside a sound plays its file at its volume. The listers keep the highest
+# priority whatever the Environment says (where AxRT maps priorities to nice
 # values). Runs last: the saved environment is the one the next start of
 # the run directory reads.
 # shellcheck source=lib.sh
@@ -73,27 +76,19 @@ printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> "%s"\n[ "$1" = -e ] && shift && exec 
     "$TERM_LOG" "$TERM_OUT" > "$TEST_WORK/../bin/dopus-test-term"
 chmod +x "$TEST_WORK/../bin/dopus-test-term"
 
-# Settings/Environment..., the Terminal page (last in the page list):
-# positions from the top left corner of the editor window
+# Settings/Environment..., the Terminal tab (the first of Programs): Keep
+# open after a command off (Alt+K), the command in the field above it
+# (Shift+Tab from that check box: Alt+C is the key of Cancel)
 r=1
-if open_env_editor; then
-    for _ in 1 2 3 4 5 6 7 8 9 10; do env_click "${ENV_PAGES_DOWN[@]}"; sleep 0.2; done
-    pause 1
-    env_click "${ENV_LAST_PAGE[@]}"; pause 1.5
-    xd mousemove $((X + 332)) $((Y + 96)) click 1; pause 0.3
-    guard && xd key ctrl+x && xd type --delay 40 "dopus-test-term -e" && xd key Return
-    pause 0.5
-    # Keep open after a command: off
-    xd mousemove $((X + 227)) $((Y + 145)) click 1; pause 0.5
-    # Icon Settings (page 8, the list back at its top): Real-time icon
-    # scrolling off, an option of the look the AROS port applies (the
-    # seventh row of 16 pixels: AxRT has no Cache icon images above it)
-    for _ in 1 2 3 4 5 6 7 8 9 10; do env_click "${ENV_PAGES_UP[@]}"; sleep 0.2; done
-    pause 1
-    xd mousemove $((X + 33)) $((Y + 42 + 16 * 8)) click 1; pause 1.5
-    xd mousemove $((X + 244)) $((Y + 194)) click 1; pause 0.5
-    # Save
-    env_click 49 "$ENV_BUTTONS_Y"
+if gtk_env_page 6 0; then
+    xd key alt+k; pause 0.5
+    xd key shift+Tab; pause 0.3
+    xd key ctrl+a; xd type --delay 40 "dopus-test-term -e"; pause 0.5
+    # Real-time icon scrolling (Icon Settings) off, an option of the look
+    # the AROS port applies: it has no key, the search shows its row
+    gtk_env_find real-time
+    gtk_env_first_row
+    xd key alt+s
     wait_until "$(scaled 20)" no_env_editor && r=0
 fi
 step "the Terminal page of the Environment editor takes a terminal and keep open off" $r
@@ -161,6 +156,36 @@ step "Environment in GTK: no Maximum Filename Length, Cache icon images or drive
 field_of() {
     awk -v l="label $1" '$0 == l { on = 1; next } on { print } on && /^field / { exit }' "${2:-$REQUEST}"
 }
+# hex_of <text>: the text as the request has a path (hex of its bytes)
+hex_of() { printf '%s' "$1" | od -An -v -tx1 | tr -d ' \n'; }
+# The classic editor is gone: Save, Use and Cancel only. Status Text and
+# Clock Format have a menu of their codes (DIALOG_TEXT_CODES, 8192 in the
+# options of the field; the choices "<code>\t<what it shows>" as paths)
+r=1
+[[ $(grep '^button ' "$REQUEST" | tr '\n' '|') == 'button _Save|button _Use|button _Cancel|' ]] &&
+    field_of 'S_tatus Text:' | grep -qx "path-choice $(hex_of $'%bs\tSelected byte count')" &&
+    field_of 'S_tatus Text:' | awk '/^field / { exit !(int($6 / 8192) % 2) }' &&
+    field_of '_Clock Format...' | grep -qx "path-choice $(hex_of $'%H\t24-hour with leading 0')" && r=0
+step "Environment in GTK: no Other pages; Status Text and Clock Format have their codes" $r \
+    "($(grep '^button ' "$REQUEST" | tr '\n' ' ')$(field_of 'S_tatus Text:' | grep -c '^path-choice') status codes)"
+# Set... of Default Format (a button field, 15) on Lister Default, and a
+# Test button beside the volume of each sound, which sends the file and the
+# volume of its sound (action-fields: the two fields before it, numbered
+# from 1)
+r=1 sound=$(awk '/^page / { on = $0 == "page Sound Events" } on && /^label .* - Test$/ { print substr($0, 7, length($0) - 13); exit }' "$REQUEST")
+tests=$(awk '/^label .* - Test$/ { n++ } END { print n + 0 }' "$REQUEST")
+volumes=$(awk '/^label .* - Volume$/ { n++ } END { print n + 0 }' "$REQUEST")
+file_index=$(awk -v l="label $sound" '/^page / { on = $0 == "page Sound Events" } /^field / { n++ }
+    on && $0 == l { print n; exit }' "$REQUEST")
+if [[ -n $sound && -n $file_index ]] && ((tests > 0 && tests == volumes)) &&
+    field_of "$sound - Test" | grep -qx "action-fields $((file_index + 1)) $((file_index + 2))" &&
+    field_of "$sound - Test" | grep -q '^field 15 ' &&
+    field_of 'Default Format:' | grep -qx "value $(hex_of 'Se_t...')" &&
+    field_of 'Default Format:' | grep -q '^field 15 '; then
+    r=0
+fi
+step "Environment in GTK: Set... of Default Format, and Test beside each sound with its file and volume" $r \
+    "(first sound ${sound:-none}: $(field_of "$sound - Test" | grep '^action-fields' | tr '\n' ' ')file field ${file_index:-?}; $tests Test buttons)"
 # The font of the listers is one font field (12), off while the fonts of
 # the Linux desktop (the first field) are on, and no field of its size
 r=1
@@ -423,15 +448,15 @@ if [[ -n $(classic_ft_list) ]]; then
     wait_until "$(scaled 10)" no_classic_ft_list
 fi
 
-# Fonts of the Linux Desktop on the Lister Display page (page 11 of the list
-# at its top), then Use: the button bank takes the font of the screen, which
+# Fonts of the Linux Desktop (Alt+L on Fonts and Frames, the first tab of
+# Appearance), then Use: the button bank takes the font of the screen, which
 # run-dopus makes the font of the desktop (here the runtime's own), and DOpus
 # tells the next start through dopus/LinuxFonts; off again, the fonts of the
 # environment come back. The run directory has the option off (run-tests.sh)
 FONTS_VAR=$(realpath -m "$TEST_WORK/../run/USERSYS/Prefs/Env-Archive/dopus/LinuxFonts")
 bank_height() { local g; read -r -a g <<< "$(named_window '^Vertical$')"; echo "${g[4]:-0}"; }
 var_is() { [[ $(cat "$FONTS_VAR" 2>/dev/null) == "$1" ]]; }
-linux_fonts_option() { env_option "$ENV_LISTER_PAGE" "${ENV_LINUX_FONTS[@]}"; }
+linux_fonts_option() { gtk_env_page_keys 1 0 alt+l alt+u; }
 h0=$(bank_height)
 taller() { (($(bank_height) * 10 >= h0 * 13)); }
 r=1; linux_fonts_option && wait_until "$(scaled 20)" taller && wait_until "$(scaled 5)" var_is 1 && r=0
@@ -460,11 +485,11 @@ step "the saved environment has the WBPattern prefs off" $r "(display_options ${
 r=1; [[ -n $opts ]] && (((opts & (1 << 10)) == 0)) && r=0
 step "Real-time icon scrolling turned off stays off after loading the environment again" $r "(display_options ${opts:-?})"
 
-# The Icon Settings page of the classic editor on AxRT has no Cache icon
-# images: the environment loaded with the cache off (DESKTOPF_NO_CACHE, bit
-# 1 of desktop_flags, offset 2134 of ENVR) keeps it off after Use on that
-# page, DOpus asks for no restart, and Settings/Save Environment writes the
-# flag back. no_cache <file> [on|off]: the flag in the file, changed first
+# The editor has no Cache icon images: the environment loaded with the
+# cache off (DESKTOPF_NO_CACHE, bit 1 of desktop_flags, offset 2134 of
+# ENVR) keeps it off after Use, DOpus asks for no restart, and
+# Settings/Save Environment writes the flag back. no_cache <file> [on|off]:
+# the flag in the file, changed first
 no_cache() {
     local hex flags
     hex=$(envr "$1" 2134 4) && [[ -n $hex ]] || return 1
@@ -479,17 +504,13 @@ r=1; restart=
 if [[ $(no_cache "$ENV_FILE" on) == 1 ]]; then
     dopus_cmd "+LoadEnvironment $(aros_path "$ENV_FILE")"
     wait_screen "$(scaled 30)" 2
-    if open_env_editor; then
-        env_page 8
-        env_click 239 "$ENV_BUTTONS_Y"
-        if wait_until "$(scaled 20)" no_env_editor; then
-            pause 3
-            restart=$(dialog_window)
-            before=$(stat -c %Y "$ENV_FILE" 2>/dev/null)
-            sleep 1.1
-            [[ -z $restart ]] && screen_menu 158 196 265 && wait_until "$(scaled 20)" saved &&
-                [[ $(no_cache "$ENV_FILE") == 1 ]] && r=0
-        fi
+    if gtk_env_keys alt+u; then
+        pause 3
+        restart=$(dialog_window)
+        before=$(stat -c %Y "$ENV_FILE" 2>/dev/null)
+        sleep 1.1
+        [[ -z $restart ]] && screen_menu 158 196 265 && wait_until "$(scaled 20)" saved &&
+            [[ $(no_cache "$ENV_FILE") == 1 ]] && r=0
     fi
 fi
 if [[ -n $restart ]] && focus_gtk_window "$restart"; then
@@ -498,7 +519,7 @@ if [[ -n $restart ]] && focus_gtk_window "$restart"; then
 fi
 no_cache "$ENV_FILE" off > /dev/null
 alive || r=1
-step "classic editor: Use on Icon Settings keeps Cache icon images off and asks for no restart" $r \
+step "Use in the editor keeps Cache icon images off and asks for no restart" $r \
     "(restart requester: ${restart:-none})"
 
 # Two steps on a changed environment file, which comes back afterwards
@@ -708,6 +729,105 @@ step "Environment in GTK: the search finds Keep open after a command on its page
 search_keep_open programs
 step "Environment in GTK: the search for the group Programs shows its tab Terminal" $r \
     "(env_flags $flags -> ${saved_flags:-not saved})"
+
+# Set... of Default Format (Alt+T on Lister Default, the third tab of
+# Lister) opens the List Format editor in GTK (listerformat.module) over the
+# Environment editor; Always sort directories by name there (the search shows
+# it) and Use, then Save of the Environment editor change the default
+# format of the environment (list_format at offset 1140 of ENVR, its sort
+# and flags in the first 44 bytes)
+format_editor() { gtk_window_named 'List Format'; }
+no_format_editor() { [[ -z $(format_editor) ]]; }
+focus_format_editor() { focus_gtk_window "$(format_editor)"; }
+r=1 format=$(envr "$ENV_FILE" 1140 44) saved_format=
+if [[ -n $format ]] && gtk_env_page 0 2; then
+    xd key alt+t
+    if wait_until "$(scaled 15)" focus_format_editor; then
+        xd key ctrl+f; xd type --delay 25 "directories"; pause 0.5
+        xd key alt+n; pause 0.3
+        xd key alt+u
+        if wait_until "$(scaled 10)" no_format_editor && pause 1 &&
+            wait_until "$(scaled 5)" focus_gtk_window "$(gtk_env_editor)"; then
+            before=$(stat -c %Y "$ENV_FILE" 2>/dev/null)
+            sleep 1.1
+            xd key alt+s
+            wait_until "$(scaled 20)" no_env_editor && wait_until "$(scaled 20)" saved &&
+                saved_format=$(envr "$ENV_FILE" 1140 44)
+            [[ -n $saved_format && $saved_format != "$format" ]] && r=0
+        fi
+    fi
+fi
+for window in "$(format_editor)" "$(gtk_env_editor)"; do
+    [[ -n $window ]] && focus_gtk_window "$window" && xd key Escape && pause 1
+done
+wait_until "$(scaled 20)" no_env_editor
+restore_environment
+alive || r=1
+step "Environment in GTK: Set... of Default Format edits the format, which Save keeps" $r \
+    "(list_format ${format:0:24}... -> ${saved_format:0:24}...)"
+
+# Codes of Status Text (Lister Display): Alt+T, End, Tab to the menu button
+# of its codes, its first entry (%bs, the selected bytes) at the cursor,
+# then Save (status_text at offset 1032 of ENVR)
+r=1 status=
+if gtk_env_page 0 0; then
+    xd key alt+t; pause 0.3
+    xd key End Tab; pause 0.3
+    xd key space; pause 1
+    xd key Return; pause 0.5
+    before=$(stat -c %Y "$ENV_FILE" 2>/dev/null)
+    sleep 1.1
+    xd key alt+s
+    wait_until "$(scaled 20)" no_env_editor && wait_until "$(scaled 20)" saved &&
+        status=$(envr "$ENV_FILE" 1032 80 | xxd -r -p | tr '\0' '\n' | head -n 1)
+    [[ $status == *%bs ]] && r=0
+fi
+if [[ -n $(gtk_env_editor) ]] && focus_gtk_window "$(gtk_env_editor)"; then
+    xd key Escape Escape
+    wait_until "$(scaled 20)" no_env_editor
+fi
+restore_environment
+alive || r=1
+step "Environment in GTK: the code menu of Status Text puts the code at the cursor" $r "(${status:-not saved})"
+
+# Test beside a sound (Sound Events, the third tab of Session): its file
+# and volume as the editor shows them go to the player of play.module (the
+# pw-play of the run directory only records its arguments). The search for
+# the first sound leaves its rows: two Tabs from the search (the tabs of
+# the page, the file), the file, two Tabs (Browse..., the volume) and its
+# volume, a Tab to Test. Cancel keeps the sound as it was
+PLAYER=$TEST_WORK/../bin/pw-play
+PLAY_LOG=$TEST_WORK/environment-play.log
+SOUND_FILE=$TEST_WORK/environment-tone.wav
+python3 - "$SOUND_FILE" <<'WAV'
+import sys
+import wave
+
+with wave.open(sys.argv[1], "wb") as wav:
+    wav.setparams((1, 1, 8000, 0, "NONE", "not compressed"))
+    wav.writeframes(b"\x80" * 800)
+WAV
+rm -f "$PLAY_LOG"
+# shellcheck disable=SC2016 # $* belongs to the fake player
+printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> "%s"\n' "$PLAY_LOG" > "$PLAYER"
+chmod +x "$PLAYER"
+played() { grep -qxF -- "--volume=500e-3 $SOUND_FILE" "$PLAY_LOG" 2>/dev/null; }
+r=1
+if [[ -n $sound ]] && gtk_env_page 7 2; then
+    gtk_env_find "$sound"
+    xd key Tab Tab; pause 0.3
+    xd key ctrl+a; xd type --delay 25 "$SOUND_FILE"; pause 0.3
+    xd key Tab Tab; pause 0.3
+    xd key ctrl+a; xd type --delay 25 32; pause 0.3
+    xd key Tab space
+    wait_until "$(scaled 10)" played && r=0
+    xd key Escape
+    wait_until "$(scaled 20)" no_env_editor || r=1
+fi
+rm -f "$PLAYER"
+alive || r=1
+step "Environment in GTK: Test plays the file of the sound at its volume" $r \
+    "(${sound:-no sound}: $(tail -n 1 "$PLAY_LOG" 2>/dev/null))"
 
 # The listers have the highest priority (LISTER_PRI_LINUX), whatever the
 # Environment says: with priorities below 0 for the main process (-3) and

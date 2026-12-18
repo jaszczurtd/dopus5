@@ -42,6 +42,7 @@ enum {
 	DELARG_QUIET,
 #ifdef DOPUS_AXRT
 	DELARG_PERMANENT,
+	DELARG_TRASH,
 #endif
 };
 
@@ -86,6 +87,7 @@ DOPUS_FUNC(function_delete)
 	char *ptr;
 #ifdef DOPUS_AXRT
 	TrashPlace *trash = 0;
+	BOOL to_trash;
 #endif
 
 	// Find the delete command
@@ -154,9 +156,12 @@ DOPUS_FUNC(function_delete)
 	// Into the Trash of the desktop, unless the Environment or PERMANENT asks
 	// for a permanent delete or the files have no trash (RAM Disk:, a file
 	// system without a trash of the user): the selected entries whole, one
-	// question at most (nothing is lost)
-	if (!del_trash && !(environment->env->settings.delete_flags & DELETE_PERMANENT) &&
-		!(instruction->funcargs && instruction->funcargs->FA_Arguments[DELARG_PERMANENT]) &&
+	// question at most (nothing is lost). TRASH (files dropped on the Trash
+	// of the desktop) always moves them, and deletes nothing without a trash
+	to_trash = instruction->funcargs && instruction->funcargs->FA_Arguments[DELARG_TRASH];
+	if (!del_trash &&
+		(to_trash || (!(environment->env->settings.delete_flags & DELETE_PERMANENT) &&
+					  !(instruction->funcargs && instruction->funcargs->FA_Arguments[DELARG_PERMANENT]))) &&
 		(entry = function_current_entry(handle)) && entry->node.mln_Succ &&
 		function_build_source(handle, entry, source_file) && (trash = linux_trash_for(source_file)))
 	{
@@ -173,6 +178,17 @@ DOPUS_FUNC(function_delete)
 			}
 		}
 		confirmed_contents = TRUE;
+	}
+	else if (to_trash)
+	{
+		if ((entry = function_current_entry(handle)) && entry->node.mln_Succ)
+		{
+			lsprintf(handle->temp_buffer, GetString(&locale, MSG_LINUX_TRASH_NONE), FilePart(entry->name));
+			function_request(handle, handle->temp_buffer, 0, GetString(&locale, MSG_OKAY), 0);
+		}
+		function_abort(handle);
+		FreeVec(source_file);
+		return 0;
 	}
 
 	// One confirmation covers the selected directory and its descendants.
@@ -215,10 +231,17 @@ DOPUS_FUNC(function_delete)
 																		  : MSG_DELETE_LINK_CONFIRM_MULTI));
 		}
 
-		// Build requester text
+		// Build requester text (Linux: files and directories)
 		else
+#ifdef DOPUS_AXRT
+			lsprintf(handle->temp_buffer,
+					 GetString(&locale, MSG_LINUX_DELETE_CONFIRM),
+					 handle->file_count,
+					 handle->dir_count);
+#else
 			lsprintf(
 				handle->temp_buffer, GetString(&locale, MSG_DELETE_CONFIRM), handle->file_count, handle->dir_count);
+#endif
 
 		// Display requester
 		if (!(ret = function_request(handle,

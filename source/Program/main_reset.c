@@ -24,6 +24,7 @@ For more information on Directory Opus for Windows please see:
 #include "dopus.h"
 #ifdef DOPUS_AXRT
 	#include "linux_places.h"
+	#include "linux_trash.h"
 	#include "linux_tray.h"
 #endif
 
@@ -376,6 +377,10 @@ void main_handle_reset(ULONG *flags, APTR data)
 	// The check for a new version turned on or off
 	if (flags[1] & CONFIG_CHANGE_LINUX_UPDATE)
 		tray_update_check();
+
+	// The age at which files leave the Trash
+	if (flags[1] & CONFIG_CHANGE_LINUX_TRASH)
+		linux_trash_retention();
 
 	// The places of the device list or its media changed
 	if (flags[1] & CONFIG_CHANGE_LINUX_PLACES)

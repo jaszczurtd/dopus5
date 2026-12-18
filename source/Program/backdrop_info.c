@@ -38,8 +38,12 @@ void backdrop_info(BackdropInfo *info, BOOL disk, BackdropObject *icon)
 		// Is object selected, or one supplied?
 		if ((!icon && object->state) || (icon == object))
 		{
-			// Bad disk?
+			// Bad disk, or the Trash of the desktop (no disk)?
+#ifdef DOPUS_AXRT
+			if (object->type == BDO_BAD_DISK || object->linux_trash)
+#else
 			if (object->type == BDO_BAD_DISK)
+#endif
 				DisplayBeep(info->window->WScreen);
 
 			// AppIcon?

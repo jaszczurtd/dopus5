@@ -25,6 +25,7 @@ For more information on Directory Opus for Windows please see:
 
 #include "dopus.h"
 #ifdef DOPUS_AXRT
+	#include "linux_copy.h"
 	#include "linux_file_colours.h"
 	#include "linux_launch.h"
 	#include "linux_size_host.h"
@@ -1211,8 +1212,14 @@ DOPUS_FUNC(function_copy)
 			}
 		}
 
-		// Need to delete source?
-		if (move_flag && file_ok && !rename_flag && (entry->type < 0 || entry->flags & FUNCENTF_EXITED))
+		// Need to delete source? (A soft link to a drawer is not entered:
+		// it goes as a file)
+		if (move_flag && file_ok && !rename_flag &&
+			(entry->type < 0 || entry->flags & FUNCENTF_EXITED
+#ifdef DOPUS_AXRT
+			 || entry->flags & FUNCENTF_LINK
+#endif
+			 ))
 		{
 			BOOL icon = 0;
 			char *ptr;
@@ -1381,6 +1388,23 @@ int function_copy_file(struct FileInfoBlock *s_info,
 	// Initialise error code
 	*err_code = 0;
 
+#ifdef DOPUS_AXRT
+	// A soft link copies as a link, as cp -a does: also one that leads
+	// nowhere or to itself, and one to a drawer, which is not entered.
+	// Encrypt reads what it leads to
+	if (!password && linux_name_kind(source_file) == COPYHOST_LINK)
+	{
+		if (!linux_examine_name(source_file, s_info, 0) || !linux_copy_link(source_file, dest_file))
+		{
+			*err_code = IoErr();
+			return COPY_FAILED;
+		}
+		if (!linux_examine_name(dest_file, d_info, 0))
+			*d_info = *s_info;
+		return COPY_OK;
+	}
+#endif
+
 	// Lock and examine source
 #ifdef USE_64BIT
 	if (!(lock = Lock(source_file, ACCESS_READ)) || !(ExamineLock64(lock, (FileInfoBlock64 *)s_info)))
@@ -1495,7 +1519,14 @@ int function_copy_file(struct FileInfoBlock *s_info,
 		if (s_info->fib_DirEntryType > 0)
 		{
 			// Try to create destination directory
+#ifdef DOPUS_AXRT
+			// Into a drawer of exactly this name: Lock() finds a name that
+			// differs in case too, which Linux keeps apart
+			if ((lock = (linux_name_kind(dest_file) == COPYHOST_NONE) ? CreateDir(dest_file)
+																	  : Lock(dest_file, ACCESS_READ)))
+#else
 			if ((lock = Lock(dest_file, ACCESS_READ)) || (lock = CreateDir(dest_file)))
+#endif
 			{
 				// Get directory information
 #ifdef USE_64BIT

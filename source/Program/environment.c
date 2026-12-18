@@ -1252,6 +1252,9 @@ int environment_save(Cfg_Environment *env, char *name, short snapshot, CFG_ENVR 
 			env_be->env_icon_grid_y = AROS_WORD2BE(env_be->env_icon_grid_y);
 			env_be->env_wheel_scroll_lines = AROS_WORD2BE(env_be->env_wheel_scroll_lines);
 			env_be->env_pad_15 = AROS_WORD2BE(env_be->env_pad_15);
+	#ifdef DOPUS_AXRT
+			env_be->env_trash_days = AROS_WORD2BE(env_be->env_trash_days);
+	#endif
 
 			for (i = 0; i < 4; i++)
 				env_be->env_BackgroundFlags[i] = AROS_WORD2BE(env_be->env_BackgroundFlags[i]);

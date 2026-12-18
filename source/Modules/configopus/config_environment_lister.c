@@ -58,16 +58,16 @@ static void config_env_insert_raw_string(ObjectList *list, ULONG id, char *strin
 	ActivateGadget(gadget, list->window, 0);
 }
 
-// Show list of text format codes
-static void config_env_code_list(ObjectList *objlist, ULONG id, long first, long last, BOOL raw_insert)
+// The text format codes of the strings first to last (0: up to the string
+// "-"), each "<code>\t<what it shows>"
+Att_List *config_env_codes(long first, long last)
 {
 	Att_List *list;
 	short a, b;
 	char name[80];
 
-	// Build list
 	if (!(list = Att_NewList(0)))
-		return;
+		return NULL;
 	for (a = first; a <= ((last) ? last : 32767); a++)
 	{
 		stccpy(name, GetString(locale, a), sizeof(name));
@@ -78,6 +78,18 @@ static void config_env_code_list(ObjectList *objlist, ULONG id, long first, long
 				name[b] = '%';
 		Att_NewNode(list, name, 0, 0);
 	}
+	return list;
+}
+
+// Show list of text format codes
+static void config_env_code_list(ObjectList *objlist, ULONG id, long first, long last, BOOL raw_insert)
+{
+	Att_List *list;
+	short a;
+
+	// Build list
+	if (!(list = config_env_codes(first, last)))
+		return;
 
 	// Make window busy
 	SetWindowBusy(objlist->window);

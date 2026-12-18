@@ -299,26 +299,24 @@ paste_last_item() (
     xd mousemove $((X + WIDTH / 2)) $((Y + HEIGHT - bottom)); pause 0.5
 )
 
-# The Environment editor (Settings/Environment...): env_editor gives its X
-# window, open_env_editor opens it and sets X, Y, WIDTH and HEIGHT of it.
-# env_click <x> <y> clicks from the top left corner of the editor; ENV_DY
-# moves the points up, for the editor in the frame of the window manager,
-# whose top border is that much thinner. env_page <n>: page n of the list
-# (scrolled to its top). env_option <page> <x> <y>: a click on that page,
-# then Use
+# The Environment editor (Settings/Environment...), in GTK (of the dialog
+# helper): env_editor gives its X window, no_env_editor none
 env_editor() { gtk_window_named Environment; }
 no_env_editor() { [[ -z $(env_editor) ]]; }
-# gtk_env_editor: the Environment editor in GTK (of the dialog helper)
 gtk_env_editor() {
     local window
     window=$(env_editor) && xprop -id "$window" WM_CLASS | grep -q '"dopus-dialog"' && printf '%s\n' "$window"
 }
-# gtk_env_open: Settings/Environment... in GTK, focused, sets X, Y, WIDTH
-# and HEIGHT of it and clicks its first group in the list (Lister, on its
-# first tab Lister Display). gtk_env_keys <key...>: opens it so, then the
-# keys (names of xdotool), the last of which closes it. gtk_env_tab <n>:
-# from the first tab of the group shown, its tab n (0 the first), with
-# Ctrl+Page Down (Tab in the list of groups goes to the next group)
+# gtk_env_open: Settings/Environment..., focused, sets X, Y, WIDTH and
+# HEIGHT of it and clicks its first group in the list (Lister, on its first
+# tab Lister Display). gtk_env_tab <n>: from the first tab of the group
+# shown, its tab n (0 the first), with Ctrl+Page Down (Tab in the list of
+# groups goes to the next group). gtk_env_page <group> <tab>: opens it on
+# that tab of group n of the list (0 Lister, 1 Appearance, 2 Icons, 3
+# Desktop, 4 Devices and Places, 5 Files, 6 Programs, 7 Session).
+# gtk_env_keys <key...>: opens it, then the keys (names of xdotool), the
+# last of which closes it; gtk_env_page_keys <group> <tab> <key...> so on
+# that tab
 gtk_env_open() {
     local editor
     screen_menu 158 186 96
@@ -334,14 +332,30 @@ gtk_env_tab() {
     for ((n = 0; n < $1; n++)); do xd key ctrl+Next; pause 0.3; done
     pause 1
 }
-gtk_env_keys() {
-    local key
+gtk_env_page() {
+    local n
     gtk_env_open || return 1
+    for ((n = 0; n < $1; n++)); do xd key Down; pause 0.3; done
+    pause 1
+    gtk_env_tab "$2"
+}
+gtk_env_page_keys() {
+    local key
+    gtk_env_page "$1" "$2" || return 1
+    shift 2
     for key in "$@"; do
         xd key "$key"; pause 1
     done
     wait_until "$(scaled 20)" no_env_editor
 }
+gtk_env_keys() { gtk_env_page_keys 0 0 "$@"; }
+# gtk_env_find <text>: the search of the open editor (Ctrl+F) for that
+# text, which leaves the rows with it (in their label, page or group);
+# gtk_env_first_row clicks the first row of the page shown then, at the
+# start of the label of a check box, which takes the click as well (a
+# short label such as Sizes in units ends 120 pixels into the page)
+gtk_env_find() { xd key ctrl+f; pause 0.3; xd type --delay 40 "$1"; pause 1; }
+gtk_env_first_row() { xd mousemove $((X + 170)) $((Y + 71)) click 1; pause 0.5; }
 # axrt_window_named <name>: the window of DOpus (not of the GTK helper) with
 # that title
 axrt_window_named() {
@@ -353,47 +367,6 @@ axrt_window_named() {
         fi
     done
     return 1
-}
-classic_env_editor() { axrt_window_named Environment; }
-select_classic_env_editor() {
-    local editor
-    editor=$(env_editor) || return 1
-    if xprop -id "$editor" WM_CLASS | grep -q '"dopus-dialog"'; then
-        xd windowfocus "$editor"
-        xd key alt+o
-        wait_until "$(scaled 20)" classic_env_editor || return 1
-        pause 1
-    fi
-}
-open_env_editor() {
-    screen_menu 158 186 96
-    wait_until "$(scaled 20)" env_editor || return 1
-    pause 2
-    select_classic_env_editor || return 1
-    eval "$(window_shell "$(env_editor)")"
-}
-env_click() { xd mousemove $((X + $1)) $((Y + $2 - ${ENV_DY:-0})) click 1; }
-env_page() {
-    local n
-    for n in 1 2 3 4 5 6 7 8 9 10; do env_click "${ENV_PAGES_UP[@]}"; sleep 0.2; done
-    pause 1
-    env_click 33 $((42 + 16 * $1)); pause 1.5
-}
-# The Lister Display page and its options of the Linux desktop
-ENV_LISTER_PAGE=11 ENV_LINUX_FONTS=(233 200) ENV_LINUX_FRAMES=(233 224)
-# The row of Save, Use and Cancel at the bottom, and the scroll-up arrow of
-# the list of pages (the editor is 15 rows of 16 pixels high)
-ENV_BUTTONS_Y=321 ENV_PAGES_UP=(131 286) ENV_PAGES_DOWN=(131 301)
-# The last row of the list of pages scrolled down (the Terminal page)
-ENV_LAST_PAGE=(33 298)
-# Name rows of the Lister Display page (an integer beside Striped Rows)
-ENV_NAME_ROWS=(361 272)
-env_option() {
-    open_env_editor || return 1
-    env_page "$1"
-    env_click "$2" "$3"; pause 0.5
-    env_click 239 "$ENV_BUTTONS_Y"
-    wait_until "$(scaled 20)" no_env_editor
 }
 
 gtk_window_named() {
@@ -522,6 +495,22 @@ binary_file() {
 d = bytearray(0 if i % 20 == 0 else 0x80 + i * 7 % 120 for i in range(int(sys.argv[1])))
 d[0:17] = b"\0DOpus test data\0"
 sys.stdout.buffer.write(d)' "$2" > "$1"
+}
+
+# drag <x1> <y1> <x2> <y2>: press on an entry of the left lister, leave the
+# lister sideways in the same row (DOpus starts a drag only then; a vertical
+# move selects more rows), go to x2,y2 in steps, release
+drag() {
+    local i g x
+    read -r -a g <<< "$(lister_window left)" || true
+    x=$((g[1] + g[3] + 20))
+    xd mousemove "$1" "$2"; sleep 0.3
+    xd mousedown 1; sleep 0.3
+    for i in 1 2 3 4 5; do xd mousemove $(($1 + (x - $1) * i / 5)) "$2"; sleep 0.1; done
+    for i in 1 2 3 4 5 6 7 8 9 10; do
+        xd mousemove $((x + ($3 - x) * i / 10)) $(($2 + ($4 - $2) * i / 10)); sleep 0.1
+    done
+    sleep 0.4; xd mouseup 1
 }
 
 # click_row <y> [more y ...]: select entries of the left lister

@@ -23,6 +23,55 @@ For more information on Directory Opus for Windows please see:
 
 #include "dopus.h"
 #include "linux_places.h"
+#include "linux_trash.h"
+
+#ifdef DOPUS_AXRT
+// The Trash of the desktop, after the disks: an icon of a disk at the trash
+// in the home directory, with the image of the icon theme for a full or an
+// empty trash. Not really a disk (BDOF_ASSIGN): no disk functions. Returns
+// the change, as backdrop_get_devices()
+static short backdrop_linux_trash(BackdropInfo *info)
+{
+	BackdropObject *object;
+	char *device_name;
+	short state, change = 0;
+
+	if (!(device_name = AllocVec(DOPUS_PATH_SIZE, MEMF_ANY)))
+		return 0;
+	if ((state = linux_trash_desktop(device_name, DOPUS_PATH_SIZE)) && !desktop_find_hidden(device_name, FALSE))
+	{
+		for (object = (BackdropObject *)info->objects.list.lh_Head; object->node.ln_Succ;
+			 object = (BackdropObject *)object->node.ln_Succ)
+			if (object->linux_trash)
+				break;
+
+		// Shown: the other image when it filled or emptied, in its place
+		if (object->node.ln_Succ)
+		{
+			object->flags |= BDOF_OK;
+			if (object->linux_trash != state)
+			{
+				object->linux_trash = state;
+				if (object->icon)
+				{
+					backdrop_erase_icon(info, object, 0);
+					backdrop_get_icon(info, object, GETICON_CD | GETICON_SAVE_POS);
+				}
+				change = BDEVF_DISK_REMOVED;
+			}
+		}
+		else if ((object = backdrop_new_object(info, GetString(&locale, MSG_LINUX_TRASH_NAME), device_name, BDO_DISK)))
+		{
+			object->linux_trash = state;
+			object->flags = BDOF_OK | BDOF_NO_POSITION | BDOF_ASSIGN;
+			AddTail(&info->objects.list, &object->node);
+			change = BDEVF_DISK_ADDED;
+		}
+	}
+	FreeVec(device_name);
+	return change;
+}
+#endif
 
 // Get devices for backdrop (list must be locked)
 short backdrop_get_devices(BackdropInfo *info)
@@ -256,6 +305,7 @@ short backdrop_get_devices(BackdropInfo *info)
 			AddTail(&info->objects.list, &object->node);
 			change |= BDEVF_DISK_ADDED;
 		}
+		change |= backdrop_linux_trash(info);
 	}
 #endif
 

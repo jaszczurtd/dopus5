@@ -57,6 +57,9 @@ extern Cfg_Function *def_function_all;
 extern Cfg_Function *def_function_rename;
 extern Cfg_Function *def_function_delete;
 extern Cfg_Function *def_function_delete_quiet;
+#ifdef DOPUS_AXRT
+extern Cfg_Function *def_function_trash;  // Files dropped on the Trash of the desktop
+#endif
 extern Cfg_Function *def_function_makedir;
 extern Cfg_Function *def_function_makefile;
 extern Cfg_Function *def_function_copy;

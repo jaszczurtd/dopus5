@@ -275,6 +275,7 @@ enum {
 	MENU_FILE_SET_COLOUR,	 // Linux: Set Colour... of an entry (linux_file_colours.c)
 	MENU_FILE_CLEAR_COLOUR,	 // Linux: Clear Colour
 	MENU_SHOW_LISTERS,		 // Linux: a click on the icon in the tray (linux_tray.c)
+	MENU_LINUX_TRASH_DROP,	 // Linux: icons of the desktop dropped on its Trash (misc_proc)
 #endif
 
 	MENU_OPEN_WITH_BASE = 7900,

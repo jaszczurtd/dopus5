@@ -136,7 +136,7 @@ gsettings set org.mate.background show-desktop-icons false
 
 The backdrop then covers the screen below the panel with the volume icons and
 the files of the XDG desktop directory (`XDG_DESKTOP_DIR`, else
-`~/Desktop`), which becomes the desktop folder the first time DOpus runs on
+`~/Desktop`), which becomes the desktop directory the first time DOpus runs on
 Linux. Snapshot positions of volume icons go to
 `DOpus5:System/position-info` instead of a `Disk.info` in the volume. A
 desktop shortcut stores the host path of its target, so Linux programs can
@@ -155,7 +155,7 @@ their own show the image the icon theme has for their MIME type, cached in
 lister title show the root volume as `ROOT (/)`. The device list and the
 desktop show them, the XDG user directories, mounted media and `RAM Disk:`;
 the runtime's own devices and assigns (`EMU:`, `C:`, `LIBS:` ...) stay
-hidden. A file requester without a drawer of its own opens in the home
+hidden. A file requester without a directory of its own opens in the home
 directory, and its Volumes list shows the same places.
 
 - **Devices and Places** in the GTK Environment editor: on the Device List
@@ -203,7 +203,7 @@ hides it.
   field move over and delete whole characters.
 - On the Lister Display page: **Name rows** breaks long names into rows,
   **Sizes in units** shows sizes in KB, MB, GB and TB of 1024 bytes, and
-  **Show hidden files and folders** (off by default) shows dot files at the
+  **Show hidden files and directories** (off by default) shows dot files at the
   **Opacity (%)** beside it, 30 by default. This option replaces the Hidden
   filter of a lister format.
 - **Ctrl+H** in a lister shows or hides hidden files in every lister, as
@@ -223,15 +223,15 @@ hides it.
   `KIND=image` (`audio`, `video`, `text`, `archive`, `document`), and
   `NOMATCHSIZE` or `NOMATCHKIND` for the rest. The kind comes from the name, as the MIME database of the
   desktop types it.
-- **Always sort folders by name** on the Sorting page of the List Format
-  editor keeps the folders in A to Z order when the list shows them apart
+- **Always sort directories by name** on the Sorting page of the List Format
+  editor keeps the directories in A to Z order when the list shows them apart
   from the files (**Directories First** or **Files First**). The key and
   direction you pick in the column titles then sort only the files, so the
-  files can go by date below an alphabetical list of folders. **Mix** keeps
+  files can go by date below an alphabetical list of directories. **Mix** keeps
   one order for everything. The commands `Set flags +dirsbyname` and
   `-dirsbyname`, and the ARexx keyword `dirsbyname` of `lister set` and
   `lister query` with `flags`, work with the same setting.
-- **Set Colour...** in the pop-up menu of a file or folder, below the items
+- **Set Colour...** in the pop-up menu of a file or directory, below the items
   of its file type, opens a GTK window with a colour button and draws the
   name in the colour you pick; **Clear Colour** takes it away. When the
   entry is selected, both work on all the selected entries, and a selected
@@ -253,7 +253,7 @@ hides it.
 - A lister follows changes that Linux programs make in its directory. When
   the directory goes away, it shows the nearest directory above that
   exists.
-- Files dragged over a folder of another lister open the folder there when
+- Files dragged over a directory of another lister open it there when
   they rest on it for about 0.8 seconds, so one drag reaches a directory a
   few levels down. Dragging past the top or bottom row of a list scrolls it.
   Both need **Drop into sub-directories** on the Lister Options page, which
@@ -285,7 +285,7 @@ A double-click on a file that no DOpus filetype claims opens it as a Linux
 file manager does:
 
 - a Linux program, or a script with `#!` that you may run, starts as a Linux
-  process in the file's drawer; **Run** does the same;
+  process in the file's directory; **Run** does the same;
 - a Windows program (a PE executable such as `setup.exe`) starts with Wine
   when `wine` is in `PATH`;
 - anything else goes to `xdg-open`. When the desktop has no program for the
@@ -372,10 +372,28 @@ wakes her again and `quit` closes the console.
   (freedesktop.org), where file managers show them and can put them back.
   A file system without a Trash of the user, `RAM Disk:` and `Delete
   PERMANENT` delete for good, as does turning off **Move deleted files to
-  the Trash** on the Delete page of the Environment. While a file system
-  with a Trash has less than 20% free, Linux Opus empties that Trash from
-  its oldest items until 20% is free again, after a Delete and every five
-  minutes.
+  the Trash** on the Delete page of the Environment. `Delete TRASH` moves
+  into the Trash even with that option off, and a file whose disk has no
+  Trash then stays where it is. While a file system with a Trash has less
+  than 20% free, Linux Opus empties that Trash from its oldest items until
+  20% is free again, after a Delete and every five minutes. At the same times it removes the items deleted longer ago than
+  **Remove files from the Trash after** (Delete page of the Environment,
+  30 days at first) from every Trash of the user; with the option off they
+  stay until the space runs short.
+- The **Trash** icon next to the disks of the desktop shows the empty or
+  full trash image of the icon theme; it is full while any Trash of the
+  user, on any disk, holds an item. A double-click opens the Trash of the
+  home directory in a lister. Files dropped on the icon go into the Trash
+  without a question, as `Delete QUIET TRASH` does, and **Empty Trash** in
+  its pop-up menu deletes the items of every Trash of the user for good,
+  after a question.
+- Copy and Move of a directory reach every file of its tree, also names
+  that differ only in case, names with the characters of AmigaDOS patterns
+  and names longer than 107 bytes. A symbolic link copies as a link to the
+  same target, as `cp -a` does, and Copy does not go into a linked
+  directory. AxRT keeps `:` for volume names, so a file or directory with
+  `:` in its name cannot be copied: Copy offers **Skip** or **Abort** for it
+  and copies the rest.
 - `MakeLink SOFT` and `MakeLinkAs SOFT` make a symbolic link instead of a
   hard link.
 - **Checksums** in the User Menu (the command `Checksum`) shows the MD5,
@@ -386,13 +404,13 @@ wakes her again and `quit` closes the console.
 
 ## Working with other programs
 
-- **Folders from other programs.** `run-dopus <folder>` (also
-  `linux-opus <folder>`) opens the folder in a new lister of the running
-  Linux Opus, and a file shows selected in a new lister of its folder;
+- **Directories from other programs.** `run-dopus <directory>` (also
+  `linux-opus <directory>`) opens the directory in a new lister of the running
+  Linux Opus, and a file shows selected in a new lister of its directory;
   without a running copy, the one that starts opens them. `--command
   "<DOpus command>"` runs an internal command as Execute Command does.
-  **Open folders of other programs** on the Startup page of the Environment
-  makes Linux Opus the desktop's program for folders (the user's
+  **Open directories of other programs** on the Startup page of the Environment
+  makes Linux Opus the desktop's program for directories (the user's
   `mimeapps.list`) and lets it answer `org.freedesktop.FileManager1` on the
   session bus, so **Show in folder** of browsers and other programs opens a
   lister; turning it off brings the previous program back.
@@ -405,7 +423,7 @@ wakes her again and `quit` closes the console.
   file manager into the current lister. An image on the clipboard, such as
   a screenshot, becomes `Clipboard.png`, then `Clipboard-2.png` and so on,
   never over an existing file. With no lister open, the User Menu pastes
-  into the desktop folder. The entry is an ordinary User Menu entry after a
+  into the desktop directory. The entry is an ordinary User Menu entry after a
   separator, so **Settings > User Menus** can remove it.
 - **Global hotkeys** of the hotkey bank work while another program has the
   focus if they use Control, Alt or Amiga (Super). A combination that
@@ -416,12 +434,12 @@ wakes her again and `quit` closes the console.
 ## GTK dialogs
 
 Many windows open as desktop dialogs drawn by `dopus-dialog`, a GTK 3 helper
-in the run directory: the Environment editor (**Other pages...** opens the
-classic editor for the rest), the File Types, User Menus, Hotkeys and Scripts
-lists, Function Editor, Key Finder, About, Disk Info, Protect, Select,
-Search, Execute Command, the clock, progress windows, requesters and
-selection lists. Alt and the underlined letter press a button. Without the
-helper, DOpus uses its own windows.
+in the run directory: the Environment editor, the File Types, User Menus,
+Hotkeys and Scripts lists, Function Editor, Key Finder, About, Disk Info,
+Protect, Select, Search, Execute Command, the clock, progress windows,
+requesters and selection lists. Alt and the underlined letter press a
+button. Without the helper, DOpus uses its own windows; the Environment
+editor has none of its own and does not open.
 
 - **File choosers** for local files are GTK; Ctrl+L opens the location
   field, and Save asks before overwriting. In a **Pattern** field, **Apply**
@@ -434,7 +452,11 @@ helper, DOpus uses its own windows.
   **Ctrl+Page Down** and **Ctrl+Page Up** switch tabs, and **Ctrl+F**
   filters pages and settings by name. Options without a meaning on Linux are
   gone (WB Emulation, DOS patches, Hide Bad Disks, NewIcons, the WBPattern
-  prefs and the Display page).
+  prefs and the Display page). **Set...** beside Default Format on Lister
+  Default opens the List Format editor for new listers; **Codes** beside
+  Status Text and Clock Format puts a code in at the cursor; **Test** beside
+  the volume of a sound event plays its file at that volume. The editor of
+  the Amiga version is not part of Linux Opus.
 - **Viewers.** Read, ANSIRead, HexRead and SmartRead show local files up to
   16 MiB in a GTK viewer with Ctrl+F, F3 and Shift+F3 search and a Hex
   switch. Show opens what GdkPixbuf decodes, with zoom and fit; the original
@@ -451,15 +473,19 @@ helper, DOpus uses its own windows.
   editors needs the classic address book.
 - **Key Finder** (Project menu) shows where a pressed shortcut is assigned
   and what it runs; **Type shortcut** takes one by name.
-- **Information** on a Linux file or drawer shows its type, location, size,
+- **Information** on a Linux file or directory shows its type, location, size,
   dates, owner, group, file system, free space and permissions, and sets the
-  permissions of owner, group and others. Drawer sizes say "at least" when
-  the 1.5-second budget runs out or part of the drawer is unreadable. On a
+  permissions of owner, group and others. Directory sizes say "at least" when
+  the 1.5-second budget runs out or part of the directory is unreadable. On a
   disk it shows the device, file system, access mode and capacity, and a pie
   of the used (red) and available (blue) space with both amounts; the share
-  of the used part is the Use% of `df`. **Edit icon...** edits its
-  `Disk.info`. Values you cannot change show as plain text, which you can
-  select and copy. Objects with their own `.info` open in the icon editor.
+  of the used part is the Use% of `df`. **Edit icon...** opens a GTK window
+  with the image the desktop shows for the disk (its `Disk.info`, or the
+  image of the icon theme) and its border and label; **Save** writes
+  `Disk.info` with that image. The right-button menu of a disk icon has
+  **Information** for this window and no separate Disk Information. Values
+  you cannot change show as plain text, which you can select and copy.
+  Objects with their own `.info` open in the icon editor.
 - **Volume** in the Information of a medium that the desktop mounted for you
   (under `/media/<user>/` or `/run/media/<user>/`) is a field when UDisks2
   can rename its file system while it is mounted (FAT, ext2/3/4, Btrfs and

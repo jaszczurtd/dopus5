@@ -8,6 +8,13 @@
    character; directorysizes for the directories. While the file system has
    less than the free share, the oldest items go first (an item without a
    valid date counts as the oldest), also from the thread that keeps it.
+   Items as old as the age of the Environment or older go, by their
+   DeletionDate; younger ones and one without a valid date stay, also in
+   the thread. Empty Trash of the desktop icon removes every item, the
+   files without a .trashinfo and the .trashinfo files without a file, but
+   keeps the .trashinfo of an item that stays; the icon is full while a
+   trash of the user has an entry in files/, and the trash in the home
+   directory is made for it.
    The top directories of other file systems come from tmpfs in a user and
    mount namespace of a child process. Prints "result: PASS" when every
    check passes. */
@@ -338,6 +345,50 @@ static void purge(void)
 	check_got(share > 0 && share <= 1, "the free share of a real file system (statvfs)", got);
 }
 
+static void expire(void)
+{
+	static const struct
+	{
+		const char *name;
+		time_t when;
+	} items[] = {{"e-old", NOW - 40 * DAY}, {"e-edge", NOW - 30 * DAY}, {"e-young", NOW - 29 * DAY}, {"e-new", NOW}};
+	TrashPlace place;
+	char got[128];
+	size_t i;
+	int removed;
+
+	mkdir(at("expire"), 0700);
+	mkdir(at("expire/files"), 0700);
+	mkdir(at("expire/info"), 0700);
+	place_at(&place, at("expire"), "");
+	for (i = 0; i < sizeof(items) / sizeof(items[0]); i++)
+	{
+		char name[32];
+
+		fits(snprintf(name, sizeof(name), "src/%s", items[i].name), sizeof(name));
+		write_path(at(name), items[i].name);
+		trash(name, &place, items[i].when);
+	}
+	write_path(at("expire/files/e-nodate"), "x");
+	write_path(at("expire/info/e-nodate.trashinfo"), "[Trash Info]\nPath=/x/e-nodate\nDeletionDate=yesterday\n");
+
+	check_got(
+		!trashhost_expire(place.dir, NOW, 0) && entries(at("expire/info")) == 5, "no age: every item stays", "5 items");
+	removed = trashhost_expire(place.dir, NOW, 30 * DAY);
+	fits(snprintf(got, sizeof(got), "%d removed, %d left", removed, entries(at("expire/info"))), sizeof(got));
+	check_got(removed == 2 && !path_exists(at("expire/files/e-old")) &&
+				  !path_exists(at("expire/info/e-old.trashinfo")) && !path_exists(at("expire/files/e-edge")) &&
+				  path_exists(at("expire/files/e-young")) && path_exists(at("expire/files/e-new")) &&
+				  path_exists(at("expire/files/e-nodate")),
+			  "30 days: the items deleted 30 days ago or before go, younger ones and one without a date stay",
+			  got);
+	removed = trashhost_expire(place.dir, NOW + 2 * DAY, 30 * DAY);
+	fits(snprintf(got, sizeof(got), "%d removed", removed), sizeof(got));
+	check_got(removed == 1 && !path_exists(at("expire/files/e-young")) && path_exists(at("expire/files/e-new")),
+			  "two days later the next one",
+			  got);
+}
+
 static const char *seen[8];
 static int seen_count;
 
@@ -430,6 +481,13 @@ static int sizes_two(void)
 	return count_lines(path_text(at("data/Trash/directorysizes"))) == 2;
 }
 
+/* The old item gone, the new one kept */
+static int aged_gone(void)
+{
+	return !path_exists(at("data/Trash/files/aged")) && !path_exists(at("data/Trash/info/aged.trashinfo")) &&
+		   path_exists(at("data/Trash/files/fresh"));
+}
+
 /* Empty but for the file in files/ that has no .trashinfo */
 static int trash_empty(void)
 {
@@ -460,6 +518,114 @@ static void watch(TrashPlace *place)
 	trashhost_watch_stop();
 	fits(snprintf(got, sizeof(got), "%d entries", entries(at("data/Trash"))), sizeof(got));
 	check_got(entries(at("data/Trash")) >= 2, "the trash directory itself stays", got);
+
+	// The age of the Environment: the thread removes the older items
+	write_path(at("src/aged"), "aged");
+	write_path(at("src/fresh"), "fresh");
+	trash("src/aged", place, time(NULL) - 40 * DAY);
+	trash("src/fresh", place, 0);
+	trashhost_watch_max_age(30 * DAY);
+	check_got(!trashhost_watch_start(0.0, 3600, at("no-mounts")) && wait_for(aged_gone, 10),
+			  "the thread removes the items older than the age, a new one stays",
+			  "files/fresh");
+	trashhost_watch_stop();
+	trashhost_watch_max_age(0);
+}
+
+/* Empty Trash: every item, the orphans of files/ and info/; an item that
+   cannot go keeps its .trashinfo */
+static void empty(void)
+{
+	TrashPlace place;
+	char got[128];
+	int removed;
+
+	mkdir(at("emptied"), 0700);
+	mkdir(at("emptied/files"), 0700);
+	mkdir(at("emptied/info"), 0700);
+	place_at(&place, at("emptied"), "");
+	write_path(at("src/x-file"), "x");
+	mkdir(at("src/x-dir"), 0755);
+	mkdir(at("src/x-dir/locked"), 0755);
+	write_path(at("src/x-dir/locked/in"), "in");
+	chmod(at("src/x-dir/locked"), 0500);
+	trash("src/x-file", &place, NOW);
+	trash("src/x-dir", &place, NOW);
+	write_path(at("emptied/files/no-info"), "x");
+	write_path(at("emptied/info/no-file.trashinfo"),
+			   "[Trash Info]\nPath=/x/no-file\nDeletionDate=2026-12-01T10:00:00\n");
+	write_path(at("emptied/directorysizes"), "1 2 x-dir\n");
+	removed = trashhost_empty(place.dir);
+	fits(snprintf(got,
+				  sizeof(got),
+				  "%d removed, %d + %d left",
+				  removed,
+				  entries(at("emptied/files")),
+				  entries(at("emptied/info"))),
+		 sizeof(got));
+	check_got(removed == 3 && !entries(at("emptied/files")) && !entries(at("emptied/info")) &&
+				  path_exists(at("emptied/files")) && path_exists(at("emptied/info")),
+			  "Empty Trash: the items (a read-only directory too), a file without .trashinfo and a .trashinfo "
+			  "without its file",
+			  got);
+
+	// files/ read-only: the item stays with its .trashinfo, an orphan
+	// .trashinfo goes
+	write_path(at("src/x-stuck"), "x");
+	trash("src/x-stuck", &place, NOW);
+	write_path(at("emptied/info/no-file.trashinfo"), "[Trash Info]\nPath=/x/no-file\n");
+	chmod(at("emptied/files"), 0500);
+	removed = trashhost_empty(place.dir);
+	chmod(at("emptied/files"), 0700);
+	fits(snprintf(got, sizeof(got), "%d removed", removed), sizeof(got));
+	check_got(!removed && path_exists(at("emptied/files/x-stuck")) &&
+				  path_exists(at("emptied/info/x-stuck.trashinfo")) &&
+				  !path_exists(at("emptied/info/no-file.trashinfo")),
+			  "an item that cannot go keeps its .trashinfo",
+			  got);
+}
+
+/* data/Trash/files without entries */
+static int home_files_empty(void)
+{
+	return !entries(at("data/Trash/files"));
+}
+
+/* The icon of the desktop: full while a trash has an entry; Empty Trash
+   through the thread; the trash in the home directory made for the icon */
+static void desktop_icon(void)
+{
+	char name[64], out[PATH_MAX], small[16];
+	struct stat st;
+	int err;
+
+	check(trashhost_full(at("no-mounts")) == 1, "full: the trash in the home directory has items");
+	check(!trashhost_watch_start(0.0, 3600, at("no-mounts")), "the thread starts");
+	trashhost_watch_empty();
+	check_got(wait_for(home_files_empty, 10) && !entries(at("data/Trash/info")),
+			  "Empty Trash of the icon: the thread empties the trash, also the file without a .trashinfo",
+			  "files/ and info/ empty");
+	trashhost_watch_stop();
+	check(trashhost_full(at("no-mounts")) == 0, "empty after Empty Trash");
+
+	// Another file system: the trashes of each() (mounts)
+	fits(snprintf(name, sizeof(name), "mnt1/.Trash-%u/files", (unsigned)getuid()), sizeof(name));
+	mkdir(at(name), 0700);
+	check(trashhost_full(at("mounts")) == 0, "empty: a trash of another file system without items");
+	fits(snprintf(name, sizeof(name), "mnt1/.Trash-%u/files/item", (unsigned)getuid()), sizeof(name));
+	write_path(at(name), "x");
+	check(trashhost_full(at("mounts")) == 1, "full: an item in the trash of another file system");
+
+	setenv("XDG_DATA_HOME", at("new data/deep"), 1);
+	err = trashhost_home_make(out, sizeof(out));
+	check_got(!err && !strcmp(out, at("new data/deep/Trash/files")) && !stat(at("new data/deep/Trash/info"), &st) &&
+				  (st.st_mode & 0777) == 0700 && !stat(out, &st) && S_ISDIR(st.st_mode),
+			  "the trash in the home directory, made for the icon (mode 0700)",
+			  out);
+	err = trashhost_home_make(small, sizeof(small));
+	fits(snprintf(out, sizeof(out), "%d", err), sizeof(out));
+	check_got(err == ENAMETOOLONG, "a path longer than the buffer: ENAMETOOLONG", out);
+	setenv("XDG_DATA_HOME", at("data"), 1);
 }
 
 /************************** Other file systems **************************/
@@ -579,8 +745,11 @@ int main(void)
 	setenv("XDG_DATA_HOME", at("data"), 1);
 	home(place);
 	purge();
+	expire();
 	each();
 	watch(place);
+	empty();
+	desktop_icon();
 
 	fflush(stdout);
 	if ((child = fork()) == 0)

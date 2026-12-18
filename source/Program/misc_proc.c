@@ -31,6 +31,7 @@ For more information on Directory Opus for Windows please see:
 	#include "eliza.h"
 	#include "linux_eliza.h"
 	#include "linux_launch.h"
+	#include "linux_trash.h"
 	#include "../Library/linux_dialog.h"
 	#include "../Library/linux_dialog_host.h"
 #endif
@@ -761,12 +762,34 @@ IPC_EntryCode(misc_proc)
 		}
 		break;
 
+#ifdef DOPUS_AXRT
+		// Files of the desktop dropped on its Trash: Delete moves them in
+		case MENU_LINUX_TRASH_DROP:
+			icon_function((BackdropInfo *)startup->data, 0, 0, def_function_trash, 0);
+			break;
+#endif
+
 		// Delete/Put Away objects
 		case MENU_ICON_DELETE:
 		case MENU_EMPTY_TRASH:
 		case MENU_ICON_PUT_AWAY: {
 			iconopen_packet *packet;
 
+#ifdef DOPUS_AXRT
+			// The Trash of the desktop (no packet): emptied by its thread
+			if (startup->command == MENU_EMPTY_TRASH && !startup->data)
+			{
+				if (super_request_args(GUI->screen_pointer,
+									   GetString(&locale, MSG_LINUX_EMPTY_TRASH),
+									   SRF_IPC | SRF_SCREEN_PARENT,
+									   ipc,
+									   GetString(&locale, MSG_EMPTY_TRASH),
+									   GetString(&locale, MSG_CANCEL),
+									   0))
+					linux_trash_empty();
+				break;
+			}
+#endif
 			// Get packet
 			if ((packet = (iconopen_packet *)startup->data))
 			{

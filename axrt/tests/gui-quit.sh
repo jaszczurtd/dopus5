@@ -26,22 +26,18 @@ if goto_dir left "$Q"; then
     source_ready=0
 fi
 
-# Settings/Environment..., the Backgrounds page (first in the list, scrolled
-# to its top), the file button of the Desktop picture
-settings_menu 186 96
+# Settings/Environment..., moved aside like the choosers (off the point
+# where right_lister opens a lister), and Browse... of the desktop picture
+# (Backgrounds, the second tab of Desktop: Alt+D, then Tab to the button):
+# the chooser of GTK over the editor
 r=1
-if wait_until "$(scaled 20)" env_editor; then
-    pause 2
-    if select_classic_env_editor; then
-        eval "$(window_shell "$(env_editor)")"
-        for _ in 1 2 3 4 5 6 7 8 9 10; do env_click "${ENV_PAGES_UP[@]}"; sleep 0.2; done
-        xd mousemove $((X + 33)) $((Y + 42)) click 1; pause 1.5
-        before=$(chooser_windows)
-        xd mousemove $((X + 222)) $((Y + 73)) click 1
-        wait_until "$(scaled 20)" opened "$before" && move_chooser "$before" && r=0
-    fi
+if gtk_env_page 3 1; then
+    xd windowmove "$(gtk_env_editor)" 980 640; pause 1
+    before=$(chooser_windows)
+    xd key alt+d Tab Return
+    wait_until "$(scaled 20)" opened "$before" && move_chooser "$before" && r=0
 fi
-step "the file requester of the Environment editor is open" $r
+step "the file chooser of the Environment editor is open" $r
 pause 1
 
 # Copy of a file without a destination lister: the function asks for one

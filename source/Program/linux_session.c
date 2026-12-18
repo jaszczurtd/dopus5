@@ -30,6 +30,7 @@ modify it under the terms of the AROS Public License version 1.1.
 #include "linux_session_host.h"
 #include "linux_mime_host.h"
 #include "linux_thumbnail_host.h"
+#include "linux_trash.h"
 #include "linux_filechooser.h"
 #include "../Library/linux_window_host.h"
 #include <dopus/linux_filechooser.h>
@@ -112,7 +113,7 @@ static void session_proc(void)
 
 	// Every 2 s a look at the icon theme of the session: when it changes, the
 	// desktop reads its icons again (Icons/Reset), with the images of the
-	// new theme
+	// new theme; and at the Trash, for the image of its icon
 	while ((event = session_host_wait(interval)) == SESSION_HOST_MOUNTS || event == SESSION_HOST_TIMEOUT)
 	{
 		if (event == SESSION_HOST_TIMEOUT)
@@ -126,6 +127,11 @@ static void session_proc(void)
 					IPC_Command(&main_ipc, MAINCMD_COMMAND, MENU_ICON_RESET, 0, 0, 0);
 				if (previews_changed)
 					thumbhost_invalidate();
+
+				// The Trash of the desktop filled or emptied (Delete, Empty
+				// Trash, other programs): its other image
+				if (linux_trash_changed())
+					IPC_Command(&main_ipc, MAINCMD_REFRESH_DRIVES, 0, 0, 0, 0);
 				until_settings = 2000;
 			}
 			interval = thumbhost_poll(&redraw);

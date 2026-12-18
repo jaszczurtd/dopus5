@@ -60,6 +60,7 @@
 	#define CONFIG_CHANGE_LINUX_HIDDEN (1 << 12)  // Hidden files and folders shown or hidden
 	#define CONFIG_CHANGE_LINUX_HIDDEN_OPACITY (1 << 13)  // Only the opacity of hidden files and folders
 	#define CONFIG_CHANGE_LINUX_UPDATE (1 << 14)		  // The check for a new version turned on or off
+	#define CONFIG_CHANGE_LINUX_TRASH (1 << 15)			  // The age at which files leave the Trash
 #endif
 
 // Messages for the button editor

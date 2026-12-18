@@ -563,7 +563,15 @@ typedef struct
 	// configs have zeros here and get the default colours on load.
 	ULONG palette2[24];	 // User pen colours 9-16, RGB32 triplets
 
+#ifdef DOPUS_AXRT
+	// Linux: the age in days at which files leave the Trash of the desktop
+	// (ENVF_LINUX_TRASH_KEEP off), 0 for ENV_TRASH_DAYS; from pad_big
+	UWORD env_trash_days;
+	UWORD env_trash_pad;
+	ULONG pad_big[251];
+#else
 	ULONG pad_big[252];
+#endif
 } CFG_ENVR;
 
 // Maximum number of user pens (Environment, Palette); was 8 before
@@ -611,6 +619,8 @@ typedef struct
 	#define ENVF_LINUX_PLACES (1 << 26)		// Linux: the device list shows the places of Cfg_Environment.places
 	#define ENVF_LINUX_NO_MEDIA (1 << 25)	// Linux: the device list leaves out the mounted media
 	#define ENVF_LINUX_NO_UPDATE_CHECK (1 << 24)  // Linux: no check for a new version (Program/linux_tray.c)
+	#define ENVF_LINUX_TRASH_KEEP (1 << 23)		  // Linux: files stay in the Trash until it is emptied
+	#define ENV_TRASH_DAYS 30					  // Linux: the age of env_trash_days 0
 #endif
 
 #define ENVNIF_ENABLE (1 << 0)
