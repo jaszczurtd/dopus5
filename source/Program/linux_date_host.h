@@ -21,4 +21,9 @@ int linux_date_format_at(char *buffer, size_t size, int64_t seconds, const char 
    host's timezone. Both use the date and time format of the session. */
 int linux_date_format_host(char *buffer, size_t size, int64_t seconds);
 
+/* A time of the host (seconds since 1970, UTC) as a stamp: the local
+   calendar time in the host's timezone, counted in seconds from 1 January
+   1978, as AxRT gives the date of a file. */
+int64_t linux_date_stamp_host(int64_t seconds);
+
 #endif

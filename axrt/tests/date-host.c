@@ -4,7 +4,9 @@
    and tomorrow (Date format "Today" of Environment) a stamp of one of these
    local days shows as the word and the time. Day boundaries follow the local
    calendar, also across a year, a change of summer time and a timezone west
-   of UTC. Prints "result: PASS" when every check passes. */
+   of UTC. A time of the host becomes the stamp of its local calendar time
+   (the date of an item of the Trash). Prints "result: PASS" when every
+   check passes. */
 #define _DEFAULT_SOURCE
 #include <stdio.h>
 #include <stdlib.h>
@@ -108,6 +110,18 @@ int main(void)
 	zone("UTC");
 	now = local_now(2026, 12, 17, 10, 0);
 	shows("a date before 1970", stamp(1969, 12, 31, 23, 0, 0), words, now, "12/31/69 23:00:00");
+
+	// A time of the host as the stamp of its local calendar time
+	zone("Europe/Warsaw");
+	now = local_now(2026, 12, 17, 10, 0);
+	check(linux_date_stamp_host(now) == stamp(2026, 12, 17, 10, 0, 0), "a time of the host as a stamp (winter)", "");
+	now = local_now(2026, 7, 1, 10, 0);
+	check(linux_date_stamp_host(now) == stamp(2026, 7, 1, 10, 0, 0), "a time of the host as a stamp (summer)", "");
+	zone("America/New_York");
+	now = local_now(2026, 12, 17, 22, 30);
+	check(linux_date_stamp_host(now) == stamp(2026, 12, 17, 22, 30, 0), "a time of the host as a stamp (west)", "");
+	zone("UTC");
+	now = local_now(2026, 12, 17, 10, 0);
 
 	check(!linux_date_format_at(tiny, sizeof(tiny), stamp(2026, 12, 17, 8, 5, 0), words, now),
 		  "a word and time that do not fit give nothing",

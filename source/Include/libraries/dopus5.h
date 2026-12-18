@@ -2423,6 +2423,7 @@ typedef struct
 	#define ENVLF_SUBDROP_SET (1 << 2)	   // LISTEROPTF_SUBDROP turned on once (Program/environment.c)
 	#define ENVLF_ICON_FONTS_SET (1 << 3)  // Icon fonts made the font of the desktop once (Program/environment.c)
 	#define ENVLF_SHOW_HIDDEN (1 << 4)	   // Listers show hidden files and folders, dimmed (Program/buffers.c)
+	#define ENVLF_LINUX_TRASH_ICONS (1 << 5)  // The Trash view opens in icon mode (Program/linux_trash_view.c)
 #endif
 
 	UBYTE env_icon_spacing;	 // Pixels after a lister name icon + 1, zero for default

@@ -7,11 +7,14 @@
 # has no trash: its files go for good. With the option of the Delete page
 # of the Environment editor off (Move deleted files to the Trash, Files
 # group), Delete deletes for good; on again, into the Trash. The place Trash
-# of the device list shows the files in the Trash. The Trash of the desktop
-# is an icon with the full or empty image of the icon theme that opens the
-# trash that holds items (from a list when more than one does), takes
-# dropped files and empties each trash; items older than the
-# age of the Environment go. While the file
+# of the device list and the Trash of the desktop open the Trash view
+# (Program/linux_trash_view.c): the items of every trash of the user in one
+# list with the field titles, a section for each trash that holds items
+# (the home directory first), each sorted on its own, the rows of the
+# sections never selected; its buttons restore the selected items and empty
+# each trash. The Trash of the desktop is an icon with the full or empty
+# image of the icon theme; it takes dropped files and empties each trash;
+# items older than the age of the Environment go. While the file
 # system has less than 20% free, the thread of the Trash may empty it at
 # once: the checks of the Trash then only see the files go. After
 # gui-checksum.sh.
@@ -105,20 +108,35 @@ r=1
 trash_option && delete_row "$ROW1" && wait_until "$(scaled 20)" trashed "$T/second.txt" && r=0
 step "and on again: into the Trash" $r
 
-# The device list has the place Trash: the files in the Trash
+# trash_rows: the rows of the left lister as PrintDir lists them, one a line
+# after the path (empty in the Trash view) and an empty line. PrintDir takes
+# the list of the active lister, so it goes through remote_cmd: the screen
+# menu of dopus_cmd leaves no lister active
+trash_listed() { [[ -s $TEST_WORK/lp.out ]]; }
+trash_rows() {
+    : > "$TEST_WORK/lp.out"
+    activate_lister left && remote_cmd PrintDir && wait_until "$(scaled 10)" trash_listed
+}
+# row_of <pattern> [<n>]: the line of the n-th row (1 at first) that matches
+row_of() { grep -n -- "$1" "$TEST_WORK/lp.out" | sed -n "${2:-1}p" | cut -d: -f1; }
+# first_row: the line of the first row of the list
+first_row() { grep -n -m 1 . "$TEST_WORK/lp.out" | cut -d: -f1; }
+
+# The device list has the place Trash: the Trash view, a section for the
+# trash in the home directory with the item Delete moved there
 r=0
 if trash_keeps; then
     r=1
     activate_lister left
     dopus_cmd "+DeviceList"
-    if setpath left "Trash:" && wait_until "$(scaled 10)" showing left "files"; then
-        : > "$TEST_WORK/lp.out"
-        activate_lister left
-        dopus_cmd "+PrintDir"
-        wait_until "$(scaled 10)" test -s "$TEST_WORK/lp.out" && grep -q 'second\.txt' "$TEST_WORK/lp.out" && r=0
+    if setpath left "Trash:" && wait_until "$(scaled 10)" showing left "Trash" && trash_rows; then
+        home_row=$(row_of '^Home directory (items: [0-9]*)')
+        item_row=$(row_of 'second\.txt')
+        [[ -n $home_row && $home_row == "$(first_row)" && -n $item_row ]] && ((item_row > home_row)) && r=0
     fi
 fi
-step "the place Trash of the device list shows the files in the Trash" $r
+step "the place Trash of the device list opens the Trash view: the section of the home directory, its item" $r \
+    "($(head -c 300 "$TEST_WORK/lp.out" 2>/dev/null | tr '\n' '|'))"
 
 # The Trash of the desktop (Program/backdrop_devices.c): an icon next to the
 # disks with the image of the icon theme (tests/theme.py): user-trash-full
@@ -129,13 +147,17 @@ step "the place Trash of the device list shows the files in the Trash" $r
 # the age changes and every five minutes. Files dropped on the icon from a
 # lister go into the Trash, as with Delete; Empty Trash of its menu asks
 # and empties each trash of the user.
-# plant <name> <days>: an item of another program, deleted that long ago
-plant() {
-    mkdir -p "$TRASH/files" "$TRASH/info"
-    echo "$1" > "$TRASH/files/$1"
-    printf '[Trash Info]\nPath=/planted/%s\nDeletionDate=%s\n' "$1" \
-        "$(date -d "-$2 days" +%Y-%m-%dT%H:%M:%S)" > "$TRASH/info/$1.trashinfo"
+# plant_in <trash> <name> <days> [<directory>]: an item of another
+# program in that trash, deleted that long ago from that directory
+# (/planted at first), its text its name; plant <name> <days>: in the trash
+# of the home directory
+plant_in() {
+    mkdir -p "$1/files" "$1/info"
+    echo "$2" > "$1/files/$2"
+    printf '[Trash Info]\nPath=%s/%s\nDeletionDate=%s\n' "${4:-/planted}" "$2" \
+        "$(date -d "-$3 days" +%Y-%m-%dT%H:%M:%S)" > "$1/info/$2.trashinfo"
 }
+plant() { plant_in "$TRASH" "$@"; }
 planted() { [[ -e $TRASH/files/$1 && -e $TRASH/info/$1.trashinfo ]]; }
 gone() { [[ ! -e $TRASH/files/$1 && ! -e $TRASH/info/$1.trashinfo ]]; }
 trash_image() { (($(theme_pixels "$1") >= 48 * 48 / 2)); }
@@ -157,6 +179,18 @@ other_trash() {
     done < /proc/self/mounts
 }
 empty_trash() { [[ -z $(ls -A "$TRASH/files" 2>/dev/null) && -z $(ls -A "$TRASH/info" 2>/dev/null) ]]; }
+# The buttons of the Trash view, Restore Selected Items and Empty Trash, are
+# a row under the field titles as high as the screen font of the tests (16
+# pixels) and 6 more: the rows of the view start that much lower than those
+# of a directory. bar_button <0|1>: a click on one of them in the left lister
+TRASH_BAR=22
+VIEW_ROW1=$((ROW1 + TRASH_BAR))
+bar_button() {
+    local g
+    read -r -a g <<< "$(lister_window left)" || true
+    [[ ${#g[@]} == 5 ]] || return 1
+    xd mousemove $((g[1] + (2 * $1 + 1) * (g[3] - 20) / 4)) $((ROW1 - 5 + TRASH_BAR / 2)) click 1; pause 1
+}
 
 if trash_keeps; then
     plant young 1
@@ -164,56 +198,182 @@ if trash_keeps; then
     step "the Trash of the desktop shows the full image of the icon theme" $r \
         "($(theme_pixels user-trash-full) pixels of user-trash-full, $(theme_pixels user-trash) of user-trash)"
 
+    # The lister of the device list leaves the Trash view first: the
+    # double-click opens a new one
+    goto_dir left "$T"
     read -r tx ty <<< "$(theme_centre user-trash-full)"
     listers_before=$(lister_ids)
-    trash_lister() {
-        local id
+    # trash_listers: how many new listers show the Trash view
+    trash_listers() {
+        local id n=0
         for id in $(comm -13 <(echo "$listers_before") <(lister_ids)); do
-            [[ $(xd getwindowname "$id" 2>/dev/null) == *files ]] && return 0
+            [[ $(xd getwindowname "$id" 2>/dev/null) == *Trash ]] && n=$((n + 1))
         done
-        return 1
+        echo "$n"
     }
-    r=1
+    one_trash_lister() { [[ $(trash_listers) == 1 ]]; }
+    # text_pixels: the pixels of the image of a text of the icon theme
+    # (young: a text without a name extension). An icon of icon mode has
+    # 48 by 48 of them, more than the small images of a list of names
+    text_pixels() { local n; n=$(theme_pixels text-x-generic); echo "${n:-0}"; }
+    ICON_PIXELS=$((48 * 48))
+    r=1 names=1 texts=$(text_pixels)
     if [[ -n $tx ]]; then
         xd mousemove "$tx" "$ty" click --repeat 2 --delay 120 1
-        wait_until "$(scaled 20)" trash_lister && r=0
+        wait_until "$(scaled 20)" one_trash_lister && r=0
+        wait_screen "$(scaled 10)" 1; pause 2
+        (($(text_pixels) < texts + ICON_PIXELS)) && names=0
     fi
-    step "a double-click on it opens the trash in a lister" $r "(icon at ${tx:-?},${ty:-?})"
+    step "a double-click on it opens the Trash view in a lister, no list of trashes" $r "(icon at ${tx:-?},${ty:-?})"
+    step "the Trash view opens as a list of names" $names "(pixels of a text: $texts -> $(text_pixels))"
     close_new_listers "$listers_before"
     wait_screen "$(scaled 10)" 1
 
-    # With items in more than one trash a double-click asks which one to
-    # open: a list of the dialog helper (the home directory first, the first
-    # row chosen), and the lister of the one picked opens. That needs a trash
-    # of the user at the top of another mount (made for the test by the
-    # administrator, as /.Trash-<uid>); without one, skipped.
-    other=$(other_trash)
-    if [[ -n $other ]]; then
-        mkdir -p "$other/files" "$other/info"; echo x > "$other/files/dopus-trash-list"
-        trash_list() { named_dialog '^Open the Trash of which disk'; }
+    # With the Trash view open in a lister, a double-click brings that lister
+    # to the front and opens no other one (the new lister of the step before
+    # opens under the pointer, over the icon: the lister of the device list
+    # shows the view here)
+    r=1
+    if [[ -n $tx ]] && setpath left "Trash:" && wait_until "$(scaled 10)" showing left "Trash"; then
         listers_before=$(lister_ids)
         xd mousemove "$tx" "$ty" click --repeat 2 --delay 120 1
-        r=1; wait_until "$(scaled 20)" trash_list && r=0
-        step "items in two trashes: a double-click lists the trashes" $r
-        # the new lister made the source: PrintDir lists its entries, the
-        # item of that trash
-        r=1
-        if [[ -n $(trash_list) ]]; then
-            xd windowfocus "$(trash_list)"; pause 0.5; xd key Down Return
-            if wait_until "$(scaled 20)" trash_lister; then
-                pause 2
-                make_source "$(comm -13 <(echo "$listers_before") <(lister_ids) | head -n 1)"
-                : > "$TEST_WORK/lp.out"
-                remote_cmd PrintDir
-                wait_until "$(scaled 10)" test -s "$TEST_WORK/lp.out" && grep -q 'dopus-trash-list' "$TEST_WORK/lp.out" && r=0
-            fi
+        pause 3
+        [[ -z $(comm -13 <(echo "$listers_before") <(lister_ids)) ]] && showing left "Trash" && r=0
+    fi
+    step "with the Trash view open, a double-click opens no second lister" $r "($(trash_listers) new Trash listers)"
+
+    # View As, Icon in the Trash view (the popup menu of the lister title):
+    # the icons of its items where they lie in the trashes. A Trash view then
+    # opens with icons (with shift the Trash of the desktop opens a new
+    # lister), until View As, Name in a Trash view; Save Environment keeps
+    # the choice
+    # new_trash_window: a lister named Trash opened since windows_before
+    trash_windows() { xd search --onlyvisible --name '^Trash$' 2>/dev/null | sort; }
+    new_trash_window() { comm -13 <(echo "$windows_before") <(trash_windows) | head -n 1 | grep .; }
+    # desktop_trash_mode: the pixels of a text a new lister of the Trash of
+    # the desktop adds; then the lister closes (its close gadget). A click
+    # on free desktop first: shift and a click on the icon still selected
+    # from the double-click before would deselect it, with no double-click
+    desktop_trash_mode() {
+        local before X Y WIDTH HEIGHT WINDOW SCREEN
+        xd mousemove 640 760 click 1; pause 0.5
+        before=$(text_pixels)
+        windows_before=$(trash_windows)
+        xd keydown shift; xd mousemove "$tx" "$ty" click --repeat 2 --delay 120 1; xd keyup shift
+        wait_until "$(scaled 20)" new_trash_window || return 1
+        wait_screen "$(scaled 10)" 1; pause 3
+        echo $(($(text_pixels) - before))
+        eval "$(window_shell "$(new_trash_window)")"
+        xd mousemove $((X + 16)) $((Y + 16)) click 1; pause 1
+    }
+    # env_lister_flags: that byte of the environment file of the test
+    # (offset 2160 of its ENVR chunk, CFG_ENVR in Program/dopus_config.h);
+    # Settings/Save Environment writes it, the file comes back afterwards
+    ENV_FILE=$(realpath -m "$TEST_WORK/../run/DOpus5/Environment/default")
+    env_lister_flags() {
+        local at
+        at=$(grep -abo ENVR "$ENV_FILE" 2>/dev/null | head -n 1 | cut -d: -f1)
+        [[ -n $at ]] && od -An -tu1 -j $((at + 8 + 2160)) -N 1 "$ENV_FILE" | tr -d ' '
+    }
+    env_flags_changed() { [[ $(env_lister_flags) != "$flags_before" ]]; }
+    read -r -a g <<< "$(lister_window left)" || true
+    r=1 opened=1 kept=1 named=1 icons= again= flags= back=
+    if [[ ${#g[@]} == 5 && -n $tx ]]; then
+        texts=$(text_pixels)
+        lister_view_as "${g[*]}" 60
+        wait_screen "$(scaled 20)" 2; pause 3
+        icons=$(text_pixels)
+        ((icons >= texts + ICON_PIXELS)) && r=0
+        again=$(desktop_trash_mode)
+        ((${again:-0} >= ICON_PIXELS)) && opened=0
+        lister_view_as "${g[*]}" 44
+        wait_screen "$(scaled 20)" 2; pause 2
+        back=$(desktop_trash_mode)
+        [[ -n $back ]] && ((back < ICON_PIXELS)) && named=0
+
+        # Icons once more, saved with the Environment, then names again
+        lister_view_as "${g[*]}" 60
+        wait_screen "$(scaled 20)" 2; pause 2
+        rm -f "$TEST_WORK/environment-before"
+        [[ -f $ENV_FILE ]] && cp -p "$ENV_FILE" "$TEST_WORK/environment-before"
+        flags_before=$(env_lister_flags)
+        # Settings menu at x 158, Save Environment at y 265
+        screen_menu 158 196 265
+        wait_until "$(scaled 20)" env_flags_changed && flags=$(env_lister_flags)
+        [[ -n $flags ]] && ((flags & 32)) && kept=0
+        if [[ -f $TEST_WORK/environment-before ]]; then
+            cp -p "$TEST_WORK/environment-before" "$ENV_FILE"
+        else
+            rm -f "$ENV_FILE"
         fi
-        step "the trash picked from the list opens in a lister" $r "($other)"
-        rm -f "$other/files/dopus-trash-list"
-        close_new_listers "$listers_before"
-        wait_screen "$(scaled 10)" 1
+        lister_view_as "${g[*]}" 44
+        wait_screen "$(scaled 20)" 2; pause 2
+    fi
+    step "View As Icon in the Trash view shows the icons of its items" $r "(pixels of a text: ${texts:-?} -> ${icons:-?})"
+    step "the Trash of the desktop then opens the view with icons" $opened "(${again:-no} more pixels of a text)"
+    step "after View As Name, as a list of names again" $named "(${back:-no} more pixels of a text)"
+    step "Save Environment keeps the Trash view with icons" $kept "(lister flags ${flags_before:-none} -> ${flags:-unchanged})"
+    goto_dir left "$T"
+
+    # Items in two trashes: one of the user at the top of another mount
+    # (made for the test by the administrator, as /.Trash-<uid>; without
+    # one, skipped). One list: the section of the home directory, then that
+    # of the disk ("/ (items: 2)"), each item under the row of its trash,
+    # also two items of the same name.
+    other=$(other_trash)
+    if [[ -n $other ]]; then
+        top=${other%/.Trash-$UID}; top=${top:-/}
+        plant_in "$other" aa-other 3
+        plant_in "$other" same-name 2
+        plant same-name 5
+        # sections_in_order <first item of the disk> <second one>: same-name
+        # of the disk is the second row of that name
+        disk_row() { if [[ $1 == same-name ]]; then row_of "$1" 2; else row_of "$1"; fi; }
+        sections_in_order() {
+            local home disk first second
+            trash_rows || return 1
+            home=$(row_of '^Home directory (items: [0-9]*)')
+            disk=$(row_of "^$top (items: 2)")
+            first=$(disk_row "$1"); second=$(disk_row "$2")
+            [[ -n $home && $home == "$(first_row)" && -n $disk && -n $first && -n $second ]] && ((disk > home && first > disk && second > first)) &&
+                (($(row_of same-name) < disk))
+        }
+        r=1
+        setpath left "Trash:" && wait_until "$(scaled 10)" showing left "Trash" && sections_in_order aa-other same-name && r=0
+        step "items in two trashes: one list, a section for each, the home directory first, the same name in both" $r \
+            "($(tr '\n' '|' < "$TEST_WORK/lp.out" 2>/dev/null | head -c 400))"
+
+        # A click on the title of the Name field sorts the other way round:
+        # within each section, the sections stay in order. The title of the
+        # field is the row above the list, the Name field its first
+        name_title() { xd mousemove $((LIST_X - 10)) $((ROW1 - 15)) click 1; pause 1; }
+        r=1
+        name_title
+        sections_in_order same-name aa-other && r=0
+        step "sorted the other way round: each section on its own, the sections in order" $r \
+            "($(tr '\n' '|' < "$TEST_WORK/lp.out" 2>/dev/null | head -c 400))"
+        name_title
+
+        # Select All (the key "(" of the lister) selects the items, never the
+        # row of a section; a click on that row leaves it as it is. The
+        # background of a row: its most frequent colour
+        shot=$TEST_WORK/trash-view.xwd
+        row_bg() { "$XWDLINES" "$shot" $((LIST_X + 100)) $((VIEW_ROW1 - 4 + $1 * ROW_STEP)) 60 "$ROW_STEP" hist | awk 'NR == 1 { print $1 }'; }
+        view_shot() { wait_screen "$(scaled 10)" 1; xwd -root -silent > "$shot"; }
+        view_shot; plain=$(row_bg 0); item_plain=$(row_bg 1)
+        activate_lister left; xd key parenleft; pause 1
+        view_shot; header=$(row_bg 0); item=$(row_bg 1)
+        r=1; [[ -n $plain && $header == "$plain" && $item != "$item_plain" ]] && r=0
+        step "Select All selects the items, not the row of a section" $r "(row $plain -> $header, item $item_plain -> $item)"
+        activate_lister left; xd key parenright; pause 1
+        click_row "$VIEW_ROW1"; pause 1
+        view_shot; header=$(row_bg 0)
+        r=1; [[ $header == "$plain" ]] && r=0
+        step "a click on the row of a section does not select it" $r "($plain -> $header)"
+        rm -f "$other/files/aa-other" "$other/info/aa-other.trashinfo" "$other/files/same-name" \
+            "$other/info/same-name.trashinfo" "$TRASH/files/same-name" "$TRASH/info/same-name.trashinfo"
     else
-        echo "SKIP the list of trashes: no trash of the user at the top of another mount"
+        echo "SKIP the sections of two trashes: no trash of the user at the top of another mount"
     fi
 
     plant old 40
@@ -278,6 +438,53 @@ if trash_keeps; then
     fi
     step "Empty Trash of its menu asks, empties the Trash and the icon shows the empty image" $r \
         "($lines lines of text in the menu, $(ls -A "$TRASH/files" 2>/dev/null | wc -l) items left)"
+
+    # Restore Selected Items of the Trash view puts the selected items back
+    # where they were deleted from, without their .trashinfo, and the view
+    # shows them no more; with another file in the place of one it asks, and
+    # Keep Both puts it back under a numbered name. The menu emptied the
+    # trashes: the view has the section of the home directory, back.txt and
+    # taken.txt
+    rm -f "$T/back.txt" "$T/taken.2.txt"
+    echo mine > "$T/taken.txt"
+    plant_in "$TRASH" back.txt 1 "$T"
+    plant_in "$TRASH" taken.txt 1 "$T"
+    # restored <file> <its text> <item>: the file is back, the item gone
+    restored() { [[ $(cat "$T/$1" 2>/dev/null) == "$2" && ! -e $TRASH/files/$3 && ! -e $TRASH/info/$3.trashinfo ]]; }
+    not_in_view() { trash_rows && [[ -z $(row_of "^$1 ") ]]; }
+    r=1
+    if setpath left "Trash:" && wait_until "$(scaled 10)" showing left "Trash" && trash_rows &&
+        [[ -n $(first_row) && $(row_of '^back\.txt ') == $(($(first_row) + 1)) ]]; then
+        click_row $((VIEW_ROW1 + ROW_STEP))
+        bar_button 0
+        wait_until "$(scaled 20)" restored back.txt back.txt back.txt && wait_until "$(scaled 10)" not_in_view 'back\.txt' && r=0
+    fi
+    step "Restore Selected Items puts the selected item back where it was deleted from, without its .trashinfo" $r \
+        "($(tr '\n' '|' < "$TEST_WORK/lp.out" 2>/dev/null | head -c 300))"
+
+    r=1
+    click_row $((VIEW_ROW1 + ROW_STEP))
+    bar_button 0
+    answer_dialog k && wait_until "$(scaled 20)" restored taken.2.txt taken.txt taken.txt &&
+        [[ $(cat "$T/taken.txt") == mine ]] && r=0
+    step "another file in its place: a question, and Keep Both puts it back as taken.2.txt" $r \
+        "($(ls "$T" | tr '\n' ' '))"
+
+    # Empty Trash of the view asks, then empties each trash of the user: the
+    # view shows no item
+    plant young 1
+    [[ -z ${other:-} ]] || plant_in "$other" aa-other 3
+    other_empty() { [[ -z ${other:-} || -z $(ls -A "$other/files" 2>/dev/null) ]]; }
+    empty_view() { trash_rows && [[ -z $(first_row) ]]; }
+    r=1
+    if setpath left "Trash:" && wait_until "$(scaled 10)" showing left "Trash"; then
+        bar_button 1
+        answer_dialog e && wait_until "$(scaled 30)" empty_trash && other_empty &&
+            wait_until "$(scaled 10)" empty_view && r=0
+    fi
+    step "Empty Trash of the view asks and empties each trash, the view shows no item" $r \
+        "($(tr '\n' '|' < "$TEST_WORK/lp.out" 2>/dev/null | head -c 300))"
+    rm -f "$T/back.txt" "$T/taken.txt" "$T/taken.2.txt"
 else
     echo "SKIP the Trash of the desktop: less than 21% free on $HOME"
 fi

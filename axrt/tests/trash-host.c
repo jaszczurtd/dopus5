@@ -14,11 +14,20 @@
    files without a .trashinfo and the .trashinfo files without a file, but
    keeps the .trashinfo of an item that stays; the icon is full while a
    trash of the user has an entry in files/, and the trash in the home
-   directory is made for it.
+   directory is made for it. At the start the threads only list the trashes
+   that hold items, the local ones first, and leave the items until their
+   first pass, a delay later or at a kick; they run at TRASH_NICE. The view
+   of the Trash lists the items with a .trashinfo that tells where they
+   were and a file, a directory with the size of its tree from
+   directorysizes; it opens for the files/ of a trash of the user, known
+   by the path alone. Restore puts an item back there (directories above it made
+   again), never over a file (EEXIST, or a numbered name beside it), not
+   onto another file system (EXDEV), and removes its .trashinfo.
    The top directories of other file systems come from tmpfs in a user and
    mount namespace of a child process. Prints "result: PASS" when every
    check passes. */
 #define _GNU_SOURCE
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
@@ -27,12 +36,17 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mount.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
+#include <sys/time.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 #include "host-fixture.h"
 #include "linux_trash_host.h"
+
+// More than the trashes of the tests
+#define MAX_LISTED 8
 
 #define NOW 1797505200 /* 2026-12-17 11:00:00 UTC, 12:00 in Warsaw */
 #define DAY 86400
@@ -549,14 +563,49 @@ static int share_empty(void)
 	return !entries(share_path("files")) && !entries(share_path("info"));
 }
 
+/* A trash of kinds holds items (the icon of the desktop) */
+static int full(const char *mounts, int kinds)
+{
+	return trashhost_used(mounts, kinds, NULL, 0) > 0;
+}
+
+static int local_full(void)
+{
+	return trashhost_watch_used(TRASH_LOCAL, NULL, 0) > 0;
+}
+
+/* The threads of this process at the nice value of the Trash */
+static int trash_nice_threads(void)
+{
+	DIR *d = opendir("/proc/self/task");
+	struct dirent *entry;
+	int count = 0;
+
+	if (!d)
+		return -1;
+	while ((entry = readdir(d)))
+	{
+		int nice;
+
+		if (entry->d_name[0] == '.')
+			continue;
+		errno = 0;
+		nice = getpriority(PRIO_PROCESS, (id_t)atoi(entry->d_name));
+		if (!errno && nice == TRASH_NICE)
+			count++;
+	}
+	closedir(d);
+	return count;
+}
+
 static int remote_full(void)
 {
-	return trashhost_watch_remote_used(NULL, 0) > 0;
+	return trashhost_watch_used(TRASH_REMOTE, NULL, 0) > 0;
 }
 
 static int remote_empty(void)
 {
-	return !trashhost_watch_remote_used(NULL, 0);
+	return !trashhost_watch_used(TRASH_REMOTE, NULL, 0);
 }
 
 /* data/Trash/files without entries */
@@ -578,7 +627,7 @@ static void watch(TrashPlace *place)
 
 	write_path(at("no-mounts"), "");
 	unlink(at("data/Trash/directorysizes"));
-	check_got(!trashhost_watch_start(0.0, 3600, at("no-mounts")) && wait_for(sizes_one, 10),
+	check_got(!trashhost_watch_start(0.0, 3600, 0, at("no-mounts")) && wait_for(sizes_one, 10),
 			  "the thread of the Trash writes directorysizes at its start",
 			  path_text(at("data/Trash/directorysizes")));
 	mkdir(at("src/second dir"), 0755);
@@ -589,7 +638,7 @@ static void watch(TrashPlace *place)
 	trashhost_watch_stop();
 
 	// More free share than any file system has: the thread empties the trash
-	check_got(!trashhost_watch_start(1.01, 3600, at("no-mounts")) && wait_for(trash_empty, 20),
+	check_got(!trashhost_watch_start(1.01, 3600, 0, at("no-mounts")) && wait_for(trash_empty, 20),
 			  "the thread empties the trash below the free share, a file without .trashinfo stays",
 			  "info/ empty, files/orphan.txt");
 	trashhost_watch_stop();
@@ -611,7 +660,7 @@ static void watch(TrashPlace *place)
 		trash("mnt5/share-old", &share, time(NULL) - 40 * DAY);
 		trash("mnt5/share-new", &share, 0);
 		trashhost_watch_max_age(30 * DAY);
-		check_got(!trashhost_watch_start(0.0, 3600, at("mounts")) && wait_for(share_aged, 10),
+		check_got(!trashhost_watch_start(0.0, 3600, 0, at("mounts")) && wait_for(share_aged, 10),
 				  "a network share: the item older than the age goes, a new one stays",
 				  "files/share-new");
 		check(wait_for(remote_full, 10), "the thread tells that a trash of a network share holds items");
@@ -621,7 +670,7 @@ static void watch(TrashPlace *place)
 			int count;
 
 			used[0].files[0] = 0;
-			count = trashhost_watch_remote_used(used, 1);
+			count = trashhost_watch_used(TRASH_REMOTE, used, 1);
 			fits(snprintf(want, sizeof(want), "%s/files", share_dir), sizeof(want));
 			check_got(
 				count == 1 && !strcmp(used[0].files, want) && !strcmp(used[0].top, at("mnt5")) && used[0].items == 1,
@@ -637,7 +686,7 @@ static void watch(TrashPlace *place)
 		check(wait_for(remote_full, 10), "after a kick the thread sees a new item there");
 		trashhost_watch_stop();
 		check(remote_empty(), "no trash of a network share holds items while the thread does not run");
-		check_got(!trashhost_watch_start(1.01, 3600, at("mounts")) && wait_for(share_empty, 10),
+		check_got(!trashhost_watch_start(1.01, 3600, 0, at("mounts")) && wait_for(share_empty, 10),
 				  "more free share than any file system has: the thread empties the trash of a network share",
 				  "files/ and info/ empty");
 		trashhost_watch_stop();
@@ -658,7 +707,7 @@ static void watch(TrashPlace *place)
 		write_path(at("src/stuck-local"), "x");
 		trash("src/stuck-local", place, 0);
 		trashhost_watch_max_age(30 * DAY);
-		check(!trashhost_watch_start(0.0, 3600, at("mounts")), "the threads start");
+		check(!trashhost_watch_start(0.0, 3600, 0, at("mounts")), "the threads start");
 		trashhost_watch_empty();
 		check(wait_for(home_files_empty, 10), "a share that does not answer does not hold the local trash");
 		alarm(TRASH_STOP_WAIT + 30);  // no stop at all: the test ends without its result
@@ -683,9 +732,66 @@ static void watch(TrashPlace *place)
 	trash("src/aged", place, time(NULL) - 40 * DAY);
 	trash("src/fresh", place, 0);
 	trashhost_watch_max_age(30 * DAY);
-	check_got(!trashhost_watch_start(0.0, 3600, at("no-mounts")) && wait_for(aged_gone, 10),
+	check_got(!trashhost_watch_start(0.0, 3600, 0, at("no-mounts")) && wait_for(aged_gone, 10),
 			  "the thread removes the items older than the age, a new one stays",
 			  "files/fresh");
+	trashhost_watch_stop();
+
+	// The start of DOpus: the threads only look which trashes hold items
+	// (the local ones first); the items wait for the first pass an hour
+	// later, or for a kick. They run below the tasks of DOpus.
+	{
+		TrashUsed used[MAX_LISTED];
+		char got[PATH_MAX * 2], share_files[PATH_MAX + 8];
+		int count, i, home_at = -1, share_at = -1, nice;
+
+		write_path(at("src/aged"), "aged");
+		trash("src/aged", place, time(NULL) - 40 * DAY);
+		write_path(at("mnt5/share-start"), "s");
+		{
+			TrashPlace share;
+
+			place_at(&share, share_dir, at("mnt5"));
+			trash("mnt5/share-start", &share, 0);
+		}
+		check(!trashhost_watch_start(0.0, 3600, 3600, at("mounts")),
+			  "the threads start, their first pass an hour later");
+		check(wait_for(local_full, 10) && wait_for(remote_full, 10) && path_exists(at("data/Trash/files/aged")),
+			  "at the start the threads tell which trashes hold items, but leave the items");
+		count = trashhost_watch_used(TRASH_ALL, used, MAX_LISTED);
+		fits(snprintf(share_files, sizeof(share_files), "%s/files", share_dir), sizeof(share_files));
+		for (i = 0; i < count && i < MAX_LISTED; i++)
+		{
+			if (!strcmp(used[i].files, at("data/Trash/files")) && home_at < 0)
+				home_at = i;
+			if (!strcmp(used[i].files, share_files) && share_at < 0)
+				share_at = i;
+		}
+		fits(snprintf(got, sizeof(got), "%d trashes, home at %d, share at %d", count, home_at, share_at), sizeof(got));
+		check_got(home_at == 0 && share_at > home_at && count <= MAX_LISTED,
+				  "the list of both threads: the local trashes first, then those of network shares",
+				  got);
+		used[0].files[0] = used[1].files[0] = 0;
+		check_got(trashhost_watch_used(TRASH_ALL, used, 1) == count && !strcmp(used[0].files, at("data/Trash/files")) &&
+					  !used[1].files[0],
+				  "a shorter list: the count of all, the first max of them",
+				  used[1].files);
+		nice = trash_nice_threads();
+		fits(snprintf(got, sizeof(got), "%d", nice), sizeof(got));
+		check_got(nice == 2, "both threads run at TRASH_NICE", got);
+		trashhost_watch_kick();
+		check(wait_for(aged_gone, 10), "a kick: the first pass at once, the old item goes");
+		trashhost_watch_stop();
+		trashhost_empty(share_dir);
+	}
+
+	// The first pass after the delay brings directorysizes up to date
+	mkdir(at("src/later dir"), 0755);
+	trash("src/later dir", place, NOW);
+	unlink(at("data/Trash/directorysizes"));
+	check_got(!trashhost_watch_start(0.0, 3600, 1, at("no-mounts")) && wait_for(sizes_one, 10),
+			  "the first pass, a second after the start, writes directorysizes",
+			  path_text(at("data/Trash/directorysizes")));
 	trashhost_watch_stop();
 	trashhost_watch_max_age(0);
 }
@@ -751,22 +857,22 @@ static void desktop_icon(void)
 	struct stat st;
 	int err;
 
-	check(trashhost_full(at("no-mounts"), TRASH_ALL) == 1, "full: the trash in the home directory has items");
-	check(!trashhost_watch_start(0.0, 3600, at("no-mounts")), "the thread starts");
+	check(full(at("no-mounts"), TRASH_ALL) == 1, "full: the trash in the home directory has items");
+	check(!trashhost_watch_start(0.0, 3600, 0, at("no-mounts")), "the thread starts");
 	trashhost_watch_empty();
 	check_got(wait_for(home_files_empty, 10) && !entries(at("data/Trash/info")),
 			  "Empty Trash of the icon: the thread empties the trash, also the file without a .trashinfo",
 			  "files/ and info/ empty");
 	trashhost_watch_stop();
-	check(trashhost_full(at("no-mounts"), TRASH_ALL) == 0, "empty after Empty Trash");
+	check(full(at("no-mounts"), TRASH_ALL) == 0, "empty after Empty Trash");
 
 	// Another file system: the trashes of each() (mounts)
 	fits(snprintf(name, sizeof(name), "mnt1/.Trash-%u/files", (unsigned)getuid()), sizeof(name));
 	mkdir(at(name), 0700);
-	check(trashhost_full(at("mounts"), TRASH_ALL) == 0, "empty: a trash of another file system without items");
+	check(full(at("mounts"), TRASH_ALL) == 0, "empty: a trash of another file system without items");
 	fits(snprintf(name, sizeof(name), "mnt1/.Trash-%u/files/item", (unsigned)getuid()), sizeof(name));
 	write_path(at(name), "x");
-	check(trashhost_full(at("mounts"), TRASH_ALL) == 1, "full: an item in the trash of another file system");
+	check(full(at("mounts"), TRASH_ALL) == 1, "full: an item in the trash of another file system");
 
 	// The trashes that hold items, for the list of the icon: the home
 	// directory first, then the mounts in their order, with their top
@@ -821,10 +927,10 @@ static void desktop_icon(void)
 		unlink(at(name));
 		fits(snprintf(name, sizeof(name), "mnt5/.Trash-%u/files/remote", (unsigned)getuid()), sizeof(name));
 		write_path(at(name), "r");
-		check(trashhost_full(at("mounts"), TRASH_ALL) == 1 && trashhost_used(at("mounts"), TRASH_ALL, NULL, 0) == 1,
+		check(full(at("mounts"), TRASH_ALL) == 1 && trashhost_used(at("mounts"), TRASH_ALL, NULL, 0) == 1,
 			  "full, and in the list: an item in the trash of a network share");
-		check(!trashhost_full(at("mounts"), TRASH_LOCAL) && !trashhost_used(at("mounts"), TRASH_LOCAL, NULL, 0) &&
-				  trashhost_full(at("mounts"), TRASH_REMOTE),
+		check(!full(at("mounts"), TRASH_LOCAL) && !trashhost_used(at("mounts"), TRASH_LOCAL, NULL, 0) &&
+				  full(at("mounts"), TRASH_REMOTE),
 			  "only of the kinds asked for: the trash of a network share is no local one");
 		unlink(at(name));
 	}
@@ -839,6 +945,190 @@ static void desktop_icon(void)
 	fits(snprintf(out, sizeof(out), "%d", err), sizeof(out));
 	check_got(err == ENAMETOOLONG, "a path longer than the buffer: ENAMETOOLONG", out);
 	setenv("XDG_DATA_HOME", at("data"), 1);
+}
+
+/************************** The view of the Trash **************************/
+
+typedef struct
+{
+	char names[4][64], paths[4][PATH_MAX];
+	long long deleted[4], size[4];
+	unsigned int mode[4];
+	int count;
+} SeenItems;
+
+static void collect_item(const TrashEntry *item, void *data)
+{
+	SeenItems *seen = data;
+
+	if (seen->count < 4)
+	{
+		snprintf(seen->names[seen->count], sizeof(seen->names[0]), "%s", item->name);
+		snprintf(seen->paths[seen->count], sizeof(seen->paths[0]), "%s", item->path);
+		seen->deleted[seen->count] = item->deleted;
+		seen->size[seen->count] = item->size;
+		seen->mode[seen->count] = item->mode;
+	}
+	seen->count++;
+}
+
+/* The index of name in seen, -1 */
+static int seen_at(const SeenItems *seen, const char *name)
+{
+	int i;
+
+	for (i = 0; i < seen->count && i < 4; i++)
+		if (!strcmp(seen->names[i], name))
+			return i;
+	return -1;
+}
+
+/* A .trashinfo of the trash in the home directory with text, and a file for it */
+static void hand_item(const char *name, const char *text, int file)
+{
+	char path[128];
+
+	fits(snprintf(path, sizeof(path), "data/Trash/info/%s.trashinfo", name), sizeof(path));
+	write_path(at(path), text);
+	fits(snprintf(path, sizeof(path), "data/Trash/files/%s", name), sizeof(path));
+	if (file)
+		write_path(at(path), "h");
+}
+
+/* The size of directory item "dir" of the trash in the home directory */
+static long long dir_item_size(void)
+{
+	SeenItems seen = {0};
+	int dir;
+
+	trashhost_items(at("data/Trash"), collect_item, &seen);
+	dir = seen_at(&seen, "dir");
+	return dir >= 0 ? seen.size[dir] : -2;
+}
+
+/* The size of a directory item from directorysizes, while its .trashinfo
+   is as it was then */
+static void dir_sizes(void)
+{
+	struct timeval times[2] = {{NOW - 60, 0}, {NOW - 60, 0}};
+	unsigned long long listed = 0;
+	const char *text;
+	char got[64];
+	long long size;
+
+	trashhost_update_sizes(at("data/Trash"));
+	text = path_text(at("data/Trash/directorysizes"));
+	size = dir_item_size();
+	fits(snprintf(got, sizeof(got), "%lld", size), sizeof(got));
+	check_got(sscanf(text, "%llu", &listed) == 1 && size > 0 && (unsigned long long)size == listed,
+			  "a directory item: the size of its tree from directorysizes",
+			  got);
+	check(!utimes(at("data/Trash/info/dir.trashinfo"), times) && dir_item_size() == -1,
+		  "a line of directorysizes from before its .trashinfo changed does not count: -1");
+	trashhost_update_sizes(at("data/Trash"));
+}
+
+/* trashhost_is_files(): the files/ of a trash of the user, by the text */
+static void is_files(void)
+{
+	char path[PATH_MAX + 32];
+	unsigned uid = (unsigned)getuid();
+
+	check(trashhost_is_files(at("data/Trash/files")), "the files/ of the trash in the home directory");
+	fits(snprintf(path, sizeof(path), "%s//", at("data/Trash/files")), sizeof(path));
+	check(trashhost_is_files(path), "the same with slashes at its end");
+	check(!trashhost_is_files(at("data/Trash")) && !trashhost_is_files(at("data/Trash/files/x")) &&
+			  !trashhost_is_files(at("data/Trash/info")),
+		  "not the trash itself, a directory in files/ or info/");
+	fits(snprintf(path, sizeof(path), "/mnt/disk/.Trash-%u/files", uid), sizeof(path));
+	check(trashhost_is_files(path), "$topdir/.Trash-$uid/files");
+	fits(snprintf(path, sizeof(path), "/mnt/disk/.Trash/%u/files/", uid), sizeof(path));
+	check(trashhost_is_files(path), "$topdir/.Trash/$uid/files/");
+	fits(snprintf(path, sizeof(path), "/.Trash-%u/files", uid), sizeof(path));
+	check(trashhost_is_files(path), "the trash of the root directory");
+	fits(snprintf(path, sizeof(path), "/mnt/disk/.Trash-%u/files", uid + 1), sizeof(path));
+	check(!trashhost_is_files(path), "not the trash of another user");
+	fits(snprintf(path, sizeof(path), "/mnt/disk/x.Trash-%u/files", uid), sizeof(path));
+	check(!trashhost_is_files(path), "not a name that only ends like a trash");
+	fits(snprintf(path, sizeof(path), "mnt/disk/.Trash-%u/files", uid), sizeof(path));
+	check(!trashhost_is_files(path), "not a relative path");
+}
+
+/* The items of a trash for the view of the Trash, and putting them back */
+static void items_restore(TrashPlace *place)
+{
+	SeenItems seen = {0};
+	char where[PATH_MAX], got[PATH_MAX * 2], text[PATH_MAX + 64];
+	int count, file, dir, err;
+
+	trashhost_empty(at("data/Trash"));
+	mkdir(at("src/res"), 0755);
+	mkdir(at("src/res/dir"), 0755);
+	write_path(at("src/res/one ł.txt"), "one");
+	write_path(at("src/res/dir/inside"), "in");
+	trash("src/res/one ł.txt", place, NOW);
+	trash("src/res/dir", place, NOW);
+	write_path(at("data/Trash/files/no-info"), "orphan");
+	hand_item("no-file", "[Trash Info]\nPath=/tmp/no-file\nDeletionDate=2026-12-17T12:00:00\n", 0);
+	hand_item("no-path", "[Trash Info]\nDeletionDate=2026-12-17T12:00:00\n", 1);
+	hand_item("bad-escape", "[Trash Info]\nPath=/tmp/a%G1\nDeletionDate=2026-12-17T12:00:00\n", 1);
+	hand_item("nul", "[Trash Info]\nPath=/tmp/a%00b\nDeletionDate=2026-12-17T12:00:00\n", 1);
+	hand_item("relative", "[Trash Info]\nPath=tmp/relative\nDeletionDate=2026-12-17T12:00:00\n", 1);
+	hand_item("no-date", "[Trash Info]\nPath=/tmp/no%2Ddate\n", 1);
+
+	count = trashhost_items(at("data/Trash"), collect_item, &seen);
+	file = seen_at(&seen, "one ł.txt");
+	dir = seen_at(&seen, "dir");
+	fits(snprintf(got, sizeof(got), "%d: %s, %s, %s", count, seen.names[0], seen.names[1], seen.names[2]), sizeof(got));
+	check_got(count == 3 && seen.count == 3 && file >= 0 && dir >= 0 && seen_at(&seen, "no-date") >= 0,
+			  "the items: a .trashinfo with a Path and a file in files/; none without a file, a .trashinfo, a "
+			  "Path, with a wrong escape, %00, or a relative Path in the trash of the home directory",
+			  got);
+	check_got(file >= 0 && !strcmp(seen.paths[file], at("src/res/one ł.txt")) && seen.deleted[file] == NOW &&
+				  S_ISREG(seen.mode[file]) && seen.size[file] == 3,
+			  "an item: where it was (decoded), when it was deleted, its kind and size",
+			  file >= 0 ? seen.paths[file] : "-");
+	check(dir >= 0 && S_ISDIR(seen.mode[dir]) && seen.size[dir] == -1,
+		  "a directory in the trash is a directory item, its size -1 without directorysizes");
+	check(seen.deleted[seen_at(&seen, "no-date")] == -1, "an item without a DeletionDate: -1");
+	dir_sizes();
+
+	err = trashhost_restore(at("data/Trash"), "one ł.txt", 0, where, sizeof(where));
+	check_got(!err && !strcmp(where, at("src/res/one ł.txt")) && !strcmp(path_text(at("src/res/one ł.txt")), "one") &&
+				  !path_exists(at("data/Trash/files/one ł.txt")) &&
+				  !path_exists(at("data/Trash/info/one ł.txt.trashinfo")),
+			  "restore: the file back where it was, out of files/, its .trashinfo gone",
+			  where);
+
+	trash("src/res/one ł.txt", place, NOW);
+	write_path(at("src/res/one ł.txt"), "new");
+	err = trashhost_restore(at("data/Trash"), "one ł.txt", 0, where, sizeof(where));
+	fits(snprintf(got, sizeof(got), "%d", err), sizeof(got));
+	check_got(err == EEXIST && !strcmp(path_text(at("src/res/one ł.txt")), "new") &&
+				  path_exists(at("data/Trash/files/one ł.txt")) &&
+				  path_exists(at("data/Trash/info/one ł.txt.trashinfo")),
+			  "the place is taken: EEXIST, the file there stays, the item and its .trashinfo too",
+			  got);
+	err = trashhost_restore(at("data/Trash"), "one ł.txt", TRASH_RESTORE_NUMBER, where, sizeof(where));
+	check_got(!err && !strcmp(where, at("src/res/one ł.2.txt")) && !strcmp(path_text(where), "one") &&
+				  !strcmp(path_text(at("src/res/one ł.txt")), "new") &&
+				  !path_exists(at("data/Trash/info/one ł.txt.trashinfo")),
+			  "TRASH_RESTORE_NUMBER: beside it under a numbered name",
+			  where);
+
+	fits(snprintf(text, sizeof(text), "rm -rf '%s'", at("src/res")), sizeof(text));
+	check(!system(text) && !path_exists(at("src/res")), "the directory the items came from is gone");
+	err = trashhost_restore(at("data/Trash"), "dir", 0, where, sizeof(where));
+	check_got(!err && !strcmp(path_text(at("src/res/dir/inside")), "in"),
+			  "restore into a directory that is gone: it is made again, the directory goes back whole",
+			  where);
+
+	err = trashhost_restore(at("data/Trash"), "no-path", 0, where, sizeof(where));
+	fits(snprintf(got, sizeof(got), "%d", err), sizeof(got));
+	check_got(err == EINVAL && path_exists(at("data/Trash/files/no-path")),
+			  "a .trashinfo without a Path: EINVAL, the item stays",
+			  got);
+	trashhost_empty(at("data/Trash"));
 }
 
 /************************** Other file systems **************************/
@@ -889,6 +1179,27 @@ static void topdirs(void)
 	check_got(!err && strstr(path_text(expected), "\nPath=sub/x%20y.txt\n"),
 			  "Path relative to the top directory",
 			  path_text(expected));
+	{
+		char where[PATH_MAX];
+
+		err = trashhost_restore(place.dir, "x y.txt", 0, where, sizeof(where));
+		check_got(!err && !strcmp(where, at("top/sub/x y.txt")) && path_exists(where),
+				  "restore from the trash of another file system: back under its top directory",
+				  where);
+		// An item of the trash in the home directory from another file
+		// system (another program copied it): no copy
+		write_path(at("data/Trash/files/far.txt"), "far");
+		fits(snprintf(
+				 where, sizeof(where), "[Trash Info]\nPath=%s/top/far.txt\nDeletionDate=2026-12-17T12:00:00\n", work),
+			 sizeof(where));
+		write_path(at("data/Trash/info/far.txt.trashinfo"), where);
+		err = trashhost_restore(at("data/Trash"), "far.txt", 0, where, sizeof(where));
+		fits(snprintf(got, sizeof(got), "%d", err), sizeof(got));
+		check_got(err == EXDEV && path_exists(at("data/Trash/files/far.txt")) && !path_exists(at("top/far.txt")),
+				  "restore to another file system: EXDEV, the item stays",
+				  got);
+		trashhost_empty(at("data/Trash"));
+	}
 
 	mkdir(at("top/.Trash"), 0755);
 	chmod(at("top/.Trash"), 01777);
@@ -963,6 +1274,8 @@ int main(void)
 	watch(place);
 	empty();
 	desktop_icon();
+	is_files();
+	items_restore(place);
 
 	fflush(stdout);
 	if ((child = fork()) == 0)

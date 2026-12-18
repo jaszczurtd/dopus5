@@ -121,20 +121,11 @@ step "FULL keeps the icons and shows the paths of the assigns after the aligned 
 # The device list in icon mode (the popup menu of the lister title: View As,
 # Icon): the places (non-binding assigns, Program/linux_places.c) are
 # drawers there; taken for disks, they were looked up by a name they do not
-# have, and DOpus stopped. Back to names afterwards (View As, Name)
-view_as() { # <offset of the item from the click, downwards>
-    local px=$((g[1] + 100)) py=$((g[2] + 10))
-    # DeviceList FULL opened listers of its own, wherever new listers go
-    # (after the Execute Command dialog of GTK over this lister's title):
-    # this lister first
-    xd windowraise "${g[0]}"; pause 0.5
-    xd mousemove "$px" "$py" click 1; pause 1
-    xd mousedown 3; sleep 0.5
-    xd mousemove $((px + 40)) $((py + 44)); sleep 1
-    xd mousemove $((px + 160)) $((py + 44)); sleep 0.8
-    xd mousemove $((px + 160)) $((py + $1)); sleep 0.8
-    xd mouseup 3
-}
+# have, and DOpus stopped. Back to names afterwards (View As, Name).
+# DeviceList FULL opened listers of its own, wherever new listers go (after
+# the Execute Command dialog of GTK over this lister's title): this lister
+# comes to the front first
+view_as() { lister_view_as "${g[*]}" "$1"; }
 r=1; hd=1; user_home=1
 if [[ ${#g[@]} == 5 ]]; then
     # the volumes there show drive-harddisk of the icon theme, as on the

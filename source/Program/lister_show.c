@@ -27,6 +27,7 @@ For more information on Directory Opus for Windows please see:
 	#include <graphics/rpattr.h>
 	#include "linux_mime.h"
 	#include "linux_file_colours.h"
+	#include "linux_trash_view.h"
 #endif
 
 #define PEXTRA 8
@@ -190,6 +191,9 @@ void lister_display_dir(Lister *lister)
 		// Update title
 		if (lister->more_flags & LISTERF_TITLE)
 			lister_show_title(lister, 1);
+#ifdef DOPUS_AXRT
+		linux_trash_view_bar_show(lister);
+#endif
 	}
 
 	// Otherwise, do we need to scroll?
@@ -1613,6 +1617,12 @@ void lister_refresh_display(Lister *lister, ULONG flags)
 		}
 	}
 
+#ifdef DOPUS_AXRT
+	// The buffer shown now has the buttons of the Trash view, or no more
+	if (!(flags & REFRESHF_REFRESH) && linux_trash_view_bar_stale(lister))
+		flags |= REFRESHF_FULL;
+#endif
+
 	// Full refresh?
 	if (flags & REFRESHF_FULL)
 	{
@@ -1876,6 +1886,14 @@ static BOOL builddisplaystring_prop(DirEntry *entry,
 		TabbedTextOut(rp, src_ptr, strlen(src_ptr), LISTER_TABSIZE, PEXTRA + tab_origin);
 #ifdef DOPUS_AXRT
 		rp->Flags &= ~RPF_UTF8;
+
+		// The row of a section of the Trash view: a rule to the end of the row
+		if (TRASH_VIEW_SECTION(buffer, entry) && rp->cp_x + 2 * rp->TxWidth < PEXTRA + width)
+			RectFill(rp,
+					 rp->cp_x + rp->TxWidth,
+					 margin + lister->row_height / 2,
+					 PEXTRA + width - 1 - rp->TxWidth,
+					 margin + lister->row_height / 2);
 #endif
 		return TRUE;
 	}

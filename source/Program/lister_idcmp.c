@@ -31,6 +31,7 @@ For more information on Directory Opus for Windows please see:
 #endif
 #ifdef DOPUS_AXRT
 	#include "linux_path_text_host.h"
+	#include "linux_trash_view.h"
 #endif
 
 #ifdef __AROS__
@@ -1430,6 +1431,17 @@ void lister_process_msg(Lister *lister, struct IntuiMessage *msg)
 			}
 			break;
 		}
+
+#ifdef DOPUS_AXRT
+		// A button of the Trash view: pressed, then its command when let go
+		// over it (not for the button-up faked when the window goes inactive)
+		if (linux_trash_view_bar_click(lister,
+									   (msg->Code == SELECTDOWN && (lister->flags & LISTERF_LOCK)) ? 0 : msg->Code,
+									   msg->MouseX,
+									   msg->MouseY,
+									   msg->Qualifier != 0xffff))
+			break;
+#endif
 
 		// Unless we're playing with a toolbar, turn off mouse movements
 		if (!(lister->flags & LISTERF_TOOLBAR) || lister->tool_sel == -1)

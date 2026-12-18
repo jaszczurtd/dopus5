@@ -1325,7 +1325,7 @@ IPC_EntryCode(lister_code)
 					lister = lister_dual_active_side(lister);
 					if (!title && flags)
 						title = GetString(&locale, flags);
-					buffer_show_special(lister, title);
+					buffer_show_special(lister, title, 0);
 					lister_dual_active_side(lister);
 					break;
 				}
@@ -2202,6 +2202,13 @@ IPC_EntryCode(lister_code)
 				// A drag rests over a folder: open it
 				case LISTER_SPRING_OPEN:
 					lmsg->command = lister_spring_open(lister);
+					break;
+
+				// The Trash view (linux_trash_view.c) in a panel
+				case LISTER_SHOW_TRASH:
+					lister_proc_view_side(lister, flags);
+					buffer_show_special(lister, GetString(&locale, MSG_LINUX_TRASH_NAME), DWF_TRASH);
+					lister_dual_active_side(lister);
 					break;
 #endif
 				}

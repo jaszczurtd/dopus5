@@ -29,6 +29,7 @@ For more information on Directory Opus for Windows please see:
 #ifdef DOPUS_AXRT
 	#include <intuition/extensions.h>
 	#include "../Library/linux_window_host.h"
+	#include "linux_trash_view.h"
 	#ifndef WA_ShowResizeSize
 		#define WA_ShowResizeSize (TAG_USER + 0x41585201)
 	#endif
@@ -800,6 +801,11 @@ void lister_calc_limits(Lister *lister, struct Screen *screen)
 	// Add field titles height
 	if (lister->more_flags & LISTERF_TITLE)
 		height += screen->RastPort.TxHeight + 4;
+
+#ifdef DOPUS_AXRT
+	// The buttons of the Trash view
+	height += linux_trash_view_bar_height(lister);
+#endif
 
 	// Add enough for a couple of lines of text
 	height += screen->RastPort.TxHeight * 2;

@@ -53,6 +53,8 @@ DOPUS_FUNC(function_linux);
 DOPUS_FUNC(function_paste_clipboard);
 DOPUS_FUNC(function_filecolour);
 DOPUS_FUNC(function_checksum);
+DOPUS_FUNC(function_trashrestore);
+DOPUS_FUNC(function_trashempty);
 #endif
 DOPUS_FUNC(function_addicon);
 DOPUS_FUNC(function_search);

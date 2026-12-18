@@ -23,7 +23,7 @@ For more information on Directory Opus for Windows please see:
 
 #include "dopus.h"
 #ifdef DOPUS_AXRT
-	#include "linux_trash.h"
+	#include "linux_trash_view.h"
 #endif
 
 // Open a backdrop object
@@ -120,24 +120,6 @@ void backdrop_object_open(BackdropInfo *info,
 			AddPart(path, "", 256);
 		}
 
-#ifdef DOPUS_AXRT
-		// The Trash of the desktop: the Trash that holds items; with more
-		// of them the misc process asks which, not the task of the desktop
-		if (object->linux_trash)
-		{
-			short found = linux_trash_choose(path, sizeof(path), FALSE, 0);
-
-			if (found == LINUX_TRASH_ASK)
-				misc_startup("dopus_trash_open", MENU_LINUX_TRASH_OPEN, info->window, 0, TRUE);
-			if (found != LINUX_TRASH_OPEN)
-			{
-				CurrentDir(old);
-				UnLock(lock);
-				return;
-			}
-		}
-#endif
-
 		// If shift isn't down, look for already open
 		if (!(qual & IEQUAL_ANYSHIFT))
 		{
@@ -151,8 +133,14 @@ void backdrop_object_open(BackdropInfo *info,
 				// Get lister
 				lister = IPCDATA(ipc);
 
-				// Is this lister what we're after?
-				if (stricmp(lister->cur_buffer->buf_Path, path) == 0 && !(lister->flags & LISTERF_BUSY))
+				// Is this lister what we're after? (The Trash of the desktop:
+				// a lister that shows the Trash view)
+				if ((stricmp(lister->cur_buffer->buf_Path, path) == 0
+#ifdef DOPUS_AXRT
+					 || (object->linux_trash && (lister->cur_buffer->more_flags & DWF_TRASH))
+#endif
+						 ) &&
+					!(lister->flags & LISTERF_BUSY))
 				{
 					// Activate this window
 					IPC_Command(ipc, IPC_ACTIVATE, 0, (APTR)1, 0, 0);
@@ -197,6 +185,13 @@ void backdrop_object_open(BackdropInfo *info,
 				else if ((lister = lister_open_new(path, object, info->window, info->lister)))
 				{
 					ULONG init_flags;
+
+#ifdef DOPUS_AXRT
+					// The Trash view: as a list of names, unless the user
+					// chose icons there
+					if (object->linux_trash)
+						linux_trash_view_mode_open(lister);
+#endif
 
 					init_flags = (activate) ? LISTERF_ACTIVATE : 0;
 					if (environment->env->lister_options & LISTEROPTF_DUAL_DEFAULT)

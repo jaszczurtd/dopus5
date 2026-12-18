@@ -71,3 +71,13 @@ int linux_date_format_host(char *buffer, size_t size, int64_t seconds)
 	pthread_once(&date_locale_once, init_date_locale);
 	return date_locale && localtime_r(&wall_clock, &date) && strftime_l(buffer, size, "%x %X", &date, date_locale);
 }
+
+int64_t linux_date_stamp_host(int64_t seconds)
+{
+	time_t moment = seconds;
+	struct tm local;
+
+	if (!localtime_r(&moment, &local))
+		return seconds - 2922LL * 86400;
+	return seconds + local.tm_gmtoff - 2922LL * 86400;
+}

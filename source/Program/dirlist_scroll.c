@@ -25,6 +25,7 @@ For more information on Directory Opus for Windows please see:
 
 #ifdef DOPUS_AXRT
 	#include "linux_mime.h"
+	#include "linux_trash_view.h"
 
 static void lister_check_column_length(Lister *lister, char *string, short *storage, short field, short padding);
 #endif
@@ -621,6 +622,9 @@ BOOL lister_fix_horiz_len(Lister *lister)
 		}
 		else
 		{
+			// The rows of the sections of the Trash view show a disk
+			if (buffer->more_flags & DWF_TRASH)
+				lister->drive_icon = mime_list_icon(lister->row_height, TRUE);
 			if (buffer->buf_TotalDirs[0] > 0)
 				lister->folder_icon = mime_list_icon(lister->row_height, FALSE);
 			if (buffer->buf_TotalFiles[0] > 0 && mime_list_icons_available())
@@ -639,7 +643,8 @@ BOOL lister_fix_horiz_len(Lister *lister)
 	if (IsListEmpty((struct List *)&buffer->entry_list))
 	{
 #ifdef DOPUS_AXRT
-		if ((buffer->flags & DWF_VALID) && !(buffer->more_flags & (DWF_DEVICE_LIST | DWF_CACHE_LIST)))
+		if ((buffer->flags & DWF_VALID || buffer->more_flags & DWF_TRASH) &&
+			!(buffer->more_flags & (DWF_DEVICE_LIST | DWF_CACHE_LIST)))
 		{
 			struct RastPort *title = &lister->title_area.rast;
 			for (short item = 0; item < DISPLAY_LAST; ++item)
@@ -659,8 +664,12 @@ BOOL lister_fix_horiz_len(Lister *lister)
 #endif
 	}
 
-	// Device list?
-	else if (((DirEntry *)buffer->entry_list.mlh_Head)->de_Node.dn_Type == ENTRY_DEVICE)
+	// Device list? (The Trash view starts with the row of a section)
+	else if (((DirEntry *)buffer->entry_list.mlh_Head)->de_Node.dn_Type == ENTRY_DEVICE
+#ifdef DOPUS_AXRT
+			 && !(buffer->more_flags & DWF_TRASH)
+#endif
+	)
 	{
 		DirEntry *entry;
 		char *ptr;
@@ -689,8 +698,12 @@ BOOL lister_fix_horiz_len(Lister *lister)
 	// Normal entries
 	else
 	{
-		// Is window valid?
-		if (buffer->flags & DWF_VALID)
+		// Is window valid? (The Trash view has columns, though no directory)
+		if (buffer->flags & DWF_VALID
+#ifdef DOPUS_AXRT
+			|| buffer->more_flags & DWF_TRASH
+#endif
+		)
 		{
 			long item;
 			DirEntry *entry;
@@ -723,6 +736,12 @@ BOOL lister_fix_horiz_len(Lister *lister)
 				VersionInfo *info;
 				char *ptr;
 				short length = 0;
+
+#ifdef DOPUS_AXRT
+				// The row of a section of the Trash view spans the columns
+				if (TRASH_VIEW_SECTION(buffer, entry))
+					continue;
+#endif
 
 				// Get NetworkInfo
 				if (entry->de_Flags & ENTF_NETWORK)

@@ -35,6 +35,7 @@ For more information on Directory Opus for Windows please see:
 	#include "../Library/linux_dialog.h"
 	#include "linux_session_host.h"
 	#include "linux_file_colours.h"
+	#include "linux_trash_view.h"
 	#include "linux_tray.h"
 	#include "linux_remote.h"
 	#include "linux_trash.h"
@@ -110,7 +111,8 @@ int main(int argc, char **argv)
 	startup_read_positions();
 	PROG(2);  // Initialise the position list
 #ifdef DOPUS_AXRT
-	file_colours_init();  // Colours of files (Set Colour) from the profile
+	file_colours_init();	  // Colours of files (Set Colour) from the profile
+	linux_trash_view_init();  // The commands of the buttons of the Trash view
 #endif
 	startup_init_ipc();
 	PROG(3);  // Initialise IPC

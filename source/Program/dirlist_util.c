@@ -314,8 +314,12 @@ BOOL list_is_custom(DirBuffer *buffer)
 	if (!buffer || (IsListEmpty((struct List *)&buffer->entry_list)))
 		return 0;
 
-	// Device list entry?
-	if (((DirEntry *)buffer->entry_list.mlh_Head)->de_Node.dn_Type == ENTRY_DEVICE)
+	// Device list entry? (The Trash view starts with the row of a section)
+	if (((DirEntry *)buffer->entry_list.mlh_Head)->de_Node.dn_Type == ENTRY_DEVICE
+#ifdef DOPUS_AXRT
+		&& !(buffer->more_flags & DWF_TRASH)
+#endif
+	)
 		return 1;
 
 	// Normal entry

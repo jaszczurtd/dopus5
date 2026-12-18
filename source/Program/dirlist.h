@@ -113,6 +113,9 @@ typedef struct DirectoryEntry
 #define DE_Filetype (TAG_USER + 0x5)
 #define DE_DisplayString (TAG_USER + 0x6)
 #define DE_VersionInfo (TAG_USER + 0x7)
+#ifdef DOPUS_AXRT
+	#define DE_LinuxTrash (TAG_USER + 0x8)	// Linux path of an item of the Trash view in its files/
+#endif
 
 #define de_dest_blocksize de_SubType
 #define de_block_total de_UserData
@@ -313,6 +316,15 @@ typedef struct DirectoryBuffer
 #define DWF_LOCK_STATE (1 << 5)	  // Lock state
 #define DWF_LOCK_FORMAT (1 << 6)  // Lock format
 #define DWF_HIDE_TITLE (1 << 7)	  // Hide titles
+#ifdef DOPUS_AXRT
+	#define DWF_TRASH (1 << 8)	// The Trash view (linux_trash_view.c): a special buffer with field titles
+
+	// The special buffer shows a list without the field titles (the Trash view has them)
+	#define BUFFER_SPECIAL_UNTITLED(lister, buffer) \
+		((buffer) == (lister)->special_buffer && !((buffer)->more_flags & DWF_TRASH))
+#else
+	#define BUFFER_SPECIAL_UNTITLED(lister, buffer) ((buffer) == (lister)->special_buffer)
+#endif
 
 #define FINDENTRY_ICON (1 << 14)  // Look for icon
 

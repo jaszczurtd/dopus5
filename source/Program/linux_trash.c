@@ -135,7 +135,7 @@ static long trash_max_age(void)
 void linux_trash_start(void)
 {
 	trashhost_watch_max_age(trash_max_age());
-	trashhost_watch_start(TRASH_MIN_FREE, TRASH_CHECK_INTERVAL, 0);
+	trashhost_watch_start(TRASH_MIN_FREE, TRASH_CHECK_INTERVAL, TRASH_FIRST_DELAY, 0);
 }
 
 void linux_trash_retention(void)
@@ -148,13 +148,11 @@ void linux_trash_stop(void)
 	trashhost_watch_stop();
 }
 
-// The trashes of network shares as their thread saw them: DOpus does not
-// look into them itself
+// The trashes as their threads saw them: the tasks of DOpus do not look
+// into them
 static short trash_state(void)
 {
-	int full = trashhost_full(NULL, TRASH_LOCAL) || trashhost_watch_remote_used(NULL, 0);
-
-	return full ? LINUX_TRASH_FULL : LINUX_TRASH_EMPTY;
+	return trashhost_watch_used(TRASH_ALL, NULL, 0) ? LINUX_TRASH_FULL : LINUX_TRASH_EMPTY;
 }
 
 short linux_trash_desktop(char *name, size_t len)
@@ -182,72 +180,4 @@ BOOL linux_trash_changed(void)
 void linux_trash_empty(void)
 {
 	trashhost_watch_empty();
-}
-
-// The most Trashes the list of linux_trash_choose() offers
-#define TRASH_CHOICES 16
-
-// The Trash the user picks from the list of those in used (count of them);
-// -1 when cancelled
-static short trash_pick(const TrashUsed *used, int count, struct Window *window)
-{
-	Att_List *list;
-	char *row;
-	short pick = -1;
-	int num;
-
-	if (!(list = Att_NewList(0)) || !(row = AllocVec(sizeof(used->top) + 128, MEMF_ANY)))
-	{
-		Att_RemList(list, 0);
-		return -1;
-	}
-	for (num = 0; num < count; num++)
-	{
-		const char *disk = used[num].top[0] ? used[num].top : (const char *)GetString(&locale, MSG_LINUX_TRASH_HOME);
-
-		lsprintf(row, GetString(&locale, MSG_LINUX_TRASH_ITEMS), (IPTR)disk, used[num].items);
-		Att_NewNode(list, row, num, 0);
-	}
-	pick = SelectionList(list,
-						 window,
-						 GUI->screen_pointer,
-						 GetString(&locale, MSG_LINUX_TRASH_CHOOSE),
-						 0,
-						 0,
-						 0,
-						 GetString(&locale, MSG_OKAY),
-						 GetString(&locale, MSG_CANCEL),
-						 0,
-						 0);
-	FreeVec(row);
-	Att_RemList(list, 0);
-	return (pick >= 0 && pick < count) ? pick : -1;
-}
-
-short linux_trash_choose(char *path, size_t len, BOOL ask, struct Window *window)
-{
-	TrashUsed *used = AllocVec(sizeof(TrashUsed) * TRASH_CHOICES, MEMF_ANY);
-	short pick = 0, result = 0;
-	int count;
-
-	if (!used)
-		return 0;
-	if ((count = trashhost_used(NULL, TRASH_LOCAL, used, TRASH_CHOICES)) > TRASH_CHOICES)
-		count = TRASH_CHOICES;
-	if ((count += trashhost_watch_remote_used(used + count, TRASH_CHOICES - count)) > TRASH_CHOICES)
-		count = TRASH_CHOICES;
-	if (count > 1 && !ask)
-		result = LINUX_TRASH_ASK;
-	else if (count > 1)
-		pick = trash_pick(used, count, window);
-	if (!result && pick >= 0)
-	{
-		// None holds items: the Trash of the home directory
-		if (!count && trashhost_home_make(used->files, sizeof(used->files)))
-			used->files[0] = 0;
-		if (used[pick].files[0] && linux_root_path(path, len, used[pick].files))
-			result = LINUX_TRASH_OPEN;
-	}
-	FreeVec(used);
-	return result;
 }

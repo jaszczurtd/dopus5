@@ -786,7 +786,7 @@ void lister_show_title(Lister *lister, BOOL show)
 	buffer = lister->cur_buffer;
 
 	// Special buffer has no title
-	if (buffer == lister->special_buffer)
+	if (BUFFER_SPECIAL_UNTITLED(lister, buffer))
 		return;
 
 	// Cache rastport
@@ -804,7 +804,8 @@ void lister_show_title(Lister *lister, BOOL show)
 	// A real directory keeps its column controls even when it has no entries.
 	if (IsListEmpty((struct List *)&buffer->entry_list)
 #ifdef DOPUS_AXRT
-		&& (!(buffer->flags & DWF_VALID) || (buffer->more_flags & (DWF_DEVICE_LIST | DWF_CACHE_LIST)))
+		&& ((!(buffer->flags & DWF_VALID) && !(buffer->more_flags & DWF_TRASH)) ||
+			(buffer->more_flags & (DWF_DEVICE_LIST | DWF_CACHE_LIST)))
 #endif
 	)
 	{

@@ -25,6 +25,7 @@ For more information on Directory Opus for Windows please see:
 #include <dopus/lister_spacing.h>
 #ifdef DOPUS_AXRT
 	#include "linux_path_text_host.h"
+	#include "linux_trash_view.h"
 #endif
 
 #define STATUS_BUTTON_WIDTH 20
@@ -49,7 +50,7 @@ void lister_init_display(Lister *lister)
 			DOPUS_ATOMIC_AND(lister->more_flags, ~LISTERF_TITLE);
 
 		// No title in icon mode, or when showing a special buffer
-		else if (lister->flags & LISTERF_VIEW_ICONS || lister->cur_buffer == lister->special_buffer)
+		else if (lister->flags & LISTERF_VIEW_ICONS || BUFFER_SPECIAL_UNTITLED(lister, lister->cur_buffer))
 		{
 			// Hidden title
 			DOPUS_ATOMIC_AND(lister->more_flags, ~LISTERF_TITLE);
@@ -395,6 +396,15 @@ void lister_init_filelist(Lister *lister)
 	// Initialise display area
 	lister->list_area.box.Left = lister->window->BorderLeft;
 	lister->list_area.box.Top = rect->MaxY + 1;
+#ifdef DOPUS_AXRT
+	// The buttons of the Trash view between the field titles and the list
+	lister->list_area.box.Top = linux_trash_view_bar_place(lister,
+														   &lister->trash_area,
+														   lister->cur_buffer,
+														   lister->window->BorderLeft,
+														   lister->list_area.box.Top,
+														   lister->window->GZZWidth);
+#endif
 	lister->list_area.box.Width = lister->window->GZZWidth;
 	lister->list_area.box.Height =
 		lister->window->Height - lister->window->BorderBottom - lister->list_area.box.Top - FIELD_FONT->tf_YSize - 4;

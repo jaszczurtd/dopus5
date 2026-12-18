@@ -88,7 +88,7 @@ void buffers_clear(BOOL);
 void renamebuffers(char *, char *);
 void buffer_change_volume_name(char *, char *, struct DateStamp *);
 int check_special_buffer(Lister *, BOOL);
-void buffer_show_special(Lister *, char *);
+void buffer_show_special(Lister *, char *, long);
 void lister_check_diskchange(Lister *lister);
 
 void buffer_lock(DirBuffer *, BOOL);

@@ -25,6 +25,7 @@ For more information on Directory Opus for Windows please see:
 #include <proto/module.h>
 #ifdef DOPUS_AXRT
 	#include "linux_lister_nav.h"
+	#include "linux_trash_view.h"
 #endif
 #ifdef DOPUS_AXRT
 	#include "linux_path_text_host.h"
@@ -177,6 +178,16 @@ BOOL lister_resort(Lister *lister, short type)
 
 	// Lock buffer
 	buffer_lock(lister->cur_buffer, TRUE);
+
+#ifdef DOPUS_AXRT
+	// The Trash view sorts within each section
+	if (buffer->more_flags & DWF_TRASH)
+	{
+		linux_trash_view_sort(buffer);
+		buffer_unlock(buffer);
+		return 1;
+	}
+#endif
 
 	// Has sort method changed?
 	if (type & RESORT_SORT)

@@ -24,6 +24,7 @@ For more information on Directory Opus for Windows please see:
 #include "dopus.h"
 #ifdef DOPUS_AXRT
 	#include "linux_path_text_host.h"
+	#include "linux_trash_view.h"
 #endif
 
 #define DUALF_ONE_WINDOW (1 << 0)
@@ -54,6 +55,9 @@ typedef struct ListerDualState
 	GUI_Element command_area[LISTER_DUAL_SIDES];
 	GUI_Element parent_area[LISTER_DUAL_SIDES];
 	GUI_Element title_area[LISTER_DUAL_SIDES];
+#ifdef DOPUS_AXRT
+	GUI_Element trash_area[LISTER_DUAL_SIDES];	// The buttons of the Trash view
+#endif
 	TitleBox title_boxes[LISTER_DUAL_SIDES][16];
 	GUI_Element list_area[LISTER_DUAL_SIDES];
 	GUI_Element text_area[LISTER_DUAL_SIDES];
@@ -307,6 +311,9 @@ static void lister_dual_apply_panel(Lister *lister, short side)
 	lister->command_area = state->command_area[side];
 	lister->parent_area = state->parent_area[side];
 	lister->title_area = state->title_area[side];
+#ifdef DOPUS_AXRT
+	lister->trash_area = state->trash_area[side];
+#endif
 	lister->list_area = state->list_area[side];
 	lister->text_area = state->text_area[side];
 	lister->text_width = state->text_width[side];
@@ -1388,6 +1395,16 @@ static void lister_dual_layout(Lister *lister, ListerDualState *state)
 
 		list_top = (lister->more_flags & LISTERF_TITLE) ? state->title_area[panel].rect.MaxY + 1
 														: state->name_area[panel].rect.MaxY + 2;
+#ifdef DOPUS_AXRT
+		// The buttons of the Trash view (the panel shown has the buffer of
+		// the Lister, perhaps newer than the one it kept)
+		list_top = linux_trash_view_bar_place(lister,
+											  &state->trash_area[panel],
+											  (panel == state->view) ? lister->cur_buffer : state->buffer[panel],
+											  panel_left[panel],
+											  list_top,
+											  content_width);
+#endif
 
 		state->list_area[panel].box.Left = panel_left[panel];
 		state->list_area[panel].box.Top = list_top;
@@ -1633,7 +1650,7 @@ static void lister_dual_draw_panel(Lister *lister, short side)
 	lister_dual_draw_header(lister, state, side);
 	lister_dual_clear_title_boxes(lister->title_boxes);
 	if (lister->more_flags & LISTERF_TITLE &&
-		(!lister->cur_buffer || lister->cur_buffer == lister->special_buffer ||
+		(!lister->cur_buffer || BUFFER_SPECIAL_UNTITLED(lister, lister->cur_buffer) ||
 		 lister->cur_buffer->more_flags & DWF_HIDE_TITLE))
 		lister_clear_title(lister);
 	lister_init_lister_area(lister);
@@ -2146,6 +2163,12 @@ void lister_dual_refresh_display(Lister *lister, ULONG flags)
 	if (!(state = lister_dual_get_state(lister)) || !(state->flags & DUALF_ONE_WINDOW))
 		return;
 
+#ifdef DOPUS_AXRT
+	// The panel shows the Trash view now, or no more: laid out again
+	if (!(flags & REFRESHF_REFRESH) && linux_trash_view_bar_stale(lister))
+		flags |= REFRESHF_FULL;
+#endif
+
 	if (flags & (REFRESHF_FULL | REFRESHF_REFRESH | REFRESHF_COLOUR))
 	{
 		if (flags & REFRESHF_RESORT)
@@ -2284,8 +2307,11 @@ void lister_dual_activate_at(Lister *lister, UWORD x, UWORD y)
 	for (side = 0; side < LISTER_DUAL_SIDES; side++)
 	{
 		if (point_in_element(&state->list_area[side], x, y) || point_in_element(&state->name_area[side], x, y) ||
-			point_in_element(&state->command_area[side], x, y) ||
-			point_in_element(&state->title_area[side], x, y))
+			point_in_element(&state->command_area[side], x, y) || point_in_element(&state->title_area[side], x, y)
+#ifdef DOPUS_AXRT
+			|| point_in_element(&state->trash_area[side], x, y)
+#endif
+		)
 		{
 			lister_dual_set_active(lister, state, side);
 			break;

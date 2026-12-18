@@ -26,6 +26,7 @@ For more information on Directory Opus for Windows please see:
 #include "dopus.h"
 #ifdef DOPUS_AXRT
 	#include "linux_xdnd.h"
+	#include "linux_trash_view.h"
 #endif
 
 // Do a lister-specific function
@@ -494,6 +495,11 @@ int lister_do_function(Lister *lister, IPTR func)
 				IPC_Command(lister->ipc, LISTER_GET_ICONS, 0, 0, 0, 0);
 		}
 
+#ifdef DOPUS_AXRT
+		// The Trash view opens in this mode from now on
+		linux_trash_view_mode_chosen(lister);
+#endif
+
 		// Update menu
 		display_fix_menu(lister->window, WINDOW_LISTER_ICONS, lister);
 		lister_fix_menus(lister, 0);
@@ -560,6 +566,11 @@ int lister_do_function(Lister *lister, IPTR func)
 			// Refresh and resize
 			lister_mode_change(lister, &dims);
 		}
+
+#ifdef DOPUS_AXRT
+		// The Trash view opens in this mode from now on
+		linux_trash_view_mode_chosen(lister);
+#endif
 
 		// Update menu
 		display_fix_menu(lister->window, WINDOW_LISTER, lister);

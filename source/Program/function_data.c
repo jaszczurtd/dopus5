@@ -288,6 +288,27 @@ CommandList commandlist_internal[] = {
 	 {function_checksum},
 	 0,
 	 0},
+
+	// TrashRestore: the selected items of the Trash view back where they
+	// were deleted from; TrashEmpty: every trash of the user emptied after a
+	// question (linux_trash_view.c). The buttons of the view run them
+	{{0, 0},
+	 FUNC_TRASHRESTORE,
+	 "TrashRestore",
+	 0,
+	 FUNCF_NEED_SOURCE | FUNCF_SINGLE_SOURCE | FUNCF_SPECIAL_OK,
+	 {function_trashrestore},
+	 0,
+	 0},
+
+	{{0, 0},
+	 FUNC_TRASHEMPTY,
+	 "TrashEmpty",
+	 0,
+	 FUNCF_WANT_SOURCE | FUNCF_SINGLE_SOURCE | FUNCF_SPECIAL_OK,
+	 {function_trashempty},
+	 0,
+	 0},
 #endif
 
 	{{0, 0},

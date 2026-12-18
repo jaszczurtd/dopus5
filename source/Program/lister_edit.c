@@ -718,6 +718,11 @@ BOOL lister_start_edit(Lister *lister, short x, short y, short item)
 		if (!(lister->cur_buffer->cust_flags & CUSTF_EDITING))
 			return 0;
 	}
+#ifdef DOPUS_AXRT
+	// The items of the Trash view are where they were, not here
+	if (lister->cur_buffer->more_flags & DWF_TRASH)
+		return 0;
+#endif
 
 	// If item is supplied, y will be the line, and x will be the cursor position
 	if (item > -1 || item == -2)

@@ -8,7 +8,8 @@
 # dereferenced the missing directory to return to (check_special_buffer())
 # and died. The menu of the right button over the path field of a panel
 # copies the Linux path of that panel's drawer, which the field shows too
-# and takes typed in.
+# and takes typed in. The Trash view in a panel has the row of its buttons
+# under the field titles of that panel.
 # Menu items and separators are about 16 pixels high, from y 52.
 # The lister watches only the drawer of its active panel: MakeDir with a
 # path into the drawer of the other panel adds the folder to that panel's
@@ -178,5 +179,25 @@ if (( r == 0 )); then
 else
     echo "SKIP MakeDir into the other panel: the panels do not show their drawers"
 fi
+
+# The Trash view in the right panel: the row of its buttons under the field
+# titles of that panel (103 pixels below the top of the window, as in a
+# lister of its own); Empty Trash there asks first, Escape keeps the items
+trash_shown() { [[ $(xd getwindowname "$dual" 2>/dev/null) == *Trash ]]; }
+r=1
+if [[ -n ${dual:-} ]]; then
+    eval "$(window_shell "$dual")"
+    xd mousemove $((X + WIDTH * 3 / 4)) $((Y + HEIGHT - 35)) click 1; pause 0.5
+    if guard; then
+        xd key ctrl+x; xd type --delay 40 "Trash:"; xd key Return
+        if wait_until "$(scaled 10)" trash_shown; then
+            pause 2
+            xd mousemove $((X + WIDTH * 7 / 8)) $((Y + 103)) click 1
+            answer_dialog Escape && wait_until "$(scaled 10)" no_dialog && r=0
+        fi
+    fi
+fi
+step "the Trash view in a panel of a dual lister: Empty Trash of its buttons asks first" $r \
+    "($(xd getwindowname "${dual:-0}" 2>/dev/null))"
 
 finish gui-dual

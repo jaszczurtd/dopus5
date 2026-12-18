@@ -20,6 +20,14 @@ modify it under the terms of the AROS Public License version 1.1.
 /* How often the Trash is checked without a Delete, in seconds */
 #define TRASH_CHECK_INTERVAL 300
 
+/* How long after the start of DOpus the Trash is first checked, in seconds:
+   emptying a trash (a network share, a large tree) does not compete with
+   the start for the disks */
+#define TRASH_FIRST_DELAY 120
+
+/* The nice value of the threads of the Trash: below the tasks of DOpus */
+#define TRASH_NICE 10
+
 /* How long trashhost_watch_stop() waits for a thread of the Trash, in
    seconds */
 #define TRASH_STOP_WAIT 3
@@ -100,6 +108,12 @@ int trashhost_home_files(char *out, size_t len);
    Trash of the desktop of DOpus); 0 or an errno */
 int trashhost_home_make(char *out, size_t len);
 
+/* path (a Linux path, the slashes at its end aside) is the files/ of a
+   trash of the user: of the trash in the home directory, or
+   $topdir/.Trash-$uid/files or $topdir/.Trash/$uid/files. Only the text
+   counts: nothing on the disk is read. */
+int trashhost_is_files(const char *path);
+
 /* The kinds of trashes of trashhost_each() */
 #define TRASH_LOCAL 1  /* the home directory and the block devices */
 #define TRASH_REMOTE 2 /* network shares: //server/share (SMB), server:path (NFS, SSHFS) */
@@ -111,9 +125,6 @@ int trashhost_home_make(char *out, size_t len);
    /proc/self/mounts; NULL for that one). An automount point is no share:
    its file system shows in mounts once it is mounted. */
 void trashhost_each(const char *mounts, int kinds, void (*fn)(const char *trash, void *data), void *data);
-
-/* 1 when files/ of a trash of trashhost_each() of kinds has an entry */
-int trashhost_full(const char *mounts, int kinds);
 
 /* A trash that holds items: its files/, its top directory ("" for the
    trash in the home directory) and the number of entries in files/ */
@@ -129,6 +140,38 @@ typedef struct
    are, also beyond max. */
 int trashhost_used(const char *mounts, int kinds, TrashUsed *used, int max);
 
+/* An item of a trash: its name in files/, where it was (absolute, decoded
+   Path), when it was deleted (DeletionDate, seconds since 1970; -1 for
+   none), and its file in files/ (lstat(): mode, size, modification time).
+   The size of a directory is that of its tree from directorysizes, -1
+   while that has none for it. Plain types: the tasks of DOpus read it too. */
+typedef struct
+{
+	const char *name;
+	const char *path;
+	long long deleted;
+	long long size;
+	long long modified;
+	unsigned int mode;
+} TrashEntry;
+
+/* Calls fn for each item of trash (a directory of trashhost_each()) with a
+   .trashinfo that tells where it was and a file in files/; the item and its
+   strings last for the call. Returns how many there were. */
+int trashhost_items(const char *trash, void (*fn)(const TrashEntry *item, void *data), void *data);
+
+/* trashhost_restore(): under a numbered name (name.2.ext) when the place is
+   taken */
+#define TRASH_RESTORE_NUMBER 1
+
+/* Moves item name of trash back where its .trashinfo says it was, makes the
+   directories above it when they are missing and removes the .trashinfo.
+   Never replaces a file: EEXIST when the place is taken (unless
+   TRASH_RESTORE_NUMBER), EXDEV for another file system (no copy), EINVAL
+   for a .trashinfo that does not tell. where (len) gets the path it went
+   to. Returns 0 or an errno. */
+int trashhost_restore(const char *trash, const char *name, int flags, char *where, size_t len);
+
 /* Removes every item of trash with its .trashinfo, and the .trashinfo
    files without an item; an item that cannot be removed keeps its
    .trashinfo. Returns the number of items removed. */
@@ -139,25 +182,29 @@ int trashhost_empty(const char *trash);
    holds neither the local trashes nor DOpus. They remove the items of each
    trash older than the age of trashhost_watch_max_age(), and empty the
    oldest items of a trash while its file system (also a network share)
-   has less than min_free free: at the start, every interval seconds and after
-   trashhost_watch_kick(), which also brings directorysizes up to date (as
-   does a removal). mounts as for trashhost_each(). Returns 0 or an errno.
+   has less than min_free free: first seconds after the start (0: at once),
+   then every interval seconds and after trashhost_watch_kick(), which also
+   brings directorysizes up to date (as does a removal). They run at
+   TRASH_NICE. mounts as for trashhost_each(). Returns 0 or an errno.
    trashhost_watch_stop() waits at most TRASH_STOP_WAIT seconds for them: a
    thread held by a share that does not answer then ends with the
    process. */
-int trashhost_watch_start(double min_free, unsigned interval, const char *mounts);
+int trashhost_watch_start(double min_free, unsigned interval, unsigned first, const char *mounts);
 void trashhost_watch_kick(void);
 void trashhost_watch_stop(void);
 
 /* The threads empty each trash (trashhost_empty()), local and remote, at once */
 void trashhost_watch_empty(void);
 
-/* The trashes of network shares that held items at the last pass of their
-   thread, as trashhost_used() (TRASH_REMOTE) gives them; 0 while it does
-   not run. Only that thread looks into the shares, so that a look every
-   few seconds neither keeps a share of the automounter mounted nor waits
-   for a server that does not answer. */
-int trashhost_watch_remote_used(TrashUsed *used, int max);
+/* The trashes of kinds that held items at the last look of their thread,
+   as trashhost_used() gives them: the local ones first. A thread looks at
+   its start and after each pass; 0 while the threads do not run. Only the
+   threads look into the trashes, so that the tasks of DOpus wait neither
+   for a disk nor for a server that does not answer, and a look every few
+   seconds does not keep a share of the automounter mounted. The first max
+   of them go into used (NULL for none); returns how many there are, also
+   beyond max. */
+int trashhost_watch_used(int kinds, TrashUsed *used, int max);
 
 /* The age for trashhost_expire() in the threads, in seconds (0: none, as at
    first); they check each trash at once when they run */

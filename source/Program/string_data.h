@@ -609,9 +609,11 @@ For more information on Directory Opus for Windows please see:
 	#define MSG_LINUX_NEW_DIRECTORY 13627
 	#define MSG_LINUX_MAKEDIR_MENU 13628
 	#define MSG_LINUX_DELETE_CONFIRM 13629
-	#define MSG_LINUX_TRASH_CHOOSE 13630
 	#define MSG_LINUX_TRASH_HOME 13631
 	#define MSG_LINUX_TRASH_ITEMS 13632
+	#define MSG_LINUX_TRASH_RESTORE 13633
+	#define MSG_LINUX_TRASH_RESTORING 13634
+	#define MSG_LINUX_TRASH_TAKEN 13635
 
 #endif /* CATCOMP_NUMBERS */
 
@@ -1188,9 +1190,11 @@ For more information on Directory Opus for Windows please see:
 	#define MSG_LINUX_DELETE_CONFIRM_STR                                                                      \
 		"Warning: you cannot get back\nwhat you delete! OK to delete:\n\nFiles: %ld\nDirectories (and their " \
 		"contents): %ld"
-	#define MSG_LINUX_TRASH_CHOOSE_STR "Open the Trash of which disk?"
 	#define MSG_LINUX_TRASH_HOME_STR "Home directory"
 	#define MSG_LINUX_TRASH_ITEMS_STR "%s (items: %ld)"
+	#define MSG_LINUX_TRASH_RESTORE_STR "Restore Selected Items"
+	#define MSG_LINUX_TRASH_RESTORING_STR "restoring from the Trash"
+	#define MSG_LINUX_TRASH_TAKEN_STR "'%s' cannot go back to\n%s:\nanother file there has its name."
 
 #endif /* CATCOMP_STRINGS */
 
@@ -1762,9 +1766,11 @@ static const struct CatCompArrayType CatCompArray[] = {
 	{MSG_LINUX_NEW_DIRECTORY, (STRPTR)MSG_LINUX_NEW_DIRECTORY_STR},
 	{MSG_LINUX_MAKEDIR_MENU, (STRPTR)MSG_LINUX_MAKEDIR_MENU_STR},
 	{MSG_LINUX_DELETE_CONFIRM, (STRPTR)MSG_LINUX_DELETE_CONFIRM_STR},
-	{MSG_LINUX_TRASH_CHOOSE, (STRPTR)MSG_LINUX_TRASH_CHOOSE_STR},
 	{MSG_LINUX_TRASH_HOME, (STRPTR)MSG_LINUX_TRASH_HOME_STR},
 	{MSG_LINUX_TRASH_ITEMS, (STRPTR)MSG_LINUX_TRASH_ITEMS_STR},
+	{MSG_LINUX_TRASH_RESTORE, (STRPTR)MSG_LINUX_TRASH_RESTORE_STR},
+	{MSG_LINUX_TRASH_RESTORING, (STRPTR)MSG_LINUX_TRASH_RESTORING_STR},
+	{MSG_LINUX_TRASH_TAKEN, (STRPTR)MSG_LINUX_TRASH_TAKEN_STR},
 };
 
 #endif /* CATCOMP_ARRAY */
@@ -2887,11 +2893,15 @@ static const char CatCompBlock[] = {"\x00\x00\x00\x00\x00\x0C" MSG_ABORTED_STR
 									"\x00\x00"
 									"\x00\x00\x35\x3D\x00\x6E" MSG_LINUX_DELETE_CONFIRM_STR
 									"\x00"
-									"\x00\x00\x35\x3E\x00\x1E" MSG_LINUX_TRASH_CHOOSE_STR
-									"\x00"
 									"\x00\x00\x35\x3F\x00\x10" MSG_LINUX_TRASH_HOME_STR
 									"\x00\x00"
-									"\x00\x00\x35\x40\x00\x10" MSG_LINUX_TRASH_ITEMS_STR "\x00"};
+									"\x00\x00\x35\x40\x00\x10" MSG_LINUX_TRASH_ITEMS_STR
+									"\x00"
+									"\x00\x00\x35\x41\x00\x18" MSG_LINUX_TRASH_RESTORE_STR
+									"\x00\x00"
+									"\x00\x00\x35\x42\x00\x1A" MSG_LINUX_TRASH_RESTORING_STR
+									"\x00\x00"
+									"\x00\x00\x35\x43\x00\x3C" MSG_LINUX_TRASH_TAKEN_STR "\x00"};
 
 #endif /* CATCOMP_BLOCK */
 

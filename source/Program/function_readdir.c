@@ -25,6 +25,7 @@ For more information on Directory Opus for Windows please see:
 #ifdef DOPUS_AXRT
 	#include "linux_launch.h"
 	#include "linux_file_colours.h"
+	#include "linux_trash_view.h"
 #endif
 #include <libraries/multiuser.h>
 #include <proto/multiuser.h>
@@ -188,6 +189,15 @@ void function_read_directory(FunctionHandle *handle, Lister *lister, ULONG side,
 	ptr = source_path + strlen(source_path);
 	if (ptr > source_path && ptr[-1] == '/')
 		ptr[-1] = 0;
+
+#ifdef DOPUS_AXRT
+	// The files/ of a trash: the Trash view
+	if (linux_trash_view_path(source_path))
+	{
+		linux_trash_view_read(handle, lister, side);
+		return;
+	}
+#endif
 
 	// Lock path to read
 	if ((lock = Lock(source_path, ACCESS_READ)))

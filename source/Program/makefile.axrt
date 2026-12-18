@@ -13,7 +13,7 @@ COMMON_OBJS   += linux_places.o linux_mime.o linux_mime_host.o linux_select_host
                  linux_xdnd_host.o linux_host_env.o linux_filechooser.o linux_dialog_host.o \
                  linux_date_host.o linux_window_host.o linux_dialog_program.o linux_dialog_ipc.o linux_form.o linux_panels.o \
                  linux_eliza.o linux_file_colours.o linux_file_colours_host.o linux_tray.o linux_path_text_host.o \
-                 linux_trash.o linux_trash_host.o linux_remote.o linux_size_host.o linux_lister_nav.o \
+                 linux_trash.o linux_trash_host.o linux_trash_view.o linux_remote.o linux_size_host.o linux_lister_nav.o \
                  linux_copy.o linux_copy_host.o
 
 # The environment of the Linux programs DOpus starts: shared with the library

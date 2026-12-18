@@ -248,9 +248,10 @@ int check_special_buffer(Lister *lister, BOOL active)
 	return 0;
 }
 
-// Opens the "special" dir in a window for a custom list
+// Opens the "special" dir in a window for a custom list. view: 0, or
+// DWF_TRASH for the Trash view of Linux, which keeps the field titles
 // Called from LISTER PROCESS
-void buffer_show_special(Lister *lister, char *title)
+void buffer_show_special(Lister *lister, char *title, long view)
 {
 	if (!title)
 		title = "";
@@ -265,6 +266,13 @@ void buffer_show_special(Lister *lister, char *title)
 #ifdef USE_64BIT
 	lister->special_buffer->buf_FreeDiskSpace64 = 0;
 	lister->special_buffer->buf_TotalDiskSpace64 = 0;
+#endif
+#ifdef DOPUS_AXRT
+	lister->special_buffer->more_flags &=
+		~(DWF_TRASH | DWF_DEVICE_LIST | DWF_DEV_FULL | DWF_DEV_BRIEF | DWF_CACHE_LIST);
+	lister->special_buffer->more_flags |= view;
+#else
+	(void)view;
 #endif
 
 	// If not already on the special window, save current window and move to it
@@ -281,7 +289,7 @@ void buffer_show_special(Lister *lister, char *title)
 		lister->cur_buffer = lister->special_buffer;
 
 		// Got a title?
-		if (lister->more_flags & LISTERF_TITLE)
+		if (lister->more_flags & LISTERF_TITLE && BUFFER_SPECIAL_UNTITLED(lister, lister->special_buffer))
 		{
 			// Hide title
 			DOPUS_ATOMIC_AND(lister->more_flags, ~LISTERF_TITLE);

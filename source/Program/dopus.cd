@@ -1845,12 +1845,18 @@ Directory...
 MSG_LINUX_DELETE_CONFIRM (13629//)
 Warning: you cannot get back\nwhat you delete! OK to delete:\n\nFiles: %ld\nDirectories (and their contents): %ld
 ;
-MSG_LINUX_TRASH_CHOOSE (13630//)
-Open the Trash of which disk?
-;
 MSG_LINUX_TRASH_HOME (13631//)
 Home directory
 ;
 MSG_LINUX_TRASH_ITEMS (13632//)
 %s (items: %ld)
+;
+MSG_LINUX_TRASH_RESTORE (13633//)
+Restore Selected Items
+;
+MSG_LINUX_TRASH_RESTORING (13634//)
+restoring from the Trash
+;
+MSG_LINUX_TRASH_TAKEN (13635//)
+'%s' cannot go back to\n%s:\nanother file there has its name.
 ;

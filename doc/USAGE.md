@@ -172,11 +172,13 @@ directory, and its Volumes list shows the same places.
 
 After those places the device list shows the GTK bookmarks that name a
 local directory, **Recent**, **Trash** once the Trash of the home directory
-exists, and the locations that GVfs has mounted. Recent is a directory of
-links to the 50 files the desktop used last (`~/.cache/dopus5/recent`),
-renewed when the desktop's list changes. Each volume row shows how full the
-volume is, the free space, the space in use and the capacity, and
-**PrintDir** prints the rows of a device list as they are.
+exists (it opens the Trash view, see [Copying and
+deleting](#copying-and-deleting)), and the locations that GVfs has mounted.
+Recent is a directory of links to the 50 files the desktop used last
+(`~/.cache/dopus5/recent`), renewed when the desktop's list changes. Each
+volume row shows how full the volume is, the free space, the space in use
+and the capacity, and **PrintDir** prints the rows of a device list as they
+are.
 
 Linux names may contain `:`, which AmigaDOS reads as the end of a volume
 name. The runtime hands each `:` of a Linux name to AmigaDOS programs as
@@ -410,14 +412,35 @@ wakes her again and `quit` closes the console.
   another program puts there shows within five minutes. A share that does
   not answer holds up neither the desktop nor the Trash of the local disks,
   and delays quitting by three seconds at most. A double-click opens the
-  Trash that holds items in a lister, the Trash of the home directory when
-  none does.
-  When the Trashes of more than one disk hold items, a list asks which one
-  to open: each disk with the number of its items, the home directory
-  first. Files dropped on the icon go into the Trash
+  Trash view (below) in a lister, or brings an open one to the front; with
+  Shift it opens another one. Files dropped on the icon go into the Trash
   without a question, as `Delete QUIET TRASH` does, and **Empty Trash** in
   its pop-up menu deletes the items of every Trash of the user for good,
   after a question.
+- The Trash view shows the items of every Trash of the user in one lister.
+  The Trash icon of the desktop, the **Trash** place of the device list and
+  a path into the `files` directory of a Trash (such as `Trash:`) open it.
+  Each Trash that holds items has a section, headed by a row with its disk
+  and the number of its items: the home directory first, then the disks,
+  then the network shares as Linux Opus last looked into them. An item
+  shows the name it had, its size (of a directory, its whole tree), when it
+  was deleted and, in the Comment field, the directory it was deleted from.
+  A click on a field title sorts each section on its own; the rows of the
+  sections are never selected. Under the field titles, **Restore Selected
+  Items** puts the selected items back where they were deleted from and
+  makes the directories that are missing there. When another file has the
+  place of an item, a question offers **Keep Both**, which puts the item
+  back under a numbered name (`name.2.ext`), **Skip** and **Cancel**. An
+  item on another file system than its place stays in the Trash with an
+  error, without a copy. **Empty Trash** deletes the items of every Trash
+  of the user for good, after a question. The buttons run the commands
+  `TrashRestore` and `TrashEmpty`, which a button of a bank can run too. A
+  double-click opens a directory of the Trash where it lies (Parent returns
+  to the view) and gives a file the action of its file type. The view opens
+  as a list of names. After **View As Icon** in a Trash view, it opens with
+  the icons of its items, until **View As Name** in a Trash view; saving
+  the Environment keeps the choice. The buttons are in the list of names
+  only.
 - Copy and Move of a directory reach every file of its tree, also names
   that differ only in case, names with the characters of AmigaDOS patterns,
   names longer than 107 bytes and names with `:` (see

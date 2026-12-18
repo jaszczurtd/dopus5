@@ -220,6 +220,7 @@ enum {
 #ifdef DOPUS_AXRT
 	LISTER_THUMBNAILS,
 	LISTER_SPRING_OPEN,	 // A drag rests over a folder: open it
+	LISTER_SHOW_TRASH,	 // Show the Trash view (linux_trash_view.c) in panel flags
 #endif
 };
 
@@ -571,6 +572,11 @@ typedef struct ListerWindow
 	// under the lock of path_history
 	char *nav_path[LISTER_NAV_MAX];
 	short nav_count, nav_pos;
+	// The buttons of the Trash view under the field titles
+	// (Program/linux_trash_view.c): empty without the view; the button held
+	// down, -1 for none
+	GUI_Element trash_area;
+	short trash_press;
 #endif
 } Lister;
 

@@ -25,6 +25,7 @@ For more information on Directory Opus for Windows please see:
 #include "linux_xdnd.h"
 #ifdef DOPUS_AXRT
 	#include "linux_select_host.h"
+	#include "linux_trash_view.h"
 #endif
 #ifdef DOPUS_AXRT
 	#include "linux_file_colours.h"
@@ -1303,8 +1304,12 @@ void select_rmb_scroll(Lister *lister, short x, short y)
 							entry=0;
 			*/
 
-			// Don't do devices
-			if (entry->de_Node.dn_Type == ENTRY_DEVICE)
+			// Don't do devices (nor the items of the Trash view)
+			if (entry->de_Node.dn_Type == ENTRY_DEVICE
+#ifdef DOPUS_AXRT
+				|| (lister->cur_buffer->more_flags & DWF_TRASH)
+#endif
+			)
 				entry = 0;
 
 			// Ok to use
@@ -1703,7 +1708,12 @@ int select_toggle_entry(Lister *lister, int position, UWORD qual, BOOL show)
 		return SELECT_OFF;
 
 	// Find entry (position is any of its rows)
-	if (!(entry = lister_entry_at_line(lister->cur_buffer, num, &sub, 0)))
+	if (!(entry = lister_entry_at_line(lister->cur_buffer, num, &sub, 0))
+#ifdef DOPUS_AXRT
+		// The row of a section of the Trash view is never selected
+		|| TRASH_VIEW_SECTION(lister->cur_buffer, entry)
+#endif
+	)
 	{
 		// Invalid
 		lister->selected_entry = 0;
@@ -1759,6 +1769,15 @@ int select_toggle_entry(Lister *lister, int position, UWORD qual, BOOL show)
 // Do double-click on a file
 void file_doubleclick(Lister *lister, DirEntry *entry, UWORD qual)
 {
+#ifdef DOPUS_AXRT
+	// An item of the Trash view, where it is in its trash
+	if (lister->cur_buffer->more_flags & DWF_TRASH)
+	{
+		linux_trash_view_open(lister, entry, qual);
+		return;
+	}
+#endif
+
 	// Look at type of entry
 	switch (ENTRYTYPE(entry->de_Node.dn_Type))
 	{
@@ -2088,6 +2107,10 @@ short select_default_state(Lister *lister, int offset, int sel_state)
 	// Valid entry?
 	if (!entry->de_Node.dn_Succ)
 		return 0;
+#ifdef DOPUS_AXRT
+	if (TRASH_VIEW_SECTION(lister->cur_buffer, entry))
+		return 0;
+#endif
 
 	// If we're selecting this entry, remember it
 	if (sel_state)
@@ -2207,6 +2230,10 @@ void select_global_state(Lister *lister, int sel_state)
 			for (entry = (DirEntry *)buffer->entry_list.mlh_Head; entry->de_Node.dn_Succ;
 				 entry = (DirEntry *)entry->de_Node.dn_Succ)
 			{
+#ifdef DOPUS_AXRT
+				if (TRASH_VIEW_SECTION(buffer, entry))
+					continue;
+#endif
 				// Set selection state
 				if (sel_state)
 					entry->de_Flags |= ENTF_SELECTED;
@@ -2483,6 +2510,11 @@ void select_global_wild(Lister *lister, SelectData *data, PathList *dest_list)
 		else
 			get_next = 1;
 
+#ifdef DOPUS_AXRT
+		if (entry && TRASH_VIEW_SECTION(buffer, entry))
+			continue;
+#endif
+
 		// Selected?
 		if (entry)
 			sel = (entry->de_Flags & ENTF_SELECTED) ? 1 : 0;
@@ -2739,7 +2771,7 @@ short select_key_select(Lister *lister, BOOL doubleclick)
 	select_toggle_entry(lister, lister->selector_pos, 0, 1);
 
 	// Doing double-click?
-	if (doubleclick || ((DirEntry *)lister->cur_buffer->entry_list.mlh_Head)->de_Node.dn_Type == ENTRY_DEVICE)
+	if (doubleclick || list_is_custom(lister->cur_buffer))
 	{
 		// Toggle it again
 		select_toggle_entry(lister, lister->selector_pos, 0, 1);

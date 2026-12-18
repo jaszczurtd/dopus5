@@ -24,6 +24,9 @@ For more information on Directory Opus for Windows please see:
 #include <ctype.h>
 
 #include "dopus.h"
+#ifdef DOPUS_AXRT
+	#include "linux_trash_view.h"
+#endif
 
 void lister_get_device_icons(Lister *, BOOL);
 
@@ -144,8 +147,13 @@ void lister_get_icons(FunctionHandle *handle, Lister *lister, char *add_name, sh
 	info->last_y_pos = 6;
 	info->flags |= BDIF_LAST_POS_OK;
 
-	// Device or cache list?
-	if (lister->cur_buffer->more_flags & (DWF_DEVICE_LIST | DWF_CACHE_LIST))
+	// Device or cache list? (The Trash view too: its items lie in the
+	// trashes, not in a directory of its own)
+	if (lister->cur_buffer->more_flags & (DWF_DEVICE_LIST | DWF_CACHE_LIST
+#ifdef DOPUS_AXRT
+										  | DWF_TRASH
+#endif
+										  ))
 	{
 		// Get icons for device/cache list
 		lister_get_device_icons(lister, (flags & GETICONSF_CLEAN));
@@ -689,165 +697,174 @@ void lister_get_device_icons(Lister *lister, BOOL clean)
 	for (entry = (DirEntry *)buffer->entry_list.mlh_Head; entry->de_Node.dn_Succ;
 		 entry = (DirEntry *)entry->de_Node.dn_Succ)
 	{
-		// Cache list?
-		if (buffer->more_flags & DWF_CACHE_LIST)
+#ifdef DOPUS_AXRT
+		// An item of the Trash view: its icon where it lies
+		if (buffer->more_flags & DWF_TRASH)
 		{
-			char *name = 0, *ptr;
-
-			// Get filename pointer
-			if ((ptr = (char *)GetTagData(DE_DisplayString, 0, entry->de_Tags)))
-				name = FilePart(ptr);
-
-			// If no filename, use device name
-			if (!name || !*name)
-				name = ptr;
-
-			// Lock icon list
-			lock_listlock(&lister->backdrop_info->objects, 0);
-
-			// See if directory is in list
-			search = &info->objects.list;
-			while ((object = (BackdropObject *)FindName(search, name)))
-			{
-				// Match cache name
-				if (object->device_name && strcmp(object->device_name, ptr) == 0)
-				{
-					object->flags |= BDOF_OK;
-					new = 0;
-					break;
-				}
-
-				// Keep searching
-				search = (struct List *)object;
-			}
-
-			// Unlock icon list
-			unlock_listlock(&lister->backdrop_info->objects);
-
-			// Found?
-			if (object)
-				continue;
-
-			// Lock icon list for writing
-			lock_listlock(&lister->backdrop_info->objects, 1);
-
-			// Allocate a new object
-			if ((object = backdrop_new_object(info, name, ptr, BDO_DISK)))
-			{
-				// Mark object as ok
-				object->flags = BDOF_OK | BDOF_CACHE | BDOF_NO_POSITION;
-
-				// Add to backdrop list
-				AddTail(&info->objects.list, &object->node);
-
-				// Get icon
-				backdrop_get_icon(info, object, GETICON_CD | GETICON_SAVE_POS | GETICON_DEFDIR);
-			}
-
-			// Unlock icon list
-			unlock_listlock(&lister->backdrop_info->objects);
-		}
-
-		// Disk?
-		else if (entry->de_Size == DLT_DEVICE)
-		{
-			char *ptr;
-
-			// Lock icon list
-			lock_listlock(&lister->backdrop_info->objects, 0);
-
-			// Get device name
-			ptr = (char *)GetTagData(DE_Comment, 0, entry->de_Tags);
-
-			// See if disk is in list
-			search = &info->objects.list;
-			while ((object = (BackdropObject *)FindName(search, ptr)))
-			{
-				// Compare dates
-				if (CompareDates(&object->date, &entry->de_Date) == 0)
-				{
-					// Mark as ok
-					object->flags |= BDOF_OK;
-					new = 0;
-					break;
-				}
-
-				// Keep searching
-				search = (struct List *)object;
-			}
-
-			// Unlock icon list
-			unlock_listlock(&lister->backdrop_info->objects);
-
-			// If object was in the list, continue
-			if (object)
-				continue;
-
-			// Lock icon list for writing
-			lock_listlock(&lister->backdrop_info->objects, 1);
-
-			// Allocate a new object
-			if ((object = backdrop_new_object(info, ptr, entry->de_Node.dn_Name, BDO_DISK)))
-			{
-				// Get object date
-				object->date = entry->de_Date;
-
-				// Mark object as ok
-				object->flags = BDOF_OK | BDOF_NO_POSITION;
-
-				// Add to backdrop list
-				AddTail(&info->objects.list, &object->node);
-
-				// Get icon
-				backdrop_get_icon(info, object, GETICON_CD | GETICON_SAVE_POS);
-			}
-
-			// Unlock icon list
-			unlock_listlock(&lister->backdrop_info->objects);
-		}
-
-		// Assign
-		else if (entry->de_SubType != SUBENTRY_BUFFER)
-		{
-			// Lock icon list
-			lock_listlock(&lister->backdrop_info->objects, 0);
-
-			// See if assign is in list
-			if ((object = (BackdropObject *)FindName(&info->objects.list, entry->de_Node.dn_Name)))
-			{
-				object->flags |= BDOF_OK;
+			if (linux_trash_view_icon(info, entry))
 				new = 0;
-			}
-
-			// Unlock icon list
-			unlock_listlock(&lister->backdrop_info->objects);
-
-			// Already in list?
-			if (object)
-				continue;
-
-			// Lock icon list for writing
-			lock_listlock(&lister->backdrop_info->objects, 1);
-
-			// Allocate a new object
-			if ((object = backdrop_new_object(info, entry->de_Node.dn_Name, entry->de_Node.dn_Name, BDO_DISK)))
-			{
-				// Get object date
-				object->date = entry->de_Date;
-
-				// Mark object as ok
-				object->flags = BDOF_OK | BDOF_ASSIGN | BDOF_NO_POSITION;
-
-				// Add to backdrop list
-				AddTail(&info->objects.list, &object->node);
-
-				// Get icon
-				backdrop_get_icon(info, object, GETICON_CD | GETICON_SAVE_POS | GETICON_DEFDIR);
-			}
-
-			// Unlock icon list
-			unlock_listlock(&lister->backdrop_info->objects);
 		}
+		else
+#endif
+			// Cache list?
+			if (buffer->more_flags & DWF_CACHE_LIST)
+			{
+				char *name = 0, *ptr;
+
+				// Get filename pointer
+				if ((ptr = (char *)GetTagData(DE_DisplayString, 0, entry->de_Tags)))
+					name = FilePart(ptr);
+
+				// If no filename, use device name
+				if (!name || !*name)
+					name = ptr;
+
+				// Lock icon list
+				lock_listlock(&lister->backdrop_info->objects, 0);
+
+				// See if directory is in list
+				search = &info->objects.list;
+				while ((object = (BackdropObject *)FindName(search, name)))
+				{
+					// Match cache name
+					if (object->device_name && strcmp(object->device_name, ptr) == 0)
+					{
+						object->flags |= BDOF_OK;
+						new = 0;
+						break;
+					}
+
+					// Keep searching
+					search = (struct List *)object;
+				}
+
+				// Unlock icon list
+				unlock_listlock(&lister->backdrop_info->objects);
+
+				// Found?
+				if (object)
+					continue;
+
+				// Lock icon list for writing
+				lock_listlock(&lister->backdrop_info->objects, 1);
+
+				// Allocate a new object
+				if ((object = backdrop_new_object(info, name, ptr, BDO_DISK)))
+				{
+					// Mark object as ok
+					object->flags = BDOF_OK | BDOF_CACHE | BDOF_NO_POSITION;
+
+					// Add to backdrop list
+					AddTail(&info->objects.list, &object->node);
+
+					// Get icon
+					backdrop_get_icon(info, object, GETICON_CD | GETICON_SAVE_POS | GETICON_DEFDIR);
+				}
+
+				// Unlock icon list
+				unlock_listlock(&lister->backdrop_info->objects);
+			}
+
+			// Disk?
+			else if (entry->de_Size == DLT_DEVICE)
+			{
+				char *ptr;
+
+				// Lock icon list
+				lock_listlock(&lister->backdrop_info->objects, 0);
+
+				// Get device name
+				ptr = (char *)GetTagData(DE_Comment, 0, entry->de_Tags);
+
+				// See if disk is in list
+				search = &info->objects.list;
+				while ((object = (BackdropObject *)FindName(search, ptr)))
+				{
+					// Compare dates
+					if (CompareDates(&object->date, &entry->de_Date) == 0)
+					{
+						// Mark as ok
+						object->flags |= BDOF_OK;
+						new = 0;
+						break;
+					}
+
+					// Keep searching
+					search = (struct List *)object;
+				}
+
+				// Unlock icon list
+				unlock_listlock(&lister->backdrop_info->objects);
+
+				// If object was in the list, continue
+				if (object)
+					continue;
+
+				// Lock icon list for writing
+				lock_listlock(&lister->backdrop_info->objects, 1);
+
+				// Allocate a new object
+				if ((object = backdrop_new_object(info, ptr, entry->de_Node.dn_Name, BDO_DISK)))
+				{
+					// Get object date
+					object->date = entry->de_Date;
+
+					// Mark object as ok
+					object->flags = BDOF_OK | BDOF_NO_POSITION;
+
+					// Add to backdrop list
+					AddTail(&info->objects.list, &object->node);
+
+					// Get icon
+					backdrop_get_icon(info, object, GETICON_CD | GETICON_SAVE_POS);
+				}
+
+				// Unlock icon list
+				unlock_listlock(&lister->backdrop_info->objects);
+			}
+
+			// Assign
+			else if (entry->de_SubType != SUBENTRY_BUFFER)
+			{
+				// Lock icon list
+				lock_listlock(&lister->backdrop_info->objects, 0);
+
+				// See if assign is in list
+				if ((object = (BackdropObject *)FindName(&info->objects.list, entry->de_Node.dn_Name)))
+				{
+					object->flags |= BDOF_OK;
+					new = 0;
+				}
+
+				// Unlock icon list
+				unlock_listlock(&lister->backdrop_info->objects);
+
+				// Already in list?
+				if (object)
+					continue;
+
+				// Lock icon list for writing
+				lock_listlock(&lister->backdrop_info->objects, 1);
+
+				// Allocate a new object
+				if ((object = backdrop_new_object(info, entry->de_Node.dn_Name, entry->de_Node.dn_Name, BDO_DISK)))
+				{
+					// Get object date
+					object->date = entry->de_Date;
+
+					// Mark object as ok
+					object->flags = BDOF_OK | BDOF_ASSIGN | BDOF_NO_POSITION;
+
+					// Add to backdrop list
+					AddTail(&info->objects.list, &object->node);
+
+					// Get icon
+					backdrop_get_icon(info, object, GETICON_CD | GETICON_SAVE_POS | GETICON_DEFDIR);
+				}
+
+				// Unlock icon list
+				unlock_listlock(&lister->backdrop_info->objects);
+			}
 	}
 
 	// Unlock buffer

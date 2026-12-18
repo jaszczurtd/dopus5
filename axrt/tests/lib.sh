@@ -488,6 +488,23 @@ make_source() {
     xd mousemove $((X + 150)) $((Y + 39)) click 1; pause 0.6
 }
 
+# lister_view_as <"id x y w h" of a lister> <offset>: View As of the popup
+# menu of the lister title, the item that far below the click (44 Name, 60
+# Icon). The lister comes to the front first: a dialog or another lister may
+# lie over its title
+lister_view_as() {
+    local g px py
+    read -r -a g <<< "$1"
+    px=$((g[1] + 100)) py=$((g[2] + 10))
+    xd windowraise "${g[0]}"; pause 0.5
+    xd mousemove "$px" "$py" click 1; pause 1
+    xd mousedown 3; sleep 0.5
+    xd mousemove $((px + 40)) $((py + 44)); sleep 1
+    xd mousemove $((px + 160)) $((py + 44)); sleep 0.8
+    xd mousemove $((px + 160)) $((py + $2)); sleep 0.8
+    xd mouseup 3
+}
+
 # activate_lister <left|right>: a click on the lister's title bar; the
 # functions of a bank then take it as the source
 activate_lister() {
