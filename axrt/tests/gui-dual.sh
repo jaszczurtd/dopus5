@@ -9,7 +9,8 @@
 # and died. The menu of the right button over the path field of a panel
 # copies the Linux path of that panel's drawer, which the field shows too
 # and takes typed in. The Trash view in a panel has the row of its buttons
-# under the field titles of that panel.
+# under the field titles of that panel, and shows a file the other panel
+# deletes into the Trash.
 # Menu items and separators are about 16 pixels high, from y 52.
 # The lister watches only the drawer of its active panel: MakeDir with a
 # path into the drawer of the other panel adds the folder to that panel's
@@ -199,5 +200,27 @@ if [[ -n ${dual:-} ]]; then
 fi
 step "the Trash view in a panel of a dual lister: Empty Trash of its buttons asks first" $r \
     "($(xd getwindowname "${dual:-0}" 2>/dev/null))"
+
+# A file of the left panel goes into the Trash (Delete with its name, the
+# left panel active): the Trash view of the right panel then shows it. The
+# lister reads the view again once it is free; PrintDir lists the active
+# panel, made the right one once (a click on each look might open an item)
+GONE=dual-gone.txt
+dual_rows() { : > "$TEST_WORK/lp.out"; remote_cmd PrintDir && wait_until "$(scaled 10)" test -s "$TEST_WORK/lp.out"; }
+view_has_gone() { dual_rows && grep -q "^${GONE//./\\.} " "$TEST_WORK/lp.out"; }
+if (( r == 0 )) && trash_keeps; then
+    r=1
+    echo gone > "$M/files-only/$GONE"
+    if panel left files-only; then
+        dopus_cmd "+Delete \"$(aros_path "$M/files-only/$GONE")\" QUIET"
+        wait_until "$(scaled 20)" trashed "$M/files-only/$GONE" && panel right Trash &&
+            wait_until "$(scaled 15)" view_has_gone && r=0
+    fi
+    step "a file deleted from the other panel: the Trash view of the right panel shows it" $r \
+        "($(tr '\n' '|' < "$TEST_WORK/lp.out" 2>/dev/null | head -c 300))"
+    rm -f "$TRASH/files/$GONE" "$TRASH/info/$GONE.trashinfo"
+else
+    echo "SKIP a Delete beside the Trash view: the view is not in the right panel, or the disk is too full for the Trash"
+fi
 
 finish gui-dual

@@ -61,6 +61,25 @@ typedef struct
 	char *text;
 } ViewFill;
 
+// A selected item of the view: its name, the directory it was deleted from
+// and where it lies in files/ of its trash
+typedef struct
+{
+	struct MinNode node;
+	char *name, *origin;
+	char host[1];
+} ViewItem;
+
+// What the user has in the view, which a read for a change of the trashes
+// keeps: the selected items (ViewItem) and the item at the top row (where it
+// lies in files/; NULL for the row of a section), else that row
+typedef struct
+{
+	struct MinList items;
+	char *top;
+	long offset;
+} ViewKeep;
+
 // The protection bits of AmigaDOS for the rights of the owner in mode
 static ULONG view_protection(unsigned int mode)
 {
@@ -190,7 +209,42 @@ static void view_trash(ViewFill *fill, const TrashUsed *used)
 		AddTail((struct List *)&fill->buffer->entry_list, node);
 }
 
-void linux_trash_view_read(FunctionHandle *handle, Lister *lister, ULONG side)
+// The item of the view that lies at host is kept selected
+static BOOL view_kept(const ViewKeep *keep, const char *host)
+{
+	ViewItem *item;
+
+	for (item = (ViewItem *)keep->items.mlh_Head; item->node.mln_Succ; item = (ViewItem *)item->node.mln_Succ)
+		if (!strcmp(item->host, host))
+			return TRUE;
+	return FALSE;
+}
+
+// The view read again (buffer locked): the items kept selected again, the
+// item at the top row there again (else the row), as far as they are left
+static void view_reselect(DirBuffer *buffer, const ViewKeep *keep)
+{
+	DirEntry *entry, *top = 0;
+	const char *host;
+
+	for (entry = (DirEntry *)buffer->entry_list.mlh_Head; entry->de_Node.dn_Succ;
+		 entry = (DirEntry *)entry->de_Node.dn_Succ)
+	{
+		if (!(host = (const char *)GetTagData(DE_LinuxTrash, 0, entry->de_Tags)))
+			continue;
+		if (!top && keep->top && !strcmp(host, keep->top))
+			top = entry;
+		if (view_kept(keep, host))
+		{
+			entry->de_Flags |= ENTF_SELECTED;
+			select_update_info(entry, buffer);
+		}
+	}
+	buffer->buf_VertOffset = top ? lister_line_of_entry(buffer, top) : keep->offset;
+}
+
+// linux_trash_view_read(), with what the user had in the view when keep
+static void view_read(FunctionHandle *handle, Lister *lister, ULONG side, const ViewKeep *keep)
 {
 	TrashUsed *used = AllocVec(sizeof(TrashUsed) * VIEW_TRASHES, MEMF_ANY);
 	ViewFill fill;
@@ -205,9 +259,11 @@ void linux_trash_view_read(FunctionHandle *handle, Lister *lister, ULONG side)
 		return;
 	}
 
-	// The special buffer of the lister, with the field titles
+	// The special buffer of the lister, with the field titles (a read for a
+	// change of the trashes leaves the status as it is)
 	IPC_Command(lister->ipc, LISTER_SHOW_TRASH, side, 0, 0, REPLY_NO_PORT);
-	status_text_side(lister, side, GetString(&locale, MSG_READING_DIRECTORY));
+	if (!keep)
+		status_text_side(lister, side, GetString(&locale, MSG_READING_DIRECTORY));
 	fill.buffer = buffer = lister->special_buffer;
 	buffer_lock(buffer, TRUE);
 	stccpy(buffer->buf_CustomTitle, GetString(&locale, MSG_LINUX_TRASH_NAME), sizeof(buffer->buf_CustomTitle));
@@ -219,6 +275,8 @@ void linux_trash_view_read(FunctionHandle *handle, Lister *lister, ULONG side)
 
 	// Sorted for the lister
 	linux_trash_view_sort(buffer);
+	if (keep)
+		view_reselect(buffer, keep);
 	buffer_unlock(buffer);
 	FreeVec(fill.text);
 	FreeVec(used);
@@ -233,6 +291,11 @@ void linux_trash_view_read(FunctionHandle *handle, Lister *lister, ULONG side)
 				0);
 	if (lister->flags & (LISTERF_VIEW_ICONS | LISTERF_ICON_ACTION))
 		lister_get_icons(handle, lister, 0, GETICONSF_SHOW);
+}
+
+void linux_trash_view_read(FunctionHandle *handle, Lister *lister, ULONG side)
+{
+	view_read(handle, lister, side, 0);
 }
 
 void linux_trash_view_sort(DirBuffer *buffer)
@@ -388,13 +451,16 @@ Lister *linux_trash_view_last_lister(void)
 	return lister;
 }
 
-// The commands of the buttons (linux_trash_view_init())
+// The commands of the buttons, and the read of the view for a change of the
+// trashes (linux_trash_view_init())
 static Cfg_Function *bar_functions[BAR_BUTTONS];
+static Cfg_Function *view_function;
 
 void linux_trash_view_init(void)
 {
 	bar_functions[0] = new_default_function("TrashRestore", global_memory_pool);
 	bar_functions[1] = new_default_function("TrashEmpty", global_memory_pool);
+	view_function = new_default_function("TrashView", global_memory_pool);
 }
 
 // The lister shows buffer with the row of buttons: the view as a list of names
@@ -537,15 +603,6 @@ static Lister *view_source(FunctionHandle *handle, ULONG *side)
 	*side = (path->flags & LISTNF_DUAL_SIDE) ? path->dual_side + 1 : 0;
 	return path->lister;
 }
-
-// A selected item of the view: its name, the directory it was deleted from
-// and where it lies in files/ of its trash
-typedef struct
-{
-	struct MinNode node;
-	char *name, *origin;
-	char host[1];
-} ViewItem;
 
 // The selected items of the view of lister into list, on the memory of the
 // function; FALSE when out of memory
@@ -767,6 +824,72 @@ DOPUS_FUNC(function_trashempty)
 	if ((lister = view_source(handle, &side)))
 		linux_trash_view_read(handle, lister, side);
 	return 1;
+}
+
+/****************************** Changes of the trashes ******************************/
+
+// What the user has in the view of buffer into keep, on the memory of the
+// function; FALSE when out of memory
+static BOOL view_keep(FunctionHandle *handle, DirBuffer *buffer, ViewKeep *keep)
+{
+	DirEntry *entry;
+	const char *host;
+
+	NewList((struct List *)&keep->items);
+	keep->top = 0;
+	if (!view_selected(handle, buffer, &keep->items))
+		return FALSE;
+	buffer_lock(buffer, FALSE);
+	keep->offset = buffer->buf_VertOffset;
+	if ((entry = lister_entry_at_line(buffer, buffer->buf_VertOffset, 0, 0)) &&
+		(host = (const char *)GetTagData(DE_LinuxTrash, 0, entry->de_Tags)) &&
+		(keep->top = AllocMemH(handle->memory, strlen(host) + 1)))
+		strcpy(keep->top, host);
+	buffer_unlock(buffer);
+	return TRUE;
+}
+
+// TrashView: the Trash view of the source read again for a change of the
+// trashes (linux_trash_view_reread()), with what the user had in it
+DOPUS_FUNC(function_trashview)
+{
+	DirBuffer *buffer;
+	ViewKeep keep;
+	Lister *lister;
+	ULONG side = 0;
+
+	(void)command;
+	(void)args;
+	(void)instruction;
+	if (!(lister = view_source(handle, &side)))
+		return 1;
+	buffer = function_path_buffer(function_path_current(&handle->source_paths));
+	view_read(handle, lister, side, view_keep(handle, buffer, &keep) ? &keep : 0);
+	return 1;
+}
+
+void linux_trash_view_poll(void)
+{
+	static unsigned seen;
+	unsigned changes = trashhost_watch_changes();
+
+	if (changes != seen)
+	{
+		seen = changes;
+		IPC_ListCommand(&GUI->lister_list, LISTER_TRASH_CHANGED, 0, 0, FALSE);
+	}
+}
+
+BOOL linux_trash_view_reread(Lister *lister)
+{
+	BOOL read = FALSE;
+
+	// The panel that shows the view, loaded for the launch
+	if (view_function && lister->special_buffer && (lister->special_buffer->more_flags & DWF_TRASH) &&
+		lister_dual_view_buffer(lister, lister->special_buffer))
+		read = function_launch_quick(FUNCTION_RUN_FUNCTION, view_function, lister);
+	lister_dual_active_side(lister);
+	return read;
 }
 
 /****************************** The mode of the view ******************************/

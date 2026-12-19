@@ -13,7 +13,10 @@
 # (the home directory first), each sorted on its own, the rows of the
 # sections never selected; its buttons restore the selected items and empty
 # each trash, and Delete there removes the selected items for good after a
-# question. The Trash of the desktop is an icon with the full or empty
+# question. An open view follows the trashes: Empty Trash of the desktop
+# empties it, an item deleted again after its restore comes back into it
+# and the selected items stay selected.
+# The Trash of the desktop is an icon with the full or empty
 # image of the icon theme; it takes dropped files and empties each trash;
 # items older than the age of the Environment go. While the file
 # system has less than 20% free, the thread of the Trash may empty it at
@@ -122,6 +125,11 @@ trash_rows() {
 row_of() { grep -n -- "$1" "$TEST_WORK/lp.out" | sed -n "${2:-1}p" | cut -d: -f1; }
 # first_row: the line of the first row of the list
 first_row() { grep -n -m 1 . "$TEST_WORK/lp.out" | cut -d: -f1; }
+# row_bg <n>: the background of the n-th row of the Trash view (0 the row of
+# its first section) on the last view_shot, its most frequent colour
+shot=$TEST_WORK/trash-view.xwd
+row_bg() { "$XWDLINES" "$shot" $((LIST_X + 100)) $((VIEW_ROW1 - 4 + $1 * ROW_STEP)) 60 "$ROW_STEP" hist | awk 'NR == 1 { print $1 }'; }
+view_shot() { wait_screen "$(scaled 10)" 1; xwd -root -silent > "$shot"; }
 
 # The device list has the place Trash: the Trash view, a section for the
 # trash in the home directory with the item Delete moved there
@@ -356,11 +364,7 @@ if trash_keeps; then
         name_title
 
         # Select All (the key "(" of the lister) selects the items, never the
-        # row of a section; a click on that row leaves it as it is. The
-        # background of a row: its most frequent colour
-        shot=$TEST_WORK/trash-view.xwd
-        row_bg() { "$XWDLINES" "$shot" $((LIST_X + 100)) $((VIEW_ROW1 - 4 + $1 * ROW_STEP)) 60 "$ROW_STEP" hist | awk 'NR == 1 { print $1 }'; }
-        view_shot() { wait_screen "$(scaled 10)" 1; xwd -root -silent > "$shot"; }
+        # row of a section; a click on that row leaves it as it is
         view_shot; plain=$(row_bg 0); item_plain=$(row_bg 1)
         activate_lister left; xd key parenleft; pause 1
         view_shot; header=$(row_bg 0); item=$(row_bg 1)
@@ -407,9 +411,13 @@ if trash_keeps; then
     # The menu of the icon: Open, Information (off), Snapshot, Unsnapshot,
     # Empty Trash, then the items of the file types of disks (Get sizes,
     # Find file...); Empty Trash is the fifth line of text, separators are
-    # lines of a pixel or two. Its question, then the empty image. The drop
-    # left the lister active: a click on the icon makes the desktop the
-    # window of the right button
+    # lines of a pixel or two. Its question, then the empty image. The left
+    # lister shows the Trash view meanwhile, with items, and is active: a
+    # click on the icon makes the desktop the window of the right button
+    empty_view() { trash_rows && [[ -z $(first_row) ]]; }
+    full_view=1
+    setpath left "Trash:" && wait_until "$(scaled 10)" showing left "Trash" && trash_rows &&
+        [[ -n $(first_row) ]] && full_view=0
     lines=0
     r=1
     if [[ -n $tx ]]; then
@@ -439,17 +447,21 @@ if trash_keeps; then
     fi
     step "Empty Trash of its menu asks, empties the Trash and the icon shows the empty image" $r \
         "($lines lines of text in the menu, $(ls -A "$TRASH/files" 2>/dev/null | wc -l) items left)"
+    r=1; ((full_view == 0)) && wait_until "$(scaled 10)" empty_view && r=0
+    step "the Trash view open meanwhile then shows no item" $r \
+        "($( ((full_view == 0)) || echo 'no items before; ')$(tr '\n' '|' < "$TEST_WORK/lp.out" 2>/dev/null | head -c 300))"
 
     # Restore Selected Items of the Trash view puts the selected items back
     # where they were deleted from, without their .trashinfo, and the view
     # shows them no more; with another file in the place of one it asks, and
     # Keep Both puts it back under a numbered name. The menu emptied the
-    # trashes: the view has the section of the home directory, back.txt and
-    # taken.txt
+    # trashes: the view has the section of the home directory, back.txt,
+    # taken.txt and tokeep.txt (for a later step, sorted last)
     rm -f "$T/back.txt" "$T/taken.2.txt"
     echo mine > "$T/taken.txt"
     plant_in "$TRASH" back.txt 1 "$T"
     plant_in "$TRASH" taken.txt 1 "$T"
+    plant_in "$TRASH" tokeep.txt 1 "$T"
     # restored <file> <its text> <item>: the file is back, the item gone
     restored() { [[ $(cat "$T/$1" 2>/dev/null) == "$2" && ! -e $TRASH/files/$3 && ! -e $TRASH/info/$3.trashinfo ]]; }
     not_in_view() { trash_rows && [[ -z $(row_of "^$1 ") ]]; }
@@ -470,6 +482,39 @@ if trash_keeps; then
         [[ $(cat "$T/taken.txt") == mine ]] && r=0
     step "another file in its place: a question, and Keep Both puts it back as taken.2.txt" $r \
         "($(ls "$T" | tr '\n' ' '))"
+
+    # The restored back.txt deleted again in a lister on the right (its
+    # first row): the Trash view, open on the left, shows it again, and
+    # tokeep.txt selected there before stays selected. First the view shows
+    # what Keep Both left: tokeep.txt alone
+    in_view() { trash_rows && [[ -n $(row_of "^$1 ") ]]; }
+    kept_alone() { in_view 'tokeep\.txt' && [[ -z $(row_of '^taken\.txt ') ]]; }
+    before=$(lister_ids)
+    r=1
+    keep=; back=
+    if wait_until "$(scaled 20)" kept_alone && click_row $((VIEW_ROW1 + ROW_STEP)) && right_lister &&
+        goto_dir right "$T"; then
+        read -r _ LX LY _ <<< "$(lister_window left)"
+        read -r _ RX RY _ <<< "$(lister_window right)"
+        xd mousemove $((LIST_X + RX - LX)) $((ROW1 + RY - LY)) click 1; pause 0.5
+        click "$BUTTON_DELETE"
+        answer_dialog p && wait_until "$(scaled 20)" trashed "$T/back.txt" &&
+            wait_until "$(scaled 10)" in_view 'back\.txt' && r=0
+    fi
+    step "the restored item deleted again in another lister: the open Trash view shows it again" $r \
+        "($(tr '\n' '|' < "$TEST_WORK/lp.out" 2>/dev/null | head -c 300))"
+    r=1
+    if [[ -n $(row_of '^tokeep\.txt ') && -n $(row_of '^back\.txt ') ]]; then
+        view_shot
+        keep=$(row_bg $(($(row_of '^tokeep\.txt ') - $(first_row))))
+        back=$(row_bg $(($(row_of '^back\.txt ') - $(first_row))))
+        [[ -n $keep && -n $back && $keep != "$back" ]] && r=0
+    fi
+    step "and keeps tokeep.txt selected there" $r "(tokeep.txt $keep, back.txt $back)"
+    rm -f "$TRASH/files/back.txt" "$TRASH/info/back.txt.trashinfo" "$TRASH/files/tokeep.txt" \
+        "$TRASH/info/tokeep.txt.trashinfo"
+    close_new_listers "$before"
+    wait_screen "$(scaled 10)" 1
 
     # Delete in the Trash view asks: Cancel keeps the selected item, Delete
     # removes it for good and the view shows it no more. A lister on the
@@ -517,7 +562,6 @@ if trash_keeps; then
     plant young 1
     [[ -z ${other:-} ]] || plant_in "$other" aa-other 3
     other_empty() { [[ -z ${other:-} || -z $(ls -A "$other/files" 2>/dev/null) ]]; }
-    empty_view() { trash_rows && [[ -z $(first_row) ]]; }
     r=1
     if setpath left "Trash:" && wait_until "$(scaled 10)" showing left "Trash"; then
         bar_button 1

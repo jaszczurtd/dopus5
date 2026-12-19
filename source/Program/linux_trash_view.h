@@ -61,8 +61,22 @@ BOOL linux_trash_view_bar_stale(Lister *lister);
 void linux_trash_view_bar_show(Lister *lister);
 BOOL linux_trash_view_bar_click(Lister *lister, UWORD code, WORD x, WORD y, BOOL run);
 
-// The commands of the buttons, made once at the start (main.c)
+// The commands of the buttons and of the read of the view, made once at the
+// start (main.c)
 void linux_trash_view_init(void);
+
+// The trashes changed since the last call (trashhost_watch_changes(): a
+// Delete into the Trash, Empty Trash of the desktop, items gone for their
+// age): each lister hears it (LISTER_TRASH_CHANGED). Called from the task of
+// the session every 2 s
+void linux_trash_view_poll(void);
+
+// For that change: a lister that shows the Trash view in a panel reads it
+// again there (the private command TrashView), with the items selected and
+// the item at the top row as they were; FALSE when it shows none or the
+// read did not start. Called from the LISTER PROCESS when no read of its
+// own runs; a function that holds the lister keeps it until it ends
+BOOL linux_trash_view_reread(Lister *lister);
 
 // The lister active last, kept when a button bank or a menu takes the
 // activation (GUI->current_lister goes then): Delete from a bank still

@@ -429,7 +429,12 @@ wakes her again and `quit` closes the console.
   a path into the `files` directory of a Trash (such as `Trash:`) open it.
   Each Trash that holds items has a section, headed by a row with its disk
   and the number of its items: the home directory first, then the disks,
-  then the network shares as Linux Opus last looked into them. An item
+  then the network shares as Linux Opus last looked into them. An open
+  view follows the Trashes: a few seconds after Empty Trash, a Delete into
+  the Trash or a restore, from any lister or the desktop, it shows them
+  again and keeps the selected items and the scroll position. A change by
+  another program shows after the next look into the Trashes, after a
+  Delete and every five minutes. An item
   shows the name it had, its size (of a directory, its whole tree), when it
   was deleted and, in the Comment field, the directory it was deleted from.
   A click on a field title sorts each section on its own; the rows of the

@@ -215,4 +215,12 @@ int trashhost_watch_used(int kinds, TrashUsed *used, int max);
    first); they check each trash at once when they run */
 void trashhost_watch_max_age(long seconds);
 
+/* A count of the changes of the trashes the threads made or saw, raised
+   when each change is done: after a pass after trashhost_watch_kick() or
+   trashhost_watch_empty(), a pass that removed items, and a look that
+   found another list of trashes with items or other numbers of items (also
+   the changes of other programs, at the next look). The Trash views read
+   the trashes again when it changes. */
+unsigned trashhost_watch_changes(void);
+
 #endif

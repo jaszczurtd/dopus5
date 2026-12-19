@@ -1275,16 +1275,17 @@ static WatchThread *watch_threads[2];						  // under watch_lock: local, remote
 static TrashUsed *watch_used[2];							  // under watch_lock: what each one saw
 static int watch_used_count[2];								  // under watch_lock
 static long watch_max_age;									  // __atomic: set from the tasks of DOpus
+static unsigned watch_changes;								  // __atomic: read by the tasks of DOpus
 
 typedef struct
 {
-	int kicked, empty;
+	int kicked, empty, removed;
 	const WatchThread *thread;
 } WatchPass;
 
 static void keep_free(const char *trash, void *data)
 {
-	const WatchPass *pass = data;
+	WatchPass *pass = data;
 	int removed;
 
 	if (pass->empty)
@@ -1294,17 +1295,33 @@ static void keep_free(const char *trash, void *data)
 		removed = trashhost_expire(trash, time(NULL), __atomic_load_n(&watch_max_age, __ATOMIC_RELAXED));
 		removed += trashhost_purge(trash, pass->thread->min_free, NULL, NULL);
 	}
+	pass->removed += removed;
 	if (pass->kicked || removed)
 		trashhost_update_sizes(trash);
 }
 
+/* Two lists of trashes with items differ: other trashes, other numbers of
+   items */
+static int used_differ(const TrashUsed *a, int a_count, const TrashUsed *b, int b_count)
+{
+	int i;
+
+	if (a_count != b_count || (a_count && (!a || !b)))
+		return 1;
+	for (i = 0; i < a_count && i < WATCH_USED_MAX; i++)
+		if (a[i].items != b[i].items || strcmp(a[i].files, b[i].files))
+			return 1;
+	return 0;
+}
+
 /* A thread: the list of its trashes with items for DOpus, which does not
-   look into them itself */
-static void watch_publish(const WatchThread *thread)
+   look into them itself. Returns whether it differs from the list before */
+static int watch_publish(const WatchThread *thread)
 {
 	TrashUsed *used = malloc(sizeof(TrashUsed) * WATCH_USED_MAX), *old;
 	int count = used ? trashhost_used(thread->mounts, thread->kinds, used, WATCH_USED_MAX) : 0;
 	int slot = thread->kinds == TRASH_REMOTE;  // as in watch_threads[]
+	int differ = 0;
 
 	pthread_mutex_lock(&watch_lock);
 	if (thread->stopping)
@@ -1312,11 +1329,18 @@ static void watch_publish(const WatchThread *thread)
 	else
 	{
 		old = watch_used[slot];
+		differ = used_differ(old, watch_used_count[slot], used, count);
 		watch_used[slot] = used;
 		watch_used_count[slot] = count;
 	}
 	pthread_mutex_unlock(&watch_lock);
 	free(old);
+	return differ;
+}
+
+unsigned trashhost_watch_changes(void)
+{
+	return __atomic_load_n(&watch_changes, __ATOMIC_ACQUIRE);
 }
 
 int trashhost_watch_used(int kinds, TrashUsed *used, int max)
@@ -1361,7 +1385,7 @@ static void watch_free(WatchThread *thread)
 static void *watch_main(void *arg)
 {
 	WatchThread *thread = arg;
-	WatchPass pass = {1, 0, thread};
+	WatchPass pass = {.kicked = 1, .thread = thread};
 	unsigned delay = thread->first;	 // until the first pass; 0 after it
 
 	// Big trees and slow shares take no time from the tasks of DOpus
@@ -1370,11 +1394,19 @@ static void *watch_main(void *arg)
 	while (!thread->stopping)
 	{
 		struct timespec until;
+		int changed;
 
 		pthread_mutex_unlock(&watch_lock);
+		pass.removed = 0;
 		if (!delay)
 			trashhost_each(thread->mounts, thread->kinds, keep_free, &pass);
-		watch_publish(thread);
+		changed = watch_publish(thread);
+
+		// A change of the trashes, once it is done: a pass after a kick
+		// (items moved in, restored or removed by DOpus, Empty Trash),
+		// items that went, another list (also from other programs)
+		if (changed || (!delay && (pass.kicked || pass.removed)))
+			__atomic_add_fetch(&watch_changes, 1, __ATOMIC_RELEASE);
 		pthread_mutex_lock(&watch_lock);
 
 		clock_gettime(CLOCK_MONOTONIC, &until);

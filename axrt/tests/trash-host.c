@@ -798,6 +798,70 @@ static void watch(TrashPlace *place)
 	trashhost_watch_max_age(0);
 }
 
+/* The count of the changes of the trashes, for which the Trash views read
+   them again: from changes_from */
+static unsigned changes_from;
+
+static int changes_counted(void)
+{
+	return trashhost_watch_changes() != changes_from;
+}
+
+/* A pass after a kick counts once it is done, also when the trashes hold
+   the same items as before (Restore, then Delete again); a look that finds
+   another number of items counts (another program); a look at the same
+   trashes counts nothing */
+static void changes(TrashPlace *place)
+{
+	char fifo[PATH_MAX + 64], where[PATH_MAX];
+	int fd;
+
+	write_path(at("no-mounts"), "");
+	write_path(at("src/kept"), "kept");
+	trash("src/kept", place, 0);
+	changes_from = trashhost_watch_changes();
+	check(!trashhost_watch_start(0.0, 3600, 0, at("no-mounts")) && wait_for(changes_counted, 10),
+		  "the first pass of the threads counts a change");
+	usleep(500000);
+	check(!trashhost_restore(place->dir, "kept", 0, where, sizeof(where)) && !trash("src/kept", place, 0),
+		  "an item restored and deleted again: the same items");
+	changes_from = trashhost_watch_changes();
+	trashhost_watch_kick();
+	check(wait_for(changes_counted, 10), "the pass after the kick counts a change");
+	trashhost_watch_stop();
+
+	// A look every second
+	check(!trashhost_watch_start(0.0, 1, 0, at("no-mounts")), "the threads start, a look every second");
+	sleep(1);
+	changes_from = trashhost_watch_changes();
+	sleep(2);
+	check(!changes_counted(), "looks at the same trashes count no change");
+	write_path(at("src/other"), "other");
+	trash("src/other", place, 0);
+	check(wait_for(changes_counted, 5), "an item another program moved in counts at the next look");
+	trashhost_watch_stop();
+
+	// A pass that waits for a .trashinfo (a FIFO; the age makes the pass
+	// read each one) counts once it is done, not at the kick
+	fits(snprintf(fifo, sizeof(fifo), "%s", at("data/Trash/info/held.trashinfo")), sizeof(fifo));
+	check(!mkfifo(fifo, 0600), "a FIFO holds the pass of the local trash");
+	trashhost_watch_max_age(30 * DAY);
+	check(!trashhost_watch_start(0.0, 3600, 3600, at("no-mounts")),
+		  "the threads start, their first pass an hour later");
+	sleep(1);
+	trashhost_watch_kick();
+	sleep(1);
+	changes_from = trashhost_watch_changes();
+	sleep(1);
+	check(!changes_counted(), "a pass held by a .trashinfo counts nothing yet");
+	if ((fd = open(fifo, O_WRONLY | O_NONBLOCK)) >= 0)
+		close(fd);
+	check(wait_for(changes_counted, 10), "and counts the change once it is done");
+	trashhost_watch_stop();
+	unlink(fifo);
+	trashhost_watch_max_age(0);
+}
+
 /* Empty Trash: every item, the orphans of files/ and info/; an item that
    cannot go keeps its .trashinfo */
 static void empty(void)
@@ -1311,6 +1375,7 @@ int main(void)
 	expire();
 	each();
 	watch(place);
+	changes(place);
 	empty();
 	desktop_icon();
 	is_files();

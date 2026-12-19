@@ -32,6 +32,7 @@ modify it under the terms of the AROS Public License version 1.1.
 #include "linux_mime_host.h"
 #include "linux_thumbnail_host.h"
 #include "linux_trash.h"
+#include "linux_trash_view.h"
 #include "linux_filechooser.h"
 #include "../Library/linux_window_host.h"
 #include <dopus/linux_filechooser.h>
@@ -134,6 +135,9 @@ static void session_proc(void)
 				// network share found or gone: its icon
 				if (linux_trash_changed() | sharehost_icons_changed())
 					IPC_Command(&main_ipc, MAINCMD_REFRESH_DRIVES, 0, 0, 0, 0);
+
+				// The trashes changed: the Trash views read them again
+				linux_trash_view_poll();
 				until_settings = 2000;
 			}
 			interval = thumbhost_poll(&redraw);

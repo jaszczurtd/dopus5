@@ -219,8 +219,9 @@ enum {
 	LISTER_DUAL,					// Toggle dual lister mode
 #ifdef DOPUS_AXRT
 	LISTER_THUMBNAILS,
-	LISTER_SPRING_OPEN,	 // A drag rests over a folder: open it
-	LISTER_SHOW_TRASH,	 // Show the Trash view (linux_trash_view.c) in panel flags
+	LISTER_SPRING_OPEN,	   // A drag rests over a folder: open it
+	LISTER_SHOW_TRASH,	   // Show the Trash view (linux_trash_view.c) in panel flags
+	LISTER_TRASH_CHANGED,  // The trashes changed: the Trash view reads them again
 #endif
 };
 
@@ -577,6 +578,9 @@ typedef struct ListerWindow
 	// down, -1 for none
 	GUI_Element trash_area;
 	short trash_press;
+	// The trashes changed: the Trash view reads them again once the lister
+	// is free (LISTER_TRASH_CHANGED)
+	BOOL trash_due;
 #endif
 } Lister;
 

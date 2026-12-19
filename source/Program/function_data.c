@@ -310,6 +310,17 @@ CommandList commandlist_internal[] = {
 	 {function_trashempty},
 	 0,
 	 0},
+
+	// TrashView (private): the Trash view read again when the trashes
+	// changed, keeping its selection (linux_trash_view.c)
+	{{0, 0},
+	 FUNC_TRASHVIEW,
+	 "TrashView",
+	 0,
+	 FUNCF_WANT_SOURCE | FUNCF_SINGLE_SOURCE | FUNCF_SPECIAL_OK | FUNCF_PRIVATE,
+	 {function_trashview},
+	 0,
+	 0},
 #endif
 
 	{{0, 0},
