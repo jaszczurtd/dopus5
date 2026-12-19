@@ -64,6 +64,17 @@ BOOL linux_trash_view_bar_click(Lister *lister, UWORD code, WORD x, WORD y, BOOL
 // The commands of the buttons, made once at the start (main.c)
 void linux_trash_view_init(void);
 
+// The lister active last, kept when a button bank or a menu takes the
+// activation (GUI->current_lister goes then): Delete from a bank still
+// finds the Trash view the user worked in (function_special_source()).
+// linux_trash_view_lister_active() when a lister becomes active (its
+// process), linux_trash_view_lister_gone() when it closes, before it is
+// freed; linux_trash_view_last_lister() under the lock of the lister list,
+// NULL when that lister is iconified or shrunk to its title bar
+void linux_trash_view_lister_active(Lister *lister);
+void linux_trash_view_lister_gone(Lister *lister);
+Lister *linux_trash_view_last_lister(void);
+
 // The mode of the Trash view: a list of names unless the user chose icons
 // in a Trash view (ENVLF_LINUX_TRASH_ICONS of the Environment, saved with
 // it). linux_trash_view_mode_open() gives a new lister of the Trash of the

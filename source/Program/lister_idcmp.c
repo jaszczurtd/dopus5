@@ -885,7 +885,12 @@ void lister_process_msg(Lister *lister, struct IntuiMessage *msg)
 
 		// Set pointer to current lister only if not minimized to titlebar
 		if (!(lister->more_flags & LISTERF_TITLEBARRED))
+		{
 			GUI->current_lister = lister;
+#ifdef DOPUS_AXRT
+			linux_trash_view_lister_active(lister);
+#endif
+		}
 
 		/*
 					// Is lister busy, and do we have a known locker?

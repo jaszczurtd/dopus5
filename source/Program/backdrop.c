@@ -350,6 +350,56 @@ static struct DiskObject *backdrop_linux_volume_icon(BackdropObject *object, str
 
 	return named_icon_apply(icon, names, count);
 }
+
+// A network share of the desktop: its own icon from the copy of its
+// Disk.info that a thread made in the cache, else the image of the icon
+// theme. Nothing on the share is read, which every file of DOpus would wait
+// for. FALSE for any other object
+static BOOL backdrop_linux_share_icon(BackdropObject *object)
+{
+	char *copy;
+	ULONG share;
+
+	if (object->type != BDO_DISK)
+		return FALSE;
+	copy = AllocVec(DOPUS_PATH_SIZE, MEMF_ANY);
+	share = places_medium_icon(object->device_name, TRUE, copy, copy ? DOPUS_PATH_SIZE : 0);
+	// The answer the icon shows, which backdrop_get_devices() compares
+	if (!object->icon)
+		object->linux_share = share;
+	if (share != PLACES_ICON_LOCAL && !object->icon)
+	{
+		if (share >= PLACES_ICON_OWN && copy && copy[0] && (object->icon = GetCachedDiskObject(copy, 0)))
+		{
+			object->icon->do_Type = WBDISK;
+			object->flags &= ~BDOF_FAKE_ICON;
+		}
+		else if ((object->icon = GetCachedDefDiskObject(WBDISK)))
+		{
+			object->flags |= BDOF_FAKE_ICON;
+			object->icon = backdrop_linux_volume_icon(object, object->icon);
+		}
+	}
+	FreeVec(copy);
+	return share != PLACES_ICON_LOCAL;
+}
+
+// The Trash of the desktop (the image of the icon theme, full or empty) and
+// a network share (backdrop_linux_share_icon()); FALSE for any other object
+static BOOL backdrop_linux_special_icon(BackdropObject *object)
+{
+	static const char *const full[] = {"user-trash-full", "user-trash"};
+	BOOL is_full = (object->linux_trash == LINUX_TRASH_FULL);
+
+	if (!object->linux_trash)
+		return backdrop_linux_share_icon(object);
+	if (!object->icon && (object->icon = GetCachedDefDiskObject(WBDISK)))
+	{
+		object->icon = named_icon_apply(object->icon, is_full ? full : full + 1, is_full ? 2 : 1);
+		object->flags |= BDOF_FAKE_ICON;
+	}
+	return TRUE;
+}
 #endif
 
 void backdrop_get_icon(BackdropInfo *info, BackdropObject *object, short flags)
@@ -400,18 +450,11 @@ void backdrop_get_icon(BackdropInfo *info, BackdropObject *object, short flags)
 		}
 #ifdef DOPUS_AXRT
 
-		// The Trash of the desktop: the image of the icon theme, full or empty
-		else if (object->linux_trash)
+		// The Trash of the desktop and a network share: their own icons,
+		// nothing read on a share
+		else if (backdrop_linux_special_icon(object))
 		{
-			static const char *const full[] = {"user-trash-full", "user-trash"};
-
-			if (!object->icon && (object->icon = GetCachedDefDiskObject(WBDISK)))
-			{
-				object->icon = named_icon_apply(object->icon,
-												(object->linux_trash == LINUX_TRASH_FULL) ? full : full + 1,
-												(object->linux_trash == LINUX_TRASH_FULL) ? 2 : 1);
-				object->flags |= BDOF_FAKE_ICON;
-			}
+			// The icon is there
 		}
 #endif
 

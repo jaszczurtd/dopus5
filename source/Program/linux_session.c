@@ -26,6 +26,7 @@ modify it under the terms of the AROS Public License version 1.1.
 
 #include "dopus.h"
 #include "linux_places.h"
+#include "linux_share_host.h"
 #include "linux_session.h"
 #include "linux_session_host.h"
 #include "linux_mime_host.h"
@@ -129,8 +130,9 @@ static void session_proc(void)
 					thumbhost_invalidate();
 
 				// The Trash of the desktop filled or emptied (Delete, Empty
-				// Trash, other programs): its other image
-				if (linux_trash_changed())
+				// Trash, other programs): its other image; a Disk.info of a
+				// network share found or gone: its icon
+				if (linux_trash_changed() | sharehost_icons_changed())
 					IPC_Command(&main_ipc, MAINCMD_REFRESH_DRIVES, 0, 0, 0, 0);
 				until_settings = 2000;
 			}

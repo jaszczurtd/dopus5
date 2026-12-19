@@ -78,9 +78,22 @@ short places_names(char names[][PLACES_NAME_LEN], short max);
 
 // The kind of drive of a volume of the desktop (device_name: its name with
 // the colon): PLACESHOST_USB, _OPTICAL or _REMOVABLE (linux_places_host.h)
-// for a medium (by its device in /sys/block), PLACESHOST_DISK for the rest
-// (ROOT:, RAM Disk:)
+// for a medium (by its device in /sys/block when it was mounted),
+// PLACESHOST_DISK for the rest (ROOT:, RAM Disk:). Nothing on the medium is
+// read
 short places_media_kind(const char *device_name);
+
+	// The icon of a volume of the desktop (device_name with the colon):
+	// PLACES_ICON_LOCAL for all but a network share, which shows the image of
+	// the icon theme (PLACES_ICON_THEME) unless a thread found a Disk.info at
+	// its top: then PLACES_ICON_OWN or more, another number for each new copy
+	// of it in the cache of DOpus, with icon (len bytes, may be NULL) the path
+	// of the copy without its .info. With look, the thread looks at the share
+	// again (sharehost_icon()). Nothing on the share is read here
+	#define PLACES_ICON_LOCAL 0
+	#define PLACES_ICON_THEME 1
+	#define PLACES_ICON_OWN 2
+ULONG places_medium_icon(const char *device_name, BOOL look, char *icon, size_t len);
 
 // Is this entry of the DOS list (type LDF_DEVICES, LDF_VOLUMES or
 // LDF_ASSIGNS; name without the colon) shown in the device list?

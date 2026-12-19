@@ -83,7 +83,9 @@ failing GUI step leaves a screenshot in `logs/shots`.
   (`select-host.c`), the places of GTK bookmarks, GVfs and Recent
   (`places-desktop-host.c`), the Trash, the free space it keeps, the age of
   the files it keeps, the trashes that hold items, the trashes of network
-  shares, which only the thread looks into, and Empty Trash (`trash-host.c`),
+  shares, which only the thread looks into, Empty Trash and Delete in the
+  Trash view (`trash-host.c`), the icons of network shares, copied by a
+  thread (`share-host.c`),
   directories and commands from other programs and FileManager1
   (`remote-host.c`), checksums (`checksum-host.c`) and the
   speed, time left and total size of the progress window
@@ -145,7 +147,7 @@ and add the test that precedes the one you check.
 | `hidden` | hidden files and their opacity, Ctrl+H and `Set HIDDEN` |
 | `select` | Select by size and kind, Today, Yesterday and Tomorrow in the date column, Back and Forward of a lister |
 | `checksum` | the Checksums window: the sums, Compare and Copy |
-| `trash` | Delete into the Trash, its `.trashinfo`, `RAM Disk:` and the option for permanent deletes, the Trash in the device list, the Trash icon on the desktop (empty and full image, open, drop, Empty Trash), the Trash view (a list of names, View As Icon kept for the next view, sections per disk sorted on their own, Select All, Restore Selected Items with Keep Both, the Empty Trash button) and the age limit of the Environment. The steps with two sections need a Trash of the user at the top of another mount, made by the administrator (such as `/.Trash-<uid>` with mode 0700), and are skipped without it |
+| `trash` | Delete into the Trash, its `.trashinfo`, `RAM Disk:` and the option for permanent deletes, the Trash in the device list, the Trash icon on the desktop (empty and full image, open, drop, Empty Trash), the Trash view (a list of names, View As Icon kept for the next view, sections per disk sorted on their own, Select All, Restore Selected Items with Keep Both, Delete of the selected items after a question while another lister is the source, and of that lister's file once it is active, the Empty Trash button) and the age limit of the Environment. The steps with two sections need a Trash of the user at the top of another mount, made by the administrator (such as `/.Trash-<uid>` with mode 0700), and are skipped without it |
 | `remote` | directories, files and commands from `run-dopus` and `gio launch`, Open directories of other programs, FileManager1 |
 | `sort` | directories kept A to Z while the files sort by date, also after a reread, a new entry and in the List Format editor |
 | `colours` | colours of files: set and cleared on one and several files, after a reread, a restart, Rename, Move and Delete, in a second lister and from the pop-up menu |

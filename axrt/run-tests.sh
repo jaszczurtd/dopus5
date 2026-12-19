@@ -1065,6 +1065,10 @@ if want probes; then
     # the Trash of the desktop and the free share it keeps
     host_probe trash-host "$repo/source/Program/linux_trash_host.c" -lpthread
 
+    # the icons of network shares on the desktop: a thread copies their
+    # Disk.info into the cache, so no task of DOpus waits for a share
+    host_probe share-host "$repo/source/Program/linux_share_host.c" "$repo/source/Program/linux_icon_temp.c" -lpthread
+
     # folders and commands from other programs (dopus-dialog --send) and
     # Linux Opus as the program for folders
     host_probe remote-host "$repo/source/Library/linux_remote_host.c" "$repo/source/Library/linux_autostart_host.c"

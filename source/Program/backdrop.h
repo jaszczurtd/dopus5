@@ -70,6 +70,7 @@ typedef struct _BackdropObject
 	struct DiskObject *thumbnail_source;
 	struct DesktopSidecar *sidecar;
 	UBYTE linux_trash;	// The Trash of the desktop: LINUX_TRASH_EMPTY or _FULL
+	ULONG linux_share;	// The icon of a network share: places_medium_icon()
 #endif
 } BackdropObject;
 

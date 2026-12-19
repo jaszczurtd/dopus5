@@ -362,6 +362,32 @@ void linux_trash_view_open(Lister *lister, DirEntry *entry, UWORD qual)
 // Restore Selected Items, Empty Trash
 #define BAR_BUTTONS 2
 
+// The lister active last (linux_trash_view_lister_active())
+static Lister *view_last_lister;
+
+void linux_trash_view_lister_active(Lister *lister)
+{
+	DOPUS_ATOMIC_STORE(view_last_lister, lister);
+}
+
+void linux_trash_view_lister_gone(Lister *lister)
+{
+	Forbid();
+	DOPUS_ATOMIC_CLEAR_IF(view_last_lister, lister);
+	Permit();
+}
+
+Lister *linux_trash_view_last_lister(void)
+{
+	Lister *lister = DOPUS_ATOMIC_LOAD(view_last_lister);
+
+	// Not one hidden as an icon or shrunk to its title bar since
+	if (lister && ((DOPUS_ATOMIC_LOAD(lister->flags) & LISTERF_ICONIFIED) ||
+				   (DOPUS_ATOMIC_LOAD(lister->more_flags) & LISTERF_TITLEBARRED)))
+		return 0;
+	return lister;
+}
+
 // The commands of the buttons (linux_trash_view_init())
 static Cfg_Function *bar_functions[BAR_BUTTONS];
 
@@ -512,21 +538,21 @@ static Lister *view_source(FunctionHandle *handle, ULONG *side)
 	return path->lister;
 }
 
-// A selected item to restore: its name, the directory it was deleted from
+// A selected item of the view: its name, the directory it was deleted from
 // and where it lies in files/ of its trash
 typedef struct
 {
 	struct MinNode node;
 	char *name, *origin;
 	char host[1];
-} RestoreItem;
+} ViewItem;
 
 // The selected items of the view of lister into list, on the memory of the
 // function; FALSE when out of memory
 static BOOL view_selected(FunctionHandle *handle, DirBuffer *buffer, struct MinList *list)
 {
 	DirEntry *entry;
-	RestoreItem *item;
+	ViewItem *item;
 	const char *host, *origin;
 	BOOL ok = TRUE;
 
@@ -538,9 +564,8 @@ static BOOL view_selected(FunctionHandle *handle, DirBuffer *buffer, struct MinL
 			continue;
 		if (!(origin = (const char *)GetTagData(DE_Comment, 0, entry->de_Tags)))
 			origin = "";
-		if (!(item =
-				  AllocMemH(handle->memory,
-							sizeof(RestoreItem) + strlen(host) + strlen(entry->de_Node.dn_Name) + strlen(origin) + 2)))
+		if (!(item = AllocMemH(handle->memory,
+							   sizeof(ViewItem) + strlen(host) + strlen(entry->de_Node.dn_Name) + strlen(origin) + 2)))
 		{
 			ok = FALSE;
 			break;
@@ -558,7 +583,7 @@ static BOOL view_selected(FunctionHandle *handle, DirBuffer *buffer, struct MinL
 
 // The question when another file has the place of item: 1 Keep Both, 2
 // Skip, 0 Cancel (also without memory for its text)
-static short view_taken(FunctionHandle *handle, RestoreItem *item)
+static short view_taken(FunctionHandle *handle, ViewItem *item)
 {
 	const char *format = GetString(&locale, MSG_LINUX_TRASH_TAKEN);
 	char *text;
@@ -578,24 +603,34 @@ static short view_taken(FunctionHandle *handle, RestoreItem *item)
 	return ret;
 }
 
-// One item back where it was deleted from (trash: DOPUS_PATH_SIZE for the
-// trash it lies in); 1 done or skipped, -1 to stop
-static short view_restore(FunctionHandle *handle, RestoreItem *item, char *trash)
+// The trash item lies in, <trash>/files/<name>, into trash
+// (DOPUS_PATH_SIZE), and its name there; NULL for another path
+static const char *view_item_trash(const ViewItem *item, char *trash)
 {
 	const char *name = strrchr(item->host, '/');
 	size_t dir = name ? (size_t)(name - item->host) : 0;
+
+	if (dir < 6 || strncmp(name - 6, "/files", 6) || dir - 6 >= DOPUS_PATH_SIZE)
+		return 0;
+	memcpy(trash, item->host, dir - 6);
+	trash[dir - 6] = 0;
+	return name + 1;
+}
+
+// One item back where it was deleted from (trash: DOPUS_PATH_SIZE for the
+// trash it lies in); 1 done or skipped, -1 to stop
+static short view_restore(FunctionHandle *handle, ViewItem *item, char *trash)
+{
+	const char *name = view_item_trash(item, trash);
 	int flags = 0, err, fault;
 	short ret;
 
-	// <trash>/files/<name>
-	if (dir < 6 || strncmp(name - 6, "/files", 6) || dir - 6 >= DOPUS_PATH_SIZE)
+	if (!name)
 		return 1;
-	memcpy(trash, item->host, dir - 6);
-	trash[dir - 6] = 0;
 	for (;;)
 	{
 		// Back, or gone already (the view shows it no more)
-		err = trashhost_restore(trash, name + 1, flags, 0, 0);
+		err = trashhost_restore(trash, name, flags, 0, 0);
 		if ((fault = trashhost_fault(err)) == TRASH_FAULT_NONE || fault == TRASH_FAULT_NOT_FOUND)
 			return 1;
 
@@ -617,19 +652,36 @@ static short view_restore(FunctionHandle *handle, RestoreItem *item, char *trash
 	}
 }
 
-DOPUS_FUNC(function_trashrestore)
+// One item deleted for good (trash as for view_restore()); 1 done or
+// skipped, -1 to stop
+static short view_delete(FunctionHandle *handle, ViewItem *item, char *trash)
+{
+	const char *name = view_item_trash(item, trash);
+	int err;
+	short ret;
+
+	// Gone, or gone already
+	while (name && (err = trashhost_remove(trash, name)))
+		if ((ret = function_error(handle, item->name, MSG_DELETING, linux_host_error(err))) != 1)
+			return ret == -1 ? -1 : 1;
+	return 1;
+}
+
+// act() for each selected item of the Trash view of the source of handle,
+// until it stops or the function is aborted, then the view again; with
+// question (a string with the number of the items) when it gives Delete.
+// -1 when the source shows no Trash view, 0 out of memory, else 1
+static int view_items(FunctionHandle *handle, short (*act)(FunctionHandle *, ViewItem *, char *), int question)
 {
 	struct MinList items;
-	RestoreItem *item;
+	ViewItem *item;
 	Lister *lister;
 	ULONG side = 0;
+	long count = 0;
 	char *trash;
 
-	(void)command;
-	(void)args;
-	(void)instruction;
 	if (!(lister = view_source(handle, &side)))
-		return 1;
+		return -1;
 	NewList((struct List *)&items);
 	if (!(trash = AllocVec(DOPUS_PATH_SIZE, MEMF_ANY)) ||
 		!view_selected(handle, function_path_buffer(function_path_current(&handle->source_paths)), &items))
@@ -638,19 +690,44 @@ DOPUS_FUNC(function_trashrestore)
 		function_error_text(handle, ERROR_NO_FREE_STORE);
 		return 0;
 	}
-	for (item = (RestoreItem *)items.mlh_Head; item->node.mln_Succ; item = (RestoreItem *)item->node.mln_Succ)
-		if (view_restore(handle, item, trash) < 0 || function_check_abort(handle))
+	for (item = (ViewItem *)items.mlh_Head; item->node.mln_Succ; item = (ViewItem *)item->node.mln_Succ)
+		count++;
+	if (count && question)
+	{
+		lsprintf(trash, GetString(&locale, question), count);
+		if (!function_request(handle, trash, 0, GetString(&locale, MSG_DELETE), GetString(&locale, MSG_CANCEL), 0))
+			count = 0;
+	}
+	for (item = (ViewItem *)items.mlh_Head; count && item->node.mln_Succ; item = (ViewItem *)item->node.mln_Succ)
+		if (act(handle, item, trash) < 0 || function_check_abort(handle))
 			break;
 	FreeVec(trash);
 
 	// The threads look again (the sizes, the Trash of the desktop); the
-	// view without the items that went back
-	if (items.mlh_Head->mln_Succ)
+	// view without the items that went
+	if (count)
 	{
 		trashhost_watch_kick();
 		linux_trash_view_read(handle, lister, side);
 	}
 	return 1;
+}
+
+DOPUS_FUNC(function_trashrestore)
+{
+	(void)command;
+	(void)args;
+	(void)instruction;
+	return view_items(handle, view_restore, 0) != 0;
+}
+
+// Delete: in the Trash view its selected items for good, after a question,
+// else as anywhere else (function_delete())
+DOPUS_FUNC(function_delete_view)
+{
+	int view = view_items(handle, view_delete, MSG_LINUX_TRASH_DELETE);
+
+	return view >= 0 ? view : function_delete(command, handle, args, instruction);
 }
 
 DOPUS_FUNC(function_trashempty)

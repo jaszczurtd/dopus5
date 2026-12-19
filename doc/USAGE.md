@@ -169,6 +169,13 @@ directory, and its Volumes list shows the same places.
   Shift and a right-click on a selected disk icon does the same.
 - Places are non-binding assigns, so you can unmount a medium while DOpus
   runs.
+- A network share (SMB, NFS, SSHFS) on the desktop shows the image of the
+  icon theme at first. A background thread looks for a `Disk.info` at the
+  top of the share and copies it into `~/.cache/dopus5/shares`; the icon
+  then changes to that copy. The thread looks again whenever the desktop
+  takes the icon of the share again. DOpus itself never reads the share
+  for the desktop, so a slow or silent share delays neither the start nor
+  the other icons. A share also gets no icon from a file type.
 
 After those places the device list shows the GTK bookmarks that name a
 local directory, **Recent**, **Trash** once the Trash of the home directory
@@ -433,7 +440,12 @@ wakes her again and `quit` closes the console.
   back under a numbered name (`name.2.ext`), **Skip** and **Cancel**. An
   item on another file system than its place stays in the Trash with an
   error, without a copy. **Empty Trash** deletes the items of every Trash
-  of the user for good, after a question. The buttons run the commands
+  of the user for good, after a question. **Delete** (a bank button or the
+  `Delete` command) in the list of names deletes only the selected items of
+  the view for good, after a question; it leaves the files of the other
+  listers alone. A bank button finds the view that was active last,
+  although the click on the bank takes the activation from it; after a
+  click in another lister it acts there. The buttons run the commands
   `TrashRestore` and `TrashEmpty`, which a button of a bank can run too. A
   double-click opens a directory of the Trash where it lies (Parent returns
   to the view) and gives a file the action of its file type. The view opens

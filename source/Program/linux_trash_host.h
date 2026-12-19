@@ -172,6 +172,11 @@ int trashhost_items(const char *trash, void (*fn)(const TrashEntry *item, void *
    to. Returns 0 or an errno. */
 int trashhost_restore(const char *trash, const char *name, int flags, char *where, size_t len);
 
+/* Removes item name of trash for good: its file in files/ (a directory
+   with its tree) and its .trashinfo, which stays while the item does.
+   Returns 0 (also for an item that was gone) or an errno. */
+int trashhost_remove(const char *trash, const char *name);
+
 /* Removes every item of trash with its .trashinfo, and the .trashinfo
    files without an item; an item that cannot be removed keeps its
    .trashinfo. Returns the number of items removed. */

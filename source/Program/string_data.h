@@ -614,6 +614,7 @@ For more information on Directory Opus for Windows please see:
 	#define MSG_LINUX_TRASH_RESTORE 13633
 	#define MSG_LINUX_TRASH_RESTORING 13634
 	#define MSG_LINUX_TRASH_TAKEN 13635
+	#define MSG_LINUX_TRASH_DELETE 13636
 
 #endif /* CATCOMP_NUMBERS */
 
@@ -1195,6 +1196,7 @@ For more information on Directory Opus for Windows please see:
 	#define MSG_LINUX_TRASH_RESTORE_STR "Restore Selected Items"
 	#define MSG_LINUX_TRASH_RESTORING_STR "restoring from the Trash"
 	#define MSG_LINUX_TRASH_TAKEN_STR "'%s' cannot go back to\n%s:\nanother file there has its name."
+	#define MSG_LINUX_TRASH_DELETE_STR "Delete from the Trash for good:\n\nItems: %ld"
 
 #endif /* CATCOMP_STRINGS */
 
@@ -1771,6 +1773,7 @@ static const struct CatCompArrayType CatCompArray[] = {
 	{MSG_LINUX_TRASH_RESTORE, (STRPTR)MSG_LINUX_TRASH_RESTORE_STR},
 	{MSG_LINUX_TRASH_RESTORING, (STRPTR)MSG_LINUX_TRASH_RESTORING_STR},
 	{MSG_LINUX_TRASH_TAKEN, (STRPTR)MSG_LINUX_TRASH_TAKEN_STR},
+	{MSG_LINUX_TRASH_DELETE, (STRPTR)MSG_LINUX_TRASH_DELETE_STR},
 };
 
 #endif /* CATCOMP_ARRAY */
@@ -2901,7 +2904,9 @@ static const char CatCompBlock[] = {"\x00\x00\x00\x00\x00\x0C" MSG_ABORTED_STR
 									"\x00\x00"
 									"\x00\x00\x35\x42\x00\x1A" MSG_LINUX_TRASH_RESTORING_STR
 									"\x00\x00"
-									"\x00\x00\x35\x43\x00\x3C" MSG_LINUX_TRASH_TAKEN_STR "\x00"};
+									"\x00\x00\x35\x43\x00\x3C" MSG_LINUX_TRASH_TAKEN_STR
+									"\x00"
+									"\x00\x00\x35\x44\x00\x2C" MSG_LINUX_TRASH_DELETE_STR "\x00"};
 
 #endif /* CATCOMP_BLOCK */
 

@@ -138,10 +138,11 @@ CommandList commandlist_internal[] = {
 	 "Delete",
 	 MSG_FUNC_DESC_DELETE,
 	 FUNCF_NEED_ENTRIES | FUNCF_CAN_DO_ICONS | FUNCF_ASK_FILTER,
-	 {function_delete},
 #ifdef DOPUS_AXRT
+	 {function_delete_view},
 	 "NAME,QUIET/S,PERMANENT/S,TRASH/S",
 #else
+	 {function_delete},
 	 "NAME,QUIET/S",
 #endif
 	 "f0"},

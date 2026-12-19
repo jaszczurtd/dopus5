@@ -22,7 +22,9 @@
    directorysizes; it opens for the files/ of a trash of the user, known
    by the path alone. Restore puts an item back there (directories above it made
    again), never over a file (EEXIST, or a numbered name beside it), not
-   onto another file system (EXDEV), and removes its .trashinfo.
+   onto another file system (EXDEV), and removes its .trashinfo. Delete in
+   the view removes an item for good: its file (a directory with its tree)
+   and its .trashinfo; an item that is gone is no error.
    The top directories of other file systems come from tmpfs in a user and
    mount namespace of a child process. Prints "result: PASS" when every
    check passes. */
@@ -1055,6 +1057,42 @@ static void is_files(void)
 }
 
 /* The items of a trash for the view of the Trash, and putting them back */
+// Delete in the view of the Trash: items for good
+static void items_remove(TrashPlace *place)
+{
+	char got[64], *name = malloc(PATH_MAX + 2);
+	int err;
+
+	mkdir(at("src/rm"), 0755);
+	mkdir(at("src/rm/tree"), 0755);
+	mkdir(at("src/rm/tree/deep"), 0755);
+	write_path(at("src/rm/tree/deep/file"), "deep");
+	trash("src/rm/tree", place, NOW);
+	chmod(at("data/Trash/files/tree/deep"), 0555);
+	err = trashhost_remove(at("data/Trash"), "tree");
+	fits(snprintf(got, sizeof(got), "%d", err), sizeof(got));
+	check_got(!err && !path_exists(at("data/Trash/files/tree")) && !path_exists(at("data/Trash/info/tree.trashinfo")),
+			  "remove: a directory with its tree (a read-only directory in it too) and its .trashinfo",
+			  got);
+	err = trashhost_remove(at("data/Trash"), "no-path");
+	check(!err && !path_exists(at("data/Trash/files/no-path")) && !path_exists(at("data/Trash/info/no-path.trashinfo")),
+		  "remove: a file and its .trashinfo");
+	err = trashhost_remove(at("data/Trash"), "no-info");
+	check(!err && !path_exists(at("data/Trash/files/no-info")), "remove: a file without a .trashinfo");
+	err = trashhost_remove(at("data/Trash"), "gone");
+	fits(snprintf(got, sizeof(got), "%d", err), sizeof(got));
+	check_got(!err, "remove: an item that is gone is no error", got);
+	if (name)
+	{
+		memset(name, 'n', PATH_MAX);
+		name[PATH_MAX] = 0;
+		err = trashhost_remove(at("data/Trash"), name);
+		fits(snprintf(got, sizeof(got), "%d", err), sizeof(got));
+		check_got(err == ENAMETOOLONG, "remove: a path too long is ENAMETOOLONG, never a shorter path", got);
+	}
+	free(name);
+}
+
 static void items_restore(TrashPlace *place)
 {
 	SeenItems seen = {0};
@@ -1128,6 +1166,7 @@ static void items_restore(TrashPlace *place)
 	check_got(err == EINVAL && path_exists(at("data/Trash/files/no-path")),
 			  "a .trashinfo without a Path: EINVAL, the item stays",
 			  got);
+	items_remove(place);
 	trashhost_empty(at("data/Trash"));
 }
 

@@ -35,6 +35,7 @@ modify it under the terms of the AROS Public License version 1.1.
 #include <sys/syscall.h>
 #include <time.h>
 #include <unistd.h>
+#include "linux_places_host.h"
 #include "linux_trash_host.h"
 
 #define INFO_SUFFIX ".trashinfo"
@@ -656,18 +657,32 @@ static void free_items(TrashItem *items, int count)
 	free(items);
 }
 
-/* Removes the item name of trash, files/ and its .trashinfo: 1 when it is
-   gone */
-static int remove_item(const char *trash, const char *name)
+int trashhost_remove(const char *trash, const char *name)
 {
-	char path[PATH_MAX], info[PATH_MAX];
+	// On the heap: the tasks of DOpus have small stacks
+	char *path = malloc(PATH_MAX), *info = malloc(PATH_MAX);
+	struct stat st;
+	int err = ENOMEM;
 
 	// Never a shortened path: it could name another item
-	if (!fit(path, sizeof(path), "%s/files/%s", trash, name) ||
-		!fit(info, sizeof(info), "%s/info/%s" INFO_SUFFIX, trash, name) || !remove_tree(path))
-		return 0;
-	unlink(info);
-	return 1;
+	if (path && info)
+		err = (!fit(path, PATH_MAX, "%s/files/%s", trash, name) ||
+			   !fit(info, PATH_MAX, "%s/info/%s" INFO_SUFFIX, trash, name))
+				  ? ENAMETOOLONG
+				  : 0;
+	if (!err && !remove_tree(path))
+	{
+		// Left: the error of its own removal, after its tree
+		if (lstat(path, &st))
+			err = errno == ENOENT ? 0 : errno;
+		else if ((S_ISDIR(st.st_mode) ? rmdir(path) : unlink(path)) && errno != ENOENT)
+			err = errno;
+	}
+	if (!err)
+		unlink(info);
+	free(path);
+	free(info);
+	return err;
 }
 
 int trashhost_purge(const char *trash, double min_free, TrashFreeShare free_share, void *data)
@@ -685,7 +700,7 @@ int trashhost_purge(const char *trash, double min_free, TrashFreeShare free_shar
 	{
 		if (i && ((share = free_share(trash, data)) < 0 || share >= min_free))
 			break;
-		removed += remove_item(trash, items[i].name);
+		removed += !trashhost_remove(trash, items[i].name);
 	}
 	free_items(items, count);
 	return removed;
@@ -705,7 +720,7 @@ int trashhost_empty(const char *trash)
 	{
 		while ((entry = readdir(d)))
 			if (strcmp(entry->d_name, ".") && strcmp(entry->d_name, ".."))
-				removed += remove_item(trash, entry->d_name);
+				removed += !trashhost_remove(trash, entry->d_name);
 		closedir(d);
 	}
 
@@ -758,7 +773,7 @@ int trashhost_expire(const char *trash, time_t now, long max_age)
 			continue;
 		if (now - when < max_age)
 			break;
-		removed += remove_item(trash, items[i].name);
+		removed += !trashhost_remove(trash, items[i].name);
 	}
 	free_items(items, count);
 	return removed;
@@ -933,7 +948,7 @@ static int mount_kind(const char *line)
 {
 	if (!strncmp(line, "/dev/", 5))
 		return TRASH_LOCAL;
-	if (!strncmp(line, "//", 2) || memchr(line, ':', strcspn(line, " ")))
+	if (placeshost_remote_source(line, strcspn(line, " ")))
 		return TRASH_REMOTE;
 	return 0;
 }

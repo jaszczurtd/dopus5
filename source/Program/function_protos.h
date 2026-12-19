@@ -55,6 +55,7 @@ DOPUS_FUNC(function_filecolour);
 DOPUS_FUNC(function_checksum);
 DOPUS_FUNC(function_trashrestore);
 DOPUS_FUNC(function_trashempty);
+DOPUS_FUNC(function_delete_view);
 #endif
 DOPUS_FUNC(function_addicon);
 DOPUS_FUNC(function_search);

@@ -1860,3 +1860,6 @@ restoring from the Trash
 MSG_LINUX_TRASH_TAKEN (13635//)
 '%s' cannot go back to\n%s:\nanother file there has its name.
 ;
+MSG_LINUX_TRASH_DELETE (13636//)
+Delete from the Trash for good:\n\nItems: %ld
+;

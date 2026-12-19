@@ -40,6 +40,7 @@ modify it under the terms of the AROS Public License version 1.1.
 #include "linux_places_host.h"
 #include "linux_places_desktop_host.h"
 #include "linux_trash_host.h"
+#include "linux_share_host.h"
 #include "linux_launch.h"
 
 #define MAX_HOST_PORTS 8
@@ -47,12 +48,22 @@ modify it under the terms of the AROS Public License version 1.1.
 #define PLACE_PATH_LEN PLACES_PATH_LEN
 #define PLACES_MAX 512	// more come from a damaged environment
 
+// A medium: its mount point on the host, the kind of its drive
+// (PLACESHOST_*) and whether it is a network share
+typedef struct
+{
+	char host[PLACE_PATH_LEN];
+	short kind;
+	BOOL remote;
+} PlaceMedium;
+
 // A place to show: of the list, of the system or a medium
 typedef struct
 {
 	char name[PLACE_NAME_LEN];
 	char path[PLACE_PATH_LEN];
 	BOOL media;
+	PlaceMedium medium;
 } Place;
 
 // The places of one synchronisation in their order, allocated as they come
@@ -68,6 +79,7 @@ typedef struct
 {
 	char name[PLACE_NAME_LEN];
 	BOOL made, media, hidden;
+	PlaceMedium medium;
 } PlaceShown;
 
 enum { PLACE_FREE, PLACE_ASSIGN, PLACE_DEVICE };
@@ -100,33 +112,37 @@ void places_init(void)
 	}
 }
 
-// Add a place unless the name is wrong or an earlier one has it
-static void places_add(PlaceList *places, const char *name, const char *path, BOOL media)
+// Add a place unless the name is wrong or an earlier one has it: the new
+// place, else NULL
+static Place *places_add(PlaceList *places, const char *name, const char *path, BOOL media)
 {
+	Place *place;
 	short num;
 
 	if (!places_name_valid(name, strlen(name)) || !*path || strlen(path) >= PLACE_PATH_LEN)
-		return;
+		return 0;
 	for (num = 0; num < places->count; num++)
 		if (!stricmp(places->list[num].name, name))
-			return;
+			return 0;
 	if (places->count == places->size)
 	{
 		short size = places->size ? places->size * 2 : 16;
 		Place *list;
 
 		if (size > PLACES_MAX || !(list = AllocVec(sizeof(Place) * size, MEMF_ANY)))
-			return;
+			return 0;
 		if (places->count)
 			CopyMem(places->list, list, sizeof(Place) * places->count);
 		FreeVec(places->list);
 		places->list = list;
 		places->size = size;
 	}
-	strcpy(places->list[places->count].name, name);
-	strcpy(places->list[places->count].path, path);
-	places->list[places->count].media = media;
-	places->count++;
+	place = &places->list[places->count++];
+	strcpy(place->name, name);
+	strcpy(place->path, path);
+	place->media = media;
+	memset(&place->medium, 0, sizeof(place->medium));
+	return place;
 }
 
 static const char *places_basename(const char *path)
@@ -187,6 +203,7 @@ static void places_read_mounts(PlaceList *places)
 	while (FGets(file, line, sizeof(line)))
 	{
 		char *point, *end;
+		Place *place;
 
 		// device mountpoint type options ...
 		if (!(point = strchr(line, ' ')) || !(end = strchr(++point, ' ')))
@@ -194,22 +211,33 @@ static void places_read_mounts(PlaceList *places)
 		*end = 0;
 		linux_mount_unescape(point);
 
-		if (!places_media_dir(point) || !linux_root_path(path, sizeof(path), point))
+		if (!places_media_dir(point) || !linux_root_path(path, sizeof(path), point) ||
+			strlen(point) >= PLACE_PATH_LEN || !(place = places_add(places, places_basename(point), path, TRUE)))
 			continue;
-		places_add(places, places_basename(point), path, TRUE);
+
+		// From the line only: nothing on the medium is read here
+		strcpy(place->medium.host, point);
+		place->medium.remote = placeshost_remote_source(line, point - 1 - line);
+		point[-1] = 0;
+		place->medium.kind = (short)placeshost_media_kind(line);
 	}
 
 	Close(file);
 }
 
-short places_media_kind(const char *device_name)
+// The non-binding assign of a free place; FALSE when its directory is not
+// there. A network share is there as mounted: a look would wait for it
+static BOOL places_assign(const Place *place)
 {
-	char path[512], source[128];
+	BPTR lock;
 
-	if (!device_name || !linux_host_path(device_name, path, sizeof(path)) || !places_media_dir(path) ||
-		!linux_mount_of(path, source, sizeof(source), 0, 0, 0, 0))
-		return PLACESHOST_DISK;
-	return (short)placeshost_media_kind(source);
+	if (!place->medium.remote)
+	{
+		if (!(lock = Lock((char *)place->path, ACCESS_READ)))
+			return FALSE;
+		UnLock(lock);
+	}
+	return AssignPath(place->name, place->path) != 0;
 }
 
 // Did we make the assign of that name? Under places_sync_lock or places_lock
@@ -398,24 +426,18 @@ void places_sync(void)
 	{
 		const Place *place = &list.list[num];
 		short taken = places_taken(place->name);
-		BPTR lock;
 
 		// An assign of the runtime only for a place that names it: not for
 		// a medium or another directory (C: for a medium on /mnt/c)
 		if (taken == PLACE_DEVICE ||
 			(taken == PLACE_ASSIGN && (place->media || !places_path_is_assign(place->name, place->path))))
 			continue;
-		if (taken == PLACE_FREE)
-		{
-			if (!(lock = Lock((char *)place->path, ACCESS_READ)))
-				continue;
-			UnLock(lock);
-			if (!AssignPath(place->name, place->path))
-				continue;
-		}
+		if (taken == PLACE_FREE && !places_assign(place))
+			continue;
 		strcpy(table[done].name, place->name);
 		table[done].made = (taken == PLACE_FREE);
 		table[done].media = place->media;
+		table[done].medium = place->medium;
 		table[done].hidden = place->media && (flags & ENVF_LINUX_NO_MEDIA);
 		done++;
 	}
@@ -488,6 +510,57 @@ BOOL places_is_medium(const char *name)
 	medium = index >= 0 && places_table[index].media;
 	ReleaseSemaphore(&places_lock);
 	return medium;
+}
+
+// The medium of the table of that name (with or without the colon) into
+// medium; FALSE for none
+static BOOL places_medium(const char *name, PlaceMedium *medium)
+{
+	short index;
+	BOOL found = FALSE;
+
+	if (!places_ready || !name)
+		return FALSE;
+	ObtainSemaphoreShared(&places_lock);
+	if ((index = places_find(name)) >= 0 && places_table[index].media)
+	{
+		*medium = places_table[index].medium;
+		found = TRUE;
+	}
+	ReleaseSemaphore(&places_lock);
+	return found;
+}
+
+short places_media_kind(const char *device_name)
+{
+	PlaceMedium medium;
+
+	return places_medium(device_name, &medium) ? medium.kind : PLACESHOST_DISK;
+}
+
+ULONG places_medium_icon(const char *device_name, BOOL look, char *icon, size_t len)
+{
+	PlaceMedium medium;
+	unsigned int copy;
+	char *host = 0, *info;
+
+	if (icon && len)
+		icon[0] = 0;
+	if (!places_medium(device_name, &medium) || !medium.remote)
+		return PLACES_ICON_LOCAL;
+
+	// The copy as a path of DOpus, without its .info
+	if (icon && len && !(host = AllocVec(len, MEMF_ANY)))
+		return PLACES_ICON_THEME;
+	if ((copy = sharehost_icon(medium.host, look, host, host ? len : 0)) && host)
+	{
+		if (linux_root_path(icon, len, host) && (info = isicon(icon)))
+			*info = 0;
+		else
+			copy = 0;
+	}
+	FreeVec(host);
+	return copy ? PLACES_ICON_OWN + copy - 1 : PLACES_ICON_THEME;
 }
 
 // Names of the places of the table that match, at most max

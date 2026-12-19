@@ -8,6 +8,9 @@ modify it under the terms of the AROS Public License version 1.1.
 #ifndef LINUX_PLACES_HOST_H
 #define LINUX_PLACES_HOST_H
 
+#include <stddef.h>
+#include <string.h>
+
 /* Host path of the XDG user directory of a key ("DESKTOP", "DOCUMENTS" ...)
    as the session sees it: user-dirs.dirs in $XDG_CONFIG_HOME (or
    $HOME/.config), else $HOME/Desktop for DESKTOP. 0 when there is none or
@@ -34,5 +37,14 @@ int placeshost_media_kind(const char *source);
    The desktop (Program/backdrop.c) and the icon editor of the volume
    (Modules/icon/icon.c) show the same image */
 int placeshost_volume_icon_names(int kind, const char *const **names);
+
+/* The mounted device source (the first field of a line of
+   /proc/self/mounts, len bytes) is a network share: //server/share (SMB)
+   or server:path (NFS, SSHFS). The desktop and the Trash
+   (linux_trash_host.c) tell the shares so */
+static inline int placeshost_remote_source(const char *source, size_t len)
+{
+	return (len >= 2 && source[0] == '/' && source[1] == '/') || memchr(source, ':', len) != NULL;
+}
 
 #endif

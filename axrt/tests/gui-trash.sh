@@ -12,7 +12,8 @@
 # list with the field titles, a section for each trash that holds items
 # (the home directory first), each sorted on its own, the rows of the
 # sections never selected; its buttons restore the selected items and empty
-# each trash. The Trash of the desktop is an icon with the full or empty
+# each trash, and Delete there removes the selected items for good after a
+# question. The Trash of the desktop is an icon with the full or empty
 # image of the icon theme; it takes dropped files and empties each trash;
 # items older than the age of the Environment go. While the file
 # system has less than 20% free, the thread of the Trash may empty it at
@@ -470,6 +471,47 @@ if trash_keeps; then
     step "another file in its place: a question, and Keep Both puts it back as taken.2.txt" $r \
         "($(ls "$T" | tr '\n' ' '))"
 
+    # Delete in the Trash view asks: Cancel keeps the selected item, Delete
+    # removes it for good and the view shows it no more. A lister on the
+    # right is the source with a file selected (the view is never the
+    # source): the file stays where it is, and no other question comes. The
+    # question takes the keyboard and so the activation from the lister, as
+    # the click on the bank does with a window manager: the second click
+    # still finds the view. Once the right lister was active, the view is no
+    # longer the lister active last: after a cancelled question the button
+    # moves the file of the right lister into the Trash (Proceed: the
+    # question of the view has no such button)
+    rm -rf "$T/side"; mkdir -p "$T/side"; echo keep > "$T/side/keep.txt"
+    plant_in "$TRASH" doomed.txt 1 "$T"
+    before=$(lister_ids)
+    r=1
+    if setpath left "Trash:" && wait_until "$(scaled 10)" showing left "Trash" && trash_rows &&
+        [[ -n $(first_row) && $(row_of '^doomed\.txt ') == $(($(first_row) + 1)) ]] &&
+        right_lister && goto_dir right "$T/side"; then
+        read -r _ LX LY _ <<< "$(lister_window left)"
+        read -r _ RX RY _ <<< "$(lister_window right)"
+        xd mousemove $((LIST_X + RX - LX)) $((ROW1 + RY - LY)) click 1; pause 0.5
+        click_row $((VIEW_ROW1 + ROW_STEP))
+        click "$BUTTON_DELETE"
+        if answer_dialog Escape && pause 1 && planted doomed.txt; then
+            click "$BUTTON_DELETE"
+            answer_dialog d && wait_until "$(scaled 20)" gone doomed.txt &&
+                wait_until "$(scaled 10)" not_in_view 'doomed\.txt' && pause 2 && no_dialog &&
+                [[ -e $T/side/keep.txt ]] && activate_lister right && click "$BUTTON_DELETE" &&
+                answer_dialog Escape && pause 1 && [[ -e $T/side/keep.txt ]] && click "$BUTTON_DELETE" &&
+                answer_dialog p && wait_until "$(scaled 20)" trashed "$T/side/keep.txt" && pause 1 && no_dialog &&
+                r=0
+        fi
+    fi
+    step "Delete in the Trash view asks; Cancel keeps the item, Delete removes it for good, the source on the right stays, then goes into the Trash once active" $r \
+        "($(tr '\n' '|' < "$TEST_WORK/lp.out" 2>/dev/null | head -c 300); side: $(ls "$T/side" 2>/dev/null))"
+    if ! no_dialog; then
+        xd windowfocus "$(dialog_window)"; pause 0.5; xd key Escape; pause 1
+    fi
+    close_new_listers "$before"
+    wait_screen "$(scaled 10)" 1
+    activate_lister left
+
     # Empty Trash of the view asks, then empties each trash of the user: the
     # view shows no item
     plant young 1
@@ -484,7 +526,7 @@ if trash_keeps; then
     fi
     step "Empty Trash of the view asks and empties each trash, the view shows no item" $r \
         "($(tr '\n' '|' < "$TEST_WORK/lp.out" 2>/dev/null | head -c 300))"
-    rm -f "$T/back.txt" "$T/taken.txt" "$T/taken.2.txt"
+    rm -rf "$T/back.txt" "$T/taken.txt" "$T/taken.2.txt" "$T/side"
 else
     echo "SKIP the Trash of the desktop: less than 21% free on $HOME"
 fi

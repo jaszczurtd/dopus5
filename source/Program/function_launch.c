@@ -24,6 +24,7 @@ For more information on Directory Opus for Windows please see:
 #include "dopus.h"
 #ifdef DOPUS_AXRT
 	#include "../Library/linux_dialog.h"
+	#include "linux_trash_view.h"
 #endif
 
 IPC_EntryProto(function_launch_code, static);
@@ -589,6 +590,24 @@ BOOL function_check_abort(FunctionHandle *handle)
 	return abort;
 }
 
+#ifdef DOPUS_AXRT
+// Delete alone, not on icons, in buffer that shows the Trash view: the view
+// deletes its selected items for good (function_delete_view())
+static BOOL function_trash_delete(FunctionHandle *handle, DirBuffer *buffer)
+{
+	InstructionParsed *instruction;
+
+	if (!buffer || !(buffer->more_flags & DWF_TRASH) || (handle->flags & FUNCF_ICONS) ||
+		IsListEmpty((struct List *)&handle->func_instructions))
+		return FALSE;
+	for (instruction = (InstructionParsed *)handle->func_instructions.mlh_Head; instruction->node.mln_Succ;
+		 instruction = (InstructionParsed *)instruction->node.mln_Succ)
+		if (!instruction->command || instruction->command->function != FUNC_DELETE)
+			return FALSE;
+	return TRUE;
+}
+#endif
+
 // Check that a lister is valid for a function (list must be locked)
 static Lister *function_valid_lister(FunctionHandle *handle, PathNode *path)
 {
@@ -612,7 +631,11 @@ static Lister *function_valid_lister(FunctionHandle *handle, PathNode *path)
 			// Reads and icon loads accept special lists. Other functions
 			// must check their own panel while the lister can switch views.
 			if (handle->command != FUNCTION_READ_DIRECTORY && handle->command != FUNCTION_GET_ICONS &&
-				!(handle->func_flags & FUNCF_SPECIAL_OK) && function_path_buffer(path) == lister->special_buffer)
+				!(handle->func_flags & FUNCF_SPECIAL_OK) && function_path_buffer(path) == lister->special_buffer
+#ifdef DOPUS_AXRT
+				&& !function_trash_delete(handle, lister->special_buffer)
+#endif
+			)
 				return 0;
 
 			// Make sure it's not busy
@@ -1007,21 +1030,30 @@ void function_progress_info(FunctionHandle *handle, char *info)
 
 // Get the paths for a function
 #ifdef DOPUS_AXRT
-// PrintDir of a device or cache list: the active lister that shows one,
-// which never becomes the source while it does (check_lister_stored())
-static Lister *function_special_source(FunctionHandle *handle, ULONG flags)
+// PrintDir of a device or cache list, and Delete alone in the Trash view
+// (function_trash_delete()): the active lister that shows one, which never
+// becomes the source while it does (check_lister_stored()), then the only
+// one (one_only set)
+static Lister *function_special_source(FunctionHandle *handle, ULONG flags, short *one_only)
 {
+	BOOL special =
+		(handle->func_flags & (FUNCF_NEED_SOURCE | FUNCF_SPECIAL_OK)) == (FUNCF_NEED_SOURCE | FUNCF_SPECIAL_OK);
 	Lister *lister;
 
-	if (!(flags & LISTERF_SOURCE) ||
-		(handle->func_flags & (FUNCF_NEED_SOURCE | FUNCF_SPECIAL_OK)) != (FUNCF_NEED_SOURCE | FUNCF_SPECIAL_OK))
+	if (!(flags & LISTERF_SOURCE))
 		return 0;
 	lock_listlock(&GUI->lister_list, FALSE);
-	if ((lister = GUI->current_lister) &&
-		(lister->cur_buffer != lister->special_buffer || lister_dual_is_side(lister) ||
-		 lister_busy_for_function(lister, LISTERF_BUSY)))
+	// Delete from a button bank or a menu, which took the activation: the
+	// lister active last
+	if (!(lister = GUI->current_lister) && !special)
+		lister = linux_trash_view_last_lister();
+	if (lister && (lister->cur_buffer != lister->special_buffer || lister_dual_is_side(lister) ||
+				   lister_busy_for_function(lister, LISTERF_BUSY) ||
+				   !(special || function_trash_delete(handle, lister->cur_buffer))))
 		lister = 0;
 	unlock_listlock(&GUI->lister_list);
+	if (lister)
+		*one_only = 1;
 	return lister;
 }
 #endif
@@ -1042,7 +1074,7 @@ Lister *function_get_paths(FunctionHandle *handle, PathList *list, ULONG flags, 
 		// Get default first; a dual lister is the source if nothing else is
 		if (
 #ifdef DOPUS_AXRT
-			(first = function_special_source(handle, flags)) ||
+			(first = function_special_source(handle, flags, &one_only)) ||
 #endif
 			(first = lister_default(flags, (flags & LISTERF_DEST) ? TRUE : FALSE)) ||
 			(flags & LISTERF_SOURCE && (first = lister_dual_default())))

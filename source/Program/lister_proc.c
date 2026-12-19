@@ -31,6 +31,7 @@ For more information on Directory Opus for Windows please see:
 	#include "../Library/linux_window_host.h"
 	#include "linux_session.h"
 	#include "linux_mime.h"
+	#include "linux_trash_view.h"
 	#include <dopus/lister_priority.h>
 #endif
 
@@ -2329,6 +2330,9 @@ void lister_cleanup(Lister *lister, BOOL bye)
 	Forbid();
 	DOPUS_ATOMIC_CLEAR_IF(GUI->current_lister, lister);
 	Permit();
+#ifdef DOPUS_AXRT
+	linux_trash_view_lister_gone(lister);
+#endif
 
 	// Send goodbye message?
 	if (bye)

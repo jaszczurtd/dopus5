@@ -26,6 +26,7 @@ For more information on Directory Opus for Windows please see:
 #include "dopus.h"
 #ifdef DOPUS_AXRT
 	#include "linux_session.h"
+	#include "linux_trash_view.h"
 #endif
 
 static Lister *lister_alloc(Cfg_Lister *cfg_lister)
@@ -907,6 +908,9 @@ void lister_zoom_window(Lister *lister)
 
 		// Restore pointer to current lister
 		GUI->current_lister = lister;
+#ifdef DOPUS_AXRT
+		linux_trash_view_lister_active(lister);
+#endif
 	}
 
 	// Ben Vost zoom mode? Dual listers keep panel gadgets in the window, so

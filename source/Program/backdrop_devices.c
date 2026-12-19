@@ -71,6 +71,19 @@ static short backdrop_linux_trash(BackdropInfo *info)
 	FreeVec(device_name);
 	return change;
 }
+
+// A network share whose icon shows another answer than the thread that
+// looks for its Disk.info now has (places_medium_icon()): its icon again,
+// in its place. Returns the change, as backdrop_get_devices()
+static short backdrop_linux_share_changed(BackdropInfo *info, BackdropObject *object)
+{
+	if (!object->icon || object->linux_share == PLACES_ICON_LOCAL ||
+		places_medium_icon(object->device_name, FALSE, 0, 0) == object->linux_share)
+		return 0;
+	backdrop_erase_icon(info, object, 0);
+	backdrop_get_icon(info, object, GETICON_CD | GETICON_SAVE_POS);
+	return BDEVF_DISK_REMOVED;
+}
 #endif
 
 // Get devices for backdrop (list must be locked)
@@ -295,6 +308,7 @@ short backdrop_get_devices(BackdropInfo *info)
 			if (object)
 			{
 				object->flags |= BDOF_OK;
+				change |= backdrop_linux_share_changed(info, object);
 				continue;
 			}
 

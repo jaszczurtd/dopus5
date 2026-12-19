@@ -9,7 +9,7 @@ include makefile.objs
 # Copy reads, for its progress window, the names and soft links Copy finds
 # on Linux, and Back and Forward of the listers
 COMMON_OBJS   += linux_places.o linux_mime.o linux_mime_host.o linux_select_host.o linux_session.o linux_session_host.o linux_lister_session.o \
-                 linux_thumbnail_host.o linux_icon_temp.o linux_launch.o linux_launch_host.o linux_apps_host.o linux_places_host.o linux_places_desktop_host.o linux_xdnd.o \
+                 linux_thumbnail_host.o linux_icon_temp.o linux_launch.o linux_launch_host.o linux_apps_host.o linux_places_host.o linux_share_host.o linux_places_desktop_host.o linux_xdnd.o \
                  linux_xdnd_host.o linux_host_env.o linux_filechooser.o linux_dialog_host.o \
                  linux_date_host.o linux_window_host.o linux_dialog_program.o linux_dialog_ipc.o linux_form.o linux_panels.o \
                  linux_eliza.o linux_file_colours.o linux_file_colours_host.o linux_tray.o linux_path_text_host.o \
