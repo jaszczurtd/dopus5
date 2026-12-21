@@ -79,18 +79,16 @@ static BOOL display_wait_pattern(void)
 {
 	short ticks;
 
-	// display_get_pattern() clears pattern_main_pending once the main backdrop is settled,
-	// before it waits on listers or groups
-	for (ticks = 0; GUI->pattern_main_pending && !GUI->pattern[PATTERN_MAIN].valid && ticks < PATTERN_WAIT_TICKS;
-		 ticks++)
+	// The loader publishes the completed main pattern before sending its
+	// synchronous refresh request. It cannot wait for the main loop here.
+	for (ticks = 0; DOPUS_ATOMIC_LOAD(GUI->pattern_main_pending) && ticks < PATTERN_WAIT_TICKS; ticks++)
 	{
-		// Pattern process gone without getting that far?
 		if (!IPC_FindProc(&GUI->process_list, NAME_PATTERNS, FALSE, 0))
 			break;
 		Delay(1);
 	}
 
-	return GUI->pattern[PATTERN_MAIN].valid;
+	return !DOPUS_ATOMIC_LOAD(GUI->pattern_main_pending) && GUI->pattern[PATTERN_MAIN].valid;
 }
 
 // Start the pattern process for this display, unless one is still working for it.
@@ -107,16 +105,69 @@ static BOOL display_start_pattern(void)
 	if (start)
 	{
 		GUI->pattern_gave_up = FALSE;
-		GUI->pattern_main_pending = TRUE;
+		DOPUS_ATOMIC_STORE(GUI->pattern_main_pending, TRUE);
 	}
 	ReleaseSemaphore(&GUI->pattern_lock);
 
 	if (start && !misc_startup(NAME_PATTERNS, CMD_REMAP_PATTERNS, 0, 0, FALSE))
 	{
-		GUI->pattern_main_pending = FALSE;
+		DOPUS_ATOMIC_STORE(GUI->pattern_main_pending, FALSE);
 		start = FALSE;
 	}
 	return start;
+}
+
+// Read the desktop icons while the pattern process decodes the picture.
+// The event loop need not clear and redraw a picture we have already used.
+static BOOL display_load_backdrop(long flags)
+{
+	BOOL started = display_start_pattern();
+	backdrop_get_objects(GUI->backdrop, BGOF_ALL | (flags & BGOF_DESKTOP));
+	if (started && display_wait_pattern())
+		DOPUS_ATOMIC_OR(GUI->flags2, GUIF2_PATTERN_SHOWN);
+	return started;
+}
+
+static void display_desktop_resources(void)
+{
+	// Reserve the palette before loading or remapping icons, and track
+	// AppIcon changes from the start of the scan.
+	get_colour_table();
+	SetNotifyRequest(GUI->notify_req, DN_APP_ICON_LIST, DN_APP_ICON_LIST);
+}
+
+// On Linux OpenWindow maps the desktop immediately. Do the slow I/O first
+// so the layer's initial backfill can use the picture. Keep the usual
+// order on a reopen, where the backdrop can already contain live icons.
+static BOOL display_prepare_desktop(long flags, BOOL *started)
+{
+#ifdef DOPUS_AXRT
+	if (GUI->backdrop_window && !(DOPUS_ATOMIC_LOAD(GUI->flags) & GUIF_DONE_STARTUP))
+	{
+		display_desktop_resources();
+		GUI->backdrop->flags |= BDIF_PRELOAD;
+		*started = display_load_backdrop(flags);
+		return TRUE;
+	}
+#else
+	(void)flags;
+	(void)started;
+#endif
+	return FALSE;
+}
+
+static void display_paint_backdrop(long flags, BOOL prepared, BOOL *started)
+{
+	short show = BGOF_SHOW | BGOF_FIRST;
+	if (!prepared)
+	{
+		*started = display_load_backdrop(flags);
+		// The window predates the picture. Clear it to that picture first.
+		if (DOPUS_ATOMIC_LOAD(GUI->flags2) & GUIF2_PATTERN_SHOWN)
+			show = BGOF_SHOW;
+	}
+	backdrop_get_objects(GUI->backdrop, show);
+	backdrop_check_groups(GUI->backdrop);
 }
 
 // Icon for iconified listers or button banks. Loaded the first time one is iconified:
@@ -326,6 +377,7 @@ BOOL display_open(long flags)
 	{
 		struct Screen *use_screen, *lock_screen = 0;
 		struct IBox dims;
+		BOOL prepared;
 
 		// Do we have our own custom screen?
 		if (GUI->screen)
@@ -399,6 +451,7 @@ BOOL display_open(long flags)
 
 		// Store pointer to screen
 		GUI->screen_pointer = use_screen;
+		prepared = display_prepare_desktop(flags, &pattern_started);
 
 		// Lock backdrop window pointer
 		GetSemaphore(&GUI->backdrop->window_lock, SEMF_EXCLUSIVE, 0);
@@ -543,9 +596,6 @@ BOOL display_open(long flags)
 			if (!GUI->draw_info)
 				GUI->draw_info = GetScreenDrawInfo(GUI->screen_pointer);
 
-			// Turn on appicon notification
-			SetNotifyRequest(GUI->notify_req, DN_APP_ICON_LIST, DN_APP_ICON_LIST);
-
 #ifdef __amigaos3__
 			// Once Opus has used IconLib (icon.library 51) on an RTG screen, IconLib
 			// lays out colour icons for a native screen as two-colour images, until the
@@ -561,11 +611,8 @@ BOOL display_open(long flags)
 			}
 #endif
 
-			// Get palette before any icon remapping can take its pens. Reopening on
-			// another screen remaps the existing desktop icons right below.
-			get_colour_table();
-
-			// Initialise backdrop
+			if (!prepared)
+				display_desktop_resources();
 			backdrop_init_info(GUI->backdrop, GUI->window, 0);
 
 			// Try to add AppWindow
@@ -577,25 +624,11 @@ BOOL display_open(long flags)
 			// Remap rexx icons
 			rexx_remap_icons(FALSE);
 
-			// Start loading the backdrop pictures now, so decoding overlaps the icon scan below.
-			// A pattern process that is already running may be past the main backdrop and
-			// waiting on us; it starts again for this display (display_get_pattern()).
-			pattern_started = display_start_pattern();
-
-			// Get all icons
-			backdrop_get_objects(GUI->backdrop, BGOF_ALL | (flags & BGOF_DESKTOP));
-
-			// Paint the icons over the backdrop picture if it arrives in time; the event loop
-			// then skips the refresh the pattern process asks for
-			if (pattern_started && display_wait_pattern())
-				DOPUS_ATOMIC_OR(GUI->flags2, GUIF2_PATTERN_SHOWN);
-
-			// Show icons; the window was opened before the picture was ready, so clear it to
-			// the picture first if we have it
-			backdrop_get_objects(GUI->backdrop,
-								 BGOF_SHOW | ((DOPUS_ATOMIC_LOAD(GUI->flags2) & GUIF2_PATTERN_SHOWN) ? 0 : BGOF_FIRST));
-			backdrop_check_groups(GUI->backdrop);
+			display_paint_backdrop(flags, prepared, &pattern_started);
 		}
+#ifdef DOPUS_AXRT
+		GUI->backdrop->flags &= ~BDIF_PRELOAD;
+#endif
 
 		// Unlock the screen if we'd locked it
 		if (lock_screen)

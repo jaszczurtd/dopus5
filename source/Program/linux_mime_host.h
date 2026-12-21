@@ -38,6 +38,10 @@ int mimehost_desktop_icon(const char *desktop, char *out, int outlen);
 /* The program (host path) that draws an icon the search above does not
    find, e.g. one the theme has only as SVG (dopus-dialog --icon); 0: none */
 void mimehost_set_renderer(const char *program);
+/* Optional preloading. Lookups still run the initialisation on demand if
+   the worker could not start. Finish before shutting down the runtime. */
+void mimehost_preload(void);
+void mimehost_finish_preload(void);
 /* Program that reads the same desktop preferences used to draw previews. */
 void mimehost_set_thumbnail_helper(const char *program);
 /* Has the icon theme changed since the last call? Icon lookups can detect

@@ -120,6 +120,7 @@ and add the test that precedes the one you check.
 
 | Test | What it checks |
 | --- | --- |
+| `startup` | desktop visibility during the first drive icon lookup, the tiled background and drive icons (runs on its own) |
 | `lister-session` | open listers come back after a restart (runs on its own) |
 | `scrollbars` | scroll bars of a GTK theme in the lister borders (starts through `run-dopus`) |
 | `update` | the check for a new version against a fake GitHub: the request, one bubble per release closed after 30 s, a click opening the release page, the ETag and 304 after a restart, an hour between checks, the Environment option (starts DOpus itself) |

@@ -76,6 +76,39 @@ void backdrop_free(BackdropInfo *info)
 	}
 }
 
+static void backdrop_init_icon(BackdropInfo *info, BackdropObject *icon)
+{
+#ifdef DOPUS_AXRT
+	// The first desktop scan read only the images. With the window's
+	// font and bounds we can now place snapshots and build the masks.
+	if (info->flags & BDIF_PRELOAD)
+	{
+		backdrop_get_icon(info, icon, GETICON_POS_ONLY);
+		return;
+	}
+#endif
+	// Remap the icon
+	if (RemapIcon(icon->icon, info->window->WScreen, 0))
+	{
+		// Had icon never been remapped before?
+		if (!(icon->flags & BDOF_REMAPPED))
+		{
+			// Get new object size, etc
+			backdrop_get_icon(info, icon, GETICON_KEEP | GETICON_POS_ONLY | GETICON_SAVE_POS | GETICON_REMAP);
+
+			// Get new masks
+			backdrop_get_masks(icon);
+		}
+	}
+
+	// Masks in the wrong memory for this screen (native vs RTG)?
+	if (backdrop_masks_misplaced(icon))
+		backdrop_get_masks(icon);
+
+	// Set flag to say we've been remapped
+	icon->flags |= BDOF_REMAPPED;
+}
+
 // Initialise backdrop info
 void backdrop_init_info(BackdropInfo *info, struct Window *window, short no_icons)
 {
@@ -133,26 +166,7 @@ void backdrop_init_info(BackdropInfo *info, struct Window *window, short no_icon
 		for (icon = (BackdropObject *)info->objects.list.lh_Head; icon->node.ln_Succ;
 			 icon = (BackdropObject *)icon->node.ln_Succ)
 		{
-			// Remap the icon
-			if (RemapIcon(icon->icon, info->window->WScreen, 0))
-			{
-				// Had icon never been remapped before?
-				if (!(icon->flags & BDOF_REMAPPED))
-				{
-					// Get new object size, etc
-					backdrop_get_icon(info, icon, GETICON_KEEP | GETICON_POS_ONLY | GETICON_SAVE_POS | GETICON_REMAP);
-
-					// Get new masks
-					backdrop_get_masks(icon);
-				}
-			}
-
-			// Masks in the wrong memory for this screen (native vs RTG)?
-			if (backdrop_masks_misplaced(icon))
-				backdrop_get_masks(icon);
-
-			// Set flag to say we've been remapped
-			icon->flags |= BDOF_REMAPPED;
+			backdrop_init_icon(info, icon);
 		}
 
 		// Unlock icon list
@@ -408,6 +422,38 @@ static BOOL backdrop_linux_special_icon(BackdropObject *object)
 		object->flags |= BDOF_FAKE_ICON;
 	}
 	return TRUE;
+}
+
+static void backdrop_linux_snapshot(BackdropInfo *info, BackdropObject *object)
+{
+	// Volume on the desktop: snapshot position from the position list
+	if (object->type == BDO_DISK && info->flags & BDIF_MAIN_DESKTOP)
+	{
+		short x, y;
+
+		if (PositionDiskFind(object->name, &x, &y))
+		{
+			object->custom_pos = ((ULONG)(UWORD)x << 16) | (UWORD)y;
+			object->flags |= BDOF_CUSTOM_POS;
+		}
+		else
+			object->flags &= ~BDOF_CUSTOM_POS;
+	}
+
+	// File of the desktop folder: its position from the position list
+	// (backdrop_snapshot.c), unless a .info of its own has one
+	else if (object->type == BDO_LEFT_OUT && object->flags & BDOF_DESKTOP_FOLDER && info->flags & BDIF_MAIN_DESKTOP)
+	{
+		char key[300];
+		short x, y;
+
+		lsprintf(key, "desktop:%s", (IPTR)object->name);
+		if (PositionDiskFind(key, &x, &y))
+		{
+			object->custom_pos = ((ULONG)(UWORD)x << 16) | (UWORD)y;
+			object->flags |= BDOF_CUSTOM_POS;
+		}
+	}
 }
 #endif
 
@@ -749,34 +795,9 @@ void backdrop_get_icon(BackdropInfo *info, BackdropObject *object, short flags)
 			object->icon->do_Type = WBDRAWER;
 
 #ifdef DOPUS_AXRT
-		// Volume on the desktop: snapshot position from the position list
-		if (object->type == BDO_DISK && info->flags & BDIF_MAIN_DESKTOP)
-		{
-			short x, y;
-
-			if (PositionDiskFind(object->name, &x, &y))
-			{
-				object->custom_pos = ((ULONG)(UWORD)x << 16) | (UWORD)y;
-				object->flags |= BDOF_CUSTOM_POS;
-			}
-			else
-				object->flags &= ~BDOF_CUSTOM_POS;
-		}
-
-		// File of the desktop folder: its position from the position list
-		// (backdrop_snapshot.c), unless a .info of its own has one
-		else if (object->type == BDO_LEFT_OUT && object->flags & BDOF_DESKTOP_FOLDER && info->flags & BDIF_MAIN_DESKTOP)
-		{
-			char key[300];
-			short x, y;
-
-			lsprintf(key, "desktop:%s", (IPTR)object->name);
-			if (PositionDiskFind(key, &x, &y))
-			{
-				object->custom_pos = ((ULONG)(UWORD)x << 16) | (UWORD)y;
-				object->flags |= BDOF_CUSTOM_POS;
-			}
-		}
+		if ((info->flags & BDIF_PRELOAD) && !info->window)
+			return;
+		backdrop_linux_snapshot(info, object);
 #endif
 
 		// Is it a new icon?

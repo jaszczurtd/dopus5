@@ -1254,6 +1254,12 @@ if want gui; then
     else
         start_cmd=(./DOpus5/DirectoryOpus)
     fi
+    if [[ -z $gui_tests || ,$gui_tests, == *,startup,* ]]; then
+        bash "$tests/gui-startup.sh" "$run" > "$logs/startup.log" 2>&1
+        status=$?
+        cat "$logs/startup.log"
+        record "gui: first desktop paint" "$status"
+    fi
     # This case copies the factory Environment before the editor tests save it.
     if [[ -z $gui_tests || ,$gui_tests, == *,lister-session,* ]]; then
         bash "$tests/gui-lister-session.sh" "$run" > "$logs/lister-session.log" 2>&1

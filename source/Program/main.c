@@ -106,6 +106,9 @@ int main(int argc, char **argv)
 
 	/******** Startup Stuff that happens after the progress bar is displayed ********/
 
+#ifdef DOPUS_AXRT
+	mime_icons_preload();
+#endif
 	startup_init_desktop();
 	PROG(1);  // Initialise desktop stuff
 	startup_read_positions();

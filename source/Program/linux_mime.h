@@ -11,6 +11,7 @@ modify it under the terms of the AROS Public License version 1.1.
 #ifndef LINUX_MIME_H
 #define LINUX_MIME_H
 
+void mime_icons_preload(void);
 void mime_icons_init(void);
 void mime_icons_cleanup(void);
 

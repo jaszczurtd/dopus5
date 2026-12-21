@@ -213,6 +213,10 @@ enum {
 #define BDIF_CUSTOM_DRAG (1 << 13)		// Custom drag routines
 #define BDIF_SHOW_ALL (1 << 14)			// Show All (Listers only)
 
+#ifdef DOPUS_AXRT
+	#define BDIF_PRELOAD (1 << 15)	// Read desktop icons before the window supplies their font and bounds
+#endif
+
 #define BACKDROP_POS_OK (1 << 31)
 #define BACKDROP_GROUP_OBJECT (1 << 30)
 #define BACKDROP_ICON_VIEW (1 << 29)

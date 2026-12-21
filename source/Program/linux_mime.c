@@ -52,6 +52,16 @@ typedef struct
 
 static struct MinList assign_icons;
 
+void mime_icons_preload(void)
+{
+	char renderer[600];
+
+	// Query GTK for the theme while the startup progress window is up.
+	if (linux_host_path("DOpus5:dopus-dialog", renderer, sizeof(renderer)))
+		mimehost_set_renderer(renderer);
+	mimehost_preload();
+}
+
 void mime_icons_init(void)
 {
 	if (!mime_ready)
@@ -62,10 +72,7 @@ void mime_icons_init(void)
 		NewList((struct List *)&assign_icons);
 		InitSemaphore(&mime_lock);
 
-		// Icons the theme has only as SVG: the dialog helper of the library
-		// draws them (dopus-dialog --icon)
-		if (linux_host_path("DOpus5:dopus-dialog", renderer, sizeof(renderer)))
-			mimehost_set_renderer(renderer);
+		mimehost_finish_preload();
 		if (linux_host_path("DOpus5:dopus-thumbnail", renderer, sizeof(renderer)))
 		{
 			mimehost_set_thumbnail_helper(renderer);
@@ -81,6 +88,7 @@ void mime_icons_cleanup(void)
 	MimeIcon *mi;
 	struct Node *assign;
 
+	mimehost_finish_preload();
 	if (!mime_ready)
 		return;
 	while ((assign = RemHead((struct List *)&assign_icons)))

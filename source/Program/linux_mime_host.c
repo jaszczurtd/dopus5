@@ -735,6 +735,33 @@ static void mime_init(void)
 	icon_temp_prune(cachedir, "render", 0);
 }
 
+/* Start the same one-time lookup as the first icon while Opus reads the
+   environment. Only the main task starts and joins this worker. */
+static pthread_t preload_thread;
+static int preloading;
+
+static void *preload_icons(void *unused)
+{
+	(void)unused;
+	pthread_once(&once, mime_init);
+	return NULL;
+}
+
+void mimehost_preload(void)
+{
+	if (!preloading)
+		preloading = pthread_create(&preload_thread, NULL, preload_icons, NULL) == 0;
+}
+
+void mimehost_finish_preload(void)
+{
+	if (preloading)
+	{
+		pthread_join(preload_thread, NULL);
+		preloading = 0;
+	}
+}
+
 /* Is a a kind of b: shared-mime-info subclasses, and any text type is plain text */
 static int is_subclass(const char *a, const char *b, int depth)
 {

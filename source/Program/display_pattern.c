@@ -140,7 +140,7 @@ static void display_free_pattern_data(char **data, short from)
 {
 	for (; from < NUM_PATTERNS; from++)
 		FreeVec(data[from]);
-	GUI->pattern_main_pending = FALSE;
+	DOPUS_ATOMIC_STORE(GUI->pattern_main_pending, FALSE);
 }
 
 static short display_get_pattern_once(BOOL use_custom, BOOL *restart);
@@ -175,7 +175,7 @@ static short display_get_pattern_once(BOOL use_custom, BOOL *restart)
 	// Display closed (or closing)?
 	if (!display_lock_pattern())
 	{
-		GUI->pattern_main_pending = FALSE;
+		DOPUS_ATOMIC_STORE(GUI->pattern_main_pending, FALSE);
 		return 0;
 	}
 
@@ -197,7 +197,7 @@ static short display_get_pattern_once(BOOL use_custom, BOOL *restart)
 	if (environment->env->display_options & DISPOPTF_NO_BACKDROP)
 	{
 		// No main backdrop to wait for
-		GUI->pattern_main_pending = FALSE;
+		DOPUS_ATOMIC_STORE(GUI->pattern_main_pending, FALSE);
 
 		// Check both patterns are invalid
 		for (a = 0; a < NUM_PATTERNS; a++)
@@ -611,7 +611,7 @@ static short display_get_pattern_once(BOOL use_custom, BOOL *restart)
 
 		// Main backdrop settled; display_open() can stop waiting for it
 		if (a == PATTERN_MAIN)
-			GUI->pattern_main_pending = FALSE;
+			DOPUS_ATOMIC_STORE(GUI->pattern_main_pending, FALSE);
 	}
 
 	ReleaseSemaphore(&GUI->pattern_lock);
@@ -641,8 +641,12 @@ BOOL display_update_pattern(short which, short valid)
 	// Main pattern changed?
 	if (which == PATTERN_MAIN)
 	{
-		// Send refresh command
-		IPTR res = IPC_Command(&main_ipc, LISTER_BACKFILL_CHANGE, valid, 0, 0, REPLY_NO_PORT);
+		// display_open may still be waiting for us before opening the window.
+		// Publish only an installed picture, never the removal of the old one.
+		IPTR res;
+		if (valid)
+			DOPUS_ATOMIC_STORE(GUI->pattern_main_pending, FALSE);
+		res = IPC_Command(&main_ipc, LISTER_BACKFILL_CHANGE, valid, 0, 0, REPLY_NO_PORT);
 
 		if (res == 0 || res == IPC_ABORT)
 			return FALSE;
