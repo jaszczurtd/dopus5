@@ -63,6 +63,8 @@ row_tops() {
         "$XWDLINES" "$shot" $((g[1] + ROW_STEP + 13)) $((g[2] + 75)) 100 $((g[4] - 140)) pos | awk '$2 - $1 > 1'
 }
 devlist_show() {
+    # Trash has its own lister commands. Leave the view before DeviceList.
+    if showing left Trash; then goto_dir left "$P"; fi
     showing left "Device List" || dopus_cmd "+DeviceList"
     wait_until "$(scaled 10)" showing left "Device List"
     wait_stable "$(scaled 15)" 2 row_tops
@@ -85,15 +87,6 @@ row_title() {
     done
     pause 2
     lister_title left
-}
-# listing: the entries of the left lister as PrintDir prints them; through
-# remote_cmd, which keeps the lister active, so a device list prints too
-listing() {
-    : > "$TEST_WORK/lp.out"
-    activate_lister left
-    remote_cmd PrintDir
-    wait_until "$(scaled 10)" test -s "$TEST_WORK/lp.out"
-    cat "$TEST_WORK/lp.out"
 }
 # saved_places: the PLCE chunks of the saved environment, "NAME=path"
 saved_places() {
@@ -152,7 +145,14 @@ n0=$(devlist_count)
 first0=$(row_title "$VOLUMES")
 second0=$(row_title $((VOLUMES + 1)))
 last0=$(row_title -1)
-r=1; [[ $first0 == *"..$HOME_NAME" && $second0 == "ROOT (/):.."* && $last0 == "ROOT (/):.."* ]] && r=0
+r=1
+if [[ $first0 == *"..$HOME_NAME" && $second0 == "ROOT (/):.."* ]]; then
+    if [[ -d $TRASH/files ]]; then
+        [[ $last0 == Trash ]] && r=0
+    else
+        [[ $last0 == "ROOT (/):.."* ]] && r=0
+    fi
+fi
 step "the device list shows the places of the system in their order, HOME first" $r \
     "(first places ${first0:-?}, ${second0:-?}, last ${last0:-?}, $n0 rows)"
 
@@ -324,17 +324,20 @@ printf '%s Test bookmark\nsftp://example.com/home Remote bookmark\n' "$(file_uri
 printf '<?xml version="1.0" encoding="UTF-8"?>\n<xbel version="1.0">\n<bookmark href="%s" modified="%s"/>\n</xbel>\n' \
     "$(file_uri "$P/Stuff dir/marker.txt")" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$XBEL"
 n=$(devlist_count)
-names=$(listing)
+place_names=$(listing)
+recent_link=$XDG_CACHE_HOME/dopus5/recent/marker.txt
+r=1; [[ ! -L $recent_link ]] && r=0
+step "opening the device list leaves the links in Recent alone" $r
 # Trash, once a Delete made it, comes after Recent
 after=0; [[ -d $TRASH/files ]] && after=1
 t=$(row_title $((-2 - after)))
 t2=$(row_title $((-1 - after)))
 r=1
-[[ $n == $((n0 + 1)) && $t == *"..Stuff dir" && $t2 == *"..recent" ]] && grep -q "Test bookmark" <<< "$names" &&
-    ! grep -q "Remote bookmark" <<< "$names" && r=0
+[[ $n == $((n0 + 1)) && $t == *"..Stuff dir" && $t2 == *"..recent" ]] && grep -q "Test bookmark" <<< "$place_names" &&
+    ! grep -q "Remote bookmark" <<< "$place_names" && r=0
 step "a local GTK bookmark is a place before Recent, a remote one is not" $r \
-    "($n rows of $((n0 + 1)), ${t:-?}, last ${t2:-?}; bookmarks listed: $(grep -c 'bookmark' <<< "$names"))"
-r=1; listing | grep -q 'marker\.txt' && r=0
+    "($n rows of $((n0 + 1)), ${t:-?}, last ${t2:-?}; bookmarks listed: $(grep -c 'bookmark' <<< "$place_names"))"
+r=1; [[ $recent_link -ef "$P/Stuff dir/marker.txt" ]] && listing | grep -q 'marker\.txt' && r=0
 step "Recent shows a recently used file of the desktop" $r
 rm -f "$BOOKMARKS" "$XBEL"
 for f in "$BOOKMARKS" "$XBEL"; do

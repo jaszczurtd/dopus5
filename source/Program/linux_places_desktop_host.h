@@ -34,6 +34,10 @@ int placeshost_gvfs(const char *dir, PlacesHostAdd add, void *data);
    has no kind. */
 void placeshost_gvfs_name(const char *mount, char *out, int len);
 
+/* Prepare the directory for the assign without reading the XBEL file or
+   checking the targets of its links. */
+int placeshost_recent_dir(const char *dir, char *out, int len);
+
 /* Recently used files: dir (made, with NULL $XDG_CACHE_HOME/dopus5/recent,
    else $HOME/.cache/dopus5/recent; it has to belong to the user) holds a symbolic link to each of the newest local
    files (at most max) that the desktop's xbel file (with NULL $XDG_DATA_HOME/recently-used.xbel, else

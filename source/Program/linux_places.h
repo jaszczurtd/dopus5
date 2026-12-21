@@ -19,7 +19,11 @@ void places_init(void);
 // XDG directories) and the mounted media, remove the stale ones
 void places_sync(void);
 
-#define PLACES_NAME_LEN 32
+// Update the links if the expanded path names the Recent directory.
+void places_prepare_recent(BPTR lock, char *name);
+
+	#define PLACES_MAX 512
+	#define PLACES_NAME_LEN 32
 	#define PLACES_PATH_LEN 512
 
 // A place of the Environment (Cfg_Environment.places, the PLCE chunks of the
@@ -70,11 +74,13 @@ static inline BOOL places_media_dir(const char *path)
 // Names (without colon) of the assigns made for mounted media, at most max;
 // the desktop shows them as disks (backdrop_devices.c)
 short places_media(char names[][PLACES_NAME_LEN], short max);
-BOOL places_is_medium(const char *name);
+// Pick the icon without opening a network location.
+enum { PLACE_DIRECTORY, PLACE_MEDIUM, PLACE_GVFS };
+short places_assign_kind(const char *name);
 
-// Names (without colon) of the places the device list shows, in its order,
-// media included; at most max
-short places_names(char names[][PLACES_NAME_LEN], short max);
+// Copy To lists the visible places in order, except the desktop which
+// already has an item of its own.
+short places_copy_targets(char names[][PLACES_NAME_LEN], short max);
 
 // The kind of drive of a volume of the desktop (device_name: its name with
 // the colon): PLACESHOST_USB, _OPTICAL or _REMOVABLE (linux_places_host.h)

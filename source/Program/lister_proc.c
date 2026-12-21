@@ -318,33 +318,73 @@ static void lister_host_notify_reread(Lister *lister)
 	}
 }
 
-// Notification arrived: reply at once and reread a moment later, so that a
-// burst of changes costs one reread
+// Writes to an existing file leave the directory date alone. During a
+// stream of writes, only a change to the directory itself needs a read
+// before the stream stops (new, removed or renamed entries).
+static BOOL lister_host_directory_changed(Lister *lister)
+{
+	DirBuffer *buffer = lister->cur_buffer;
+	struct Process *proc = (struct Process *)FindTask(0);
+	APTR window = proc->pr_WindowPtr;
+	struct DateStamp stamp;
+	BPTR lock;
+	BOOL changed = TRUE;
+
+	if (!buffer || !GetSemaphore(&buffer->semaphore, SEMF_SHARED | SEMF_ATTEMPT, 0))
+		return FALSE;
+	stamp = buffer->buf_DirectoryDate;
+	FreeSemaphore(&buffer->semaphore);
+
+	proc->pr_WindowPtr = (APTR)-1;
+	if ((lock = Lock(lister->host_notify_path, ACCESS_READ)))
+	{
+		if (Examine(lock, lister->fib))
+			changed = CompareDates(&lister->fib->fib_Date, &stamp) != 0;
+		UnLock(lock);
+	}
+	proc->pr_WindowPtr = window;
+	return changed;
+}
+
+// Keep one timer running through a burst. After the last write a quiet
+// interval always triggers the final read, including the final file size.
+static void lister_host_notify_tick(Lister *lister, BOOL again)
+{
+	// A function that failed to start never reports busy/idle.
+	if (lister->host_notify_reading && !(lister->flags & LISTERF_LOCK) && ++lister->host_notify_reading > 10)
+		lister->host_notify_reading = 0;
+
+	if (again || lister->host_notify_reading)
+	{
+		StartTimer(lister->host_notify_timer, 0, 300000);
+		if (lister->host_notify_reading || (lister->flags & (LISTERF_BUSY | LISTERF_LOCK)) ||
+			!lister_host_directory_changed(lister))
+			return;
+	}
+	lister->host_notify_due = TRUE;
+}
+
 static void lister_host_notify_check(Lister *lister)
 {
 	struct Message *msg;
-	BOOL changed = 0;
+	BOOL elapsed;
 
 	if (!lister->host_notify_port)
 		return;
 
-	while ((msg = GetMsg(lister->host_notify_port)))
+	// With NRF_WAIT_REPLY the handler coalesces further writes while
+	// one message waits on the port. Drain at most one per interval.
+	elapsed = CheckTimer(lister->host_notify_timer);
+	if (!TimerActive(lister->host_notify_timer))
 	{
-		ReplyMsg(msg);
-		changed = 1;
-	}
+		BOOL changed = (msg = GetMsg(lister->host_notify_port)) != NULL;
 
-	if (changed && lister->host_notify_timer && !TimerActive(lister->host_notify_timer))
-		StartTimer(lister->host_notify_timer, 0, 300000);
-
-	if (lister->host_notify_timer && CheckTimer(lister->host_notify_timer) && lister->host_notify)
-	{
-		// A reread started here makes the lister busy only once its function
-		// runs; until it has been busy and idle again, the next one waits.
-		// Give up waiting for that after about three seconds.
-		if (lister->host_notify_reading && !(lister->flags & LISTERF_LOCK) && ++lister->host_notify_reading > 10)
-			lister->host_notify_reading = 0;
-		lister->host_notify_due = TRUE;
+		if (changed)
+			ReplyMsg(msg);
+		if (elapsed && lister->host_notify)
+			lister_host_notify_tick(lister, changed);
+		else if (changed && lister->host_notify_timer)
+			StartTimer(lister->host_notify_timer, 0, 300000);
 	}
 	lister_host_notify_reread(lister);
 }

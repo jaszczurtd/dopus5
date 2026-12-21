@@ -379,9 +379,30 @@ static RecentFile *read_xbel(const char *xbel, int *count)
 	return files;
 }
 
+int placeshost_recent_dir(const char *dir, char *out, int len)
+{
+	char default_dir[PATH_MAX];
+	struct stat st;
+
+	if (!dir)
+	{
+		if (!xdg_path(default_dir, sizeof(default_dir), "XDG_CACHE_HOME", ".cache", "dopus5/recent"))
+			return 0;
+		dir = default_dir;
+	}
+	if ((int)strlen(dir) >= len || strlen(dir) >= PATH_MAX)
+		return 0;
+	if (lstat(dir, &st) && (errno != ENOENT || !make_dirs(dir) || lstat(dir, &st)))
+		return 0;
+	if (!S_ISDIR(st.st_mode) || st.st_uid != getuid())
+		return 0;
+	strcpy(out, dir);
+	return 1;
+}
+
 int placeshost_recent(const char *xbel, const char *dir, int max, char *out, int len)
 {
-	char default_xbel[PATH_MAX], default_dir[PATH_MAX], stamp_path[PATH_MAX], stamp[64], old[64] = "", link[PATH_MAX];
+	char default_xbel[PATH_MAX], stamp_path[PATH_MAX], stamp[64], old[64] = "", link[PATH_MAX];
 	struct stat st;
 	struct dirent *entry;
 	RecentFile *files;
@@ -392,16 +413,9 @@ int placeshost_recent(const char *xbel, const char *dir, int max, char *out, int
 	if (!xbel && !xdg_path(default_xbel, sizeof(default_xbel), "XDG_DATA_HOME", ".local/share", "recently-used.xbel"))
 		return 0;
 	xbel = xbel ? xbel : default_xbel;
-	if (!dir)
-	{
-		if (!xdg_path(default_dir, sizeof(default_dir), "XDG_CACHE_HOME", ".cache", "dopus5/recent"))
-			return 0;
-		dir = default_dir;
-	}
-	if ((int)strlen(dir) >= len || strlen(dir) >= sizeof(link) || !make_dirs(dir) || lstat(dir, &st) ||
-		!S_ISDIR(st.st_mode) || st.st_uid != getuid())
+	if (!placeshost_recent_dir(dir, out, len))
 		return 0;
-	strcpy(out, dir);
+	dir = out;
 
 	// Unchanged since the links were made?
 	if (stat(xbel, &st))

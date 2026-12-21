@@ -540,6 +540,14 @@ drag() {
     sleep 0.4; xd mouseup 1
 }
 
+# The entries of the left lister as PrintDir prints them. remote_cmd keeps
+# the lister active, so a device list prints too.
+listing() {
+    : > "$TEST_WORK/lp.out"
+    activate_lister left && remote_cmd PrintDir &&
+        wait_until "$(scaled 10)" test -s "$TEST_WORK/lp.out" && cat "$TEST_WORK/lp.out"
+}
+
 # click_row <y> [more y ...]: select entries of the left lister
 click_row() { local y; for y in "$@"; do xd mousemove "$LIST_X" "$y" click 1; pause 0.3; done; }
 

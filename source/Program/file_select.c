@@ -1250,6 +1250,18 @@ short select_select_files(Lister *lister, UWORD qual, short mouse_x, short mouse
 
 #define POPUP_DELAY 100000
 
+// Use the pop-up menu's own click tolerance on Linux, also while waiting
+// for the hold timer. Moving farther starts right-button scrolling.
+static BOOL select_popup_near(short x, short y, short mouse_x, short mouse_y)
+{
+#ifdef DOPUS_AXRT
+	const int limit = 5;
+#else
+	const int limit = 1;
+#endif
+	return mouse_x >= x - limit && mouse_x <= x + limit && mouse_y >= y - limit && mouse_y <= y + limit;
+}
+
 // Scroll with the right mouse button
 // Called from the LISTER PROCESS
 void select_rmb_scroll(Lister *lister, short x, short y)
@@ -1337,8 +1349,7 @@ void select_rmb_scroll(Lister *lister, short x, short y)
 			{
 #ifdef DOPUS_AXRT
 				// A click released before the hold timer opens the menu for a left-click choice.
-				if (entry && msg->MouseX >= x - 1 && msg->MouseX <= x + 1 && msg->MouseY >= y - 1 &&
-					msg->MouseY <= y + 1)
+				if (entry && select_popup_near(x, y, msg->MouseX, msg->MouseY))
 				{
 					popup_flags |= BPOPF_STICKY;
 					total_timer = POPUP_DELAY + 1;
@@ -1382,7 +1393,7 @@ void select_rmb_scroll(Lister *lister, short x, short y)
 			if (entry)
 			{
 				// Have we moved too far?
-				if (mouse_x < x - 1 || mouse_x > x + 1 || mouse_y < y - 1 || mouse_y > y + 1)
+				if (!select_popup_near(x, y, mouse_x, mouse_y))
 				{
 					// Clear highlight flag
 					entry->de_Flags &= ~ENTF_HIGHLIGHT;

@@ -181,9 +181,10 @@ After those places the device list shows the GTK bookmarks that name a
 local directory, **Recent**, **Trash** once the Trash of the home directory
 exists (it opens the Trash view, see [Copying and
 deleting](#copying-and-deleting)), and the locations that GVfs has mounted.
-Recent is a directory of links to the 50 files the desktop used last
-(`~/.cache/dopus5/recent`), renewed when the desktop's list changes. Each
-volume row shows how full the volume is, the free space, the space in use
+Recent holds links to the 50 files the desktop used last
+(`~/.cache/dopus5/recent`). When a lister opens Recent, Opus updates the
+links if the desktop's list has changed. Each volume row shows how full
+the volume is, the free space, the space in use
 and the capacity, and **PrintDir** prints the rows of a device list as they
 are.
 
@@ -220,8 +221,9 @@ hides it.
   `~` or `~/x`; `.`, `..` and repeated slashes are cleaned up. Other
   volumes and assigns (`RAM Disk:`, `DOpus5:`) keep their Amiga names. The
   path history and the menu of the parent button show the same paths.
-- Hold the right button over a file and choose **Copy Path** for its
-  absolute Linux path. Over the path field the same menu offers **Select
+- Right-click a file and choose **Copy Path** for its absolute Linux path.
+  You can also hold the right button and release it over a menu item.
+  Over the path field the same menu offers **Select
   All**, **Copy** and **Copy Path**.
 - Opus fields take **Ctrl+C**, **Ctrl+V** and **Ctrl+A** with the Linux
   clipboard; a middle click pastes the mouse selection.
@@ -276,9 +278,11 @@ hides it.
   `ffmpegthumbnailer`) and text files their first characters; the desktop's
   **Never** preview setting turns this off. **View As > Name** returns to
   the list.
-- A lister follows changes that Linux programs make in its directory. When
-  the directory goes away, it shows the nearest directory above that
-  exists.
+- A lister follows changes that Linux programs make in its directory.
+  While a program writes continuously to a file, you can still select
+  files and use the menus. The lister updates file sizes when writing
+  pauses. It still shows new files during the write. If the directory
+  disappears, the lister shows the nearest parent that still exists.
 - Files dragged over a directory of another lister open it there when
   they rest on it for about 0.8 seconds, so one drag reaches a directory a
   few levels down. Dragging past the top or bottom row of a list scrolls it.

@@ -114,10 +114,11 @@ popup_view_as() (
     eval "$(window_shell "$left")"
     before=$(windows_now)
     if [[ $location == hold ]]; then
-        xd mousemove "$LIST_X" "$ROW1"; pause 0.3; xd mousedown 3
+        xd mousemove "$LIST_X" "$ROW1"; pause 0.3; xd mousedown 3 mousemove $((LIST_X + 3)) "$ROW1"
         trap 'xd mouseup 3' EXIT
     elif [[ $location == row ]]; then
-        xd mousemove "$LIST_X" "$ROW2" click 3
+        click_row "$ROW2"
+        xd mousedown 3 mousemove $((LIST_X + 3)) "$ROW2" mouseup 3
     else
         xd mousemove $((X + WIDTH / 2)) $((Y + HEIGHT / 2)) click 3
     fi
@@ -156,8 +157,22 @@ r=1; popup_view_as background 1 && wait_until "$(scaled 18)" view_pixels icon &&
 step "right-clicking an empty part of the name list offers View As/Icon" $r
 r=1; popup_view_as background 0 && wait_until "$(scaled 15)" view_pixels name && r=0
 step "right-clicking an empty part of the icon lister offers View As/Name" $r
+activate_lister left
+before=$(windows_now)
+xd mousemove "$LIST_X" "$ROW2" mousedown 3 mousemove $((LIST_X + 18)) "$ROW2" mouseup 3
+xd sleep 0.1 mousemove "$LIST_X" "$ROW2" click 3
+r=1
+if wait_until "$(scaled 5)" opened "$before"; then
+    popup=$(new_windows "$before" | head -n 1)
+    pause 0.5
+    # A short press can leave AxRT repeating Escape after the menu closes.
+    xd key --delay 1 Escape
+    wait_until "$(scaled 5)" gone "$popup" && r=0
+fi
+step "a right-click just after a cancelled drag still opens the file menu" $r
+pause 1
 r=1; popup_view_as row 1 && wait_until "$(scaled 18)" view_pixels icon && r=0
-step "a short right-click on a file offers View As/Icon" $r
+step "a short right-click with slight movement on a selected file offers View As/Icon after Escape" $r
 screen_view_as 0 && wait_until "$(scaled 15)" view_pixels name
 r=1; popup_view_as hold 1 && wait_until "$(scaled 18)" view_pixels icon && r=0
 step "holding the right button on a directory can also switch to icons" $r

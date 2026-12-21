@@ -154,35 +154,34 @@ static BOOL devlist_linux_fsys(const char *device_name, char *fsys, short len)
 static void devlist_sort_places(struct List *list)
 {
 	struct List sorted;
-	struct Node *node, *best, *next;
+	struct Node *node, **order, *next;
+	short index, count = 0;
 
-	NewList(&sorted);
-	for (;;)
+	// Look each name up once. Each lookup locks and searches the table.
+	if (!(order = AllocVec(PLACES_MAX * sizeof(*order), MEMF_CLEAR)))
+		return;
+	for (node = list->lh_Head; node->ln_Succ; node = node->ln_Succ)
 	{
-		short index, best_index = 0;
-
-		best = 0;
-		for (node = list->lh_Head; node->ln_Succ; node = node->ln_Succ)
-		{
-			if (node->ln_Type == 255)
-				continue;
-			index = places_index((char *)(node + 1));
-			if (!best || index < best_index)
-			{
-				best = node;
-				best_index = index;
-			}
-		}
-		if (!best)
-			break;
+		if (node->ln_Type == 255 || (index = places_index((char *)(node + 1))) < 0)
+			continue;
+		order[index] = node;
+		if (index >= count)
+			count = index + 1;
+	}
+	NewList(&sorted);
+	for (index = 0; index < count; ++index)
+	{
+		if (!(node = order[index]))
+			continue;
 		do
 		{
-			next = best->ln_Succ;
-			Remove(best);
-			AddTail(&sorted, best);
-			best = next;
-		} while (best->ln_Succ && best->ln_Type == 255);
+			next = node->ln_Succ;
+			Remove(node);
+			AddTail(&sorted, node);
+			node = next;
+		} while (node->ln_Succ && node->ln_Type == 255);
 	}
+	FreeVec(order);
 
 	// Rows without an assign, which none of the above took
 	while ((node = RemHead(list)))

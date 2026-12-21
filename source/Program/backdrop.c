@@ -351,6 +351,15 @@ static struct DiskObject *backdrop_linux_volume_icon(BackdropObject *object, str
 	return named_icon_apply(icon, names, count);
 }
 
+static struct DiskObject *backdrop_linux_drawer_icon(BackdropObject *object)
+{
+	short kind = (object->flags & BDOF_ASSIGN) ? places_assign_kind(object->device_name) : PLACE_DIRECTORY;
+
+	if (kind == PLACE_MEDIUM)
+		return backdrop_linux_volume_icon(object, object->icon);
+	return directory_icon_apply(kind == PLACE_GVFS ? NULL : object->device_name, object->icon);
+}
+
 // A network share of the desktop: its own icon from the copy of its
 // Disk.info that a thread made in the cache, else the image of the icon
 // theme. Nothing on the share is read, which every file of DOpus would wait
@@ -466,10 +475,7 @@ void backdrop_get_icon(BackdropInfo *info, BackdropObject *object, short flags)
 			{
 				object->icon = GetCachedDefDiskObject(WBDRAWER);
 #ifdef DOPUS_AXRT
-				if ((object->flags & BDOF_ASSIGN) && places_is_medium(object->device_name))
-					object->icon = backdrop_linux_volume_icon(object, object->icon);
-				else
-					object->icon = directory_icon_apply(object->device_name, object->icon);
+				object->icon = backdrop_linux_drawer_icon(object);
 #endif
 			}
 		}

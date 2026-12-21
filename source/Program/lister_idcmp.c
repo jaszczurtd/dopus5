@@ -211,6 +211,30 @@ static void lister_handle_vertical_scroll_key(Lister *lister, UWORD code, int sc
 	}
 }
 
+// A right double-click edits the format or raises the progress window.
+// On Linux, leave the click to the file menu if neither action applies.
+static void lister_right_click(Lister *lister, short x, short y)
+{
+	BOOL configure = !(lister->flags & LISTERF_LOCK) && !(environment->env->lister_options & LISTEROPTF_2XCLICK);
+
+	if (
+#ifdef DOPUS_AXRT
+		(configure || lister->progress_window) &&
+#endif
+		DoubleClick(lister->rmb_old_seconds, lister->rmb_old_micros, lister->seconds, lister->micros))
+	{
+		if (configure)
+			lister_configure(lister_dual_active_side(lister));
+		else if (lister->progress_window)
+			ShowProgressWindow(lister->progress_window, 0, 0);
+		return;
+	}
+
+	lister->rmb_old_seconds = lister->seconds;
+	lister->rmb_old_micros = lister->micros;
+	select_rmb_scroll(lister_dual_active_side(lister), x, y);
+}
+
 // Process lister IDCMP messages
 void lister_process_msg(Lister *lister, struct IntuiMessage *msg)
 {
@@ -1272,6 +1296,11 @@ void lister_process_msg(Lister *lister, struct IntuiMessage *msg)
 	// Mouse button
 	case IDCMP_MOUSEBUTTONS:
 
+#ifdef DOPUS_AXRT
+		// A selection between right clicks breaks the double-click sequence.
+		if (msg->Code == SELECTDOWN)
+			lister->rmb_old_seconds = lister->rmb_old_micros = 0;
+#endif
 		if (msg->Code == SELECTDOWN && lister_dual_handle_close_button(lister, msg->MouseX, msg->MouseY))
 			break;
 
@@ -1458,25 +1487,7 @@ void lister_process_msg(Lister *lister, struct IntuiMessage *msg)
 			// Click in lister?
 			if (point_in_element(&lister->list_area, msg->MouseX, msg->MouseY))
 			{
-				// Double-click test
-				if (DoubleClick(lister->rmb_old_seconds, lister->rmb_old_micros, lister->seconds, lister->micros))
-				{
-					// Edit lister format
-					if (!(lister->flags & LISTERF_LOCK) && !(environment->env->lister_options & LISTEROPTF_2XCLICK))
-						lister_configure(lister_dual_active_side(lister));
-
-					// Progress window to front
-					else if (lister->progress_window)
-						ShowProgressWindow(lister->progress_window, 0, 0);
-				}
-
-				// Not double-click
-				else
-				{
-					lister->rmb_old_seconds = lister->seconds;
-					lister->rmb_old_micros = lister->micros;
-					select_rmb_scroll(lister_dual_active_side(lister), msg->MouseX, msg->MouseY);
-				}
+				lister_right_click(lister, msg->MouseX, msg->MouseY);
 				break;
 			}
 		}

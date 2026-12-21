@@ -25,6 +25,7 @@ For more information on Directory Opus for Windows please see:
 #ifdef DOPUS_AXRT
 	#include "linux_launch.h"
 	#include "linux_file_colours.h"
+	#include "linux_places.h"
 	#include "linux_trash_view.h"
 #endif
 #include <libraries/multiuser.h>
@@ -222,6 +223,7 @@ void function_read_directory(FunctionHandle *handle, Lister *lister, ULONG side,
 			strcpy(PATH_FULL_NAME, source_path);
 			strcpy(PATH_FULL_DEVICE, source_path);
 		}
+		places_prepare_recent(lock, PATH_FULL_NAME);
 #else
 		NameFromLock(lock, PATH_FULL_NAME, PATH_FULL_LEN);
 		DevNameFromLockDopus(lock, PATH_FULL_DEVICE, PATH_FULL_LEN);

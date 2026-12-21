@@ -1198,37 +1198,14 @@ static void popup_copyto_target(PopUpHandle *menu, const char *to_str, const cha
 		item->data = path;
 }
 
-// Is the assign (name without the colon) the desktop folder, which the
-// 'to Desktop' item of the menu has already?
-static BOOL popup_copyto_is_desktop(BPTR desktop, const char *name)
-{
-	char path[PLACES_NAME_LEN + 1];
-	BPTR lock;
-	BOOL same = FALSE;
-
-	if (!desktop)
-		return FALSE;
-	lsprintf(path, "%s:", name);
-	if ((lock = Lock(path, ACCESS_READ)))
-	{
-		same = SameLock(lock, desktop) == LOCK_SAME;
-		UnLock(lock);
-	}
-	return same;
-}
-
 static void popup_copyto_places(PopUpHandle *menu)
 {
 	char names[COPYTO_PLACES][PLACES_NAME_LEN];
 	const char *to_str = GetString(&locale, MSG_ICON_COPY_TO);
-	short count = places_names(names, COPYTO_PLACES), num;
-	BPTR desktop = Lock(environment->env->desktop_location, ACCESS_READ);
+	short count = places_copy_targets(names, COPYTO_PLACES), num;
 
 	for (num = 0; num < count; num++)
-		if (!popup_copyto_is_desktop(desktop, names[num]))
-			popup_copyto_target(menu, to_str, names[num]);
-	if (desktop)
-		UnLock(desktop);
+		popup_copyto_target(menu, to_str, names[num]);
 	popup_copyto_target(menu, to_str, "RAM");
 }
 #endif

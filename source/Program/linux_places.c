@@ -46,7 +46,6 @@ modify it under the terms of the AROS Public License version 1.1.
 #define MAX_HOST_PORTS 8
 #define PLACE_NAME_LEN PLACES_NAME_LEN
 #define PLACE_PATH_LEN PLACES_PATH_LEN
-#define PLACES_MAX 512	// more come from a damaged environment
 
 // A medium: its mount point on the host, the kind of its drive
 // (PLACESHOST_*) and whether it is a network share
@@ -54,7 +53,7 @@ typedef struct
 {
 	char host[PLACE_PATH_LEN];
 	short kind;
-	BOOL remote;
+	BOOL remote, gvfs;
 } PlaceMedium;
 
 // A place to show: of the list, of the system or a medium
@@ -78,11 +77,11 @@ typedef struct
 typedef struct
 {
 	char name[PLACE_NAME_LEN];
-	BOOL made, media, hidden;
+	BOOL made, media, hidden, desktop;
 	PlaceMedium medium;
 } PlaceShown;
 
-enum { PLACE_FREE, PLACE_ASSIGN, PLACE_DEVICE };
+enum { PLACE_FREE, PLACE_ASSIGN, PLACE_DEVICE, PLACE_CURRENT };
 
 // places_lock guards the table of the places shown for readers that may hold
 // the DOS list (the device list); it is never held while the DOS list is
@@ -225,19 +224,22 @@ static void places_read_mounts(PlaceList *places)
 	Close(file);
 }
 
-// The non-binding assign of a free place; FALSE when its directory is not
-// there. A network share is there as mounted: a look would wait for it
-static BOOL places_assign(const Place *place)
+// Validate the target before making a non-binding assign. AxRT assumes
+// the target exists. Remember the desktop here so opening Copy To never
+// needs to resolve an assign (it may be slow or already gone).
+static BOOL places_assign(const Place *place, short taken, BPTR desktop, BOOL *is_desktop)
 {
 	BPTR lock;
 
-	if (!place->medium.remote)
+	// The mount table and the GVfs directory confirm existing shares.
+	if (!place->medium.remote && !(place->medium.gvfs && taken == PLACE_CURRENT))
 	{
 		if (!(lock = Lock((char *)place->path, ACCESS_READ)))
-			return FALSE;
+			return taken == PLACE_ASSIGN;
+		*is_desktop = desktop && SameLock(lock, desktop) == LOCK_SAME;
 		UnLock(lock);
 	}
-	return AssignPath(place->name, place->path) != 0;
+	return taken != PLACE_FREE || AssignPath(place->name, place->path) != 0;
 }
 
 // Did we make the assign of that name? Under places_sync_lock or places_lock
@@ -251,21 +253,26 @@ static BOOL places_is_ours(const char *name)
 	return FALSE;
 }
 
-// Is that name free, an assign we did not make (PLACE_ASSIGN) or a device or
-// volume (PLACE_DEVICE)?
-static short places_taken(const char *name)
+// Leave a matching assign in place. AssignPath replaces the DOS entry
+// under an exclusive lock, even if its path has not changed.
+static short places_taken(const Place *place)
 {
-	struct DosList *dos;
+	const char *name = place->name;
+	struct DosList *dos, *entry;
 	short taken = PLACE_FREE;
 
-	if (places_is_ours(name))
-		return PLACE_FREE;
 	if ((dos = LockDosList(LDF_DEVICES | LDF_VOLUMES | LDF_ASSIGNS | LDF_READ)))
 	{
 		if (FindDosEntry(dos, (STRPTR)name, LDF_DEVICES | LDF_VOLUMES))
 			taken = PLACE_DEVICE;
-		else if (FindDosEntry(dos, (STRPTR)name, LDF_ASSIGNS))
-			taken = PLACE_ASSIGN;
+		else if ((entry = FindDosEntry(dos, (STRPTR)name, LDF_ASSIGNS)))
+		{
+			if (!places_is_ours(name))
+				taken = PLACE_ASSIGN;
+			else if (entry->dol_Type == DLT_NONBINDING &&
+					 !strcmp((char *)entry->dol_misc.dol_assign.dol_AssignName, place->path))
+				taken = PLACE_CURRENT;
+		}
 		UnLockDosList(LDF_DEVICES | LDF_VOLUMES | LDF_ASSIGNS | LDF_READ);
 	}
 	return taken;
@@ -280,12 +287,39 @@ static BOOL places_path_is_assign(const char *name, const char *path)
 }
 
 // A place at a host path (from the desktop's file managers)
-static void places_add_host(void *data, const char *name, const char *path)
+static Place *places_host_entry(void *data, const char *name, const char *path)
 {
 	char amiga[PLACE_PATH_LEN];
 
-	if (linux_root_path(amiga, sizeof(amiga), path))
-		places_add((PlaceList *)data, name, amiga, FALSE);
+	return linux_root_path(amiga, sizeof(amiga), path) ? places_add(data, name, amiga, FALSE) : NULL;
+}
+
+static void places_add_host(void *data, const char *name, const char *path)
+{
+	places_host_entry(data, name, path);
+}
+
+static void places_add_gvfs(void *data, const char *name, const char *path)
+{
+	Place *place = places_host_entry(data, name, path);
+
+	if (place)
+		place->medium.gvfs = TRUE;
+}
+
+// Rebuild the links only on entering Recent. Checking the targets can
+// involve a network share, even when the device list has only local rows.
+void places_prepare_recent(BPTR lock, char *name)
+{
+	char dir[PLACE_PATH_LEN], path[PLACE_PATH_LEN];
+	BPTR recent;
+
+	if (strcmp(FilePart(name), "recent") || !placeshost_recent_dir(NULL, dir, sizeof(dir)) ||
+		!linux_root_path(path, sizeof(path), dir) || !(recent = Lock(path, ACCESS_READ)))
+		return;
+	if (SameLock(lock, recent) == LOCK_SAME)
+		placeshost_recent(NULL, dir, 50, path, sizeof(path));
+	UnLock(recent);
 }
 
 // The places of the system: the home directory, the XDG user directories,
@@ -297,7 +331,7 @@ static void places_read_system(PlaceList *places)
 	places_add(places, "HOME", "HOME:", FALSE);
 	places_read_xdg(places);
 	placeshost_bookmarks(NULL, places_add_host, places);
-	if (placeshost_recent(NULL, NULL, 50, path, sizeof(path)))
+	if (placeshost_recent_dir(NULL, path, sizeof(path)))
 		places_add_host(places, "Recent", path);
 	if (trashhost_home_files(path, sizeof(path)))
 		places_add_host(places, "Trash", path);
@@ -392,6 +426,7 @@ void places_sync(void)
 	PlaceShown *table = 0, *old;
 	short count, num, done = 0, host_count;
 	struct MsgPort *host_ports[MAX_HOST_PORTS];
+	BPTR desktop;
 	ULONG flags;
 
 	if (!places_ready || !environment)
@@ -408,7 +443,7 @@ void places_sync(void)
 	else
 		list = system;
 	places_read_mounts(&list);
-	placeshost_gvfs(NULL, places_add_host, &list);
+	placeshost_gvfs(NULL, places_add_gvfs, &list);
 	host_count = places_host_handlers(host_ports, MAX_HOST_PORTS);
 	if (list.count && !(table = AllocVec(sizeof(PlaceShown) * list.count, MEMF_CLEAR)))
 	{
@@ -417,6 +452,7 @@ void places_sync(void)
 	}
 
 	ObtainSemaphore(&places_sync_lock);
+	desktop = Lock(environment->env->desktop_location, ACCESS_READ);
 
 	// Make or refresh our assigns (the table only changes below, by us).
 	// Non-binding: an assign to a lock keeps its directory open in
@@ -425,22 +461,24 @@ void places_sync(void)
 	for (num = 0; num < list.count; num++)
 	{
 		const Place *place = &list.list[num];
-		short taken = places_taken(place->name);
+		short taken = places_taken(place);
 
 		// An assign of the runtime only for a place that names it: not for
 		// a medium or another directory (C: for a medium on /mnt/c)
 		if (taken == PLACE_DEVICE ||
 			(taken == PLACE_ASSIGN && (place->media || !places_path_is_assign(place->name, place->path))))
 			continue;
-		if (taken == PLACE_FREE && !places_assign(place))
+		if (!places_assign(place, taken, desktop, &table[done].desktop))
 			continue;
 		strcpy(table[done].name, place->name);
-		table[done].made = (taken == PLACE_FREE);
+		table[done].made = (taken != PLACE_ASSIGN);
 		table[done].media = place->media;
 		table[done].medium = place->medium;
 		table[done].hidden = place->media && (flags & ENVF_LINUX_NO_MEDIA);
 		done++;
 	}
+	if (desktop)
+		UnLock(desktop);
 
 	// Remove the ones that are gone (unmounted media, removed directories,
 	// places taken off the list)
@@ -498,18 +536,24 @@ short places_index(const char *name)
 	return index;
 }
 
-BOOL places_is_medium(const char *name)
+short places_assign_kind(const char *name)
 {
 	short index;
-	BOOL medium;
+	short kind = PLACE_DIRECTORY;
 
 	if (!places_ready || !name)
-		return FALSE;
+		return kind;
 	ObtainSemaphoreShared(&places_lock);
 	index = places_find(name);
-	medium = index >= 0 && places_table[index].media;
+	if (index >= 0)
+	{
+		if (places_table[index].media)
+			kind = PLACE_MEDIUM;
+		else if (places_table[index].medium.gvfs)
+			kind = PLACE_GVFS;
+	}
 	ReleaseSemaphore(&places_lock);
-	return medium;
+	return kind;
 }
 
 // The medium of the table of that name (with or without the colon) into
@@ -575,7 +619,7 @@ static short places_copy_names(char names[][PLACES_NAME_LEN], short max, BOOL me
 	{
 		const PlaceShown *place = &places_table[num];
 
-		if (media_only ? place->media && place->made : !place->hidden)
+		if (media_only ? place->media && place->made : !place->hidden && !place->desktop)
 			strcpy(names[count++], place->name);
 	}
 	ReleaseSemaphore(&places_lock);
@@ -587,7 +631,7 @@ short places_media(char names[][PLACES_NAME_LEN], short max)
 	return places_copy_names(names, max, TRUE);
 }
 
-short places_names(char names[][PLACES_NAME_LEN], short max)
+short places_copy_targets(char names[][PLACES_NAME_LEN], short max)
 {
 	return places_copy_names(names, max, FALSE);
 }

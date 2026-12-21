@@ -92,6 +92,42 @@ echo new > "$N/a-new.txt"
 changed() { [[ $(lister_sum) != "$first" ]]; }
 r=1; wait_until "$(scaled 10)" changed && r=0
 step "a new file in the drawer still shows" $r
+
+# A writer keeps the same file open. The list must accept a right click
+# during the write and show the new size after the last notification.
+wait_screen "$(scaled 10)" 1
+first=$(lister_sum)
+grow_file() {
+    while [[ -e $TEST_WORK/writing ]] && ((SECONDS < end)); do
+        printf x
+        sleep 0.04
+    done >> "$N/a-new.txt"
+}
+touch "$TEST_WORK/writing"
+end=$((SECONDS + $(scaled 45)))
+grow_file & writer=$!
+pause 2
+r=1; [[ $(lister_sum) == "$first" && $(stat -c %s "$N/a-new.txt") -gt 10 ]] && r=0
+step "continuous writes to a file do not keep redrawing the list" $r
+before=$(windows_now)
+xd mousemove "$LIST_X" "$ROW2" click 3
+file_menu() { [[ -n $(new_windows "$before") ]]; }
+r=1; wait_until "$(scaled 3)" file_menu && r=0
+step "a file menu opens while another file is growing" $r
+[[ $r == 0 ]] && xd key Escape
+wait_screen "$(scaled 10)" 1
+first=$(lister_sum)
+echo more > "$N/a-other.txt"
+r=1; wait_until "$(scaled 10)" changed && listing | grep -q '^a-other\.txt ' && r=0
+step "a new file shows even while another file is growing" $r
+wait_screen "$(scaled 10)" 1
+first=$(lister_sum)
+rm -f "$TEST_WORK/writing"
+wait "$writer"
+size=$(stat -c %s "$N/a-new.txt")
+wait_screen "$(scaled 15)" 2
+r=1; changed && listing | grep -Eq "^a-new\\.txt +$size " && r=0
+step "the lister shows the final size after the writer stops" $r "($size bytes)"
 close_new_listers "$listers_before"
 wait_screen "$(scaled 20)" 2
 setpath left "$(aros_path "$G/sub/deeper")"
@@ -168,8 +204,10 @@ lister_role() {
     local g rgb
     read -r -a g <<< "$(lister_window "$1")" || return 1
     [[ ${#g[@]} == 5 ]] || return 1
+    # Sample the fill above the letters. The left edge at width - 66 can
+    # land on the black border when the slider is wider.
     rgb=$(xwd -silent -id "${g[0]}" 2>/dev/null | xwdtopnm 2>/dev/null |
-        pnmcut -left $((g[3] - 66)) -top 33 -width 1 -height 1 2>/dev/null | pnmtoplainpnm 2>/dev/null | tail -n 1)
+        pnmcut -left $((g[3] - 49)) -top 33 -width 1 -height 1 2>/dev/null | pnmtoplainpnm 2>/dev/null | tail -n 1)
     awk -v rgb="$rgb" 'BEGIN { split(rgb, c, " ")
         if (c[2] > c[1] + 40) r = "SRCE"; else if (c[1] > c[2] + 40) r = "DEST"; else r = "OFF"
         printf "%s(%s)", r, rgb }'
@@ -183,7 +221,14 @@ if goto_dir left "$R"; then
     listers_before=$(lister_ids)
     touch -m -d '2001-01-01 00:00' "$R/r0001.txt"
     pause 0.8
-    xd mousemove 1100 600 click --repeat 2 --delay 200 1
+    if lister_window right > /dev/null; then
+        xd mousemove 1100 600 click --repeat 2 --delay 200 1
+    else
+        # Without gui-scenario the desktop double-click would open the
+        # device list. Only a directory can become the destination.
+        xd mousemove 1100 600 click 1
+        remote_cmd "ScanDir $(aros_path "$G") NEW"
+    fi
     if wait_until "$(scaled 10)" lister_window right > /dev/null; then
         wait_screen "$(scaled 40)" 3
         roles="$(lister_role left) $(lister_role right)"

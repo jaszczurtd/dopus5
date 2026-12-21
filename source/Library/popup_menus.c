@@ -111,6 +111,57 @@ static void popup_mouse_move(PopUpData *data, short x, short y)
 	}
 }
 
+// The parent and the menu window can both receive the click.
+static PopUpItem *popup_current_item(PopUpData *data)
+{
+	PopUpItem *item = data->menu_list[data->menu_current].sel_item;
+
+	return (item && item->item_name != POPUP_BARLABEL && !(item->flags & POPUPF_DISABLED)) ? item : NULL;
+}
+
+// TRUE for a submenu. Leave the parent open even if the child cannot open.
+static BOOL popup_open_submenu(PopUpData *data, PopUpItem *item)
+{
+	short next = data->menu_current + 1;
+
+	if (!item || !(item->flags & POPUPF_SUB) || !item->data)
+		return FALSE;
+	if (next < MENU_DEPTH)
+	{
+		data->menu_list[next].item_list = item->data;
+		if (popup_init_list(data, next))
+			data->menu_current = next;
+	}
+	return TRUE;
+}
+
+static UWORD popup_choose_item(PopUpItem *item, PopUpItem **selected)
+{
+	if (item->flags & POPUPF_CHECKIT)
+		item->flags ^= POPUPF_CHECKED;
+	if (selected)
+		*selected = item;
+	return item->id;
+}
+
+#ifdef DOPUS_AXRT
+// If the previous menu lost the release, AxRT keeps repeating Escape
+// and suppresses the next press. Only its release reaches this menu.
+static BOOL popup_escape_repeat(struct IntuiMessage *msg, BOOL *repeating)
+{
+	if (msg->Class != IDCMP_RAWKEY)
+		return FALSE;
+	if (msg->Code == 0x45 && (msg->Qualifier & IEQUALIFIER_REPEAT))
+	{
+		*repeating = TRUE;
+		return TRUE;
+	}
+	if (*repeating && msg->Code == (0x45 | IECODE_UP_PREFIX))
+		msg->Code = 0x45;
+	return FALSE;
+}
+#endif
+
 // Do a pop-up menu
 UWORD LIBFUNC L_DoPopUpMenu(REG(a0, struct Window *window),
 							REG(a1, PopUpMenu *menu),
@@ -125,6 +176,7 @@ UWORD LIBFUNC L_DoPopUpMenu(REG(a0, struct Window *window),
 	short first_x, first_y, still_ticks;
 #ifdef DOPUS_AXRT
 	short last_x, last_y;
+	BOOL escape_repeating = FALSE;
 #endif
 
 #if defined(__amigaos4__) || defined(__AROS__)
@@ -513,50 +565,12 @@ UWORD LIBFUNC L_DoPopUpMenu(REG(a0, struct Window *window),
 					// Menu locked?
 					if (data->locked)
 					{
-						UWORD ret = (UWORD)-1;
-						BOOL ok = 1;
+						PopUpItem *choice = popup_current_item(data);
 
-						// Selected item?
-						if (data->menu_list[data->menu_current].sel_item &&
-							data->menu_list[data->menu_current].sel_item->item_name != POPUP_BARLABEL &&
-							!(data->menu_list[data->menu_current].sel_item->flags & POPUPF_DISABLED))
+						if (!popup_open_submenu(data, choice))
 						{
-							// Item with sub-items?
-							if (data->menu_list[data->menu_current].sel_item->flags & POPUPF_SUB &&
-								data->menu_list[data->menu_current].sel_item->data)
-							{
-								// Set item list pointer
-								data->menu_list[data->menu_current + 1].item_list =
-									data->menu_list[data->menu_current].sel_item->data;
+							UWORD ret = choice ? popup_choose_item(choice, sel_item) : (UWORD)-1;
 
-								// Initialise display
-								if (popup_init_list(data, data->menu_current + 1))
-								{
-									// Set current menu pointer
-									++data->menu_current;
-								}
-								ok = 0;
-							}
-
-							// Ending menu
-							else
-							{
-								// Store ID
-								ret = data->menu_list[data->menu_current].sel_item->id;
-
-								// Toggle check mark?
-								if (data->menu_list[data->menu_current].sel_item->flags & POPUPF_CHECKIT)
-									data->menu_list[data->menu_current].sel_item->flags ^= POPUPF_CHECKED;
-
-								// Item to return
-								if (sel_item)
-									*sel_item = data->menu_list[data->menu_current].sel_item;
-							}
-						}
-
-						// Cleanup and return
-						if (ok)
-						{
 							ReplyMsg((struct Message *)msg);
 							popup_cleanup(data);
 							return ret;
@@ -661,23 +675,7 @@ UWORD LIBFUNC L_DoPopUpMenu(REG(a0, struct Window *window),
 				// Reset tick count
 				data->tick_count = 0;
 
-				// Still for the required time; are we over a menu with sub-items?
-				if (data->menu_current < MENU_DEPTH - 1 && data->menu_list[data->menu_current].sel_item &&
-					data->menu_list[data->menu_current].sel_item->flags & POPUPF_SUB &&
-					!(data->menu_list[data->menu_current].sel_item->flags & POPUPF_DISABLED) &&
-					data->menu_list[data->menu_current].sel_item->data)
-				{
-					// Set item list pointer
-					data->menu_list[data->menu_current + 1].item_list =
-						data->menu_list[data->menu_current].sel_item->data;
-
-					// Initialise display
-					if (popup_init_list(data, data->menu_current + 1))
-					{
-						// Set current menu pointer
-						++data->menu_current;
-					}
-				}
+				popup_open_submenu(data, popup_current_item(data));
 			}
 			break;
 		}
@@ -714,9 +712,12 @@ UWORD LIBFUNC L_DoPopUpMenu(REG(a0, struct Window *window),
 			msg_copy = *msg;
 			ReplyMsg((struct Message *)msg);
 
-			// Ignore intuiticks
 			if (msg_copy.Class == IDCMP_INTUITICKS)
 				continue;
+#ifdef DOPUS_AXRT
+			if (popup_escape_repeat(&msg_copy, &escape_repeating))
+				continue;
+#endif
 
 			// If correct button isn't down any longer, force cancel (unless locked)
 			if (qual && msg_copy.Class != IDCMP_MOUSEBUTTONS && !(msg_copy.Qualifier & qual) && !data->locked)
@@ -773,38 +774,13 @@ UWORD LIBFUNC L_DoPopUpMenu(REG(a0, struct Window *window),
 				// Is it the code we want?
 				if (msg_copy.Code == code)
 				{
-					// Selected item?
-					if (data->menu_list[data->menu_current].sel_item &&
-						data->menu_list[data->menu_current].sel_item->item_name != POPUP_BARLABEL &&
-						!(data->menu_list[data->menu_current].sel_item->flags & POPUPF_DISABLED))
+					PopUpItem *choice = popup_current_item(data);
+
+					if (choice)
 					{
-						// Item with sub-items?
-						if (data->menu_list[data->menu_current].sel_item->flags & POPUPF_SUB &&
-							data->menu_list[data->menu_current].sel_item->data)
-						{
-							// Set item list pointer
-							data->menu_list[data->menu_current + 1].item_list =
-								data->menu_list[data->menu_current].sel_item->data;
-
-							// Initialise display
-							if (popup_init_list(data, data->menu_current + 1))
-							{
-								// Set current menu pointer
-								++data->menu_current;
-							}
+						if (popup_open_submenu(data, choice))
 							break;
-						}
-
-						// Store ID
-						ret = data->menu_list[data->menu_current].sel_item->id;
-
-						// Toggle check mark?
-						if (data->menu_list[data->menu_current].sel_item->flags & POPUPF_CHECKIT)
-							data->menu_list[data->menu_current].sel_item->flags ^= POPUPF_CHECKED;
-
-						// Item to return
-						if (sel_item)
-							*sel_item = data->menu_list[data->menu_current].sel_item;
+						ret = popup_choose_item(choice, sel_item);
 					}
 
 					// No selection, see if we can go sticky

@@ -137,10 +137,10 @@ and add the test that precedes the one you check.
 | `media` | a medium mounted under `/mnt`: hidden from the Environment, its Information and GTK icon editor with the image of the desktop, its menu and Eject (needs user and mount namespaces) |
 | `label` | a new name for a medium under `/media/<user>/` through UDisks2, Volume to read for a disk under `/mnt` (needs user and mount namespaces) |
 | `images` | PNG and JPEG in the toolbar, in Show and as icons |
-| `gone` | a lister whose directory another program deletes; rereads that change nothing |
+| `gone` | directory removal, redundant reads, menu access during continuous writes and the final file size |
 | `execute` | Execute Command, the Terminal button, the `Linux` command, NewShell |
 | `eliza` | the Eliza console |
-| `menus` | items of the DOpus menus on Linux (clock, Dual Lister, Print, Format) |
+| `menus` | file menus after selection and slight pointer movement, clock, Dual Lister, Print and Format |
 | `resize` | the size gadget and the size in the title |
 | `wrap` | long names broken into rows |
 | `longnames` | Linux names beyond 107 characters |
@@ -161,7 +161,7 @@ and add the test that precedes the one you check.
 | `dialog-input` | keys and text in the GTK helper, values shown as text, the disk pie, the name of a disk through UDisks2 |
 | `windows` | listers among other X11 windows (only with `--wm`) |
 | `frames` | window frames of the desktop (only with `--wm`) |
-| `places` | the Device List editor (also a directory with `:` in its name), GTK bookmarks and Recent |
+| `places` | the Device List editor, directories with `:` in their names, GTK bookmarks and updating Recent on entry |
 | `environment` | the GTK Environment editor, Terminal page, colours and fonts switch, Set... of Default Format, the codes of Status Text, Test of a sound |
 | `banks` | the GTK editors of banks and file types |
 | `ftp` | the FTP bank and its GTK windows |
