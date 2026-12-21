@@ -533,8 +533,16 @@ editor has none of its own and does not open.
   the Amiga version is not part of Linux Opus.
 - **Viewers.** Read, ANSIRead, HexRead and SmartRead show local files up to
   16 MiB in a GTK viewer with Ctrl+F, F3 and Shift+F3 search and a Hex
-  switch. Show opens what GdkPixbuf decodes, with zoom and fit; the original
-  viewer still opens IFF pictures and ANIM animations.
+  switch. **Show** opens Amiga IFF ILBM pictures (`.iff` or `.ilbm`) and
+  images supported by GdkPixbuf in GTK. The window starts at actual size,
+  with one screen pixel per image pixel. Scroll to see the rest of a large
+  picture or press **F** to fit it to the window. Use **+** and **−** to
+  zoom and **1** to return to actual size. The window follows the zoom
+  until you resize it yourself. **F11** fits the image to the
+  full screen without changing its proportions. Press **F11** or **Esc**
+  to restore the previous zoom and window. In a narrow window, the arrow
+  on the toolbar opens the remaining controls. ANIM animations still open
+  in the original viewer.
 - **Button banks and icon groups** open in GTK with **Linux desktop frames**
   on. Drag the grip at the top to move a bank, click the pencil to edit it
   in the classic layout, and right-click the grip (or Shift+F10) for the
@@ -559,7 +567,18 @@ editor has none of its own and does not open.
   `Disk.info` with that image. The right-button menu of a disk icon has
   **Information** for this window and no separate Disk Information. Values
   you cannot change show as plain text, which you can select and copy.
-  Objects with their own `.info` open in the icon editor.
+- **Information** on an Amiga `.info` file or an object with its own icon
+  opens the GTK icon editor. Click the preview to switch between the two
+  images if the icon has both. Right-click it for the border and label
+  settings. These are read-only for PNG icons.
+  The comment and protection flags refer to the associated file or drawer
+  and are unavailable when only the icon exists. Tools and projects show
+  the stack size. Projects also show the default tool.
+  Under **Tool Types**, click a row to edit it in the field below the
+  list. **New** (Alt+N) inserts a row. Press **Enter** to finish editing,
+  drag rows to reorder them or double-click a row to disable or enable it.
+  Hold **Shift** while clicking **Sort** to put disabled entries last.
+  **Save** applies the changes. **Cancel** discards them.
 - **Volume** in the Information of a medium that the desktop mounted for you
   (under `/media/<user>/` or `/run/media/<user>/`) is a field when UDisks2
   can rename its file system while it is mounted (FAT, ext2/3/4, Btrfs and

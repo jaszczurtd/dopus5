@@ -189,6 +189,7 @@ typedef struct
 	#pragma pack()
 #endif
 
+BOOL icon_read_object(icon_data *data, char *path);
 void icon_free(icon_data *data);
 void closewindow(icon_data *data);
 short icon_info(icon_data *data, char *name, struct Node *);

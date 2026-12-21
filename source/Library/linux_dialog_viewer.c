@@ -1,11 +1,14 @@
 /* Directory Opus 5, AxRT (Linux) port. */
 #include "linux_dialog_viewer.h"
+#include "linux_dialog_ilbm.h"
+#include <gdk/gdkx.h>
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 
 typedef struct
 {
-	GtkWidget *window, *view, *search_bar, *entry;
+	GtkWidget *window, *view, *search_bar, *entry, *toolbar;
 	GMappedFile *file;
 	GdkPixbufAnimation *animation;
 	GdkPixbufAnimationIter *frame;
@@ -14,8 +17,10 @@ typedef struct
 	gsize offset, text_size;
 	guint idle, tick;
 	int fg, bg, style;
-	double scale;
-	gboolean hex, ansi, next, fit;
+	int auto_width, auto_height;
+	double scale, window_scale;
+	GdkRectangle window_position;
+	gboolean hex, ansi, next, fit, fullscreen;
 } Viewer;
 
 static void viewer_free(gpointer data)
@@ -266,13 +271,35 @@ static void viewer_text_mode(Viewer *v, gboolean hex)
 	v->idle = g_idle_add(viewer_fill, v);
 }
 
+static GdkPixbufAnimation *viewer_load_image(const char *path)
+{
+	GdkPixbufAnimation *animation = gdk_pixbuf_animation_new_from_file(path, NULL);
+	if (animation)
+		return animation;
+
+	// GdkPixbuf has no built-in ILBM loader. Give a still image the same
+	// playback and display path as the other formats.
+	g_autoptr(GMappedFile) file = g_mapped_file_new(path, FALSE, NULL);
+	if (!file)
+		return NULL;
+	g_autoptr(GdkPixbuf) image =
+		dialog_ilbm_decode((const guint8 *)g_mapped_file_get_contents(file), g_mapped_file_get_length(file));
+	if (!image)
+		return NULL;
+	GdkPixbufSimpleAnim *still =
+		gdk_pixbuf_simple_anim_new(gdk_pixbuf_get_width(image), gdk_pixbuf_get_height(image), 1.);
+	gdk_pixbuf_simple_anim_add_frame(still, image);
+	return GDK_PIXBUF_ANIMATION(still);
+}
+
+// Scale is in device pixels. GTK allocations are in logical pixels.
 static double viewer_image_scale(Viewer *v)
 {
 	if (!v->fit)
 		return v->scale;
 	double x = (double)gtk_widget_get_allocated_width(v->view) / gdk_pixbuf_animation_get_width(v->animation);
 	double y = (double)gtk_widget_get_allocated_height(v->view) / gdk_pixbuf_animation_get_height(v->animation);
-	return MIN(1., MIN(x, y));
+	return MIN(x, y) * gtk_widget_get_scale_factor(v->view);
 }
 
 static gboolean viewer_image_draw(GtkWidget *widget, cairo_t *cr, gpointer data)
@@ -281,11 +308,16 @@ static gboolean viewer_image_draw(GtkWidget *widget, cairo_t *cr, gpointer data)
 	GdkPixbuf *pixbuf = gdk_pixbuf_animation_iter_get_pixbuf(v->frame);
 	int width = gdk_pixbuf_get_width(pixbuf), height = gdk_pixbuf_get_height(pixbuf);
 	int w = gtk_widget_get_allocated_width(widget), h = gtk_widget_get_allocated_height(widget);
-	double scale = viewer_image_scale(v);
+	int density = gtk_widget_get_scale_factor(widget);
+	double zoom = viewer_image_scale(v), scale = zoom / density;
 
-	cairo_translate(cr, MAX(0., (w - width * scale) / 2), MAX(0., (h - height * scale) / 2));
+	cairo_translate(cr,
+					MAX(0., floor((w * density - width * zoom) / 2) / density),
+					MAX(0., floor((h * density - height * zoom) / 2) / density));
 	cairo_scale(cr, scale, scale);
 	gdk_cairo_set_source_pixbuf(cr, pixbuf, 0, 0);
+	if (zoom >= 1.)
+		cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_NEAREST);
 	cairo_paint(cr);
 	return FALSE;
 }
@@ -306,30 +338,171 @@ static void viewer_scale(Viewer *v, double scale)
 {
 	int width = gdk_pixbuf_animation_get_width(v->animation), height = gdk_pixbuf_animation_get_height(v->animation);
 	v->fit = scale == 0.;
-	v->scale = v->fit ? 1. : CLAMP(scale, 1. / MAX(width, height), 8.);
-	gtk_widget_set_size_request(
-		v->view, v->fit ? -1 : MAX(1., width * v->scale), v->fit ? -1 : MAX(1., height * v->scale));
+	v->scale = v->fit ? 1. : CLAMP(scale, 1. / MAX(width, height), 64.);
+	double logical = v->scale / gtk_widget_get_scale_factor(v->view);
+	gtk_widget_set_size_request(v->view, v->fit ? -1 : ceil(width * logical), v->fit ? -1 : ceil(height * logical));
 	gtk_widget_queue_draw(v->view);
 }
 
-static void viewer_zoom_in(GtkButton *button, gpointer data)
+static void viewer_picture_size(Viewer *v)
 {
-	(void)button;
-	Viewer *v = data;
-	viewer_scale(v, viewer_image_scale(v) * 1.25);
+	// Leave room for the window frame on screens smaller than the picture.
+	int width, height, tools;
+	gtk_widget_get_size_request(v->view, &width, &height);
+	gtk_widget_get_preferred_height(v->toolbar, &tools, NULL);
+	GdkDisplay *display = gtk_widget_get_display(v->window);
+	GdkWindow *window = gtk_widget_get_window(v->window);
+	GdkMonitor *monitor =
+		window ? gdk_display_get_monitor_at_window(display, window) : gdk_display_get_primary_monitor(display);
+	if (monitor)
+	{
+		GdkRectangle work;
+		gdk_monitor_get_workarea(monitor, &work);
+		width = MIN(width, MAX(1, work.width - 24));
+		height = MIN(height, MAX(1, work.height - tools - 64));
+	}
+	v->auto_width = width;
+	v->auto_height = height + tools;
 }
 
-static void viewer_zoom_out(GtkButton *button, gpointer data)
+// Keep the entire picture in view on zoom until the user sizes the
+// window. A custom window and fullscreen have a fixed viewport.
+static void viewer_zoom(Viewer *v, double scale)
 {
-	(void)button;
-	Viewer *v = data;
-	viewer_scale(v, viewer_image_scale(v) / 1.25);
+	GtkWindow *window = GTK_WINDOW(v->window);
+	int width, height;
+	gtk_window_get_size(window, &width, &height);
+	gboolean resize = !v->fullscreen && !v->fit && !gtk_window_is_maximized(window) && width == v->auto_width &&
+					  height == v->auto_height;
+	viewer_scale(v, scale);
+	if (resize)
+	{
+		viewer_picture_size(v);
+		gtk_window_resize(window, v->auto_width, v->auto_height);
+	}
 }
 
-static void viewer_fit(GtkButton *button, gpointer data)
+// A bare X server has no window manager to honour a fullscreen request.
+static void viewer_fullscreen(Viewer *v)
 {
-	(void)button;
-	viewer_scale(data, 0.);
+	GtkWindow *window = GTK_WINDOW(v->window);
+	GdkScreen *screen = gtk_widget_get_screen(v->window);
+	v->fullscreen = !v->fullscreen;
+	gtk_widget_set_visible(v->toolbar, !v->fullscreen);
+	if (v->fullscreen)
+		v->window_scale = v->fit ? 0. : v->scale;
+	viewer_scale(v, v->fullscreen ? 0. : v->window_scale);
+	if (GDK_IS_X11_SCREEN(screen) &&
+		!gdk_x11_screen_supports_net_wm_hint(screen, gdk_atom_intern_static_string("_NET_WM_STATE_FULLSCREEN")))
+	{
+		GdkRectangle area = v->window_position;
+		if (v->fullscreen)
+		{
+			GdkDisplay *display = gtk_widget_get_display(v->window);
+			GdkMonitor *monitor = gdk_display_get_monitor_at_window(display, gtk_widget_get_window(v->window));
+			gtk_window_get_position(window, &v->window_position.x, &v->window_position.y);
+			gtk_window_get_size(window, &v->window_position.width, &v->window_position.height);
+			gdk_monitor_get_geometry(monitor, &area);
+		}
+		gtk_window_move(window, area.x, area.y);
+		gtk_window_resize(window, area.width, area.height);
+	}
+	else if (v->fullscreen)
+		gtk_window_fullscreen(window);
+	else
+		gtk_window_unfullscreen(window);
+}
+
+static gboolean viewer_image_key(Viewer *v, guint key)
+{
+	switch (key)
+	{
+	case GDK_KEY_plus:
+	case GDK_KEY_equal:
+	case GDK_KEY_KP_Add:
+		viewer_zoom(v, viewer_image_scale(v) * 1.25);
+		break;
+	case GDK_KEY_minus:
+	case GDK_KEY_KP_Subtract:
+		viewer_zoom(v, viewer_image_scale(v) / 1.25);
+		break;
+	case GDK_KEY_1:
+	case GDK_KEY_KP_1:
+		viewer_zoom(v, 1.);
+		break;
+	case GDK_KEY_f:
+		viewer_scale(v, 0.);
+		break;
+	case GDK_KEY_F11:
+		viewer_fullscreen(v);
+		break;
+	case GDK_KEY_Page_Down:
+		viewer_exit(LINUX_VIEWER_NEXT);
+		break;
+	case GDK_KEY_q:
+		viewer_exit(LINUX_VIEWER_SELECT);
+		break;
+	case GDK_KEY_Delete:
+		viewer_exit(LINUX_VIEWER_DELETE);
+		break;
+	default:
+		return FALSE;
+	}
+	return TRUE;
+}
+
+static void viewer_image_click(GtkToolButton *button, gpointer data)
+{
+	viewer_image_key(data, GPOINTER_TO_UINT(g_object_get_data(G_OBJECT(button), "key")));
+}
+
+// Keep the mnemonics of the text buttons even when their tools are under
+// the toolbar's overflow arrow.
+static guint viewer_image_mnemonic(Viewer *v, guint key)
+{
+	if (key == GDK_KEY_i)
+		return GDK_KEY_plus;
+	if (key == GDK_KEY_o)
+		return GDK_KEY_minus;
+	if (key == (v->next ? GDK_KEY_n : GDK_KEY_d))
+		return GDK_KEY_Page_Down;
+	return key;
+}
+
+static void viewer_image_button(Viewer *v, const char *icon, const char *label, guint key)
+{
+	GtkToolItem *button = gtk_tool_button_new(NULL, label);
+	gtk_tool_button_set_icon_name(GTK_TOOL_BUTTON(button), icon);
+	gtk_tool_item_set_tooltip_text(button, label);
+	g_object_set_data(G_OBJECT(button), "key", GUINT_TO_POINTER(key));
+	g_signal_connect(button, "clicked", G_CALLBACK(viewer_image_click), v);
+	gtk_toolbar_insert(GTK_TOOLBAR(v->toolbar), button, -1);
+}
+
+static void viewer_image_build(Viewer *v, GtkWidget *box)
+{
+	// The arrow takes the tools that do not fit beside a small picture.
+	v->toolbar = gtk_toolbar_new();
+	gtk_toolbar_set_style(GTK_TOOLBAR(v->toolbar), GTK_TOOLBAR_ICONS);
+	gtk_toolbar_set_icon_size(GTK_TOOLBAR(v->toolbar), GTK_ICON_SIZE_SMALL_TOOLBAR);
+	gtk_toolbar_set_show_arrow(GTK_TOOLBAR(v->toolbar), TRUE);
+	gtk_box_pack_start(GTK_BOX(box), v->toolbar, FALSE, FALSE, 0);
+	viewer_image_button(v, "zoom-in", "Zoom in (+)", GDK_KEY_plus);
+	viewer_image_button(v, "zoom-out", "Zoom out (-)", GDK_KEY_minus);
+	viewer_image_button(v, "zoom-original", "Actual size (1)", GDK_KEY_1);
+	viewer_image_button(v, "zoom-fit-best", "Fit to window (F)", GDK_KEY_f);
+	viewer_image_button(v, "view-fullscreen", "Fullscreen (F11)", GDK_KEY_F11);
+	viewer_image_button(v, v->next ? "go-next" : "window-close", v->next ? "Next file" : "Done", GDK_KEY_Page_Down);
+	gtk_widget_show_all(v->toolbar);
+
+	v->view = gtk_drawing_area_new();
+	g_signal_connect(v->view, "draw", G_CALLBACK(viewer_image_draw), v);
+	viewer_scale(v, 1.);
+	if (!gdk_pixbuf_animation_is_static_image(v->animation))
+		viewer_image_tick(v);
+
+	viewer_picture_size(v);
+	gtk_window_set_default_size(GTK_WINDOW(v->window), v->auto_width, v->auto_height);
 }
 
 static void viewer_hex(GtkToggleButton *button, gpointer data)
@@ -461,36 +634,35 @@ static gboolean viewer_key(GtkWidget *widget, GdkEventKey *key, gpointer data)
 {
 	Viewer *v = data;
 	(void)widget;
-	if (v->search_bar && key->keyval == GDK_KEY_q && !(key->state & GDK_CONTROL_MASK) &&
-		gtk_window_get_focus(GTK_WINDOW(v->window)) != v->entry)
-	{
-		viewer_exit(LINUX_VIEWER_CLOSE);
-		return TRUE;
-	}
 	if (key->keyval == GDK_KEY_Escape)
 	{
-		if (v->search_bar && gtk_search_bar_get_search_mode(GTK_SEARCH_BAR(v->search_bar)))
+		if (v->fullscreen)
+			viewer_fullscreen(v);
+		else if (v->search_bar && gtk_search_bar_get_search_mode(GTK_SEARCH_BAR(v->search_bar)))
 			gtk_search_bar_set_search_mode(GTK_SEARCH_BAR(v->search_bar), FALSE);
 		else
 			viewer_exit(LINUX_VIEWER_CLOSE);
 		return TRUE;
 	}
-	if (v->search_bar && key->keyval == GDK_KEY_f && (key->state & GDK_CONTROL_MASK))
+	if (v->animation)
+		return viewer_image_key(v, key->state & GDK_MOD1_MASK ? viewer_image_mnemonic(v, key->keyval) : key->keyval);
+	if (key->keyval == GDK_KEY_q && !(key->state & GDK_CONTROL_MASK) &&
+		gtk_window_get_focus(GTK_WINDOW(v->window)) != v->entry)
+	{
+		viewer_exit(LINUX_VIEWER_CLOSE);
+		return TRUE;
+	}
+	if (key->keyval == GDK_KEY_f && (key->state & GDK_CONTROL_MASK))
 	{
 		gtk_search_bar_set_search_mode(GTK_SEARCH_BAR(v->search_bar), TRUE);
 		return TRUE;
 	}
-	if (v->search_bar && key->keyval == GDK_KEY_F3)
+	if (key->keyval == GDK_KEY_F3)
 	{
 		viewer_find(v, key->state & GDK_SHIFT_MASK, FALSE);
 		return TRUE;
 	}
-	if (v->animation && (key->keyval == GDK_KEY_q || key->keyval == GDK_KEY_Delete))
-	{
-		viewer_exit(key->keyval == GDK_KEY_q ? LINUX_VIEWER_SELECT : LINUX_VIEWER_DELETE);
-		return TRUE;
-	}
-	if (key->keyval == GDK_KEY_Page_Down && (v->animation || (v->next && (key->state & GDK_CONTROL_MASK))))
+	if (key->keyval == GDK_KEY_Page_Down && v->next && (key->state & GDK_CONTROL_MASK))
 	{
 		viewer_exit(LINUX_VIEWER_NEXT);
 		return TRUE;
@@ -532,6 +704,26 @@ static int viewer_smart_mode(const char *text)
 	return strchr(text, 27) || strstr(text, "\xc2\x9b") ? DIALOG_VIEW_ANSI : DIALOG_VIEW_TEXT;
 }
 
+static int viewer_load_text(Viewer *v, const struct DialogViewer *request, const char *charset)
+{
+	v->file = g_mapped_file_new(request->path, FALSE, NULL);
+	if (!v->file)
+		return 0;
+	const char *bytes = g_mapped_file_get_contents(v->file);
+	gsize size = g_mapped_file_get_length(v->file);
+	if (size > 16 * 1024 * 1024)
+		return 0;
+	gboolean binary = size && memchr(bytes, 0, size);
+	if (size && !binary && !g_utf8_validate(bytes, size, NULL))
+		v->text = g_convert(bytes, size, "UTF-8", charset, NULL, &v->text_size, NULL);
+	else if (!binary)
+	{
+		v->text = size ? g_strndup(bytes, size) : g_strdup("");
+		v->text_size = size;
+	}
+	return !v->text || request->mode == DIALOG_VIEW_AUTO ? viewer_smart_mode(v->text) : request->mode;
+}
+
 GtkWidget *dialog_viewer_build(const struct DialogViewer *request, const char *charset)
 {
 	Viewer *v = g_new0(Viewer, 1);
@@ -539,30 +731,16 @@ GtkWidget *dialog_viewer_build(const struct DialogViewer *request, const char *c
 
 	if (request->mode == DIALOG_VIEW_IMAGE)
 	{
-		v->animation = gdk_pixbuf_animation_new_from_file(request->path, NULL);
+		v->animation = viewer_load_image(request->path);
 		if (!v->animation)
 			goto unavailable;
 		v->frame = gdk_pixbuf_animation_get_iter(v->animation, NULL);
 	}
 	else
 	{
-		v->file = g_mapped_file_new(request->path, FALSE, NULL);
-		if (!v->file)
+		mode = viewer_load_text(v, request, charset);
+		if (!mode)
 			goto unavailable;
-		const char *bytes = g_mapped_file_get_contents(v->file);
-		gsize size = g_mapped_file_get_length(v->file);
-		if (size > 16 * 1024 * 1024)
-			goto unavailable;
-		gboolean binary = size && memchr(bytes, 0, size);
-		if (size && !binary && !g_utf8_validate(bytes, size, NULL))
-			v->text = g_convert(bytes, size, "UTF-8", charset, NULL, &v->text_size, NULL);
-		else if (!binary)
-		{
-			v->text = size ? g_strndup(bytes, size) : g_strdup("");
-			v->text_size = size;
-		}
-		if (!v->text || mode == DIALOG_VIEW_AUTO)
-			mode = viewer_smart_mode(v->text);
 		v->ansi = mode == DIALOG_VIEW_ANSI;
 	}
 
@@ -571,7 +749,6 @@ GtkWidget *dialog_viewer_build(const struct DialogViewer *request, const char *c
 	v->initial_search = g_strdup(request->search);
 	v->window = gtk_window_new(GTK_WINDOW_TOPLEVEL);
 	gtk_window_set_title(GTK_WINDOW(v->window), request->title);
-	gtk_window_set_default_size(GTK_WINDOW(v->window), MAX(request->width, 360), MAX(request->height, 240));
 	if (request->left >= 0 && request->top >= 0)
 		gtk_window_move(GTK_WINDOW(v->window), request->left, request->top);
 	g_object_set_data_full(G_OBJECT(v->window), "viewer", v, viewer_free);
@@ -579,24 +756,17 @@ GtkWidget *dialog_viewer_build(const struct DialogViewer *request, const char *c
 	g_signal_connect(v->window, "key-press-event", G_CALLBACK(viewer_key), v);
 
 	GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
-	GtkWidget *toolbar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
 	GtkWidget *scroll = gtk_scrolled_window_new(NULL, NULL);
 	gtk_container_add(GTK_CONTAINER(v->window), box);
-	gtk_box_pack_start(GTK_BOX(box), toolbar, FALSE, FALSE, 4);
-	if (v->next || v->animation)
-		viewer_add_button(toolbar, v->next ? "_Next file" : "_Done", G_CALLBACK(viewer_next), v);
 	if (v->animation)
-	{
-		viewer_add_button(toolbar, "Zoom _in", G_CALLBACK(viewer_zoom_in), v);
-		viewer_add_button(toolbar, "Zoom _out", G_CALLBACK(viewer_zoom_out), v);
-		viewer_add_button(toolbar, "_Fit", G_CALLBACK(viewer_fit), v);
-		v->view = gtk_drawing_area_new();
-		g_signal_connect(v->view, "draw", G_CALLBACK(viewer_image_draw), v);
-		viewer_scale(v, 0.);
-		viewer_image_tick(v);
-	}
+		viewer_image_build(v, box);
 	else
 	{
+		gtk_window_set_default_size(GTK_WINDOW(v->window), MAX(request->width, 360), MAX(request->height, 240));
+		GtkWidget *toolbar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+		gtk_box_pack_start(GTK_BOX(box), toolbar, FALSE, FALSE, 4);
+		if (v->next)
+			viewer_add_button(toolbar, "_Next file", G_CALLBACK(viewer_next), v);
 		viewer_add_button(toolbar, "_Save As...", G_CALLBACK(viewer_save), v);
 		viewer_add_button(toolbar, "_Print...", G_CALLBACK(viewer_print), v);
 		v->search_bar = gtk_search_bar_new();

@@ -25,9 +25,54 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include "icon_info_host.h"
+#include "icon_metadata_host.h"
 #include "host-fixture.h"
 
 static struct IconHostInfo info;
+
+/* Workbench string lengths include the trailing NUL. The last three
+   strings belong to NewIcons and must survive an edit byte for byte. */
+static void check_metadata(void)
+{
+	static const unsigned char header[78] = {[0] = 0xe3, [1] = 0x10, [3] = 1, [47] = 1, [48] = 3, [57] = 1};
+	static const char images[] =
+		"\0\0\0\051*** DON'T EDIT THE FOLLOWING LINES!! ***\0"
+		"\0\0\0\010IM1=abc\0\0\0\0\010IM2=xyz";
+	static const char initial[] = "\0\0\0\024\0\0\0\004OLD";
+	const char *tools[] = {"NEW=123", NULL};
+	struct IconMetadata change = {.default_tool = "C:Test",
+								  .tools = tools,
+								  .set_stack = 1,
+								  .stack = 16384,
+								  .mask = 0x08000000,
+								  .flags = 0x08000000};
+	const char *path = at("NewIcon.info");
+	char error[256] = "";
+	FILE *f = fopen(path, "wb");
+	if (!f)
+	{
+		check(0, "create a Workbench icon");
+		return;
+	}
+	fwrite(header, 1, sizeof(header), f);
+	fwrite(initial, 1, sizeof(initial), f);
+	fwrite(images, 1, sizeof(images), f);
+	fclose(f);
+	check_got(iconhost_write_metadata(path, &change, error, sizeof(error)) == 1, "edit a NewIcon", error);
+	const unsigned char *p = (const unsigned char *)path_text(path);
+	static const char text[] = "\0\0\0\007C:Test\0\0\0\0\024\0\0\0\010NEW=123";
+	check(p[44] == 8 && p[47] == 1 && p[76] == 64 && !memcmp(p + 78, text, sizeof(text)),
+		  "icon flags, revision, stack, default tool and tool types");
+	check(!memcmp(p + 78 + sizeof(text), images, sizeof(images)), "both original NewIcons strings and marker");
+	/* A short image string must fail before replacement. */
+	off_t truncated = 78 + sizeof(text) + sizeof(images) - 2;
+	unsigned char before[256];
+	memcpy(before, p, truncated);
+	change.stack = 8192;
+	check(!truncate(path, truncated) && !iconhost_write_metadata(path, &change, error, sizeof(error)) &&
+			  !memcmp(before, path_text(path), truncated),
+		  "a truncated icon stays intact");
+}
 
 /* check() of a text, with what it was when it differs */
 static void check_text(const char *got, const char *want, const char *what)
@@ -291,6 +336,7 @@ int main(int argc, char **argv)
 		check(me && iconhost_media_label(point, "/dev/sdb1", point, 0, NULL), "media label: the user of the process");
 	}
 
+	check_metadata();
 	printf("result: %s\n", failed ? "FAIL" : "PASS");
 	snprintf(text, sizeof(text), "chmod -R u+rwx '%s' 2>/dev/null; rm -rf '%s'", work, work);
 	if (!failed && system(text))

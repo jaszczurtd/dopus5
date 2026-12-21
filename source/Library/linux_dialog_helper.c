@@ -56,6 +56,7 @@ modify it under the terms of the AROS Public License version 1.1.
 #include "linux_font_writer.h"
 #include "linux_scrollbar_theme.h"
 #include "linux_dialog_pie.h"
+#include "linux_dialog_icon.h"
 #include "linux_dialog_tray.h"
 #include "linux_dialog_udisks.h"
 #include "linux_dialog_checksum.h"
@@ -68,27 +69,6 @@ modify it under the terms of the AROS Public License version 1.1.
 /* The columns of a place list: the assign name, its directory as Linux
    shows it, its AmigaDOS path */
 enum { PLACE_NAME, PLACE_SHOWN, PLACE_PATH, PLACE_COLUMNS };
-
-struct FormField
-{
-	char *page, *label, *text;
-	int kind, minimum, maximum, number, require_toggle;
-	int pen_field, custom; /* colour field with a pen: its number field, its own colour */
-	unsigned int text_options;
-	GPtrArray *choices;
-	GPtrArray *defaults; /* place list: the rows of its Defaults button */
-	GPtrArray *reserved; /* place list: names only for their own entry ("NAME:") */
-	char *font_description; /* font field: the font it started with (Pango) */
-	GtkWidget *input, *container, *browse, *entry, *dir_entry;
-	GtkWidget *grid; /* the grid of its page and its row there, shared by */
-	int row;		 /* the fields of a row with a pen or beside a check box */
-	GtkWidget *beside; /* beside a check box: the box of its label and input */
-	/* DIALOG_TEXT_DISK_LABEL: the device file of the file system, and its
-	   object of UDisks2 when UDisks2 can change its name */
-	char *device, *disk_object;
-	GdkPixbuf *image;	  /* DIALOG_FIELD_IMAGE */
-	int action_fields[2]; /* DIALOG_FIELD_BUTTON: the fields whose values go with a click */
-};
 
 /* An entry of the list of pages of a form ("group", then "tab" for each of
    its pages): a notebook with a tab for each page, or the page alone */
@@ -607,14 +587,14 @@ static gboolean read_request(void)
 					   &field->maximum,
 					   &field->number,
 					   &field->text_options) < 4 ||
-				field->kind < DIALOG_FIELD_CHECK || field->kind > DIALOG_FIELD_BUTTON ||
+				field->kind < DIALOG_FIELD_CHECK || field->kind > DIALOG_FIELD_TOOLTYPES ||
 				field->minimum > field->maximum + (field->kind == DIALOG_FIELD_LIST) ||
 				(dialog_field_is_text(field->kind) && (!req.form_value || field->maximum >= CHOOSER_PATH_BYTES)) ||
 				(field->kind == DIALOG_FIELD_BUTTON && !req.form_value) ||
 				(field->kind == DIALOG_FIELD_IMAGE) !=
 					(req.form_image && req.form_image_rows == gdk_pixbuf_get_height(req.form_image)) ||
 				(field->kind != DIALOG_FIELD_BUTTON && (req.form_action_fields[0] || req.form_action_fields[1])) ||
-				(field->kind == DIALOG_FIELD_PATH_LIST && field->maximum >= CHOOSER_PATH_BYTES) ||
+				(dialog_field_has_rows(field->kind) && field->maximum >= CHOOSER_PATH_BYTES) ||
 				(field->kind == DIALOG_FIELD_PLACE_LIST && !place_rows_valid(field)) ||
 				(field->kind != DIALOG_FIELD_PLACE_LIST && (req.form_defaults || req.form_reserved)) ||
 				!(field->text_options & DIALOG_TEXT_DISK_LABEL) != !req.form_device ||
@@ -671,6 +651,11 @@ static gboolean read_request(void)
 			return FALSE;
 	}
 	return FALSE;
+}
+
+static gboolean valid_request(void)
+{
+	return read_request() && dialog_icon_valid(req.fields, req.field_count);
 }
 
 /* UTF-8 as it is, else from the code page of DOpus's fonts */
@@ -2256,7 +2241,7 @@ static void on_form_response(GtkDialog *widget, int response, gpointer unused)
 		struct FormField *field = req.fields + i;
 		char hex[CHOOSER_PATH_HEX];
 		struct FormAnswer v;
-		if (field->kind == DIALOG_FIELD_PATH_LIST || field->kind == DIALOG_FIELD_PLACE_LIST)
+		if (dialog_field_has_rows(field->kind))
 		{
 			append_form_paths(reply, field, i);
 			continue;
@@ -2341,8 +2326,7 @@ static void form_button_clicked(GtkButton *button, gpointer data)
 	for (unsigned int i = 0; i < G_N_ELEMENTS(field->action_fields); ++i)
 	{
 		int source = field->action_fields[i];
-		if (source < 1 || source > (int)req.field_count || req.fields[source - 1].kind == DIALOG_FIELD_PATH_LIST ||
-			req.fields[source - 1].kind == DIALOG_FIELD_PLACE_LIST)
+		if (source < 1 || source > (int)req.field_count || dialog_field_has_rows(req.fields[source - 1].kind))
 			continue;
 		struct FormAnswer v;
 		form_answer(req.fields + source - 1, &v);
@@ -3859,6 +3843,44 @@ static GtkWidget *build_form(const char *title)
 	return message;
 }
 
+static void icon_response(GtkDialog *widget, int response, gpointer unused)
+{
+	if (response == req.okay && (!dialog_icon_stack_valid(req.fields + ICONFORM_STACK) ||
+								 !dialog_tooltypes_commit(req.fields[ICONFORM_TOOLS].input)))
+		return;
+	if (response > 0 && response != req.form_cancel)
+		answer("button", response);	 // Next skips any unfinished edits.
+	else
+		on_form_response(widget, response, unused);
+}
+
+static GtkWidget *build_dialog_form(const char *title)
+{
+	if (req.fields[req.field_count - 1].kind != DIALOG_FIELD_TOOLTYPES)
+		return build_form(title);
+
+	dialog = dialog_icon_window(title, req.fields, to_utf8);
+	form_stack = gtk_widget_get_parent(req.fields[0].container);
+	for (int i = 0; i < req.count; ++i)
+	{
+		char *caption = to_utf8(req.labels[i]);
+		GtkWidget *button = gtk_dialog_add_button(GTK_DIALOG(dialog), caption, i);
+		gtk_button_set_use_underline(GTK_BUTTON(button), TRUE);
+		gtk_widget_set_size_request(button, 100, -1);
+		GtkWidget *box = gtk_widget_get_parent(button);
+		if (GTK_IS_BUTTON_BOX(box))
+			gtk_button_box_set_layout(GTK_BUTTON_BOX(box), GTK_BUTTONBOX_EDGE);
+		g_free(caption);
+	}
+	gtk_dialog_set_default_response(GTK_DIALOG(dialog), req.okay);
+	gtk_window_set_focus(GTK_WINDOW(dialog), gtk_window_get_default_widget(GTK_WINDOW(dialog)));
+	g_signal_connect(dialog, "response", G_CALLBACK(icon_response), NULL);
+	struct FormField *tool = &req.fields[ICONFORM_DEFAULT];
+	if (tool->browse)
+		g_signal_connect(tool->browse, "clicked", G_CALLBACK(browse_form_path), tool);
+	return NULL;
+}
+
 /************************************ Main ************************************/
 
 /* Pause stops the operation at its next block or file, Resume lets it go on */
@@ -4247,7 +4269,7 @@ int main(int argc, char **argv)
 		g_free(name);
 		return 0;
 	}
-	if (!read_request())
+	if (!valid_request())
 		return 1;
 	g_set_prgname("dopus-dialog");
 	if (req.tray)
@@ -4317,7 +4339,7 @@ int main(int argc, char **argv)
 	}
 	else if (req.field_count)
 	{
-		label = build_form(title);
+		label = build_dialog_form(title);
 		text = NULL;
 	}
 	else

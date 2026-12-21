@@ -349,6 +349,8 @@ viewer_request() {
 }
 r=1 selected=1
 if open_helper 'Viewer check' < <(viewer_request 5 "$work/zoom.ppm"); then
+    xd windowsize "$window" 480 320
+    xd key f; pause 0.4
     drawn() { before=$(colour_pixels ff00ff); (( before > 10000 )); }
     if wait_until 5 drawn; then
         xd key alt+o

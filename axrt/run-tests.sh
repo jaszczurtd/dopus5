@@ -163,6 +163,16 @@ echo 0 > "$fonts_switch"
 # valid IFF file)
 export PICTURES=$work/pictures
 mkdir -p "$PICTURES"
+if { want gui || want memcheck; } && [[ -z $gui_tests || ,$gui_tests, == *,images,* ]]; then
+    # The decoder test also makes the ILBM and its reference pixels for Show.
+    if ! { gcc -O2 -Wall -Wextra -I"$repo/source/Library" "$tests/dialog-ilbm.c" \
+            "$repo/source/Library/linux_dialog_ilbm.c" -o "$work/probes/dialog-ilbm" \
+            $(pkg-config --cflags --libs gdk-pixbuf-2.0) &&
+            "$work/probes/dialog-ilbm" --make "$PICTURES"; } > "$logs/dialog-ilbm.log" 2>&1; then
+        cat "$logs/dialog-ilbm.log" >&2
+        exit 1
+    fi
+fi
 toolbar=$run/DOpus5/Buttons/Toolbar
 if python3 "$tests/pictures.py" make "$PICTURES" &&
     pnmtojpeg -quality=100 -sample=1x1 "$PICTURES/photo.ppm" > "$PICTURES/photo.jpg" 2> /dev/null &&
@@ -1186,7 +1196,8 @@ if want probes; then
 
     # what the Information window shows of a Linux object, host code
     if gcc -O2 -g -Wall -I"$repo/source/Modules/icon" -I"$repo/source/Program" -I"$repo/source/Library" \
-        "$tests/icon-info-host.c" "$repo/source/Modules/icon/icon_info_host.c" "$repo/source/Program/linux_mime_host.c" "$repo/source/Program/linux_icon_temp.c" \
+        "$tests/icon-info-host.c" "$repo/source/Modules/icon/icon_info_host.c" "$repo/source/Modules/icon/icon_metadata_host.c" \
+        "$repo/source/Program/linux_mime_host.c" "$repo/source/Program/linux_icon_temp.c" \
         "$repo/source/Program/linux_date_host.c" "$repo/source/Library/linux_host_env.c" -lpthread \
         -o "$work/probes/icon-info-host" > "$logs/probe-icon-info-host-build.log" 2>&1; then
         "$work/probes/icon-info-host" "$work" > "$logs/probe-icon-info-host.log" 2>&1 < /dev/null

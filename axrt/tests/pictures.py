@@ -94,8 +94,8 @@ def find(shot_path, pic_path, x0, y0, x1, y1, tol=0):
     clear = [(x, y) for y in range(ph) for x in range(pw) if pic[y][x][3] == 0]
     part = [(x, y) for y in range(ph) for x in range(pw) if 0 < pic[y][x][3] < 255]
     sample = opaque[::max(1, len(opaque) // 12)]
-    for oy in range(y0, min(y1, sh - ph)):
-        for ox in range(x0, min(x1, sw - pw)):
+    for oy in range(y0, min(y1, sh - ph + 1)):
+        for ox in range(x0, min(x1, sw - pw + 1)):
             if all(diff(shot[oy + y][ox + x], pic[y][x]) <= tol for x, y in sample):
                 worst = max(diff(shot[oy + y][ox + x], pic[y][x]) for x, y in opaque)
                 colours = sorted(set(shot[oy + y][ox + x] for x, y in clear))

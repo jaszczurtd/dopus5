@@ -35,6 +35,7 @@ For more information on Directory Opus for Windows please see:
 #include "icon.h"
 #ifdef DOPUS_AXRT
 	#include "icon_disk_linux.h"
+	#include "icon_amiga_linux.h"
 	#include "icon_info_host.h"
 	#include <dopus/linux_mounts.h>
 	#include <Program/linux_mime_host.h>
@@ -503,36 +504,38 @@ void icon_remap(icon_data *data)
 	}
 }
 
-// open window
-int openwindow(icon_data *data, int next)
+// Disk icons show the volume or mount point containing Disk.info.
+static void icon_object_path(icon_data *data, char *path)
 {
-	char buf[80];
 	char *ptr;
-	BPTR lock;
-	short a;
-	BOOL show_created = TRUE;
 
 	if (data->icon_type == WBDEVICE || data->icon_type == WBKICK)
 		data->icon_type = WBDISK;
 
 	// If this is a disk icon, strip away everything after the colon
-	if (data->icon_type == WBDISK && (ptr = strchr(data->prog_name, ':')) && !(strchr(ptr, '/')))
+	if (data->icon_type == WBDISK && (ptr = strchr(path, ':')) && !(strchr(ptr, '/')))
 	{
 		*(ptr + 1) = 0;
 	}
 
 #ifdef DOPUS_AXRT
 	// Mounted media can be directories below an AxRT volume root.
-	else if (data->icon_type == WBDISK && !stricmp((ptr = FilePart(data->prog_name)), "Disk"))
+	else if (data->icon_type == WBDISK && !stricmp((ptr = FilePart(path)), "Disk"))
 		*ptr = 0;
 #endif
+}
 
-		// Get file information
+BOOL icon_read_object(icon_data *data, char *path)
+{
+	BPTR lock;
+	icon_object_path(data, path);
+
+	// Get file information
 #ifdef DOPUS_AXRT
 	data->linux_fstype[0] = 0;
 	data->linux_created[0] = 0;
 #endif
-	if ((lock = Lock(data->prog_name, ACCESS_READ)))
+	if ((lock = Lock(path, ACCESS_READ)))
 	{
 #ifdef USE_64BIT
 		ExamineLock64(lock, (FileInfoBlock64 *)&data->fib);
@@ -608,10 +611,20 @@ int openwindow(icon_data *data, int next)
 	// Can't lock object
 	else
 	{
-		strcpy(data->object_name, FilePart(data->prog_name));
+		stccpy(data->object_name, FilePart(path), sizeof(data->object_name));
 		strcpy(data->datebuf, "???");
 		data->timebuf[0] = 0;
 	}
+
+	return lock != BNULL;
+}
+
+int openwindow(icon_data *data, int next)
+{
+	char buf[80];
+	short a;
+	BOOL show_created = TRUE;
+	BOOL found = icon_read_object(data, data->prog_name);
 
 	// Clear author buffer
 	data->author[0] = 0;
@@ -757,14 +770,14 @@ int openwindow(icon_data *data, int next)
 	icon_build_protlist(data);
 
 	// Blocks
-	if (lock)
+	if (found)
 		Itoa(data->fib.fib_NumBlocks, buf, data->decimal_sep);
 	else
 		strcpy(buf, "---");
 	SetGadgetValue(data->list, GAD_ICON_BLOCKS, (IPTR)buf);
 
 	// Bytes
-	if (lock)
+	if (found)
 #ifdef USE_64BIT
 	{
 		UQUAD size = GETFIBSIZE(&data->fib);
@@ -794,7 +807,7 @@ int openwindow(icon_data *data, int next)
 	}
 
 	// Comment
-	if (lock)
+	if (found)
 		SetGadgetValue(data->list, GAD_ICON_COMMENT, (IPTR)data->fib.fib_Comment);
 	else
 		DisableObject(data->list, GAD_ICON_COMMENT, TRUE);
@@ -2090,7 +2103,7 @@ static BOOL native_keeps_icon(const char *name, char *buf, short len)
 	return TRUE;
 }
 
-static void native_text(struct DialogField *field, const char *label, const char *text)
+void native_text(struct DialogField *field, const char *label, const char *text)
 {
 	*field = (struct DialogField){.page = "",
 								  .label = label,
@@ -2101,7 +2114,7 @@ static void native_text(struct DialogField *field, const char *label, const char
 }
 
 // Close the native window when DOpus quits, hides or aborts.
-static int native_ipc(DialogHost *dialog, void *context)
+int native_ipc(DialogHost *dialog, void *context)
 {
 	icon_data *data = context;
 	IPCMessage *message;
@@ -2236,7 +2249,7 @@ static short icon_volume_native(icon_data *data, const char *name, struct Node *
 
 // A message of the Linux desktop with an OK button; returns when answered
 // (TRUE) or when DOpus asks the window to go (FALSE)
-static BOOL native_message(icon_data *data, const char *program, const char *title, const char *message, BOOL latin2)
+BOOL native_message(icon_data *data, const char *program, const char *title, const char *message, BOOL latin2)
 {
 	const char *const ok[] = {"_OK"};
 	DialogHost *dialog;
@@ -2282,8 +2295,7 @@ static short icon_info_native(icon_data *data, char *name, struct Node *next)
 	}
 	buf = host + ICONHOST_PATH;
 	title = buf + ICONHOST_PATH;
-	if (native_keeps_icon(name, buf, ICONHOST_PATH) ||
-		!linux_mount_object_path(name, buf, ICONHOST_PATH, host, ICONHOST_PATH, linux_mount_to_host) ||
+	if (!linux_mount_object_path(name, buf, ICONHOST_PATH, host, ICONHOST_PATH, linux_mount_to_host) ||
 		!iconhost_info(host, data->decimal_sep, NATIVE_COUNT_MS, info))
 	{
 		FreeVec(host);
@@ -2522,6 +2534,14 @@ static void icon_load_object(icon_data *data, char *name)
 }
 
 #ifdef DOPUS_AXRT
+static short icon_object_native(icon_data *data, char *name, struct Node *next)
+{
+	char path[ICONHOST_PATH];
+	if (native_keeps_icon(name, path, sizeof(path)))
+		return icon_info_amiga(data, name, next != NULL);
+	return icon_info_native(data, name, next);
+}
+
 // A volume has two separate names: its root for information (data->path)
 // and Disk.info for icon I/O (data->name, without .info). A file or drawer
 // named Disk must never supply a default icon.
@@ -2587,10 +2607,28 @@ static struct DiskObject *icon_volume_theme(const struct VolumeInfo *v)
 	return icon;
 }
 
+static void icon_palette_pixels(UBYTE *pixels,
+								ULONG count,
+								const UBYTE *chunky,
+								const struct ColorRegister *palette,
+								ULONG pens,
+								LONG transparent)
+{
+	for (ULONG i = 0; i < count; ++i)
+		if (chunky[i] != transparent && chunky[i] < pens)
+		{
+			UBYTE *pixel = pixels + i * 4;
+			pixel[0] = 255;
+			pixel[1] = palette[chunky[i]].red;
+			pixel[2] = palette[chunky[i]].green;
+			pixel[3] = palette[chunky[i]].blue;
+		}
+}
+
 // The image of an icon for a form (DIALOG_FIELD_IMAGE), four bytes A, R, G,
 // B for each pixel in *pixels (to free): its ARGB image, else its image with
 // a palette; FALSE without either. *argb: the ARGB image of the icon
-static BOOL icon_form_image(struct DiskObject *icon, struct DialogField *field, UBYTE **pixels, ULONG **argb)
+BOOL icon_form_image(struct DiskObject *icon, BOOL selected, struct DialogField *field, UBYTE **pixels, ULONG **argb)
 {
 	ULONG width = 0, height = 0, pens = 0;
 	LONG transparent = -1;
@@ -2604,18 +2642,18 @@ static BOOL icon_form_image(struct DiskObject *icon, struct DialogField *field, 
 				(IPTR)&width,
 				ICONCTRLA_GetHeight,
 				(IPTR)&height,
-				ICONCTRLA_GetARGBImageData1,
+				selected ? ICONCTRLA_GetARGBImageData2 : ICONCTRLA_GetARGBImageData1,
 				(IPTR)argb,
 				TAG_DONE);
 	if (!*argb)
 		IconControl(icon,
-					ICONCTRLA_GetImageData1,
+					selected ? ICONCTRLA_GetImageData2 : ICONCTRLA_GetImageData1,
 					(IPTR)&chunky,
-					ICONCTRLA_GetPalette1,
+					selected ? ICONCTRLA_GetPalette2 : ICONCTRLA_GetPalette1,
 					(IPTR)&palette,
-					ICONCTRLA_GetPaletteSize1,
+					selected ? ICONCTRLA_GetPaletteSize2 : ICONCTRLA_GetPaletteSize1,
 					(IPTR)&pens,
-					ICONCTRLA_GetTransparentColor1,
+					selected ? ICONCTRLA_GetTransparentColor2 : ICONCTRLA_GetTransparentColor1,
 					(IPTR)&transparent,
 					TAG_DONE);
 	if (!width || !height || width > DIALOG_IMAGE_MAX || height > DIALOG_IMAGE_MAX ||
@@ -2624,15 +2662,7 @@ static BOOL icon_form_image(struct DiskObject *icon, struct DialogField *field, 
 	if (*argb)
 		CopyMem(*argb, *pixels, width * height * 4);
 	else
-		for (ULONG i = 0; i < width * height; ++i)
-			if (chunky[i] != transparent && chunky[i] < pens)
-			{
-				UBYTE *pixel = *pixels + i * 4;
-				pixel[0] = 255;
-				pixel[1] = palette[chunky[i]].red;
-				pixel[2] = palette[chunky[i]].green;
-				pixel[3] = palette[chunky[i]].blue;
-			}
+		icon_palette_pixels(*pixels, width * height, chunky, palette, pens, transparent);
 	*field = (struct DialogField){.page = "",
 								  .label = "Image",
 								  .kind = DIALOG_FIELD_IMAGE,
@@ -2715,7 +2745,7 @@ static short icon_volume_edit(icon_data *data, const char *name)
 		const BOOL label = !(flags & ICONF_NO_LABEL);
 		int count = 0;
 
-		if (icon_form_image(shown, &fields[IMAGE], &pixels, &argb))
+		if (icon_form_image(shown, FALSE, &fields[IMAGE], &pixels, &argb))
 			++count;
 		fields[count++] = (struct DialogField){
 			.page = "", .label = "Icon _border", .kind = DIALOG_FIELD_CHECK, .maximum = 1, .number = border};
@@ -2780,7 +2810,7 @@ short icon_info(icon_data *data, char *name, struct Node *next)
 	}
 	else
 	{
-		ret = icon_info_native(data, name, next);
+		ret = icon_object_native(data, name, next);
 		if (ret >= 0)
 			return ret;
 		icon_load_object(data, name);

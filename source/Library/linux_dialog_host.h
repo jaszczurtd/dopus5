@@ -173,7 +173,40 @@ enum DialogFieldKind {
 	   the row of the field before it, after that field. It answers its
 	   number. */
 	DIALOG_FIELD_BUTTON,
+	/* The editable strings of an Amiga icon. This field ends the icon
+	   form below. Its rows go through the list protocol without any
+	   translation of paths. */
+	DIALOG_FIELD_TOOLTYPES,
 };
+
+enum DialogIconField {
+	ICONFORM_BLOCKS,
+	ICONFORM_BYTES,
+	ICONFORM_STACK,
+	ICONFORM_FILESYSTEM,
+	ICONFORM_STATUS,
+	ICONFORM_IMAGE,
+	ICONFORM_SELECTED,
+	ICONFORM_BORDER,
+	ICONFORM_LABEL,
+	ICONFORM_SCRIPT,
+	ICONFORM_ARCHIVED,
+	ICONFORM_READ,
+	ICONFORM_WRITE,
+	ICONFORM_EXECUTE,
+	ICONFORM_DELETE,
+	ICONFORM_DATE,
+	ICONFORM_LOCATION,
+	ICONFORM_COMMENT,
+	ICONFORM_DEFAULT,
+	ICONFORM_TOOLS,
+	ICONFORM_COUNT
+};
+
+static inline int dialog_field_has_rows(int kind)
+{
+	return kind == DIALOG_FIELD_PATH_LIST || kind == DIALOG_FIELD_PLACE_LIST || kind == DIALOG_FIELD_TOOLTYPES;
+}
 
 #define DIALOG_IMAGE_MAX 256
 

@@ -601,8 +601,7 @@ DialogHost *dialoghost_form(const char *program, const struct DialogForm *form)
 			snprintf(spec, sizeof(spec), "%d %d", field->action_fields[0], field->action_fields[1]);
 			text_item(&req, "action-fields", spec);
 		}
-		if (field->kind == DIALOG_FIELD_PATH_LIST || field->kind == DIALOG_FIELD_PLACE_LIST ||
-			(field->text_options & (DIALOG_TEXT_HISTORY | DIALOG_TEXT_CODES)))
+		if (dialog_field_has_rows(field->kind) || (field->text_options & (DIALOG_TEXT_HISTORY | DIALOG_TEXT_CODES)))
 		{
 			for (int choice = 0; choice < field->choice_count; ++choice)
 				text_path(&req, "path-choice", field->choices[choice]);

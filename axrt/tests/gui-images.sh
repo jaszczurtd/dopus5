@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# gui-images.sh: pictures in other formats than IFF ILBM. run-tests.sh puts
+# gui-images.sh: pictures in the toolbar, Show and a lister. run-tests.sh puts
 # the pictures of pictures.py into the lister toolbar before DOpus starts: a
 # PNG with an alpha channel, a JPEG and a PNG icon (.info). Each must show in
 # full colour, its transparent pixels showing the toolbar under it and the
 # partly transparent ones blended with it. Then Show opens a window with the
-# PNG and with the JPEG.
+# PNG, the JPEG and an IFF ILBM from dialog-ilbm.c.
 # shellcheck source=lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 T=$(dirname "${BASH_SOURCE[0]}")
@@ -33,8 +33,52 @@ show_window() {
     return 1
 }
 no_show() { ! show_window > /dev/null; }
-# Show draws the picture in a GTK window with its alpha channel.
-for pic in "alpha.png alpha.png 0 PNG" "photo.jpg photo-decoded.ppm 3 JPEG"; do
+
+# The 96 by 96 ILBM has four coloured quadrants. Check the visible scale
+# by counting the solid pixels of these colours in the window.
+ilbm_size() {
+    local shot=$TEST_WORK/ilbm.xwd WIDTH HEIGHT side
+    eval "$(window_shell "$viewer")"
+    [[ -n $WIDTH && -n $HEIGHT ]] && xwd -id "$viewer" -silent > "$shot" || return 1
+    pixels=$("$XWDLINES" "$shot" 0 0 "$WIDTH" "$HEIGHT" hist |
+        awk '/^(e6283c|14c828|1428e6|ffe61e) / { n += $2 } END { print n+0 }')
+    size="$WIDTH $HEIGHT"
+    side=$((WIDTH < HEIGHT ? WIDTH : HEIGHT))
+    case $1 in
+        initial) ((WIDTH >= 96 && WIDTH <= 128 && HEIGHT >= 96 && HEIGHT <= 180 && pixels == 96 * 96)) ;;
+        actual) ((pixels == 96 * 96)) ;;
+        larger) ((pixels == 120 * 120)) ;;
+        fit) ((pixels > 96 * 96 && pixels > (side - 80) * (side - 80))) ;;
+        full) [[ $size == "$screen" ]] && ((pixels > side * side * 4 / 5)) ;;
+        restored) [[ $size == "$normal" ]] && ((pixels == 96 * 96)) ;;
+    esac
+}
+ilbm_keys() {
+    local normal="480 360" screen pixels size key mode
+    screen=$(xd getdisplaygeometry)
+    ilbm_size initial
+    step "the ILBM window starts at the image size plus its toolbar" $? "($size, $pixels solid pixels)"
+    xd key plus && wait_until "$(scaled 5)" ilbm_size larger &&
+        xd key minus && wait_until "$(scaled 5)" ilbm_size initial
+    step "zoom resizes a small window to keep the picture visible" $? "($size, $pixels solid pixels)"
+    # Once sized by hand the window must keep its size across zooms.
+    xd windowsize "$viewer" 480 360 && wait_until "$(scaled 5)" ilbm_size restored
+    step "resizing the ILBM window keeps the picture at 1:1" $? "($size, $pixels solid pixels)"
+    for key in plus minus f 1 F11 Escape; do
+        case $key in
+            plus) mode=larger ;;
+            minus|1) mode=actual ;;
+            f) mode=fit ;;
+            F11) mode=full ;;
+            Escape) mode=restored ;;
+        esac
+        xd key "$key" && wait_until "$(scaled 5)" ilbm_size "$mode" && [[ $mode == full || $size == "$normal" ]]
+        step "ILBM viewer key $key shows the image at $mode size" $? "($size, $pixels solid pixels)"
+    done
+}
+
+# Show starts at 1:1, including the alpha channel when present.
+for pic in "alpha.png alpha.png 0 PNG" "photo.jpg photo-decoded.ppm 3 JPEG" "picture.ilbm picture.ppm 0 ILBM"; do
     read -r file expect tol what <<< "$pic"
     dopus_cmd "+Show $(aros_path "$PICTURES/$file")"
     r=1 found=""
@@ -46,7 +90,12 @@ for pic in "alpha.png alpha.png 0 PNG" "photo.jpg photo-decoded.ppm 3 JPEG"; do
         found=$(python3 "$T/pictures.py" find "$S" "$PICTURES/$expect" 0 0 "$WIDTH" "$HEIGHT" "$tol")
         read -r x y opaque worst clear colours part worst_part <<< "$found"
         [[ $x != not && -n $worst && $worst -le $tol && ($clear == 0 || $colours == 1) && $worst_part -le 1 ]] && r=0
-        focus_gtk_window "$viewer" && xd key Escape
+        if wait_until "$(scaled 5)" focus_gtk_window "$viewer"; then
+            if [[ $what == ILBM ]]; then ilbm_keys; fi
+            xd key Escape
+        else
+            r=1
+        fi
         wait_until "$(scaled 10)" no_show || r=1
         pause 1
     fi

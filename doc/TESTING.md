@@ -76,7 +76,8 @@ failing GUI step leaves a screenshot in `logs/shots`.
   the colours of files kept by path (`file-colours-host.c`), Linux paths in
   the path field of a lister (`path-text-host.c`), the check for a new
   version (`update-host.c`), start at login
-  (`autostart-host.c`), the Information window
+  (`autostart-host.c`), the Information window and preservation of
+  NewIcons image data when saving Workbench icons
   (`icon-info-host.c`), the scroll bar skin (`scrollbar-theme.c`),
   thumbnails (`thumbnail-queue.c`, `thumbnail-content.c`), Today and
   Yesterday in the date column (`date-host.c`), Select by size and kind
@@ -136,7 +137,7 @@ and add the test that precedes the one you check.
 | `themeicons` | icon theme images on the desktop for objects without an icon |
 | `media` | a medium mounted under `/mnt`: hidden from the Environment, its Information and GTK icon editor with the image of the desktop, its menu and Eject (needs user and mount namespaces) |
 | `label` | a new name for a medium under `/media/<user>/` through UDisks2, Volume to read for a disk under `/mnt` (needs user and mount namespaces) |
-| `images` | PNG and JPEG in the toolbar, in Show and as icons |
+| `images` | PNG and JPEG in the toolbar, in Show and as icons, ILBM decoding (`dialog-ilbm.c`), actual size, zoom, fit and fullscreen in Show |
 | `gone` | directory removal, redundant reads, menu access during continuous writes and the final file size |
 | `execute` | Execute Command, the Terminal button, the `Linux` command, NewShell |
 | `eliza` | the Eliza console |
@@ -152,7 +153,7 @@ and add the test that precedes the one you check.
 | `remote` | directories, files and commands from `run-dopus` and `gio launch`, Open directories of other programs, FileManager1 |
 | `sort` | directories kept A to Z while the files sort by date, also after a reread, a new entry and in the List Format editor |
 | `colours` | colours of files: set and cleared on one and several files, after a reread, a restart, Rename, Move and Delete, in a second lister and from the pop-up menu |
-| `info` | Get sizes and the Information dialog, the space of a disk as a pie |
+| `info` | Get sizes and the Information dialog, the space of a disk as a pie, Cancel, Save and reopen in the GTK editor for Amiga icons |
 | `shell` | shell lines made from AmigaDOS instructions, with names quoted for the shell (also names with `:`) |
 | `shell-batches` | selections split over several shell commands |
 | `filereq` | the GTK file chooser |

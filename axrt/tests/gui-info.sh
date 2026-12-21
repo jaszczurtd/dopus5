@@ -6,9 +6,9 @@
 # end. Information on a drawer of Linux: the Information window of the Linux
 # desktop (dopus-dialog), not the icon information of Intuition, with what
 # Linux tells of the drawer (fields read through the clipboard); read only
-# access for others chosen there and OK change its permissions. A drawer
-# with an Amiga icon of its own keeps the icon information, which edits
-# that icon.
+# access for others chosen there and OK change its permissions. The GTK
+# icon editor opens for a drawer with an Amiga icon and a standalone
+# Project icon. Cancel discards edits, Save keeps them across a reopen.
 # shellcheck source=lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 I=$TEST_WORK/info
@@ -19,8 +19,14 @@ head -c 5000 /dev/zero > "$I/a-dir/two"
 head -c 2000 /dev/zero > "$I/a-dir/sub/three"
 chmod 0755 "$I/a-dir"
 echo text > "$I/b-file.txt"
-# c-dir has an icon of its own (the default drawer icon of the run directory)
-cp "$TEST_WORK/../run/USERSYS/Prefs/Env-Archive/SYS/def_Drawer.info" "$I/c-dir.info"
+# The drawer has an icon of its own. Inside it, copy only the icon of
+# Opus5_Startup from basedata.lha, leaving the project file absent.
+drawer=$RUN_DIR/USERSYS/Prefs/Env-Archive/SYS/def_Drawer.info
+original=$RUN_DIR/DOpus5/WBStartup/Opus5_Startup.info
+project=$I/c-dir/Solo.info
+cp "$drawer" "$I/c-dir.info"
+cp "$original" "$project"
+chmod 0640 "$project"
 # a2-big: 400 drawers of 100 files (sparse, sizes of 1000 bytes and more)
 python3 -c 'import os, sys
 for d in range(400):
@@ -154,27 +160,102 @@ chmod 0755 "$I/a-dir"
 # the lister reads the drawer again after the change
 wait_screen "$(scaled 10)" 1
 
-# c-dir (the third row: the lister shows the drawers first) with an icon of
-# its own: the icon information, closed with its close button
-icon_window() { named_window 'c-dir'; }
-no_icon_window() { [[ -z $(icon_window) ]]; }
+# Match build_title() in icon.module and require a window of dopus-dialog.
+icon_form() {
+    local title="^(Standard Icon|NewIcon) : $1 [(]$2[)]$" window
+    wait_until "$(scaled 20)" named_dialog "$title" &&
+        window=$(named_dialog "$title") && wait_until "$(scaled 5)" focus_gtk_window "$window"
+}
+type_tooltype() {
+    xd type --delay 40 "$1"
+    [[ $(field) == "$1" ]] || return 1
+    xd key Return; pause 0.3
+    has_dialog
+}
+# Close a leftover dialog or Intuition window after a failed check.
+dismiss_icon() {
+    local window x y
+    if window=$(dialog_window); then
+        focus_gtk_window "$window" && xd key Escape
+        wait_until "$(scaled 5)" no_dialog
+    elif read -r window x y _ < <(named_window " : $1 [(]"); then
+        xd mousemove $((x + 16)) $((y + 16)) click 1; pause 1
+    fi
+}
+
+# c-dir (the third row: the lister shows the drawers first).
 before=$(windows_now)
-menu=shown
-popup_item "$ROW3" "$ITEM_INFO" || menu=none
-r=1 g=() shown=""
-if wait_until "$(scaled 20)" icon_window > /dev/null; then
-    pause 2
-    shown=$(named_dialog '^Information: c-dir$')
-    read -r -a g <<< "$(icon_window)"
-    xd mousemove $((g[1] + 16)) $((g[2] + 16)) click 1
-    wait_until "$(scaled 10)" no_icon_window && [[ -z $shown ]] && r=0
-else
-    shown=$(named_dialog '^Information: c-dir$')
+r=1
+popup_item "$ROW3" "$ITEM_INFO" && icon_form c-dir Drawer &&
+    [[ -z $(new_windows "$before") ]] && xd key alt+n && type_tooltype DOPUS_TEST=CANCEL &&
+    xd key alt+c && wait_until "$(scaled 10)" no_dialog && cmp -s "$drawer" "$I/c-dir.info" && r=0
+step "Information on c-dir opens the GTK icon editor and Cancel leaves its icon unchanged" "$r"
+((r)) && dismiss_icon c-dir
+
+# Address the .info itself even when the lister hides icons. The Project
+# icon has a default tool and seven tool types before its colour images.
+open_project() {
+    remote_cmd "IconInfo $(aros_path "$project")"
+    icon_form Solo Project
+}
+icon_fields() {
+    LC_ALL=C strings -a "$1" | sed -n '/^Dopus5:DirectoryOpus$/,/^FORM$/{ /^FORM$/!p; }'
+}
+initial=$(icon_fields "$original")
+marker=DOPUS_TEST=SAVE
+r=1 stack='' stored=''
+if open_project; then
+    xd key alt+a; pause 0.3
+    stack=$(field)
+    xd key ctrl+a
+    xd type --delay 40 32768
+    # Typing may immediately follow New. An image line must keep the
+    # dialog open with the offending text selected for correction.
+    xd key alt+n
+    xd type --delay 40 IM1=reserved
+    xd key alt+s; pause 0.6
+    has_dialog && [[ $(field) == IM1=reserved ]] && cmp -s "$original" "$project" && r=0
+    step "A reserved NewIcons tool type leaves the editor open and the file intact" "$r"
+    if ((r == 0)) && [[ $stack == 8000 ]] && xd key ctrl+a && type_tooltype "$marker" && xd key alt+s &&
+        wait_until "$(scaled 10)" no_dialog && wait_until "$(scaled 10)" grep -aFq "$marker" "$project"; then
+        # DiskObject.do_StackSize, the last four bytes of the 78-byte header.
+        stored=$(od -An -tu4 --endian=big -j74 -N4 "$project" | tr -d ' ')
+        [[ $stored == 32768 ]]
+        r=$?
+    else
+        r=1
+    fi
 fi
-[[ -n $shown ]] && focus_gtk_window "$shown" && xd key Escape
-names=$(for w in $(new_windows "$before"); do xd getwindowname "$w" 2>/dev/null; done | paste -sd ,)
-step "Information on a drawer with an icon of its own: the icon information, which closes" $r \
-    "(menu: $menu; icon window: ${g[*]:-none}; Linux dialog: ${shown:-none}; new windows: ${names:-none})"
+step "Save changes the stack and adds a tool type to a standalone Project icon" "$r" "(stack $stack -> $stored)"
+((r)) && dismiss_icon Solo
+saved=$(icon_fields "$project")
+# The extra tool type moves the FORM ICON chunk containing both ARGB images.
+colour_offset() { LC_ALL=C grep -aboF FORM "$1" | head -n 1 | cut -d: -f1; }
+old_offset=$(colour_offset "$original")
+new_offset=$(colour_offset "$project")
+mode=$(stat -c %a "$project")
+r=1
+[[ $initial == *DONOTWAIT && $saved == "$initial"$'\n'"$marker" && $mode == 640 &&
+    ! -e ${project%.info} && ! -e $project.info && -n $old_offset && -n $new_offset ]] &&
+    cmp -s "$original" "$project" "$old_offset" "$new_offset" && r=0
+step "Save preserves the default tool, tool types in order, both ARGB images and file mode" "$r" \
+    "(fields [$saved], FORM offsets $old_offset -> $new_offset, mode $mode)"
+
+r=1 stack='' tool='' last=''
+if open_project; then
+    xd key alt+a; pause 0.3
+    stack=$(field)
+    xd key alt+l; pause 0.3
+    tool=$(field)
+    xd key alt+t End Tab; pause 0.3
+    last=$(field)
+    xd key Escape
+    wait_until "$(scaled 10)" no_dialog && [[ $stack == 32768 && $tool == Dopus5:DirectoryOpus &&
+        $last == "$marker" ]] && alive && r=0
+fi
+step "Reopening Solo.info shows the saved stack, default tool and last tool type" "$r" \
+    "(stack [$stack], default tool [$tool], last tool type [$last])"
+((r)) && dismiss_icon Solo
 
 # Icons / Information on the selected ROOT disk, through the screen menu.
 xd mousemove 97 31 click 1; pause 0.5
