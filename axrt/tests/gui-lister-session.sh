@@ -142,9 +142,13 @@ before_new=$(windows_now)
 screen_menu 70 80 196
 wait_until "$(scaled 10)" next_id "$before_new"
 win=$(next_id "$before_new")
+# X reports the new geometry before Intuition finishes laying out both
+# panels. A click during that interval hits the device list, not the path.
+wait_screen "$(scaled 20)" 1
 xd windowsize "$win" 620 490
 xd windowmove "$win" 635 70
 wait_until 5 size_is "$win" 620 490
+wait_screen "$(scaled 20)" 1
 set_folder "$win" 1 "$TEST_WORK/lister-session/left-pane"
 set_folder "$win" 3 "$TEST_WORK/lister-session/right-pane"
 select_panel "$win" 3 left-pane
@@ -153,9 +157,11 @@ before_new=$(windows_now)
 screen_menu 70 80 52
 wait_until "$(scaled 10)" next_id "$before_new"
 ram=$(next_id "$before_new")
+wait_screen "$(scaled 20)" 1
 xd windowsize "$ram" 519 429
 xd windowmove "$ram" 180 60
 wait_until 5 size_is "$ram" 519 429
+wait_screen "$(scaled 20)" 1
 eval "$(window_shell "$ram")"
 xd mousemove $((X + WIDTH / 2)) $((Y + HEIGHT - 35)) click 1
 pause .3

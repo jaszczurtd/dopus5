@@ -539,7 +539,8 @@ new_group_menu() (
 )
 
 r=1 stage="new group requester"
-group_name="Native icon group"
+# GUI and Memcheck share the Groups directory. Each drop must create a new shortcut.
+group_name="Native icon group $$"
 if new_group_menu && focused "Directory Opus Request"; then
     xd type "$group_name"
     xd key Return

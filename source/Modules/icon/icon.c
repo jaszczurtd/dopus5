@@ -616,7 +616,7 @@ BOOL icon_read_object(icon_data *data, char *path)
 		data->timebuf[0] = 0;
 	}
 
-	return lock != BNULL;
+	return lock != 0;
 }
 
 int openwindow(icon_data *data, int next)

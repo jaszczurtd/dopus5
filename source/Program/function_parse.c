@@ -156,8 +156,9 @@ int function_parse_function(FunctionHandle *handle)
 			parse->command = command;
 
 			// Parse instruction
-			function_parse_instruction(handle, ptr, length, (unsigned char *)(parse + 1), &flags);
-			parse->string = *(char *)(parse + 1) ? (char *)(parse + 1) : NULL;
+			unsigned char *bytecode = (unsigned char *)(parse + 1);
+			function_parse_instruction(handle, ptr, length, bytecode, &flags);
+			parse->string = *bytecode ? bytecode : NULL;
 
 			// Get command flags
 			if (parse->command)

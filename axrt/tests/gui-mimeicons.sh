@@ -12,9 +12,7 @@ CACHE=$HOME/.cache/dopus5/mime-icons
 # devices and programs, which the desktop shows)
 MIME_ICONS=" text-x-generic image-x-generic application-x-executable application-x-generic folder folder-documents "
 
-# run-tests.sh starts DOpus again for the memcheck part with the same HOME:
-# without the copies of the previous part, the cache shows this part's work
-rm -rf "$M" "$CACHE"; mkdir -p "$M/drawer" "$M/ordinary"
+rm -rf "$M"; mkdir -p "$M/drawer" "$M/ordinary"
 echo "plain text" > "$M/note.txt"; echo "more text" > "$M/readme.txt"
 python3 "$T/theme.py" preview "$M/picture.png"
 printf 'unreadable image' > "$M/damaged.png"
@@ -40,7 +38,12 @@ new_lister() {
     done
     return 1
 }
-cache_filled() { [[ -n $(ls "$CACHE" 2>/dev/null) ]]; }
+cache_filled() {
+    local icon
+    for icon in $MIME_ICONS text-x-script; do
+        compgen -G "$CACHE/*_${icon}.png.info" > /dev/null || return 1
+    done
+}
 win=""
 dopus_cmd "+ScanDir $(aros_path "$M")/ NEW MODE=ICON"
 # under memcheck the lister opens and the first icons arrive seconds after
@@ -60,7 +63,7 @@ for f in "$CACHE"/*.info; do
     for t in "$THEME"/48x48/*/*.png; do cmp -s "$f" "$t" && hit=0 && break; done
     strange=$((strange + hit))
 done
-step "theme icons copied for DOpus ($n)" "$([[ $n -ge 7 && $strange == 0 ]] && echo 0 || echo 1)" "($strange not from the theme)"
+step "theme icons copied for DOpus ($n)" "$([[ $n -ge 7 && $strange == 0 ]] && cache_filled && echo 0 || echo 1)" "($strange not from the theme)"
 
 shot=$TEST_WORK/mimeicons.xwd
 missing=window
@@ -92,7 +95,8 @@ left=$(theme_counts | awk -v want="$MIME_ICONS" '
     FILENAME != "-" { before[$1] = $2; next }
     index(want, " " $1 " ") && $2 > before[$1] { printf " %s:%s", $1, $2 - before[$1] }
 ' "$TEST_WORK/mime-before.counts" -)
-step "icon lister closed" "$([[ -z $left ]] && ! xwininfo -id "$win" >/dev/null 2>&1 && alive && echo 0 || echo 1)" +    "(new theme pixels still shown:$left)"
+step "icon lister closed" "$([[ -z $left ]] && ! xwininfo -id "$win" >/dev/null 2>&1 && alive && echo 0 || echo 1)" \
+    "(new theme pixels still shown:$left)"
 
 # Two differently coloured icons mark the ends of a directory taller than
 # the viewport. The scrollbar and the window chrome cannot satisfy the test.
@@ -111,13 +115,19 @@ wheel_end_visible() {
             $1 == hidden { absent = $2 == 0 }
             END { exit !(visible && absent) }'
 }
+# Keep the same number of real events under Memcheck, but allow time
+# for painting between clicks, as for the other mouse actions.
+wheel_delay=$(scaled 12)
+((wheel_delay >= 40)) || wheel_delay=40
 for mode in ICON ACTION; do
     before=$(xd search --onlyvisible --name "" 2>/dev/null | sort)
     win=""
+    opened=0
     dopus_cmd "+ScanDir $(aros_path "$W")/ NEW MODE=$mode"
     r=1
     detail="lister did not open"
     if wait_until "$(scaled 30)" new_lister && new_lister; then
+        opened=1
         # Activate it before sending real wheel events, including under Xvfb
         # without a window manager to move the X input focus.
         xd mousemove $((wx + ww / 2)) $((wy + 10)) click 1
@@ -127,16 +137,19 @@ for mode in ICON ACTION; do
         if wait_until "$(scaled 10)" wheel_end_visible image-x-generic application-x-executable; then
             xd mousemove $((wx + ww / 2)) $((wy + wh / 2))
             detail="last icon not visible after scrolling down"
-            xd click --repeat 80 --delay 12 5
+            xd click --repeat 80 --delay "$wheel_delay" 5
             if wait_until "$(scaled 12)" wheel_end_visible application-x-executable image-x-generic; then
                 detail="first icon not visible after scrolling up"
-                xd click --repeat 80 --delay 12 4
+                xd click --repeat 80 --delay "$wheel_delay" 4
                 wait_until "$(scaled 12)" wheel_end_visible image-x-generic application-x-executable && r=0
             fi
         fi
+    fi
+    # Keep the actual scroll position visible in the failure screenshot.
+    step "$mode: the wheel shows the last icon and returns to the first" "$r" "($detail)"
+    if ((opened)); then
         xd mousemove $((wx + 16)) $((wy + 16)) click 1; pause 2
     fi
-    step "$mode: the wheel shows the last icon and returns to the first" "$r" "($detail)"
 done
 
 

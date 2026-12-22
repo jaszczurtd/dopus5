@@ -57,8 +57,9 @@ failing GUI step leaves a screenshot in `logs/shots`.
 - `DOPUS_UPDATE_URL` is empty in the run, which turns the check for a new
   version off; only `gui-update.sh` points it at `update-fake.c`, with
   `DOPUS_UPDATE_DELAY` in place of the minute after the start.
-- The probes and the GUI tests need the runtime of the fork; the upstream
-  AxRT alone fails some of them.
+- The probes and the GUI tests need the runtime of the submodule, the
+  branch `alt-runtime-dopus`; AxRT without the changes of that branch fails
+  some of them.
 
 ## Parts
 
@@ -190,8 +191,11 @@ fixtures.
 
 `--sanitize thread` or `--sanitize address` with `--only gui` runs the GUI
 tests on the sanitizer build of that name ([Diagnostics](#diagnostics)); any
-sanitizer report fails the run. `tests/tsan.supp` drops the reports for the
-Pango font thread, whose futex locks ThreadSanitizer does not see.
+sanitizer report fails the run. In thread tests only, `tests/tsan-pango.c`
+annotates successful GLib trylocks in Pango and their matching unlocks so
+ThreadSanitizer can track access to the shared text shaping buffer.
+`tests/tsan.supp` covers the Pango font thread and glibc's private
+`tzset_internal` lock.
 
 `--deb <package>` unpacks the package read-only and runs DOpus from the
 directory that `linux-opus` makes for the user, reachable as `run` in the
@@ -230,12 +234,13 @@ duplicated tokens per area, keeps XML reports in `.build/cpd` and exits with
   longer print the chain of DOpus processes waiting for each other and
   whether it closes into a deadlock. It polls every 100 ms, so DOpus slows
   down.
-- `AXRT_FORBID_DIAG=<ms>` (a change of the fork) prints `Forbid()` sections
-  held or waited for longer than that, with the calling address.
-- `AXRT_START_WATCHDOG=<ms>` (a change of the fork; default 60000, 0 turns
-  it off) watches the start of every AxRT program. When the program has not
-  reached its own code after that time, the runtime writes a report to
-  stderr and to `$XDG_STATE_HOME/axrt/start-<program>.txt`
+- `AXRT_FORBID_DIAG=<ms>` (a change of `alt-runtime-dopus`) prints
+  `Forbid()` sections held or waited for longer than that, with the calling
+  address.
+- `AXRT_START_WATCHDOG=<ms>` (a change of `alt-runtime-dopus`; default
+  60000, 0 turns it off) watches the start of every AxRT program. When the
+  program has not reached its own code after that time, the runtime writes a
+  report to stderr and to `$XDG_STATE_HOME/axrt/start-<program>.txt`
   (`~/.local/state/axrt` without `XDG_STATE_HOME`), and the program keeps
   running. The report names how far the start got: the kickstart module
   being loaded or initialised, the DOS boot, or the preparations before the

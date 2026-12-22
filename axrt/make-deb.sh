@@ -289,6 +289,23 @@ EOF
     printf ' -- %s  %s\n' "$maintainer" "$(date -u -R -d "@$epoch")"
 } | gzip -9n > "$doc/changelog.Debian.gz"
 
+# Only exempt the private JPEG ABI when the copy matches the distribution's
+# libjpeg-turbo package. Use the exact SONAME, including its ABI number.
+jpeg_files=("$lib"/lib/jpeg/libjpeg.so.*)
+jpeg_abi=${jpeg_files[0]##*/}
+[[ ${#jpeg_files[@]} == 1 && $jpeg_abi =~ ^libjpeg\.so\.[0-9]+$ ]] ||
+    { echo "make-deb: expected one private JPEG library" >&2; exit 1; }
+jpeg_path=$(realpath -e "$(gcc -print-file-name="$jpeg_abi")")
+jpeg_owner=$(dpkg-query -S "$jpeg_path")
+jpeg_package=${jpeg_owner%%: /*}
+if [[ $(dpkg-query -W -f='${source:Package}' "$jpeg_package") != libjpeg-turbo ]] ||
+    ! cmp -s "$jpeg_path" "${jpeg_files[0]}" ||
+    ! dpkg-query --control-show "$jpeg_package" md5sums |
+        grep -Fx "$(md5sum < "${jpeg_files[0]}" | cut -d' ' -f1)  ${jpeg_path#/}" > /dev/null; then
+    echo "make-deb: $jpeg_abi does not match the distribution's libjpeg-turbo" >&2
+    exit 1
+fi
+
 # Deliberate departures from Debian policy, for lintian
 mkdir -p "$pkg/usr/share/lintian/overrides"
 cat > "$pkg/usr/share/lintian/overrides/$name" << EOF
@@ -299,6 +316,8 @@ $name: unstripped-binary-or-object [usr/lib/$name/*]
 # FreeType for the Amiga API
 $name: binary-with-bad-dynamic-table [usr/lib/$name/AXRTSYS/*]
 $name: embedded-library * [usr/lib/$name/AXRTSYS/*]
+# jpeg.datatype alone needs the build system's JPEG ABI across distributions.
+$name: embedded-library libjpeg [usr/lib/$name/lib/jpeg/$jpeg_abi]
 EOF
 
 chmod -R u+rwX,go+rX,go-w "$pkg"

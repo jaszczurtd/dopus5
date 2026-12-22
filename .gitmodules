@@ -1,5 +1,5 @@
 [submodule "third_party/AxRuntime"]
 	path = third_party/AxRuntime
-	url = ../AxRuntime.git
-	branch = alt-runtime
+	url = https://github.com/deadwood2/AROS.git
+	branch = alt-runtime-dopus
 	shallow = true

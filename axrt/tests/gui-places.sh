@@ -35,7 +35,11 @@ MEDIUM=/mnt/DOpusTestPlace
 ENV_FILE=$(realpath -m "$TEST_WORK/../run/DOpus5/Environment/default")
 P=$TEST_WORK/places
 HOME_DIR=$(realpath -ms "$(getent passwd "$(id -u)" | cut -d: -f6)")
-HOME_NAME=$(basename "$HOME_DIR")
+# The title abbreviates parent directories only below the first level.
+# In the Ubuntu build container the account's home is /root.
+HOME_TITLE="ROOT (/):"
+if [[ $HOME_DIR == /*/* ]]; then HOME_TITLE+=..; fi
+HOME_TITLE+=$(basename "$HOME_DIR")
 # the AmigaDOS path the editor makes of $P/Stuff dir
 P_CLEAN=$(realpath -ms "$P")
 if [[ $P_CLEAN == "$HOME_DIR"/* ]]; then
@@ -146,7 +150,7 @@ first0=$(row_title "$VOLUMES")
 second0=$(row_title $((VOLUMES + 1)))
 last0=$(row_title -1)
 r=1
-if [[ $first0 == *"..$HOME_NAME" && $second0 == "ROOT (/):.."* ]]; then
+if [[ $first0 == "$HOME_TITLE" && $second0 == "ROOT (/):.."* ]]; then
     if [[ -d $TRASH/files ]]; then
         [[ $last0 == Trash ]] && r=0
     else
@@ -297,7 +301,7 @@ list=$(saved_places)
 n=$(devlist_count)
 t=$(row_title -1)
 grep -qx "HOME=HOME:" <<< "$list" && ! grep -qi "^Fonts=" <<< "$list" && ! grep -q "^Bad/Name=" <<< "$list" &&
-    [[ $n == $((n0 + 1)) && $t == *"..$HOME_NAME" ]] || r=1
+    [[ $n == $((n0 + 1)) && $t == "$HOME_TITLE" ]] || r=1
 step "a place named like an assign of the runtime only for that assign: HOME with HOME:, no Fonts" $r \
     "($n rows, last ${t:-?}, saved: $(tr '\n' ' ' <<< "$list" | cut -c1-120))"
 

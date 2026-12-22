@@ -977,7 +977,8 @@ static Att_Node *filetype_named_node(config_filetypes_data *data, const char *na
 Att_Node *filetype_resolve_name(config_filetypes_data *data, char *name, Cfg_FiletypeList **import)
 {
 	char destination[sizeof((*import)->path)] = "DOpus5:Filetypes/";
-	char *base = FilePart(name);
+	// FilePart returns a position in the caller's writable path.
+	char *base = (char *)FilePart(name);
 	Att_Node *node = filetype_named_node(data, name);
 	BPTR requested, installed;
 	*import = 0;

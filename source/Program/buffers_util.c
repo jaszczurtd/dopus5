@@ -208,7 +208,9 @@ int check_special_buffer(Lister *lister, BOOL active)
 		}
 
 		// Return to normal
+		Forbid();
 		lister->cur_buffer = lister->old_buffer;
+		Permit();
 
 		// Send active message
 		if (lister->cur_buffer->buf_CustomHandler[0] && active)
@@ -286,7 +288,9 @@ void buffer_show_special(Lister *lister, char *title, long view)
 			buffer_inactive(lister->cur_buffer, 0);
 
 		// Store special window pointer
+		Forbid();
 		lister->cur_buffer = lister->special_buffer;
+		Permit();
 
 		// Got a title?
 		if (lister->more_flags & LISTERF_TITLE && BUFFER_SPECIAL_UNTITLED(lister, lister->special_buffer))

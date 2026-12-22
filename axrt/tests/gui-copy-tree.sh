@@ -58,14 +58,14 @@ r=1; right_lister && goto_dir left "$S" && goto_dir right "$D" && r=0
 step "the listers show the tree and the empty destination" $r
 wait_screen "$(scaled 20)" 2
 
-# copy_one <drawer> <row>: Copy of one drawer of the tree (the row of the
+# copy_one <drawer> <row> <destination>: Copy of one drawer of the tree (the row of the
 # left lister, which lists the drawers by name) to the destination; each
 # requester is saved and skipped, the copy ends when the destination stays
 # the same for 10 s with no requester open; sets asked
-state() { find "$D" -printf '%p %s\n' 2>/dev/null | md5sum; }
+state() { find "$1" -printf '%p %s\n' 2>/dev/null | md5sum; }
 copy_one() {
     local id last now still=0
-    asked=0 last=$(state)
+    asked=0 last=$(state "$3")
     click "$BUTTON_NONE"; pause 0.5
     click_row $((ROW1 + $2 * ROW_STEP)); pause 0.5
     click "$BUTTON_COPY"
@@ -78,7 +78,7 @@ copy_one() {
             xd windowfocus "$id"; pause 0.5; xd key s; pause 1
             still=0; continue
         fi
-        now=$(state)
+        now=$(state "$3")
         if [[ $now == "$last" ]]; then
             still=$((still + 1)); ((still >= 10)) && break
         else
@@ -101,7 +101,7 @@ compare() {
 
 row=0
 for c in case colon deep empty links long many names utf8; do
-    copy_one "$c" $row
+    copy_one "$c" $row "$D"
     row=$((row + 1))
     compare "$c" "$S/$c" "$D/$c" 0
 done
@@ -109,7 +109,7 @@ done
 # The whole tree at once, from its parent drawer
 r=1; goto_dir left "$T" && goto_dir right "$D2" && r=0
 step "the listers show the parent of the tree and a new destination" $r
-copy_one all 0
+copy_one all 0 "$D2"
 compare all "$S" "$D2/src" 0
 
 finish gui-copy-tree

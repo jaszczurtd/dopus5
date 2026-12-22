@@ -108,7 +108,7 @@ if [[ -n ${CLIPBOARD_PEER:-} ]]; then
     printf 'second\n' > "$P/in-two/subfolder/nested.txt"
     printf 'third\n' > "$P/in-two/to move.txt"
 
-    setpath left "$(aros_path "$P/context")/"
+    goto_dir left "$P/context" || exit 1
     wait_screen "$(scaled 15)" 1
     timeout 60 "$CLIPBOARD_PEER" write-type x-special/gnome-copied-files \
         "$(printf 'copy\nfile://%s/in-one/spaced%%20name.txt\nfile://%s/in-two/subfolder\n' "$P" "$P")" \
@@ -124,7 +124,9 @@ if [[ -n ${CLIPBOARD_PEER:-} ]]; then
     kill "$owner" 2>/dev/null || true
     wait "$owner" 2>/dev/null || true
 
-    setpath left "$(aros_path "$P/menu")/"
+    # The preceding paste can trigger a reread. Verify that the lister
+    # accepted the new path before moving the cut file.
+    goto_dir left "$P/menu" || exit 1
     wait_screen "$(scaled 15)" 1
     timeout 60 "$CLIPBOARD_PEER" write-type x-special/mate-copied-files \
         "$(printf 'cut\nfile://%s/in-two/to%%20move.txt\n' "$P")" > "$P/clipboard-owner" &

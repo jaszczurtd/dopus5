@@ -14,3 +14,8 @@
 race:libfontconfig.so
 race:libpangoft2-1.0.so
 race:g_queue_pop_tail
+
+# glibc refreshes the cached zone name under its private tzset_lock when
+# TZ is unset. TSan cannot see that lock between mktime in the Trash
+# watcher and local time conversions in other threads.
+race:tzset_internal

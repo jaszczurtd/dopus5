@@ -510,11 +510,8 @@ IPC_EntryCode(lister_code)
 		return;
 	}
 
-	// Increment lister count
-	DOPUS_ATOMIC_ADD(main_lister_count, 1);
-
-	// Time for cookie?
-	if (!(GUI->flags & GUIF_LISTER_COOKIE) && main_lister_count == 42)
+	// Only the lister that raised the count to 42 checks for the cookie.
+	if (DOPUS_ATOMIC_ADD(main_lister_count, 1) == 42 && !(DOPUS_ATOMIC_LOAD(GUI->flags) & GUIF_LISTER_COOKIE))
 	{
 		misc_startup("6*9", LISTER_COOKIE, 0, 0, 0);
 		DOPUS_ATOMIC_OR(GUI->flags, GUIF_LISTER_COOKIE);

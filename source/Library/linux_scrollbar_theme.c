@@ -8,16 +8,17 @@ modify it under the terms of the AROS Public License version 1.1.
 
 */
 
-/* The decorator of AxRT (arch/all-runtime/axrt/startup in the fork, a copy
-   of workbench/c/Decoration) draws the scroll bars, arrows and size gadget
-   in the borders of a window from the images of its skin: System/Container
-   (the background of a scroll bar, for an active and an inactive window),
-   System/Knob (its slider: normal, pressed, inactive window), System/Size
-   and System/Arrow* (normal, pressed, inactive window and a state it does
-   not use). System/Config names the tiles of the scroll bar images: an
-   offset and a length along the bar for its start, a line repeated to the
-   length needed and its end. KnobMinWidth and KnobMinHeight, the shortest
-   slider of the theme, keep the knobs as long as GTK keeps them (AxRT 098).
+/* The decorator of AxRT (arch/all-runtime/axrt/startup in the AxRuntime
+   submodule, a copy of workbench/c/Decoration) draws the scroll bars, arrows
+   and size gadget in the borders of a window from the images of its skin:
+   System/Container (the background of a scroll bar, for an active and an
+   inactive window), System/Knob (its slider: normal, pressed, inactive
+   window), System/Size and System/Arrow* (normal, pressed, inactive window
+   and a state it does not use). System/Config names the tiles of the scroll
+   bar images: an offset and a length along the bar for its start, a line
+   repeated to the length needed and its end. KnobMinWidth and KnobMinHeight,
+   the shortest slider of the theme, keep the knobs as long as GTK keeps them
+   (AxRT 098).
 
    This draws those images as GTK draws a scroll bar that does not overlay
    the content (the CSS nodes scrollbar, contents, trough, slider and button

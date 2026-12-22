@@ -1318,7 +1318,7 @@ void funced_store_edits(FuncEdData *data)
 
 	// Get key
 	ptr = (char *)GetGadgetValue(data->objlist, GAD_FUNCED_KEY);
-	if (ptr && !(ParseIX(ptr, &ix)))
+	if (ptr && *ptr && !(ParseIX(ptr, &ix)))
 	{
 		data->function->function.code = ix.ix_Code;
 		data->function->function.qual = QualValid(ix.ix_Qualifier);
@@ -2096,7 +2096,7 @@ void funced_edit_insertstring(ObjectList *list,
 {
 	struct Gadget *gadget = GADGET(GetObject(list, id));
 	struct StringInfo *info = (struct StringInfo *)gadget->SpecialInfo;
-	const char *old = info->Buffer;
+	const char *old = (const char *)info->Buffer;
 	size_t length = strlen(old), add = strlen(string);
 	size_t pos = info->BufferPos >= 0 && (size_t)info->BufferPos <= length ? (size_t)info->BufferPos : length;
 	BOOL lead = pos && old[pos - 1] != ' ' && old[pos - 1] != '}';

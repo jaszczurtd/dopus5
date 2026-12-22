@@ -21,8 +21,8 @@ through the AROS host file system handler.
   the icon theme and the XDG directories, drag and drop with X11 programs,
   signals and the session. `dopus-dialog`, a GTK 3 helper, draws the dialogs
   of the desktop.
-- **The runtime** needs changes of its own, kept in a fork of AxRuntime
-  (`deadwood2/AROS`, branch `alt-runtime`), the submodule
+- **The runtime** needs changes of its own, kept on the branch
+  `alt-runtime-dopus` of AxRuntime (`deadwood2/AROS`), the submodule
   `third_party/AxRuntime` ([Runtime changes](#runtime-changes)).
 
 ## Scripts
@@ -53,7 +53,7 @@ a run directory with the runtime, the program and its default settings, and
 
 ## Runtime changes
 
-The fork adds `Procure()` and `Vacate()` to exec.library, so DOpus loads one
+The branch adds `Procure()` and `Vacate()` to exec.library, so DOpus loads one
 environment at a time, and takes fixes from mainline AROS. The port relies
 on these changes:
 

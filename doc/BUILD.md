@@ -40,9 +40,9 @@ each with a `.sha256` file, and replace those of earlier runs.
 
 `axrt/build-all.sh` builds everything from the pinned sources:
 
-1. AxRuntime from the submodule `third_party/AxRuntime`, the fork of
-   `deadwood2/AROS` (branch `alt-runtime`) with the runtime changes of the
-   port. The script copies the submodule to `$WORK/AROS` and builds the debug
+1. AxRuntime from the submodule `third_party/AxRuntime`: the branch
+   `alt-runtime-dopus` of `deadwood2/AROS`, which holds the runtime changes
+   of the port. The script copies the submodule to `$WORK/AROS` and builds the debug
    variant there, so local changes in the submodule build too and the
    submodule itself stays untouched.
 2. xadmaster.library and its headers from `aros-development-team/contrib`
@@ -92,16 +92,38 @@ variant into `bin.x86_64-axrt-thread` or `-address`
 
 To test a modified runtime, change the files in `third_party/AxRuntime` and
 run `build-all.sh`: it builds the submodule as it is. To keep the change,
-commit it in the fork, push it and commit the new submodule commit here:
+commit it on `alt-runtime-dopus`, push it and commit the new submodule
+commit here. Commits on that branch follow the style of `deadwood2/AROS`,
+`component: description`, as in `emul-handler: handle 255-byte host names
+in examine()`, and carry no attribution lines
+([Git hooks](#git-hooks)).
 
 ```sh
-git -C third_party/AxRuntime commit -a -m "fix(...): ..."
-git -C third_party/AxRuntime push origin HEAD:alt-runtime
+git -C third_party/AxRuntime config core.hooksPath .githooks  # once per clone
+git -C third_party/AxRuntime switch -c alt-runtime-dopus     # once per clone
+git -C third_party/AxRuntime commit -a -m "emul-handler: ..."
+git -C third_party/AxRuntime push origin HEAD:alt-runtime-dopus
 git add third_party/AxRuntime
 ```
 
-In another clone, `git submodule update --remote third_party/AxRuntime`
-takes a commit pushed to the fork.
+A fresh submodule checkout is a shallow clone, detached at the commit this
+repository records, and `switch -c` starts the branch there. The push takes
+only commits on top of the newest `alt-runtime-dopus`; when the branch has
+moved on, `git -C third_party/AxRuntime pull --rebase origin
+alt-runtime-dopus` puts them there first. The submodule URL is the HTTPS one,
+so pushing needs credentials for it or an SSH push URL
+(`git -C third_party/AxRuntime remote set-url --push origin
+git@github.com:deadwood2/AROS.git`).
+
+The shallow clone fetches only the default branch of `deadwood2/AROS`, so
+`git submodule update --remote` cannot find `alt-runtime-dopus` there. To
+move the submodule to the newest commit of the branch, fetch it by name:
+
+```sh
+git -C third_party/AxRuntime fetch --depth 1 origin alt-runtime-dopus
+git -C third_party/AxRuntime switch --detach FETCH_HEAD
+git add third_party/AxRuntime
+```
 
 ## Debian package
 
@@ -130,6 +152,8 @@ outside a git checkout. Each build sorts after the one before. A tagged
 commit whose `axrt/version` differs from the tag stops the script.
 `VERSION` overrides the whole Debian version, `DEB_MAINTAINER`
 ("Name <address>") the maintainer and `SOURCE_DATE_EPOCH` the build time.
+When building an archive without Git metadata, set `DEB_MAINTAINER` to a
+valid contact. Lintian rejects local addresses with an unqualified host name.
 
 ## Releases
 
@@ -141,11 +165,11 @@ the tag. The tag starts the GitHub workflow `linux-opus-deb`, which runs
 by hand (Actions, "Run workflow"), the workflow keeps the package as an
 artifact.
 
-While the fork is private, the workflow fetches the submodule with a
-read-only deploy key of the fork (secret `AXRUNTIME_DEPLOY_KEY`) or a token
-that may read it (secret `AXRUNTIME_TOKEN`), so `make_release.sh` first
-checks that the fork's origin has the submodule commit. The workflow caches
-the AxRuntime build until the submodule commit or `build-all.sh` changes.
+The workflow fetches the submodule commit from `deadwood2/AROS`, so
+`make_release.sh` first checks that the origin of the submodule has it: push
+the runtime commits to `alt-runtime-dopus` before a release. The workflow
+caches the AxRuntime build until the submodule commit or `build-all.sh`
+changes.
 
 ## What the package installs
 
@@ -160,6 +184,9 @@ stay readable.
 - Both packages carry the JPEG library of the build system and its notices
   in `lib/jpeg/`, which only `jpeg.datatype` searches. A build from Mint
   with `libjpeg.so.8` therefore opens JPEGs on Debian with `libjpeg.so.62`.
+  The Debian build checks the private copy against the installed library
+  and the file checksum recorded by dpkg for libjpeg-turbo. The Lintian
+  exception for embedded libjpeg applies only to that exact library path.
   Rebuild the packages to pick up libjpeg updates.
 - `prepare-run.sh` checks that the ELF stack of `exec.library` is
   read/write. An older AxRuntime build can ask for an executable stack,
@@ -209,4 +236,13 @@ git config core.hooksPath .githooks
   `Co-authored-by:` lines. A merge needs such a message too, for example
   `chore(merge): merge upstream master <commit>`.
 
-The AxRuntime fork has the same hooks, without clang-format.
+The branch `alt-runtime-dopus` of the submodule has its own
+`.githooks/commit-msg`, enabled in the submodule with the same setting. It
+accepts `component: description`, where the component names the part of the
+tree (`intuition`, `gfx.hidd`, `usb/poseidon`) and holds letters, digits and
+`. _ / + -`. It refuses `type(scope):` and the bare types of Conventional
+Commits, keeps the subject at 100 characters or less and lets through the
+merge, revert and `fixup!` messages that git writes. It turns the same
+punctuation into ASCII and removes attribution lines: `Co-authored-by:`,
+lines that start with `Assisted by`, `Generated with` or the like, and lines
+that start with the robot emoji.

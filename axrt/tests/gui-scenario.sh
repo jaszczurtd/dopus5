@@ -19,9 +19,13 @@ touch -d "2026-11-20 23:38:50" "$M/src/probe.txt" "$M/src/nested/child.txt" "$M/
 echo "archived file" > "$FX/source/probe.txt"; echo "nested file" > "$FX/source/nested/child.txt"
 tar -C "$FX/source" -cf "$FX/dot.tar" .
 
-# a second lister on the right
-right_lister
-setpath right "$(aros_path "$M/dst")/" && setpath left "$(aros_path "$M/src")/"
+# A second lister on the right. Do not start a copy into an incomplete
+# path while the lister is still opening.
+if ! right_lister || ! goto_dir right "$M/dst" || ! goto_dir left "$M/src"; then
+    step "the listers show the source and destination for Copy" 1
+    finish gui-scenario
+    exit 1
+fi
 # rows: nested, zdeldir, probe.txt, zdel.txt
 click_row "$ROW1" "$ROW3"
 click "$BUTTON_COPY"
@@ -138,9 +142,10 @@ fi
 colon_tree
 r=1
 if goto_dir left "$D/colon"; then
+    # Under Memcheck the next bank click can arrive while All is still busy.
     click "$BUTTON_ALL"
-    click "$BUTTON_DELETE"
-    answer_dialog p && wait_until "$(scaled 8)" test ! -e "$D/colon/bad" && trashed "$D/colon/bad" &&
+    wait_screen "$(scaled 10)" 1 && click "$BUTTON_DELETE" &&
+        answer_dialog p && wait_until "$(scaled 8)" colon_gone && trashed "$D/colon/bad" &&
         trashed "$D/colon/next.txt" && r=0
 fi
 step "a drawer with that child name goes into the Trash whole" $r
@@ -149,12 +154,15 @@ if ! no_dialog; then
     wait_until "$(scaled 8)" no_dialog
 fi
 
-setpath right "$(aros_path "$M/xad")/" && setpath left "$(aros_path "$FX")/"
-# rows: source, dot.tar
-click_row "$ROW2"
-dopus_cmd "+XADExtract"
 extracted() { diff -r "$FX/source" "$M/xad"; }
-r=1; wait_until "$(scaled 20)" extracted && r=0
+r=1
+# Wait for the directory to finish loading before selecting dot.tar.
+# As in the LHA test, the drawer is first and the archive is second.
+if goto_dir right "$M/xad" && goto_dir left "$FX" && wait_screen "$(scaled 20)" 1; then
+    click_row "$ROW2"
+    dopus_cmd "+XADExtract"
+    wait_until "$(scaled 20)" extracted && r=0
+fi
 pause 2
 step "xadopus extract tar" $r
 

@@ -831,7 +831,8 @@ static int editor_form(ButtonEdData *data, struct EditorPoll *poll, int *selecte
 							  .cancel_button = EDITOR_CANCEL,
 							  .inactive_buttons = inactive};
 	result = editor_run(poll, &form, values, capacities);
-	if (result >= 0)
+	// Closing the window can return Cancel without any field values.
+	if (result > EDITOR_USE)
 		*selected = atoi(answer);
 	free_rows(rows, count);
 	return result;

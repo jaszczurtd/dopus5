@@ -60,7 +60,8 @@ short function_check_same_path(char *source_path, char *dest_path)
 // FALSE when none is free
 static BOOL keep_both_name(char *destination)
 {
-	char *name = FilePart(destination), *ext, *path;
+	const char *name = FilePart(destination), *ext;
+	char *path;
 	LONG count = 1;
 	size_t base;
 	BOOL found = FALSE;
@@ -76,7 +77,7 @@ static BOOL keep_both_name(char *destination)
 	// An earlier copy: " (n)" before the extension, up to five digits
 	if (ext - name > 4 && ext[-1] == ')')
 	{
-		char *open = ext - 2;
+		const char *open = ext - 2;
 
 		while (open > name && open > ext - 7 && *open >= '0' && *open <= '9')
 			--open;

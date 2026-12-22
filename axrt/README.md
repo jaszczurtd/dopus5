@@ -40,7 +40,7 @@ Each script starts with a comment that lists its options.
 ## Documentation
 
 - [Build and packages](../doc/BUILD.md): requirements, the build scripts,
-  the runtime fork, the Debian package, releases and the git hooks.
+  changes to the runtime, the Debian package, releases and the git hooks.
 - [Using Linux Opus](../doc/USAGE.md): settings, the desktop, listers,
   opening files, shell commands and the GTK dialogs.
 - [Tests](../doc/TESTING.md): `run-tests.sh`, the GUI tests and the

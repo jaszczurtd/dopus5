@@ -56,7 +56,7 @@ load_bank "$BANK" "Shell test" \
     "strip|0|1|printf '<%s>' {o-} > strip.txt" \
     "subst|0|1|printf '<%s>' \"\$(basename {o})\" > subst.txt" \
     "backq|0|1|printf '<%s>' \"\`basename {o}\`\" > backq.txt" \
-    "links|0|1|printf '<%s>' {F} > links.txt" \
+    "links|0|1|printf '<%s>' {F} >> links.txt" \
     "long|0|1|printf '<%s>' {f} > long.txt # $LONG" \
     "term|65537|1|echo terminal-\$((40 + 2))" \
     "dest|64|1|pwd > pwd.txt" \
@@ -101,7 +101,9 @@ for b in 3:subst:'$(...)' 4:backq:backquotes; do
 done
 
 press 5
-r=1; wait_until "$(scaled 10)" got "$S/links.txt" && grep -qF "<$S/zlink>" "$S/links.txt" &&
+# Long absolute paths split {F} into several commands. Wait for the last
+# selected name before checking the paths from all batches.
+r=1; wait_until "$(scaled 10)" grep -qF "<$S/zlink>" "$S/links.txt" &&
     ! grep -qF "target.txt" "$S/links.txt" && r=0
 step "a soft link goes in as the link, not as its target" $r "($(cat "$S/links.txt" 2>/dev/null))"
 r=1; grep -qF "<$S/c:olon.txt>" "$S/links.txt" && r=0
@@ -112,6 +114,9 @@ step "a host path of a name with ':' keeps the ':'" $r "($(cat "$S/links.txt" 2>
 clip_has() { timeout 3 "$CLIPBOARD_PEER" read | grep -qxF "$1"; }
 activate_lister left
 click "$BUTTON_ALL"; pause 1
+# With Marco the All button can take keyboard focus. The lister handles
+# the shortcut, so focus it again after changing the selection.
+activate_lister left
 xd key shift+Super_R+c
 r=1; wait_until "$(scaled 10)" clip_has 'c:olon.txt' && r=0
 step "names copied to the clipboard keep the ':' of a Linux name" $r \

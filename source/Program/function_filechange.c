@@ -435,6 +435,10 @@ void function_filechange_do(FunctionHandle *handle, BOOL strip)
 	IPCData *ipc;
 	Lister *lister;
 
+	// Commands without changes need no access to other tasks' buffers.
+	if (IsListEmpty(&handle->filechange))
+		return;
+
 	// Lock lister list
 	lock_listlock(&GUI->lister_list, FALSE);
 
@@ -467,7 +471,7 @@ void function_filechange_do(FunctionHandle *handle, BOOL strip)
 			show_file = NULL;
 			list = NULL;
 
-			side_buffer = (dual) ? lister_dual_side_buffer(lister, side) : lister->cur_buffer;
+			side_buffer = lister_dual_side_buffer(lister, side);
 			owner = lister;
 			if (dual)
 			{

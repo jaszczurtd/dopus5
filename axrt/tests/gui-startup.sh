@@ -7,7 +7,7 @@ DOPUS_PID=0
 . "$tests/lib.sh"
 start=$TEST_WORK/startup
 DOPUS_LOG=$start/dopus.log
-bundle=$start/run
+bundle=$start/dopus5
 mkdir -p "$start"
 cp -a "$1" "$bundle" || exit 1
 env_file=$bundle/DOpus5/Environment/default
@@ -41,7 +41,9 @@ stop() {
     wait_until "$(scaled 30)" eval '! running "$DOPUS_PID"' || kill -KILL "$DOPUS_PID" 2>/dev/null
     wait "$DOPUS_PID"
 }
-"$bundle/run-dopus" > "$DOPUS_LOG" 2>&1 < /dev/null &
+# The installed launcher resolves its symlink and uses XDG_DATA_HOME/dopus5.
+# Point it at the copy with the test pattern and the instrumented helper.
+XDG_DATA_HOME="$start" "$bundle/run-dopus" > "$DOPUS_LOG" 2>&1 < /dev/null &
 DOPUS_PID=$!
 trap stop EXIT
 wait_until "$(scaled 60)" lister_window left >/dev/null || exit 1

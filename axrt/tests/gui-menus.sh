@@ -23,15 +23,15 @@ rm -f "$LP_LOG" "$DISKS_LOG"
 opened() { [[ -n $(new_windows "$1") ]]; }
 gone() { ! windows_now | grep -qx "$1"; }
 
-# Settings/Clock (first item) opens a desktop dialog.
+# The GTK clock is absent from windows_now, even while visible.
 clock_window() { gtk_window_named Clock; }
+clock_hidden() { ! clock_window; }
 screen_menu 158 186 52
-r=1; clock=
+r=1
 if wait_until "$(scaled 10)" clock_window; then
-    clock=$(clock_window)
     pause 1
     screen_menu 158 186 52
-    wait_until "$(scaled 10)" gone "$clock" && r=0
+    wait_until "$(scaled 10)" clock_hidden && r=0
 fi
 step "Settings/Clock shows the clock in a window of its own and hides it" $r
 
@@ -40,9 +40,9 @@ screen_menu 158 186 52
 r=1
 if wait_until "$(scaled 10)" clock_window; then
     clock=$(clock_window)
-    if focus_gtk_window "$clock"; then
+    if wait_until "$(scaled 5)" focus_gtk_window "$clock"; then
         xd key alt+c
-        wait_until "$(scaled 10)" gone "$clock" && r=0
+        wait_until "$(scaled 10)" clock_hidden && r=0
     fi
 fi
 step "the close button of the clock window turns the clock off" $r

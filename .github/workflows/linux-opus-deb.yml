@@ -6,14 +6,11 @@
 # pattern keeps the Amiga workflow (makefile.yml, tags v* and <n>.<n>*) out
 # of it.
 #
-# The submodule lives in the private repository <owner>/AxRuntime, which the
-# token of the workflow may not read: the secret AXRUNTIME_DEPLOY_KEY holds
-# the private half of a read-only deploy key of that repository, or the
-# secret AXRUNTIME_TOKEN a token that may read it (a fine-grained personal
-# access token with read access to its contents). The AxRuntime build is
-# cached until the submodule commit or
-# build-all.sh changes; a manual run on the default branch fills the cache
-# that the runs of later tags can restore.
+# The submodule comes from the public repository named in .gitmodules
+# (deadwood2/AROS, branch alt-runtime-dopus), so the run needs no secret. The
+# AxRuntime build is cached until the submodule commit or build-all.sh
+# changes; a manual run on the default branch fills the cache that the runs
+# of later tags can restore.
 name: linux-opus-deb
 
 on:
@@ -35,25 +32,11 @@ jobs:
         with:
           fetch-depth: 0 # tags, for the package version
 
-      - name: Find the AxRuntime submodule commit
-        env:
-          ACCESS: ${{ secrets.AXRUNTIME_DEPLOY_KEY }}${{ secrets.AXRUNTIME_TOKEN }}
-        run: |
-          [ -n "$ACCESS" ] ||
-            echo "::warning::No secret AXRUNTIME_DEPLOY_KEY or AXRUNTIME_TOKEN: the submodule can be fetched only while ${{ github.repository_owner }}/AxRuntime is public"
-          commit=$(git rev-parse HEAD:third_party/AxRuntime)
-          echo "AXRT_COMMIT=$commit" >> "$GITHUB_ENV"
-          echo "AXRT_KEY=axrt-ubuntu-24.04-$commit-${{ hashFiles('axrt/build-all.sh') }}" >> "$GITHUB_ENV"
-
       - name: Fetch the AxRuntime submodule
-        uses: actions/checkout@v6
-        with:
-          repository: ${{ github.repository_owner }}/AxRuntime
-          ref: ${{ env.AXRT_COMMIT }}
-          ssh-key: ${{ secrets.AXRUNTIME_DEPLOY_KEY }}
-          token: ${{ secrets.AXRUNTIME_TOKEN || github.token }}
-          path: third_party/AxRuntime
-          fetch-depth: 1
+        run: |
+          git submodule update --init --depth 1 third_party/AxRuntime
+          commit=$(git rev-parse HEAD:third_party/AxRuntime)
+          echo "AXRT_KEY=axrt-ubuntu-24.04-$commit-${{ hashFiles('axrt/build-all.sh') }}" >> "$GITHUB_ENV"
 
       - name: Restore the AxRuntime build
         id: axrt

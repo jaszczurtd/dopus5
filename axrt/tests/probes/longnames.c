@@ -1,10 +1,10 @@
-/* Long name probe for the AxRT emul-handler (fork 079): names of Linux are
-   up to 255 bytes, a FileInfoBlock holds 107 characters of a name. Examine()
-   of an object with a long name works and gives the first 107 characters;
-   a program that gives back a name cut there (from ExNext() or the path of
-   NameFromLock()) reaches the long entry of the host with it: Open() reads
-   it, Lock() of a cut path inside a drawer of a long name works, and
-   DeleteFile() deletes the host file.
+/* Long name probe for the AxRT emul-handler (alt-runtime-dopus): names of
+   Linux are up to 255 bytes, a FileInfoBlock holds 107 characters of a name.
+   Examine() of an object with a long name works and gives the first 107
+   characters; a program that gives back a name cut there (from ExNext() or
+   the path of NameFromLock()) reaches the long entry of the host with it:
+   Open() reads it, Lock() of a cut path inside a drawer of a long name works,
+   and DeleteFile() deletes the host file.
    Usage: META_DIR=<directory as an AmigaDOS path on ROOT:> longnames */
 #include <proto/exec.h>
 #include <proto/dos.h>

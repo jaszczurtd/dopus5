@@ -1,5 +1,6 @@
 /*
- * Private interface shared with the file requester in the AxRuntime fork.
+ * Private interface shared with the file requester of AxRuntime (branch
+ * alt-runtime-dopus).
  * Pass the callback with AXRT_ASL_FILE_CHOOSER on an AslRequest call.
  * It returns -1 for ASL fallback, 0 for Cancel or 1 after publishing the
  * selection. Strings belong to the caller and are valid during the call.

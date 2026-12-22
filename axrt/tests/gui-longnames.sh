@@ -48,7 +48,7 @@ wait_screen "$(scaled 20)" 2
 # click near its right edge (another lister may cover its left part) still
 # selects the entry of the row
 read -r _ _ left_y _ <<< "$(lister_window left)" || true
-read -r _ right_x right_y right_w _ <<< "$(lister_window right)" || true
+read -r right_id right_x right_y right_w _ <<< "$(lister_window right)" || true
 RIGHT_ROW_X=$((${right_x:-0} + ${right_w:-0} - 100))
 RIGHT_DY=$((${right_y:-0} - ${left_y:-0}))
 
@@ -60,6 +60,9 @@ step "names of 152, 191 and 243 characters stay whole: Print hands them to lp" $
 
 # Copy b-... to the right lister: the copy has the whole name, and the
 # destination lister shows it whole (the drawer is empty: b-... in rows 0-2)
+# The right lister may still be OFF after the preceding test. Make it
+# the source first so it becomes the destination when the left takes over.
+make_source "$right_id"
 click "$BUTTON_NONE"; pause 0.5
 click_row $((ROW1 + 6 * ROW_STEP))
 click "$BUTTON_COPY"
@@ -225,7 +228,6 @@ xs=${typed//[^X]/}
 r=1; [[ -n $clicked && ${#xs} == 10 ]] && valid_utf8 "$clicked" && r=0
 step "an X typed after clicks into the path field goes between whole characters" $r \
     "(${#xs} X, $(printf '%s' "$clicked" | tail -c 24 | od -An -tx1 | tr -d '\n'))"
-rm -rf "$C8"
 
 # Ctrl+V of more than the path field takes (510 bytes), the cut inside "ć":
 # the field keeps whole characters (Library/button_class.c; before, the first
@@ -233,6 +235,7 @@ rm -rf "$C8"
 aaa=$(head -c 509 /dev/zero | tr '\0' a)
 ready=$TEST_WORK/clipboard-owner
 pasted=
+clipboard_released() { ! kill -0 "$owner" 2>/dev/null; }
 read -r -a geo <<< "$(lister_window left)" || true
 if [[ ${#geo[@]} == 5 ]]; then
     rm -f "$ready"
@@ -242,8 +245,10 @@ if [[ ${#geo[@]} == 5 ]]; then
         pause 2
         xd mousemove $((geo[1] + 196)) $((geo[2] + geo[4] - 35)) click 1; pause 0.4
         xd key ctrl+a ctrl+v; pause 1
-        xd key ctrl+a ctrl+c; pause 1
-        pasted=$(timeout 3 "$CLIPBOARD_PEER" read)
+        xd key ctrl+a ctrl+c
+        # The writer exits on SelectionClear. Until then a read can still
+        # return the original overlong text instead of the field contents.
+        wait_until "$(scaled 5)" clipboard_released && pasted=$(timeout 3 "$CLIPBOARD_PEER" read)
     fi
     kill "$owner" 2> /dev/null || true
     wait "$owner" 2> /dev/null || true
@@ -254,4 +259,6 @@ r=1; [[ $pasted == "$aaa" ]] && r=0
 step "Ctrl+V of more than the path field takes keeps whole characters" $r \
     "($(printf '%s' "$pasted" | wc -c) bytes, ending $(printf '%s' "$pasted" | tail -c 3 | od -An -tx1 | tr -d ' \n'))"
 
+# Removing the displayed directory earlier can reset the path during paste.
+rm -rf "$C8"
 finish gui-longnames

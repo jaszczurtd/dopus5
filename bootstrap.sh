@@ -108,7 +108,7 @@ fi
 # The AxRuntime sources, or a git checkout to fetch them from
 axrt_present() { [[ -f $repo/third_party/AxRuntime/configure ]]; }
 if [[ $deps_only == no ]] && ! axrt_present && [[ ! -e $repo/.git ]]; then
-    die "no AxRuntime sources in third_party/AxRuntime and no git checkout to fetch them: clone the repository with git, or put the sources of the AxRuntime fork there"
+    die "no AxRuntime sources in third_party/AxRuntime and no git checkout to fetch them: clone the repository with git, or put the AxRuntime sources of the branch alt-runtime-dopus of deadwood2/AROS there"
 fi
 
 # 1. The build packages
@@ -156,7 +156,7 @@ fi
 if ! axrt_present; then
     say "AxRuntime sources: git submodule update --init --depth 1 third_party/AxRuntime"
     git -C "$repo" submodule update --init --depth 1 third_party/AxRuntime ||
-        die "could not fetch the submodule third_party/AxRuntime: git needs read access to the AxRuntime repository next to the origin of this one"
+        die "could not fetch the submodule third_party/AxRuntime from the repository in .gitmodules"
     axrt_present || die "no AxRuntime sources in third_party/AxRuntime"
 fi
 

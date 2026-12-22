@@ -59,6 +59,13 @@ while pos + 8 <= len(d):
         break
     pos += 8 + size + (size & 1)' "$@" 2>/dev/null
 }
+# A NUL-terminated field from the hexadecimal ENVR data.
+envr_string() {
+    local hex
+    hex=$(envr "$@") && [[ -n $hex ]] || return 1
+    perl -e 'print pack("H*", $ARGV[0]) =~ s/\0.*//sr' "$hex"
+}
+
 # display_options of an environment file: offset 1128 of ENVR, after
 # status_text at 1032, the font sizes and a pad
 display_options() {
@@ -563,8 +570,8 @@ restore_environment
 FONT_DIR=$(realpath -m "$TEST_WORK/../run/USERSYS/Fonts")
 lister_font() {
     local name size
-    name=$(envr "$1" 392 80) && size=$(envr "$1" 1113 1) && [[ -n $size ]] || return 1
-    printf '%s/%d\n' "$(perl -e 'print pack("H*", $ARGV[0]) =~ s/\0.*//sr' "$name")" "$((16#$size))"
+    name=$(envr_string "$1" 392 80) && size=$(envr "$1" 1113 1) && [[ -n $size ]] || return 1
+    printf '%s/%d\n' "$name" "$((16#$size))"
 }
 font_dialog() {
     local window
@@ -801,7 +808,7 @@ if gtk_env_page 0 0; then
     sleep 1.1
     xd key alt+s
     wait_until "$(scaled 20)" no_env_editor && wait_until "$(scaled 20)" saved &&
-        status=$(envr "$ENV_FILE" 1032 80 | xxd -r -p | tr '\0' '\n' | head -n 1)
+        status=$(envr_string "$ENV_FILE" 1032 80)
     [[ $status == *%bs ]] && r=0
 fi
 if [[ -n $(gtk_env_editor) ]] && focus_gtk_window "$(gtk_env_editor)"; then

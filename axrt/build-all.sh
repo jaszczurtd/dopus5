@@ -11,8 +11,8 @@
 # of unresolved symbols; with --test also the tests of run-tests.sh (in
 # Xvfb), whose packages then join the dependencies.
 #
-# The submodule is the fork of AxRuntime (deadwood2/AROS, branch alt-runtime)
-# with the changes of the port. A git checkout without it gets it first
+# The submodule is AxRuntime from deadwood2/AROS, branch alt-runtime-dopus,
+# which holds the changes of the port. A git checkout without it gets it first
 # (git submodule update --init). The build copies its files, without .git,
 # to WORK/AROS, so local changes in the submodule build too and the build
 # leaves the submodule as it is.
@@ -237,8 +237,9 @@ build_runtime() {
     # Workaround: the AxRT rule that copies axrt.ld into Development/lib does not
     # create that directory (the axrt.specs rule next to it does, see
     # arch/all-runtime/axrt/mmakefile.src); with parallel make the copy can run
-    # first and fail. Creating the directory up front removes the race. The local
-    # bundled runtime patch fixes the rule itself. Keep this for custom patches.
+    # first and fail. Creating the directory up front removes the race. The
+    # runtime of the submodule fixes the rule itself; the directory stays for
+    # runtimes without that fix.
     (
         cd "$BUILD" &&
         ../AROS/configure --target=runtimelinux-x86_64 \

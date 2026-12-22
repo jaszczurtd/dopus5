@@ -221,6 +221,8 @@ printf 'XDG_DOCUMENTS_DIR="%s/mime/drawer"\n' "$TEST_WORK" > "$XDG_CONFIG_HOME/u
 # directory is in the run's HOME
 if [[ -n $deb ]]; then
     autostart_entry=$work/root/usr/share/applications/linux-opus.desktop
+    # GIO resolves TryExec and Exec through PATH, as on an installed system.
+    export PATH=$work/root/usr/bin:$PATH
 else
     autostart_entry=$run/dopus5-axrt.desktop
 fi
@@ -346,6 +348,13 @@ if unshare --user --map-current-user --mount true 2> /dev/null; then
     mount_ns=(unshare --user --map-current-user --mount --)
 fi
 
+# The container runs as root. The programs under test must still observe
+# read-only Trash directories and unreadable icon files.
+respect_modes=()
+if ((EUID == 0)); then
+    respect_modes=(setpriv "--bounding-set=-dac_override,-dac_read_search")
+fi
+
 # start_dopus <log> <command...>: starts DOpus from the run directory and
 # waits until its lister window is on the screen (left of the middle; the
 # start-up picture comes first); sets dopus_pid. The start watchdog of AxRT
@@ -357,6 +366,9 @@ start_dopus() {
     # These independent GUI cases start with the Environment's saved layout.
     # The session test below exercises restarts against its own profile.
     rm -f -- "$run/DOpus5/Environment/.sessions/default"
+    # Clear the test cache before startup. Once an icon is in memory,
+    # showing it again does not recreate a removed .info file.
+    rm -rf -- "$work/home/.cache/dopus5/mime-icons"
     shift
     (cd "$run" && LD_LIBRARY_PATH=$run/lib AXRT_WINDOW_ICON=$run/window-icon.argb AXRT_FORBID_DIAG=1000 \
         AXRT_START_WATCHDOG=$((limit * 500)) exec "$@") > "$log" 2>&1 < /dev/null &
@@ -968,6 +980,9 @@ if want probes; then
             other=$work/ram-other
             mkdir -m 700 "$other"
             chown 65534 "$other"
+        elif [[ -O $other ]]; then
+            # A private /tmp in a mount namespace belongs to the test user.
+            other=/var/tmp
         fi
         mkdir -m 755 "$work/ram-755"
         ln -s "$AXRT_RAM_DIR" "$work/ram-link"
@@ -1054,7 +1069,7 @@ if want probes; then
         shift
         if gcc -O2 -g -Wall -I"$repo/source/Program" -I"$repo/source/Library" "$tests/$name.c" "$@" \
             -o "$work/probes/$name" > "$logs/probe-$name-build.log" 2>&1; then
-            "$work/probes/$name" > "$logs/probe-$name.log" 2>&1 < /dev/null
+            "${respect_modes[@]}" "$work/probes/$name" > "$logs/probe-$name.log" 2>&1 < /dev/null
             grep -q "^result: PASS" "$logs/probe-$name.log"
             status=$?
             grep '^FAIL' "$logs/probe-$name.log"
@@ -1263,6 +1278,15 @@ if want gui; then
     export DAMAGE_WATCH=$work/damage-watch
     gcc -O2 -Wall -o "$DAMAGE_WATCH" "$tests/damage-watch.c" -lXdamage -lX11 > "$logs/damage-watch-build.log" 2>&1 ||
         record "gui: damage-watch build" 1
+    if [[ $sanitize == thread ]]; then
+        # Keep libtsan first in the test launcher's preload list.
+        read -r -a glib_flags <<< "$(pkg-config --cflags --libs glib-2.0)"
+        if ! gcc -O2 -Wall -Wextra -shared -fPIC "$tests/tsan-pango.c" -o "$run/lib/tsan-pango.so" \
+            -Wl,--no-as-needed "${glib_flags[@]}" -ldl -pthread > "$logs/tsan-pango-build.log" 2>&1 ||
+            ! sed -i '2s/$/:tsan-pango.so/' "$run/sanitizer"; then
+            record "gui: Pango lock annotations" 1
+        fi
+    fi
     if [[ -n $sanitize ]]; then
         # the sanitizers make DOpus several times slower; run-dopus preloads
         # the runtime, one report file per process; tsan.supp: the font
@@ -1295,6 +1319,8 @@ if want gui; then
     fi
     # the check for a new version against update-fake; starts DOpus itself
     if [[ -z $gui_tests || ,$gui_tests, == *,update,* ]]; then
+        # The dual lister saved by gui-scrollbars covers the desktop menu click.
+        rm -f -- "$run/DOpus5/Environment/.sessions/default"
         bash "$tests/gui-update.sh" "$run" > "$logs/update.log" 2>&1
         status=$?
         grep '^FAIL' "$logs/update.log"
@@ -1316,7 +1342,7 @@ if want gui; then
     { printf 'FORM\0\0\0\x3cOPUSDPOS\0\0\0\x2f\x04\xb0\0\x07\0\0\0\0Trash'
         head -c 27 /dev/zero; printf 'Trash'; head -c 3 /dev/zero
     } > "$run/DOpus5/System/position-info"
-    if start_dopus "$log" "${mount_ns[@]}" "${start_cmd[@]}"; then
+    if start_dopus "$log" "${mount_ns[@]}" "${respect_modes[@]}" "${start_cmd[@]}"; then
         # A fresh Xvfb has no window manager to create the property atoms.
         # XChangeProperty with None logs BadAtom and leaves the window bare.
         read -r first_lister _ <<< "$(lister_window left)"
