@@ -1,0 +1,308 @@
+/* Directory Opus 5, AxRT selection previews. AROS Public License 1.1. */
+#define _GNU_SOURCE
+#include <errno.h>
+#include <limits.h>
+#include <pthread.h>
+#include <signal.h>
+#include <spawn.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/mman.h>
+#include <sys/resource.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#include "../Library/linux_host_env.h"
+#include "../Library/linux_preview_wire.h"
+
+/* A lister owns its visible handles. A worker retains a borrowed handle until
+   it has reaped the decoder. Never take the queue lock across I/O or a wait. */
+struct PreviewHost
+{
+	PreviewHost *next;
+	PreviewWire *wire;
+	size_t length;
+	unsigned reader;
+	int fd, play, explicit_start, manual, seen, active, cancelled, queued, closed, failed, waiting;
+	long long position;
+	char path[];
+};
+
+enum { WORKERS = 4, MOVIES = 2 };
+static char program[PATH_MAX];
+static pthread_t pool[WORKERS];
+static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t available = PTHREAD_COND_INITIALIZER;
+static PreviewHost *head, **tail = &head;
+static int threads, playing, stopping;
+
+static void release(PreviewHost *h)
+{
+	munmap(h->wire, h->length);
+	close(h->fd);
+	free(h);
+}
+
+static void enqueue(PreviewHost *h)
+{
+	if (!h->queued)
+	{
+		atomic_fetch_and(&h->wire->middle, ~PREVIEW_DIRTY);
+		h->queued = 1;
+		h->waiting = 0;
+		h->failed = 0;
+		h->next = NULL;
+		*tail = h;
+		tail = &h->next;
+		pthread_cond_signal(&available);
+	}
+}
+
+static void remove_job(PreviewHost **link)
+{
+	PreviewHost *h = *link;
+	if (!(*link = h->next))
+		tail = link;
+	h->queued = 0;
+}
+
+static PreviewHost *take_job(void)
+{
+	pthread_mutex_lock(&lock);
+	while (!head && !stopping)
+		pthread_cond_wait(&available, &lock);
+	PreviewHost *h = head;
+	if (h)
+	{
+		remove_job(&head);
+		h->active = 1;
+		PreviewWire *w = h->wire;
+		w->play = h->play && playing < MOVIES;
+		playing += w->play;
+		w->initial = !h->seen;
+		w->explicit_start = h->explicit_start;
+		w->start_ms = h->position;
+		atomic_store(&w->seek_ms, -1);
+		/* Even a decoder killed mid-publication cannot take the front slot. */
+		w->writer = 3 - h->reader - (atomic_fetch_and(&w->middle, ~PREVIEW_DIRTY) & ~PREVIEW_DIRTY);
+	}
+	pthread_mutex_unlock(&lock);
+	return h;
+}
+
+static void finished(PreviewHost *h, int success)
+{
+	pthread_mutex_lock(&lock);
+	playing -= h->wire->play;
+	h->active = 0;
+	int closed = h->closed;
+	if (h->cancelled && !closed && !stopping)
+	{
+		h->cancelled = 0;
+		enqueue(h);
+	}
+	else
+		h->failed = !success;
+	pthread_mutex_unlock(&lock);
+	if (closed)
+		release(h);
+}
+
+static pid_t start_decoder(PreviewHost *h)
+{
+	char *argv[] = {program, h->path, NULL};
+	char **env = hostenv_environ();
+	if (!env)
+		return -1;
+	posix_spawn_file_actions_t actions;
+	pid_t pid = -1;
+	if (!posix_spawn_file_actions_init(&actions))
+	{
+		if (!posix_spawn_file_actions_adddup2(&actions, h->fd, STDIN_FILENO) &&
+			!posix_spawn_file_actions_addclosefrom_np(&actions, 3) &&
+			posix_spawn(&pid, program, &actions, NULL, argv, env))
+			pid = -1;
+		posix_spawn_file_actions_destroy(&actions);
+	}
+	hostenv_free(env);
+	return pid;
+}
+
+static int monitor(PreviewHost *h, pid_t pid)
+{
+	if (pid <= 0)
+		return 0;
+	for (;;)
+	{
+		int status;
+		pid_t done = waitpid(pid, &status, WNOHANG);
+		if (done == pid)
+			return WIFEXITED(status) && WEXITSTATUS(status) == 0;
+		if (done < 0 && errno != EINTR)
+			return 0;
+		pthread_mutex_lock(&lock);
+		int cancel = h->cancelled || stopping;
+		pthread_mutex_unlock(&lock);
+		if (cancel)
+		{
+			kill(pid, SIGKILL);
+			while (waitpid(pid, NULL, 0) < 0 && errno == EINTR)
+				;
+			return 0;
+		}
+		usleep(25000);
+	}
+}
+
+static void *worker(void *unused)
+{
+	(void)unused;
+	pthread_setname_np(pthread_self(), "dopus_preview");
+	setpriority(PRIO_PROCESS, 0, 10);
+	PreviewHost *h;
+	while ((h = take_job()))
+		finished(h, monitor(h, start_decoder(h)));
+	return NULL;
+}
+
+void previewhost_init(const char *helper)
+{
+	if (helper && strlen(helper) < sizeof(program))
+		strcpy(program, helper);
+}
+
+void previewhost_cleanup(void)
+{
+	pthread_mutex_lock(&lock);
+	stopping = 1;
+	while (head)
+		remove_job(&head);
+	pthread_cond_broadcast(&available);
+	pthread_mutex_unlock(&lock);
+	for (int i = 0; i < threads; ++i)
+		pthread_join(pool[i], NULL);
+	threads = playing = stopping = 0;
+	program[0] = 0;
+}
+
+static int prepare(PreviewHost *h, int width, int height)
+{
+	h->length = sizeof(PreviewWire) + 3u * width * height * 4;
+	h->fd = memfd_create("dopus-preview", MFD_CLOEXEC);
+	if (h->fd < 0 || ftruncate(h->fd, h->length))
+		return 0;
+	h->wire = mmap(NULL, h->length, PROT_READ | PROT_WRITE, MAP_SHARED, h->fd, 0);
+	if (h->wire == MAP_FAILED)
+		return 0;
+	h->wire->width = width;
+	h->wire->height = height;
+	atomic_init(&h->wire->middle, 1);
+	atomic_init(&h->wire->seek_ms, -1);
+	return 1;
+}
+
+PreviewHost *previewhost_open(const char *path, int width, int height, int play, long long start_ms)
+{
+	if (!program[0] || !path || path[0] != '/' || width <= 0 || height <= 0)
+		return NULL;
+	PreviewHost *h = calloc(1, sizeof(*h) + strlen(path) + 1);
+	if (!h)
+		return NULL;
+	if (!prepare(h,
+				 width > PREVIEW_MAX_EDGE ? PREVIEW_MAX_EDGE : width,
+				 height > PREVIEW_MAX_EDGE ? PREVIEW_MAX_EDGE : height))
+	{
+		if (h->fd >= 0)
+			close(h->fd);
+		free(h);
+		return NULL;
+	}
+	strcpy(h->path, path);
+	h->play = play;
+	h->position = start_ms > 0 ? start_ms : 0;
+	pthread_mutex_lock(&lock);
+	if (threads < WORKERS && !pthread_create(&pool[threads], NULL, worker, NULL))
+		++threads;
+	if (threads)
+		enqueue(h);
+	else
+		h->failed = 1;
+	pthread_mutex_unlock(&lock);
+	return h;
+}
+
+static void read_frame(PreviewHost *h, PreviewFrame *out)
+{
+	PreviewWire *w = h->wire;
+	h->reader = atomic_exchange(&w->middle, h->reader) & ~PREVIEW_DIRTY;
+	*out = w->frames[h->reader];
+	h->manual = out->manual;
+	out->pixels = out->width && out->height ? preview_slot(w, h->reader) : NULL;
+	if (out->pixels)
+	{
+		if (out->complete && out->video && h->play && !w->play)
+			h->waiting = out->waiting = 1;
+		h->seen = 1;
+		h->position = out->position_ms;
+	}
+}
+
+int previewhost_poll(PreviewHost *h, PreviewFrame *out)
+{
+	if (!h || !out)
+		return -1;
+	PreviewWire *w = h->wire;
+	if (pthread_mutex_trylock(&lock))
+		return 0;
+	// A previous selection may still be shutting down when the next
+	// movie starts. Keep its poster and retry only when a slot is free.
+	if (h->waiting && !h->active && playing < MOVIES)
+		enqueue(h);
+	int result = h->failed ? -1 : 0;
+	if (!h->cancelled && (atomic_load(&w->middle) & PREVIEW_DIRTY))
+	{
+		read_frame(h, out);
+		result = 1;
+	}
+	pthread_mutex_unlock(&lock);
+	return result;
+}
+
+void previewhost_control(PreviewHost *h, int play, long long seek_ms)
+{
+	if (!h)
+		return;
+	pthread_mutex_lock(&lock);
+	h->play = play;
+	h->explicit_start = 1;
+	if (seek_ms >= 0)
+		h->position = seek_ms;
+	if (!h->active)
+		enqueue(h);
+	else if (h->wire->play && play && !h->manual && !h->cancelled)
+	{
+		if (seek_ms >= 0)
+			atomic_store(&h->wire->seek_ms, seek_ms);
+	}
+	else
+		h->cancelled = 1;
+	pthread_mutex_unlock(&lock);
+}
+
+void previewhost_close(PreviewHost *h)
+{
+	if (!h)
+		return;
+	pthread_mutex_lock(&lock);
+	if (h->queued)
+	{
+		PreviewHost **link = &head;
+		while (*link != h)
+			link = &(*link)->next;
+		remove_job(link);
+	}
+	int active = h->active;
+	h->cancelled = h->closed = 1;
+	pthread_mutex_unlock(&lock);
+	if (!active)
+		release(h);
+}

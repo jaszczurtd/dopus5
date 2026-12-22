@@ -77,6 +77,8 @@ void buffer_sort_list(DirBuffer *buffer, struct MinList *file_list, long file_co
 	BOOL sort_reverse = 0;
 	short sort_method;
 
+	LISTER_PREVIEW_CHANGED(buffer);
+
 	// Get sort format
 	format = &buffer->buf_ListFormat;
 
@@ -674,6 +676,8 @@ void buffer_sort_reversesep(DirBuffer *buffer, BOOL do_reverse)
 	struct MinList temp;
 	DirEntry *entry;
 
+	LISTER_PREVIEW_CHANGED(buffer);
+
 	// Get sort format
 	format = &buffer->buf_ListFormat;
 
@@ -812,6 +816,7 @@ void buffer_sort_selected(DirBuffer *buffer)
 
 	// Lock buffer
 	buffer_lock(buffer, TRUE);
+	LISTER_PREVIEW_CHANGED(buffer);
 
 	// Initialise temporary list
 	NewList((struct List *)&temp);

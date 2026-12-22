@@ -2090,6 +2090,7 @@ void deselect_entry(DirBuffer *buffer, DirEntry *entry)
 
 	// Clear selection flag
 	entry->de_Flags &= ~ENTF_SELECTED;
+	LISTER_PREVIEW_CHANGED(buffer);
 }
 
 // Change the selection of an entry (specified by offset in window) to a certain state
@@ -2253,6 +2254,7 @@ void select_global_state(Lister *lister, int sel_state)
 			}
 
 			// Set selected counts
+			LISTER_PREVIEW_CHANGED(buffer);
 			if (sel_state)
 			{
 				buffer->buf_SelectedFiles[0] = buffer->buf_TotalFiles[0];
@@ -2315,6 +2317,7 @@ void select_global_toggle(Lister *lister)
 	// Normal files
 	else
 	{
+		LISTER_PREVIEW_CHANGED(buffer);
 		// Go through entries
 		for (entry = (DirEntry *)buffer->entry_list.mlh_Head; entry->de_Node.dn_Succ;
 			 entry = (DirEntry *)entry->de_Node.dn_Succ)
@@ -2365,6 +2368,7 @@ void select_global_toggle(Lister *lister)
 // Called from the LISTER PROCESS
 void select_update_info(DirEntry *entry, DirBuffer *buffer)
 {
+	LISTER_PREVIEW_CHANGED(buffer);
 	// Look at entry type
 	switch (ENTRYTYPE(entry->de_Node.dn_Type))
 	{
@@ -2762,6 +2766,7 @@ void select_global_wild(Lister *lister, SelectData *data, PathList *dest_list)
 	}
 
 	// Show selection information
+	LISTER_PREVIEW_CHANGED(buffer);
 	select_show_info(lister, 1);
 
 	// Make visible?

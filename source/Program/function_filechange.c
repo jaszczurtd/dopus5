@@ -511,6 +511,7 @@ void function_filechange_do(FunctionHandle *handle, BOOL strip)
 			// Lock this lister's buffer (if we can)
 			if (GetSemaphore(&buffer->semaphore, flags, 0))
 			{
+				LISTER_PREVIEW_CHANGED(buffer);
 				// Go through changes
 				for (change = (FileChange *)list->files.mlh_Head; change->node.ln_Succ;
 					 change = (FileChange *)change->node.ln_Succ)

@@ -291,6 +291,7 @@ typedef struct DirectoryBuffer
 	BOOL buf_HostSigned;	  // The two above are valid
 	BOOL buf_ShowHidden;	  // Hidden entries were let in when the rejects were last made
 	char *buf_HostDir;		  // Host path of the directory read_dir() read (from memory), 0 without one
+	UQUAD buf_PreviewVersion;  // Last selection snapshot, 0 when entries or their order changed
 #endif
 } DirBuffer;
 
@@ -401,10 +402,12 @@ DirEntry *lister_entry_at_line(DirBuffer *buffer, long line, short *sub, long *i
 long lister_line_of_entry(DirBuffer *buffer, DirEntry *entry);
 long lister_line_of_index(DirBuffer *buffer, long index);
 #ifdef DOPUS_AXRT
+	#define LISTER_PREVIEW_CHANGED(b) ((b)->buf_PreviewVersion = 0)
 	#define LISTER_LINES_ADD(b, e) ((b)->buf_TotalLines += lister_entry_lines(e))
 	#define LISTER_LINES_SUB(b, e) ((b)->buf_TotalLines -= lister_entry_lines(e))
 	#define LISTER_LINES_CLEAR(b) ((b)->buf_TotalLines = 0)
 #else
+	#define LISTER_PREVIEW_CHANGED(b) ((void)0)
 	#define LISTER_LINES_ADD(b, e) ((void)0)
 	#define LISTER_LINES_SUB(b, e) ((void)0)
 	#define LISTER_LINES_CLEAR(b) ((void)0)

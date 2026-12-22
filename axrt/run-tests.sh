@@ -87,6 +87,9 @@ tools=(gcc python3 xdotool xwd xwininfo dbus-daemon)
 want memcheck && tools+=(valgrind)
 want probes && tools+=(xlogo xprop)
 want gui && tools+=(xprop xlogo)
+if want gui && [[ -z $gui_tests || ,$gui_tests, == *,preview,* ]]; then
+    tools+=(ffmpeg)
+fi
 [[ -z $display ]] && tools+=(Xvfb)
 [[ -n $wm ]] && tools+=("$wm" xprop xlogo wmctrl)
 [[ -n $deb ]] && tools+=(dpkg-deb)
@@ -1155,6 +1158,19 @@ if want probes; then
     record "probe thumbnail-queue" $status
     echo "$([[ $status == 0 ]] && echo PASS || echo FAIL) probe thumbnail-queue"
 
+    # Preview the same files through the native host and the packaged decoder.
+    if gcc -O2 -Wall -I"$repo/source/Program" "$tests/preview-host.c" \
+        "$repo/source/Program/linux_preview_host.c" "$repo/source/Library/linux_host_env.c" \
+        -pthread -o "$work/probes/preview-host" > "$logs/probe-preview-host-build.log" 2>&1 &&
+        timeout 30 "$work/probes/preview-host" "$run/DOpus5/dopus-preview" "$work/probes/preview-files" \
+            > "$logs/probe-preview-host.log" 2>&1; then
+        status=0
+    else
+        status=1
+    fi
+    record "probe preview-host" $status
+    echo "$([[ $status == 0 ]] && echo PASS || echo FAIL) probe preview-host"
+
     if gcc -O2 -Wall "$tests/thumbnail-content.c" $(pkg-config --cflags --libs gdk-pixbuf-2.0) \
         -o "$work/probes/thumbnail-content" > "$logs/probe-thumbnail-content-build.log" 2>&1 &&
         mkdir "$work/probes/thumbnail-files" &&
@@ -1319,6 +1335,7 @@ if want gui; then
         [[ ${#mount_ns[@]} -gt 0 ]] && gui_test "$log" gui-media.sh
         [[ ${#mount_ns[@]} -gt 0 ]] && gui_test "$log" gui-label.sh
         gui_test "$log" gui-images.sh
+        gui_test "$log" gui-preview.sh
         gui_test "$log" gui-gone.sh
         gui_test "$log" gui-execute.sh
         gui_test "$log" gui-eliza.sh

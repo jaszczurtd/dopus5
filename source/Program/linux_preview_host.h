@@ -1,0 +1,31 @@
+/* Directory Opus 5, AxRT selection previews. AROS Public License 1.1. */
+#ifndef DOPUS_LINUX_PREVIEW_HOST_H
+#define DOPUS_LINUX_PREVIEW_HOST_H
+
+typedef struct PreviewHost PreviewHost;
+
+typedef struct
+{
+	int width, height, source_width, source_height;
+	long long duration_ms, position_ms, bitrate;
+	int video, total_bitrate;
+	int manual, blocked;   /* remote (explicit play only), or no preview */
+	int waiting;		   /* poster until a playback slot becomes available */
+	int playing, complete; /* complete marks the final still or paused frame */
+	char mime[96], codec[64], access[16], text[512];
+	const unsigned char *pixels;
+} PreviewFrame;
+
+void previewhost_init(const char *helper);
+void previewhost_cleanup(void);
+
+/* One caller owns a handle. Only the workers access files and wait for processes. */
+PreviewHost *previewhost_open(const char *path, int width, int height, int play, long long start_ms);
+/* 1 for a new frame (ARGB valid until the next successful poll or close),
+   0 if unchanged, -1 on failure. Metadata may arrive before the first image. */
+int previewhost_poll(PreviewHost *h, PreviewFrame *out);
+/* seek_ms < 0 keeps the current position. */
+void previewhost_control(PreviewHost *h, int play, long long seek_ms);
+void previewhost_close(PreviewHost *h);
+
+#endif

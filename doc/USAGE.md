@@ -294,6 +294,34 @@ hides it.
 - Listers, their functions and their windows run at priority 19, the highest
   in DOpus; the Priority page sets only the main process, at most 18.
 
+### Preview selected files
+
+Select a file in **Name** view. **Preview** appears to the right of the
+last column, normally **Access**. Drag the divider to adjust the width.
+Click **>** in the header to collapse the panel or **<** to expand it.
+A narrow lister starts with the panel collapsed. Deselecting the last
+entry returns the space to the list. In a Dual Lister, the preview follows
+the active side.
+
+Each selected file has a section in list order. Use the wheel over the
+panel or its vertical scrollbar to browse these sections independently of
+the file list. Click the path in the details to copy the full Linux path,
+including any part that does not fit on screen.
+
+- A local video starts muted and loops. Click the picture to pause or
+  resume, and click or drag on the time bar to seek. The details include
+  duration, resolution, codec and bitrate when available.
+- One visible movie plays per lister, up to two across all listers.
+  Click another movie to switch playback. Scrolling a movie out of view
+  leaves its position saved while the entry stays selected.
+- An image shows its dimensions. A text file shows its opening lines.
+  Other entries still show the available file details. Remote files
+  require a click to load when the desktop allows previews.
+
+To turn previews off in every lister, clear **Environment -> Lister ->
+Lister Display -> Preview selected files**. **Use** applies the choice to
+the current session and **Save** keeps it for future sessions.
+
 ### Archives
 
 Double-click an archive that the default Archive, XAD filetype recognises to

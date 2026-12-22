@@ -69,6 +69,7 @@ modify it under the terms of the AROS Public License version 1.1.
 	#define MSG_LINUX_TRASH_EXPIRE 29046	   // Environment, the Delete page: files leave the Trash at an age
 	#define MSG_LINUX_TRASH_DAYS 29047		   // beside it: the age in days
 	#define MSG_LINUX_DESKTOP_DIRECTORY 29048  // Environment, the Desktop page: Desktop Folder of the Amiga
+	#define MSG_LINUX_PREVIEW 29049
 #endif
 
 #endif

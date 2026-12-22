@@ -615,6 +615,14 @@ For more information on Directory Opus for Windows please see:
 	#define MSG_LINUX_TRASH_RESTORING 13634
 	#define MSG_LINUX_TRASH_TAKEN 13635
 	#define MSG_LINUX_TRASH_DELETE 13636
+	#define MSG_LINUX_PREVIEW 13637
+	#define MSG_LINUX_DURATION 13638
+	#define MSG_LINUX_RESOLUTION 13639
+	#define MSG_LINUX_CODEC 13640
+	#define MSG_LINUX_BITRATE 13641
+	#define MSG_LINUX_TOTAL_RATE 13642
+	#define MSG_LINUX_NO_PREVIEW 13643
+	#define MSG_LINUX_LOAD_PREVIEW 13644
 
 #endif /* CATCOMP_NUMBERS */
 
@@ -1197,6 +1205,14 @@ For more information on Directory Opus for Windows please see:
 	#define MSG_LINUX_TRASH_RESTORING_STR "restoring from the Trash"
 	#define MSG_LINUX_TRASH_TAKEN_STR "'%s' cannot go back to\n%s:\nanother file there has its name."
 	#define MSG_LINUX_TRASH_DELETE_STR "Delete from the Trash for good:\n\nItems: %ld"
+	#define MSG_LINUX_PREVIEW_STR "Preview"
+	#define MSG_LINUX_DURATION_STR "Duration"
+	#define MSG_LINUX_RESOLUTION_STR "Resolution"
+	#define MSG_LINUX_CODEC_STR "Codec"
+	#define MSG_LINUX_BITRATE_STR "Bitrate"
+	#define MSG_LINUX_TOTAL_RATE_STR "Total bitrate"
+	#define MSG_LINUX_NO_PREVIEW_STR "No preview"
+	#define MSG_LINUX_LOAD_PREVIEW_STR "Click to load preview"
 
 #endif /* CATCOMP_STRINGS */
 
@@ -1774,6 +1790,14 @@ static const struct CatCompArrayType CatCompArray[] = {
 	{MSG_LINUX_TRASH_RESTORING, (STRPTR)MSG_LINUX_TRASH_RESTORING_STR},
 	{MSG_LINUX_TRASH_TAKEN, (STRPTR)MSG_LINUX_TRASH_TAKEN_STR},
 	{MSG_LINUX_TRASH_DELETE, (STRPTR)MSG_LINUX_TRASH_DELETE_STR},
+	{MSG_LINUX_PREVIEW, (STRPTR)MSG_LINUX_PREVIEW_STR},
+	{MSG_LINUX_DURATION, (STRPTR)MSG_LINUX_DURATION_STR},
+	{MSG_LINUX_RESOLUTION, (STRPTR)MSG_LINUX_RESOLUTION_STR},
+	{MSG_LINUX_CODEC, (STRPTR)MSG_LINUX_CODEC_STR},
+	{MSG_LINUX_BITRATE, (STRPTR)MSG_LINUX_BITRATE_STR},
+	{MSG_LINUX_TOTAL_RATE, (STRPTR)MSG_LINUX_TOTAL_RATE_STR},
+	{MSG_LINUX_NO_PREVIEW, (STRPTR)MSG_LINUX_NO_PREVIEW_STR},
+	{MSG_LINUX_LOAD_PREVIEW, (STRPTR)MSG_LINUX_LOAD_PREVIEW_STR},
 };
 
 #endif /* CATCOMP_ARRAY */
@@ -2906,7 +2930,23 @@ static const char CatCompBlock[] = {"\x00\x00\x00\x00\x00\x0C" MSG_ABORTED_STR
 									"\x00\x00"
 									"\x00\x00\x35\x43\x00\x3C" MSG_LINUX_TRASH_TAKEN_STR
 									"\x00"
-									"\x00\x00\x35\x44\x00\x2C" MSG_LINUX_TRASH_DELETE_STR "\x00"};
+									"\x00\x00\x35\x44\x00\x2C" MSG_LINUX_TRASH_DELETE_STR
+									"\x00"
+									"\x00\x00\x35\x45\x00\x08" MSG_LINUX_PREVIEW_STR
+									"\x00"
+									"\x00\x00\x35\x46\x00\x0A" MSG_LINUX_DURATION_STR
+									"\x00\x00"
+									"\x00\x00\x35\x47\x00\x0C" MSG_LINUX_RESOLUTION_STR
+									"\x00\x00"
+									"\x00\x00\x35\x48\x00\x06" MSG_LINUX_CODEC_STR
+									"\x00"
+									"\x00\x00\x35\x49\x00\x08" MSG_LINUX_BITRATE_STR
+									"\x00"
+									"\x00\x00\x35\x4A\x00\x0E" MSG_LINUX_TOTAL_RATE_STR
+									"\x00"
+									"\x00\x00\x35\x4B\x00\x0C" MSG_LINUX_NO_PREVIEW_STR
+									"\x00\x00"
+									"\x00\x00\x35\x4C\x00\x16" MSG_LINUX_LOAD_PREVIEW_STR "\x00"};
 
 #endif /* CATCOMP_BLOCK */
 

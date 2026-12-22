@@ -155,7 +155,7 @@ mkdir -p "$output/DOpus5/Libs" "$output/DOpus5/Modules"
 install -m 755 "$bin/DirectoryOpus" "$bin/DOpusRT5" "$bin/LoadDB" "$bin/viewfont" "$output/DOpus5/"
 install -m 755 "$bin/dopus5.library" "$output/DOpus5/Libs/"
 # the dialog helper of the library (dialogs of the Linux desktop, Library/linux_dialog.c)
-install -m 755 "$bin/dopus-dialog" "$bin/dopus-thumbnail" "$output/DOpus5/"
+install -m 755 "$bin/dopus-dialog" "$bin/dopus-thumbnail" "$bin/dopus-preview" "$output/DOpus5/"
 install -m 755 "$bin/"*.module "$output/DOpus5/Modules/"
 cp -a "$runtime/Development/lib/libaxrt-4.0.so" "$output/lib/"
 install -m 755 "$repo/axrt/run-dopus.sh" "$output/run-dopus"

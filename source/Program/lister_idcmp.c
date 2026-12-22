@@ -235,19 +235,27 @@ static void lister_right_click(Lister *lister, short x, short y)
 	select_rmb_scroll(lister_dual_active_side(lister), x, y);
 }
 
+static BOOL lister_accepts_keys(const Lister *lister)
+{
+	return !(lister->flags & LISTERF_LOCK) &&
+		   (!(lister->flags & LISTERF_VIEW_ICONS) || (lister->flags & LISTERF_ICON_ACTION));
+}
+
 // Process lister IDCMP messages
 void lister_process_msg(Lister *lister, struct IntuiMessage *msg)
 {
 	struct Gadget *gadget;
-	BOOL key_ok = 0;
+	BOOL key_ok;
+
+#ifdef DOPUS_AXRT
+	if (lister_preview_input(lister, msg))
+		return;
+#endif
 
 	// Get pointer to gadget (if applicable)
 	gadget = (struct Gadget *)msg->IAddress;
 
-	// Key presses ok?
-	if (!(lister->flags & LISTERF_LOCK) &&
-		(!(lister->flags & LISTERF_VIEW_ICONS) || lister->flags & LISTERF_ICON_ACTION))
-		key_ok = 1;
+	key_ok = lister_accepts_keys(lister);
 
 	// Look at message class
 	switch (msg->Class)

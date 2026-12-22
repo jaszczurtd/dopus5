@@ -162,7 +162,7 @@ void lister_init_display(Lister *lister)
 	// Position title below toolbar
 	lister->title_area.box.Left = lister->window->BorderLeft;
 	lister->title_area.box.Top = lister->toolbar_area.rect.MaxY + 1;
-	lister->title_area.box.Width = lister->window->GZZWidth;
+	lister->title_area.box.Width = lister_list_width(lister);
 	lister->title_area.box.Height = lister->window->WScreen->RastPort.Font->tf_YSize + 2;
 
 	// Initialise title area
@@ -251,6 +251,9 @@ void lister_refresh(Lister *lister, unsigned short mode)
 {
 	ULONG flags;
 
+#ifdef DOPUS_AXRT
+	DOPUS_ATOMIC_STORE(lister->preview_redraw, TRUE);
+#endif
 	if (lister_dual_one_window(lister))
 	{
 		lister_dual_refresh(lister, mode);
@@ -403,9 +406,9 @@ void lister_init_filelist(Lister *lister)
 														   lister->cur_buffer,
 														   lister->window->BorderLeft,
 														   lister->list_area.box.Top,
-														   lister->window->GZZWidth);
+														   lister_list_width(lister));
 #endif
-	lister->list_area.box.Width = lister->window->GZZWidth;
+	lister->list_area.box.Width = lister_list_width(lister);
 	lister->list_area.box.Height =
 		lister->window->Height - lister->window->BorderBottom - lister->list_area.box.Top - FIELD_FONT->tf_YSize - 4;
 	lister->list_area.font = 0;

@@ -1863,3 +1863,27 @@ MSG_LINUX_TRASH_TAKEN (13635//)
 MSG_LINUX_TRASH_DELETE (13636//)
 Delete from the Trash for good:\n\nItems: %ld
 ;
+MSG_LINUX_PREVIEW (13637//)
+Preview
+;
+MSG_LINUX_DURATION (13638//)
+Duration
+;
+MSG_LINUX_RESOLUTION (13639//)
+Resolution
+;
+MSG_LINUX_CODEC (13640//)
+Codec
+;
+MSG_LINUX_BITRATE (13641//)
+Bitrate
+;
+MSG_LINUX_TOTAL_RATE (13642//)
+Total bitrate
+;
+MSG_LINUX_NO_PREVIEW (13643//)
+No preview
+;
+MSG_LINUX_LOAD_PREVIEW (13644//)
+Click to load preview
+;

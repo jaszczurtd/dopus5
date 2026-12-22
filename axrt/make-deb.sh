@@ -329,7 +329,7 @@ Version: $version
 Architecture: amd64
 Maintainer: $maintainer
 Installed-Size: $(du -sk "$pkg/usr" | cut -f1)
-Depends: $shlibs, libxxf86vm1, glib-networking, ffmpegthumbnailer, python3, debconf (>= 0.5) | debconf-2.0
+Depends: $shlibs, libxxf86vm1, glib-networking, ffmpeg, ffmpegthumbnailer, python3, debconf (>= 0.5) | debconf-2.0
 Recommends: python3-gi, xdg-utils, libglib2.0-bin
 Section: utils
 Priority: optional
@@ -417,9 +417,12 @@ depends=$(dpkg-deb --field "$package" Depends)
     -n $depends ]] || { echo "make-deb: wrong control fields" >&2; exit 1; }
 [[ ", $depends, " == *", libxxf86vm1, "* && ", $depends, " == *", glib-networking, "* && ", $depends" != *", libjpeg"* ]] ||
     { echo "make-deb: unexpected XFree86, TLS or JPEG dependency in $depends" >&2; exit 1; }
+for dep in ffmpeg ffmpegthumbnailer; do
+    [[ ", $depends, " == *", $dep, "* ]] || { echo "make-deb: missing dependency $dep" >&2; exit 1; }
+done
 contents=$(dpkg-deb --contents "$package")
 for entry in "./usr/bin/$name -> ../lib/$name/run-dopus" "./usr/lib/$name/DOpus5/DirectoryOpus" \
-    "./usr/lib/$name/lib/jpeg/copyright" "./usr/lib/$name/lib/jpeg/libjpeg.so." \
+    "./usr/lib/$name/DOpus5/dopus-preview" "./usr/lib/$name/lib/jpeg/copyright" "./usr/lib/$name/lib/jpeg/libjpeg.so." \
     "./usr/lib/$name/lib/libaxrt-4.0.so" "./usr/lib/$name/AXRTSYS/AROS.boot" "./usr/share/applications/$name.desktop"; do
     grep -qF -- " $entry" <<< "$contents" || { echo "make-deb: no $entry in the package" >&2; exit 1; }
 done

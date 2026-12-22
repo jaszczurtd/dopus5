@@ -522,13 +522,35 @@ alive || r=1
 step "Use in the editor keeps Cache icon images off and asks for no restart" $r \
     "(restart requester: ${restart:-none})"
 
-# Two steps on a changed environment file, which comes back afterwards
+# Steps on a changed environment file, which comes back afterwards
 cp "$ENV_FILE" "$TEST_WORK/environment-saved"
 restore_environment() {
     cp "$TEST_WORK/environment-saved" "$ENV_FILE"
     dopus_cmd "+LoadEnvironment $(aros_path "$ENV_FILE")"
     wait_screen "$(scaled 30)" 2
 }
+
+# Preview selected files (Alt+V, Lister Display) starts on. Cancel one
+# toggle, then repeat with Save. Only ENVLF_NO_PREVIEW (bit 6) changes in
+# env_lister_flags at offset 2160 of ENVR. After reloading, Use turns the
+# preview back on for this session and leaves the saved choice intact.
+preview_saved() { [[ $(envr "$ENV_FILE" 2160 1) == "$preview_off" ]]; }
+preview_label='Pre_view selected files'
+preview_request=$TEST_WORK/environment-preview.txt
+preview_flags=$(envr "$ENV_FILE" 2160 1)
+r=1
+if [[ -n $preview_flags && $(number_of "$preview_label") == 1 ]]; then
+    preview_off=$(printf '%02x' "$((16#$preview_flags | 64))")
+    if [[ $preview_off != "$preview_flags" ]] && gtk_env_keys alt+v Escape &&
+        gtk_env_keys alt+v alt+s && wait_until "$(scaled 20)" preview_saved; then
+        dopus_cmd "+LoadEnvironment $(aros_path "$ENV_FILE")"
+        wait_screen "$(scaled 30)" 2
+        gtk_env_keys alt+v alt+u && capture_request "$preview_request" &&
+            [[ $(number_of "$preview_label" "$preview_request") == 1 ]] && preview_saved && r=0
+    fi
+fi
+step "Preview selected files starts on, respects Cancel, saves off and turns on with Use alone" $r
+restore_environment
 
 # The font of the listers in GTK, with the fonts of the Linux desktop off:
 # the font field (Alt+F on Lister Display, the first page) starts at the

@@ -61,7 +61,8 @@ DEPS=(git gcc g++ make gawk bison flex bzip2 netpbm autoconf automake
       genisoimage dh-make yasm curl nasm xorriso mtools libjpeg-dev
       libxinerama-dev unzip patch xz-utils rsync patchelf libarchive-dev libarchive-tools
       valgrind ca-certificates libgtk-3-dev libcinnamon-desktop-dev libpango1.0-dev
-      libsoup-3.0-dev libjson-glib-dev ffmpegthumbnailer pkg-config dpkg-dev)
+      libsoup-3.0-dev libjson-glib-dev ffmpeg ffmpegthumbnailer pkg-config dpkg-dev
+      libavformat-dev libavcodec-dev libavutil-dev libswscale-dev)
 # run-tests.sh: X server, input and screenshots, pgrep, the MIME database,
 # SVG icons drawn by the dialog helper (gui-themeicons.sh), a session bus of
 # the run (the tray of gui-tray.sh)

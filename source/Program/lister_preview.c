@@ -1,0 +1,513 @@
+/* Directory Opus 5, AxRT selection previews. AROS Public License 1.1. */
+
+#include "dopus.h"
+#include "lister_preview.h"
+
+enum { DRAG_NONE, DRAG_DIVIDER, DRAG_SCROLL, DRAG_SEEK };
+enum { MODE_AUTO, MODE_OPEN, MODE_COLLAPSED };
+
+static void free_section(PreviewSection *s)
+{
+	previewhost_close(s->host);
+	FreeVec(s);
+}
+
+static void clear_sections(ListerPreview *p)
+{
+	while (p->visible)
+	{
+		PreviewSection *s = p->visible;
+		p->visible = s->next;
+		free_section(s);
+	}
+}
+
+void lister_preview_close(Lister *lister)
+{
+	ListerPreview *p = lister->preview;
+	if (p)
+	{
+		if (p->drag && lister->window)
+			DOPUS_ATOMIC_AND(lister->window->Flags, ~WFLG_REPORTMOUSE);
+		clear_sections(p);
+		FreeTimer(p->timer);
+		preview_selection_free(p->selection);
+		FreeVec(p);
+		lister->preview = NULL;
+	}
+	lister->preview_width = 0;
+}
+
+static ListerPreview *new_panel(Lister *lister)
+{
+	ListerPreview *p = AllocVec(sizeof(*p), MEMF_CLEAR);
+	if (p)
+	{
+		p->preferred = -1;
+		p->timer = AllocTimer(UNIT_MICROHZ, lister->timer_port);
+		if (!p->timer)
+		{
+			FreeVec(p);
+			return NULL;
+		}
+	}
+	return p;
+}
+
+// Reserve space only below the toolbar. A narrow lister keeps its columns
+// and offers an expand button at the end of the header.
+static int reserve_width(Lister *lister, ListerPreview *p)
+{
+	int w = lister->window->GZZWidth;
+	BOOL dual = lister_dual_one_window(lister);
+	int minimum = dual ? 700 : 320;
+	int width = p->wanted ? p->wanted : w * 37 / 100;
+	int min_panel = MAX(238, 25 * FIELD_FONT->tf_XSize);
+	int list_min = dual ? 280 : 65;
+	p->compact = FALSE;
+	if (!p->count || w < 90)
+		return 0;
+	if (p->mode == MODE_COLLAPSED || w < list_min + 120 || (p->mode == MODE_AUTO && w < minimum + min_panel))
+	{
+		p->compact = TRUE;
+		return (lister->more_flags & LISTERF_TITLE) ? 0 : PREVIEW_TAB;
+	}
+	int available = MAX(list_min, w - min_panel);
+	minimum = MIN(minimum, available);
+	width = MAX(min_panel, width);
+	width = MIN(880, width);
+	return MIN(w - minimum, width);
+}
+
+static void scroll_panel(ListerPreview *p, long long offset)
+{
+	int height = p->bottom - p->body + 1;
+	long long total = (long long)p->stride * p->count;
+	int thumb = (long long)height * height / MAX(1, total);
+	p->range = MAX(0, total - height);
+	p->offset = MIN(p->range, MAX(0, offset));
+	p->thumb_height = MIN(height, MAX(20, thumb));
+	p->thumb = p->body;
+	if (p->range)
+		p->thumb += p->offset * (height - p->thumb_height) / p->range;
+	p->dirty = TRUE;
+}
+
+// Stable section heights keep the scroll position independent of probe
+// order. Scrolling to any page costs only as much as its visible entries.
+static void panel_geometry(Lister *lister, ListerPreview *p)
+{
+	int line = lister->title_area.rast.TxHeight + 3;
+	int previous = p->stride;
+	p->right = lister->window->Width - lister->window->BorderRight - 1;
+	p->top = lister->toolbar_area.rect.MaxY + 1;
+	p->bottom = lister->path_border.MinY - 1;
+	if (lister_dual_one_window(lister))
+	{
+		p->bottom = lister->path_border.MaxY;
+		// Leave both panels and the close button in place in a narrow Dual.
+		if (!lister->preview_width && p->compact)
+		{
+			p->right -= MAX(8, lister->window->BorderRight);
+			p->top = lister->title_area.box.Top;
+		}
+	}
+	p->left = p->right - (p->compact ? PREVIEW_TAB : lister->preview_width) + 1;
+	p->body = p->top + lister->title_area.box.Height;
+	p->line = line;
+	p->image_width = p->right - preview_image_x(p) - PREVIEW_MARGIN - PREVIEW_SCROLL + 1;
+	p->picture = MAX(1, p->image_width * 9 / 16);
+	p->stride = p->picture + line * 12 + 27;
+	if (previous && p->stride != previous)
+		p->offset = p->offset * p->stride / previous;
+	scroll_panel(p, p->offset);
+}
+
+static BOOL same_file(const PreviewSection *s, const PreviewEntry *e)
+{
+	return e && s->revision == e->revision && s->size == e->size && *s->path && !strcmp(s->access, e->access) &&
+		   !strcmp(s->path, e->path);
+}
+
+static PreviewSection *take_section(PreviewSection **list, const PreviewEntry *e, int width)
+{
+	while (*list)
+	{
+		PreviewSection *s = *list;
+		if (width == s->width && same_file(s, e))
+		{
+			*list = s->next;
+			return s;
+		}
+		list = &s->next;
+	}
+	return NULL;
+}
+
+static PreviewSection *new_section(ListerPreview *p, PreviewEntry *e)
+{
+	PreviewSection *s = AllocVec(sizeof(*s) + strlen(e->path) + 1, MEMF_CLEAR);
+	if (!s)
+		return NULL;
+	strcpy(s->path, e->path);
+	strcpy(s->access, e->access);
+	s->size = e->size;
+	s->revision = e->revision;
+	s->width = p->image_width;
+	if (*s->path && !e->directory)
+	{
+		s->requested = p->count == 1 && !e->paused;
+		s->host = previewhost_open(s->path, s->width, p->picture, s->requested, e->resume_ms);
+	}
+	if (!s->host)
+		s->frame.complete = TRUE;
+	return s;
+}
+
+static void update_sections(ListerPreview *p)
+{
+	PreviewSection *old = p->visible, **link = &p->visible;
+	unsigned int i = p->offset / p->stride;
+	int top = p->body - p->offset % p->stride;
+
+	p->visible = NULL;
+	for (; i < p->count && top <= p->bottom; i++, top += p->stride)
+	{
+		PreviewEntry *e = preview_selection_entry(p->selection, i);
+		PreviewSection *s = take_section(&old, e, p->image_width);
+		if (!s && !(s = new_section(p, e)))
+			break;
+		s->index = i;
+		s->top = top;
+		s->next = NULL;
+		*link = s;
+		link = &s->next;
+	}
+	while (old)
+	{
+		PreviewSection *s = old;
+		old = old->next;
+		free_section(s);
+	}
+}
+
+static void poll_section(ListerPreview *p, PreviewSection *s)
+{
+	PreviewEntry *e = preview_selection_entry(p->selection, s->index);
+	PreviewFrame *frame = &s->frame;
+	int result;
+	if (!s->host || (frame->complete && !frame->waiting))
+		return;
+	int known = frame->pixels != NULL;
+	result = previewhost_poll(s->host, frame);
+	if (result < 0)
+	{
+		frame->complete = frame->blocked = TRUE;
+		frame->waiting = frame->playing = FALSE;
+		p->dirty = TRUE;
+	}
+	else if (result > 0)
+	{
+		s->details = !known || !frame->pixels;
+		if (frame->pixels)
+			e->resume_ms = frame->position_ms;
+		s->changed = TRUE;
+	}
+}
+
+static void control(PreviewSection *s, BOOL play, long long seek)
+{
+	previewhost_control(s->host, play, seek);
+	s->requested = play;
+	s->frame.waiting = s->frame.complete = FALSE;
+	s->changed = TRUE;
+}
+
+static BOOL can_play(ListerPreview *p, PreviewSection *s)
+{
+	int y = preview_picture_y(p, s);
+	if (!s->frame.video || s->frame.blocked || s->frame.manual)
+		return FALSE;
+	if (preview_selection_entry(p->selection, s->index)->paused)
+		return FALSE;
+	return y <= p->bottom && y + p->picture > p->body;
+}
+
+// A partially scrolled section with only its metadata on screen is a
+// still. Prefer an explicit Play over the first visible video.
+static ULONG update_media(ListerPreview *p)
+{
+	PreviewSection *s, *active = NULL;
+	ULONG delay = 0;
+	for (s = p->visible; s; s = s->next)
+	{
+		poll_section(p, s);
+		if (can_play(p, s) && (!active || (int)s->index == p->preferred))
+			active = s;
+	}
+	for (s = p->visible; s; s = s->next)
+	{
+		if (s->frame.video && !s->frame.blocked && !s->frame.manual && s->requested != (active == s))
+			control(s, active == s, -1);
+		if (!s->frame.complete)
+			delay = 40000;
+		else if (s->frame.waiting && !delay)
+			delay = 250000;
+	}
+	return delay;
+}
+
+static void refresh_list(Lister *lister, int width)
+{
+	lister->preview_width = width;
+	if (lister_dual_one_window(lister))
+		lister_refresh(lister, LREFRESH_FULL);
+	else
+		lister_refresh_display(lister, REFRESHF_FULL | REFRESHF_SLIDERS);
+}
+
+static void restore_title(Lister *lister)
+{
+	if (lister_dual_one_window(lister))
+		lister_dual_refresh(lister, LREFRESH_FULL);
+	else
+		lister_show_title(lister, TRUE);
+}
+
+static void update_layout(Lister *lister, ListerPreview *p)
+{
+	BOOL was_tab = p->compact && !lister->preview_width;
+	int width = reserve_width(lister, p);
+	if (width != lister->preview_width)
+		refresh_list(lister, width);
+	else if (was_tab && !p->count && (lister->more_flags & LISTERF_TITLE))
+		restore_title(lister);
+	if (p->count)
+		panel_geometry(lister, p);
+	if (!p->count || p->compact || p->image_width < 1 || p->bottom < p->body)
+		clear_sections(p);
+	else
+		update_sections(p);
+	DOPUS_ATOMIC_STORE(lister->preview_redraw, FALSE);
+}
+
+static void schedule(ListerPreview *p, ULONG delay)
+{
+	if (delay && !TimerActive(p->timer))
+		StartTimer(p->timer, 0, delay);
+}
+
+static void update_selection(ListerPreview *p)
+{
+	p->count = preview_selection_count(p->selection);
+	p->offset = 0;
+	p->preferred = -1;
+	p->dirty = TRUE;
+}
+
+static BOOL panel_allowed(Lister *lister)
+{
+	return lister_valid_window(lister) && !(lister->flags & LISTERF_VIEW_ICONS) &&
+		   !(DOPUS_ATOMIC_LOAD(environment->env->env_lister_flags) & ENVLF_NO_PREVIEW);
+}
+
+static void hide_preview(Lister *lister)
+{
+	int width = lister->preview_width;
+	BOOL was_tab = lister->preview->compact;
+	lister_preview_close(lister);
+	if (!lister_valid_window(lister) || (lister->flags & LISTERF_VIEW_ICONS))
+		return;
+	if (width)
+		refresh_list(lister, 0);
+	else if (was_tab && (lister->more_flags & LISTERF_TITLE))
+		restore_title(lister);
+}
+
+void lister_preview_idle(Lister *lister)
+{
+	ListerPreview *p = lister->preview;
+	int changed;
+	if (!panel_allowed(lister))
+	{
+		if (p)
+			hide_preview(lister);
+		return;
+	}
+	if (!p && !(lister->preview = p = new_panel(lister)))
+		return;
+	CheckTimer(p->timer);
+	if (lister->host_resize_pending || lister->flags & (LISTERF_BUSY | LISTERF_LOCK))
+		return;
+	changed = preview_selection_update(lister, &p->selection);
+	if (changed < 0)
+	{
+		schedule(p, 40000);
+		return;
+	}
+	if (changed)
+		update_selection(p);
+	if (p->dirty || DOPUS_ATOMIC_LOAD(lister->preview_redraw))
+		update_layout(lister, p);
+	if (!p->count)
+	{
+		p->dirty = FALSE;
+		return;
+	}
+	schedule(p, update_media(p));
+	lister_preview_paint(lister, p);
+}
+
+static PreviewSection *section_at(ListerPreview *p, int y)
+{
+	PreviewSection *s;
+	for (s = p->visible; s; s = s->next)
+		if (y >= s->top && y < s->top + p->stride)
+			return s;
+	return NULL;
+}
+
+static void seek_to(ListerPreview *p, PreviewSection *s, int x)
+{
+	int start = preview_seek_x(p), length = preview_image_x(p) + p->image_width - 26 - start;
+	long long duration = s->frame.duration_ms;
+	if (duration > 0 && length > 0)
+	{
+		int offset = MIN(length, MAX(0, x - start));
+		control(s, s->requested, duration / length * offset + duration % length * offset / length);
+	}
+}
+
+static void press_section(ListerPreview *p, PreviewSection *s, int x, int y)
+{
+	PreviewEntry *e = preview_selection_entry(p->selection, s->index);
+	int bar = preview_controls_y(p, s);
+	if (y >= s->path_y && y < s->path_y + p->line * 2 && *e->path)
+	{
+		lister_clip_text(e->path, strlen(e->path));
+		return;
+	}
+	if (!s->host || s->frame.blocked || y < preview_picture_y(p, s) || y > bar + p->line + 6)
+		return;
+	if (s->frame.manual)
+	{
+		s->frame.manual = FALSE;
+		p->preferred = s->index;
+		control(s, TRUE, -1);
+		return;
+	}
+	if (!s->frame.video)
+		return;
+	if (y >= bar && x >= preview_seek_x(p) && x < preview_image_x(p) + p->image_width - 26)
+	{
+		p->drag = DRAG_SEEK;
+		p->grab = y;
+		seek_to(p, s, x);
+		return;
+	}
+	e->paused = s->frame.playing;
+	p->preferred = e->paused ? -1 : (int)s->index;
+	control(s, !e->paused, -1);
+}
+
+static void press_panel(ListerPreview *p, int x, int y)
+{
+	if (p->compact || (y < p->body && x > p->right - PREVIEW_TAB))
+	{
+		p->mode = p->compact ? MODE_OPEN : MODE_COLLAPSED;
+		p->dirty = TRUE;
+	}
+	else if (x < p->left + PREVIEW_SPLIT)
+		p->drag = DRAG_DIVIDER;
+	else if (y >= p->body && x > p->right - PREVIEW_SCROLL && p->range)
+	{
+		if (y >= p->thumb && y < p->thumb + p->thumb_height)
+		{
+			p->grab = y - p->thumb;
+			p->drag = DRAG_SCROLL;
+		}
+		else
+			scroll_panel(p, p->offset + (y < p->thumb ? -1 : 1) * (p->bottom - p->body));
+	}
+	else if (y >= p->body)
+	{
+		PreviewSection *s = section_at(p, y);
+		if (s)
+			press_section(p, s, x, y);
+	}
+}
+
+static void move_drag(ListerPreview *p, int x, int y, BOOL end)
+{
+	int travel = p->bottom - p->body + 1 - p->thumb_height;
+	if (p->drag == DRAG_SCROLL && travel > 0)
+		scroll_panel(p, p->range * (y - p->body - p->grab) / travel);
+	else if (p->drag == DRAG_DIVIDER && end)
+	{
+		p->wanted = MAX(1, p->right - x + 1);
+		p->dirty = TRUE;
+	}
+	else if (p->drag == DRAG_SEEK && end)
+	{
+		PreviewSection *s = section_at(p, p->grab);
+		if (s)
+			seek_to(p, s, x);
+	}
+}
+
+static BOOL drag_panel(Lister *lister, ListerPreview *p, struct IntuiMessage *msg)
+{
+	BOOL end = msg->Class == IDCMP_MOUSEBUTTONS && msg->Code == SELECTUP;
+	if (msg->Class == IDCMP_MOUSEMOVE || end)
+		move_drag(p, msg->MouseX, msg->MouseY, end);
+	if (end || msg->Class == IDCMP_INACTIVEWINDOW)
+	{
+		p->drag = DRAG_NONE;
+		DOPUS_ATOMIC_AND(lister->window->Flags, ~WFLG_REPORTMOUSE);
+	}
+	return msg->Class == IDCMP_MOUSEMOVE || msg->Class == IDCMP_MOUSEBUTTONS;
+}
+
+static int wheel_steps(struct IntuiMessage *msg)
+{
+	if (msg->Class == IDCMP_RAWKEY)
+	{
+		if (msg->Code == RAWKEY_WHEEL_UP)
+			return -1;
+		if (msg->Code == RAWKEY_WHEEL_DOWN)
+			return 1;
+	}
+	return 0;
+}
+
+static BOOL inside_panel(const ListerPreview *p, const Lister *lister, int x, int y)
+{
+	int bottom = p->compact && !lister->preview_width ? p->body - 1 : p->bottom;
+	return p->count && x >= p->left && x <= p->right && y >= p->top && y <= bottom;
+}
+
+BOOL lister_preview_input(Lister *lister, struct IntuiMessage *msg)
+{
+	ListerPreview *p = lister->preview;
+	int wheel;
+	if (!p || !lister_valid_window(lister))
+		return FALSE;
+	if (p->drag)
+		return drag_panel(lister, p, msg);
+	if (!inside_panel(p, lister, msg->MouseX, msg->MouseY))
+		return FALSE;
+	if ((wheel = wheel_steps(msg)))
+	{
+		scroll_panel(p, p->offset + wheel * 3 * p->line);
+		return TRUE;
+	}
+	if (msg->Class != IDCMP_MOUSEBUTTONS)
+		return FALSE;
+	// Never open the menu or editor of a file at this height in the list.
+	if (msg->Code != SELECTDOWN)
+		return msg->Code == MENUDOWN || msg->Code == MIDDLEDOWN;
+	press_panel(p, msg->MouseX, msg->MouseY);
+	if (p->drag)
+		DOPUS_ATOMIC_OR(lister->window->Flags, WFLG_REPORTMOUSE);
+	return TRUE;
+}

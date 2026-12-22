@@ -17,7 +17,7 @@ include $(AXRT_TOP)/axrt.mk
 # The dialog helper of linux_dialog.c: a Linux program with GTK 3, built with
 # the host compiler (no AxRT)
 HELPER := $(DESTDIR)/dopus-dialog
-all : $(HELPER) $(DESTDIR)/dopus-thumbnail
+all : $(HELPER) $(DESTDIR)/dopus-thumbnail $(DESTDIR)/dopus-preview
 X11_KEYMAP := ../../third_party/AxRuntime/arch/all-hosted/hidd/x11
 RAW_KEYS := ../../third_party/AxRuntime/rom/devs/keyboard
 $(HELPER) : linux_dialog_helper.c linux_dialog_viewer.c linux_dialog_viewer.h linux_dialog_panel.c linux_dialog_panel.h linux_dialog_key.c linux_dialog_key.h linux_dialog_host.h linux_filechooser_protocol.h \
@@ -42,7 +42,14 @@ $(HELPER) : linux_dialog_helper.c linux_dialog_viewer.c linux_dialog_viewer.h li
 		linux_dialog_remote.c linux_remote_host.c linux_autostart_host.c linux_dialog_rate.c \
 		$$(pkg-config --cflags --libs gtk+-3.0 x11 xext fontconfig libsoup-3.0 json-glib-1.0) -lm
 
-$(DESTDIR)/dopus-thumbnail : linux_thumbnail.c
+$(DESTDIR)/dopus-thumbnail : linux_thumbnail.c linux_preview_policy.h
 	@mkdir -p $(DESTDIR)
 	@echo ">>>>>Compiling $<"
 	@gcc -O2 -g -Wall -Wextra -o $@ $< $$(pkg-config --cflags --libs gio-2.0 cinnamon-desktop pangocairo)
+
+$(DESTDIR)/dopus-preview : linux_preview.c linux_preview_media.c linux_preview_wire.h linux_preview_policy.h \
+                           ../Program/linux_preview_host.h linux_dialog_ilbm.c linux_dialog_ilbm.h
+	@mkdir -p $(DESTDIR)
+	@echo ">>>>>Compiling $<"
+	@gcc -O2 -g -Wall -Wextra -o $@ $< linux_preview_media.c linux_dialog_ilbm.c \
+		$$(pkg-config --cflags --libs gio-2.0 gdk-pixbuf-2.0 libavformat libavcodec libavutil libswscale) -lm

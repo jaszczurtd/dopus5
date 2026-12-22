@@ -36,6 +36,7 @@ static const struct
 	{MSG_LINUX_DOPUS_FRAMES, "(DOpus frames only)"},
 	{MSG_LINUX_SHOW_HIDDEN, "Sho_w hidden files and directories"},
 	{MSG_LINUX_HIDDEN_OPACITY, "Op_acity (%)"},
+	{MSG_LINUX_PREVIEW, "Pre_view selected files"},
 	{MSG_LINUX_FONTS_FRAMES, "Fonts and Frames"},
 	{MSG_LINUX_GROUP_LISTER, "Lister"},
 	{MSG_LINUX_GROUP_APPEARANCE, "Appearance"},

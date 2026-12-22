@@ -98,6 +98,22 @@ static void env_store_places(config_env_data *data, ULONG *change_flags)
 	if ((data->config->env_flags ^ env->env->env_flags) & (ENVF_LINUX_PLACES | ENVF_LINUX_NO_MEDIA))
 		change_flags[1] |= CONFIG_CHANGE_LINUX_PLACES;
 }
+
+// Changes the lister can apply to the current buffer without reopening it.
+static ULONG env_lister_refresh_flags(const CFG_ENVR *old, const CFG_ENVR *config)
+{
+	UBYTE changed = old->env_lister_flags ^ config->env_lister_flags;
+	ULONG flags = 0;
+
+	if (changed & ENVLF_NO_PREVIEW)
+		flags |= CONFIG_CHANGE_LINUX_PREVIEW;
+	if (changed & ENVLF_SHOW_HIDDEN)
+		flags |= CONFIG_CHANGE_LINUX_HIDDEN;
+	else if ((config->env_lister_flags & ENVLF_SHOW_HIDDEN) &&
+			 lister_hidden_opacity(config->env_hidden_opacity) != lister_hidden_opacity(old->env_hidden_opacity))
+		flags |= CONFIG_CHANGE_LINUX_HIDDEN_OPACITY;
+	return flags;
+}
 #endif
 
 unsigned long LIBFUNC L_Config_Environment(REG(a0, Cfg_Environment *env),
@@ -1436,15 +1452,7 @@ unsigned long LIBFUNC L_Config_Environment(REG(a0, Cfg_Environment *env),
 		if ((data->config->env_lister_flags ^ env->env->env_lister_flags) & ENVLF_SIZE_UNITS)
 			change_flags[0] |= CONFIG_CHANGE_LIST_DISPLAY;
 
-		// Hidden files shown or hidden: the listers filter their entries
-		// again. Shown at another opacity: they only draw them anew, so the
-		// selection stays
-		if ((data->config->env_lister_flags ^ env->env->env_lister_flags) & ENVLF_SHOW_HIDDEN)
-			change_flags[1] |= CONFIG_CHANGE_LINUX_HIDDEN;
-		else if ((data->config->env_lister_flags & ENVLF_SHOW_HIDDEN) &&
-				 lister_hidden_opacity(data->config->env_hidden_opacity) !=
-					 lister_hidden_opacity(env->env->env_hidden_opacity))
-			change_flags[1] |= CONFIG_CHANGE_LINUX_HIDDEN_OPACITY;
+		change_flags[1] |= env_lister_refresh_flags(env->env, data->config);
 
 		// The check for a new version turned on or off: the helper of the
 		// tray icon learns it (Program/linux_tray.c)

@@ -536,6 +536,7 @@ void lister_close_window(Lister *lister, BOOL run_script)
 
 #ifdef DOPUS_AXRT
 	lister->flags2 &= ~LISTERF2_WINDOW_OPEN;
+	lister_preview_close(lister);
 	DOPUS_ATOMIC_CLEAR_IF(last_view_lister, lister);
 	StopTimer(lister->host_resize_timer);
 	lister->host_resize_refresh = FALSE;

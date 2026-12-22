@@ -60,6 +60,7 @@ void ASM SAVEDS HookFileSet(REG(a0, Lister *lister), REG(a1, DirEntry *entry), R
 {
 	struct TagItem *tag, *tstate;
 
+	LISTER_PREVIEW_CHANGED(lister->cur_buffer);
 	// Go through tags
 	tstate = tags;
 	while ((tag = NextTagItem(&tstate)))

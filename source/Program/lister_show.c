@@ -945,7 +945,7 @@ short lister_name_rows(struct RastPort *rp,
 // A size in the largest unit of 1024 bytes that keeps it, rounded to tenths,
 // below 1024 of that unit, with one decimal place unless it is a whole
 // number ("512B", "2.6MB", "2TB")
-static void lister_size_units(UQUAD bytes, char *buf, size_t size)
+void lister_size_units(UQUAD bytes, char *buf, size_t size)
 {
 	static const char units[][3] = {"B", "KB", "MB", "GB", "TB", "PB", "EB"};
 	short unit = 1, len;

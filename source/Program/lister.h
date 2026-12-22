@@ -581,8 +581,20 @@ typedef struct ListerWindow
 	// The trashes changed: the Trash view reads them again once the lister
 	// is free (LISTER_TRASH_CHANGED)
 	BOOL trash_due;
+	// Owned by the lister task. Only the space reservation is needed by layout.
+	struct ListerPreview *preview;
+	short preview_width;
+	BOOL preview_redraw;
 #endif
 } Lister;
+
+#ifdef DOPUS_AXRT
+void lister_preview_idle(Lister *);
+void lister_preview_close(Lister *);
+BOOL lister_preview_input(Lister *, struct IntuiMessage *);
+void lister_clip_text(char *, long);
+void lister_size_units(UQUAD, char *, size_t);
+#endif
 
 static inline short lister_visible_rows(const Lister *lister)
 {
@@ -721,6 +733,16 @@ enum {
 #endif
 	PP_BASE
 };
+
+static inline short lister_list_width(const Lister *lister)
+{
+	short width = lister->window->GZZWidth;
+#ifdef DOPUS_AXRT
+	if (!(lister->flags & LISTERF_VIEW_ICONS) && lister->preview_width + 60 < width)
+		width -= lister->preview_width;
+#endif
+	return width;
+}
 
 // protos
 Lister *lister_new(Cfg_Lister *cfg_lister);

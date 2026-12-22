@@ -2329,6 +2329,10 @@ IPC_EntryCode(lister_code)
 		// Wait for a message
 		if (wait_flag)
 		{
+#ifdef DOPUS_AXRT
+			// Consume at most the latest frame, after mouse, keyboard and IPC.
+			lister_preview_idle(lister);
+#endif
 			ULONG res =
 				Wait(1 << lister->ipc->command_port->mp_SigBit | 1 << lister->app_port->mp_SigBit |
 					 1 << lister->timer_port->mp_SigBit | 1 << lister->abort_signal | 1 << lister->hot_name_bit |
@@ -2509,6 +2513,7 @@ void lister_cleanup(Lister *lister, BOOL bye)
 	{
 		// Close timers
 #ifdef DOPUS_AXRT
+		lister_preview_close(lister);
 		FreeTimer(lister->host_resize_timer);
 		FreeTimer(lister->host_notify_timer);
 #endif

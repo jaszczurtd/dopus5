@@ -789,6 +789,11 @@ void lister_show_title(Lister *lister, BOOL show)
 	if (BUFFER_SPECIAL_UNTITLED(lister, buffer))
 		return;
 
+#ifdef DOPUS_AXRT
+	// A collapsed preview shares the last few pixels of this header.
+	DOPUS_ATOMIC_STORE(lister->preview_redraw, TRUE);
+#endif
+
 	// Cache rastport
 	rp = &lister->title_area.rast;
 

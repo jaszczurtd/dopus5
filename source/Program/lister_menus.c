@@ -427,7 +427,7 @@ static BOOL lister_over_gadget(struct Window *window, struct Gadget *gadget, sho
 }
 
 // Text to the clipboard (the Linux clipboard)
-static void lister_clip_text(char *text, long length)
+void lister_clip_text(char *text, long length)
 {
 	struct ClipHandle *clip;
 

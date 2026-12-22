@@ -24,6 +24,7 @@ modify it under the terms of the AROS Public License version 1.1.
 #include "linux_launch.h"
 #include "linux_places_host.h"
 #include "linux_thumbnail_host.h"
+#include "linux_preview_host.h"
 
 #define MIME_HEAD 4096
 
@@ -73,6 +74,8 @@ void mime_icons_init(void)
 		InitSemaphore(&mime_lock);
 
 		mimehost_finish_preload();
+		if (linux_host_path("DOpus5:dopus-preview", renderer, sizeof(renderer)))
+			previewhost_init(renderer);
 		if (linux_host_path("DOpus5:dopus-thumbnail", renderer, sizeof(renderer)))
 		{
 			mimehost_set_thumbnail_helper(renderer);
@@ -89,6 +92,7 @@ void mime_icons_cleanup(void)
 	struct Node *assign;
 
 	mimehost_finish_preload();
+	previewhost_cleanup();
 	if (!mime_ready)
 		return;
 	while ((assign = RemHead((struct List *)&assign_icons)))

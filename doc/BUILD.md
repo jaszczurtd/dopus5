@@ -12,7 +12,9 @@ on its own.
 An x86_64 Linux system with the AxRT build dependencies. The reference
 systems are Ubuntu 24.04 and Linux Mint 22; other Debian and Ubuntu releases
 may lack some package names. `axrt/build-all.sh --print-deps` lists the
-packages.
+packages. Selection previews link to FFmpeg through `libavformat-dev`,
+`libavcodec-dev`, `libavutil-dev` and `libswscale-dev`. The build also
+installs `ffmpeg` and `ffmpegthumbnailer`.
 
 ## bootstrap.sh
 
@@ -115,6 +117,10 @@ stays unless you pass `--clean-runtime`; DOpus5 always builds clean. The
 package goes to `--out` (default `<work>/deb`) and replaces older ones
 there. The last line is `make-deb: PASS <package>` or
 `make-deb: FAIL (<step>)`, with exit status 0 or 1.
+
+Installing the package with apt pulls in `ffmpeg`, the shared FFmpeg
+libraries used by `dopus-preview` and `ffmpegthumbnailer` for icon thumbnails.
+The development headers are only needed for a build.
 
 The version comes from `axrt/version` and the release tags
 `linux-opus-v<version>`: `0.1-1` on the commit tagged `linux-opus-v0.1`,

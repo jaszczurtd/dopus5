@@ -30,6 +30,26 @@ For more information on Directory Opus for Windows please see:
 
 extern TimerHandle *filetype_timer;
 
+#ifdef DOPUS_AXRT
+// Apply all the changes from one Use or Save in a single redraw. Only a
+// change in which entries are visible requires filtering the buffer again.
+static void refresh_linux_listers(ULONG changes)
+{
+	ULONG refresh = 0;
+
+	if (changes & CONFIG_CHANGE_LINUX_HIDDEN)
+		refresh = REFRESHF_HIDDEN | REFRESHF_RESORT | REFRESHF_SLIDERS | REFRESHF_STATUS;
+	else if (changes & CONFIG_CHANGE_LINUX_HIDDEN_OPACITY)
+		refresh = REFRESHF_ICONS;
+
+	// Splitting the list or giving it its full width changes the columns.
+	if (changes & CONFIG_CHANGE_LINUX_PREVIEW)
+		refresh |= REFRESHF_SLIDERS;
+	if (refresh)
+		IPC_ListCommand(&GUI->lister_list, LISTER_REFRESH_WINDOW, REFRESHF_FULL | refresh, 0, 0);
+}
+#endif
+
 // Handle reset command
 void main_handle_reset(ULONG *flags, APTR data)
 {
@@ -389,20 +409,7 @@ void main_handle_reset(ULONG *flags, APTR data)
 		places_refresh_device_lists();
 	}
 
-	// Hidden files and folders shown or hidden: every lister filters its
-	// entries again (Program/lister_proc.c)
-	if (flags[1] & CONFIG_CHANGE_LINUX_HIDDEN)
-		IPC_ListCommand(&GUI->lister_list,
-						LISTER_REFRESH_WINDOW,
-						REFRESHF_HIDDEN | REFRESHF_RESORT | REFRESHF_FULL | REFRESHF_SLIDERS | REFRESHF_STATUS,
-						0,
-						0);
-
-	// Only their opacity changed: every lister draws its entries again, in
-	// icon view its icons as they are over a cleared area, so the selection
-	// and the positions stay (lister_refresh_display())
-	else if (flags[1] & CONFIG_CHANGE_LINUX_HIDDEN_OPACITY)
-		IPC_ListCommand(&GUI->lister_list, LISTER_REFRESH_WINDOW, REFRESHF_FULL | REFRESHF_ICONS, 0, 0);
+	refresh_linux_listers(flags[1]);
 #endif
 
 	// MUFS flag changed?

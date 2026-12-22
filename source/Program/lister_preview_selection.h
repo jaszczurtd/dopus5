@@ -1,0 +1,26 @@
+/* Directory Opus 5, AxRT selection previews. AROS Public License 1.1. */
+#ifndef DOPUS_LISTER_PREVIEW_SELECTION_H
+#define DOPUS_LISTER_PREVIEW_SELECTION_H
+
+typedef struct
+{
+	char *name, *path;	// Display name and absolute Linux path (empty for virtual entries)
+	unsigned long long size;
+	int directory;
+	char access[16];
+	unsigned long long revision;  // Modification time as known to the lister
+	long long resume_ms;
+	int paused;
+} PreviewEntry;
+
+typedef struct PreviewSelection PreviewSelection;
+
+// Lister process only. 1 replaces the selection, 0 leaves it unchanged,
+// -1 keeps the previous selection until the caller can try again.
+int preview_selection_update(Lister *lister, PreviewSelection **state);
+unsigned int preview_selection_count(const PreviewSelection *state);
+// The copy belongs to the selection, until its next replacement or release.
+PreviewEntry *preview_selection_entry(PreviewSelection *state, unsigned int index);
+void preview_selection_free(PreviewSelection *state);
+
+#endif

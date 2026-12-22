@@ -104,6 +104,7 @@ BOOL buffer_freedir(DirBuffer *buffer, BOOL clear_handler)
 #ifdef DOPUS_AXRT
 	buffer->buf_HostSigned = FALSE;
 	buffer->buf_HostDir = 0;
+	LISTER_PREVIEW_CHANGED(buffer);
 #endif
 
 	// Reset buffer
@@ -882,6 +883,7 @@ DirEntry *add_file_entry(DirBuffer *buffer, DirEntry *newentry, DirEntry *add_po
 	// Increment buffer entry count
 	++buffer->buf_TotalEntries[0];
 	LISTER_LINES_ADD(buffer, newentry);
+	LISTER_PREVIEW_CHANGED(buffer);
 
 	// A file?
 	if (newentry->de_Node.dn_Type < 0)
@@ -933,6 +935,7 @@ void remove_file_entry(DirBuffer *buffer, DirEntry *entry)
 		// Decrement list total count of entries
 		--buffer->buf_TotalEntries[0];
 		LISTER_LINES_SUB(buffer, entry);
+		LISTER_PREVIEW_CHANGED(buffer);
 
 		// Is entry a file?
 		if (entry->de_Node.dn_Type <= ENTRY_FILE)

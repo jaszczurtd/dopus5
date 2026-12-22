@@ -1328,8 +1328,8 @@ static void lister_dual_layout(Lister *lister, ListerDualState *state)
 	panel_top = (lister->flags & LISTERF_TOOLBAR) ? lister->toolbar_area.rect.MaxY + 2 : lister->window->BorderTop + 1;
 	path_bottom = lister->window->Height - lister->window->BorderBottom - 1;
 	path_top = path_bottom - FIELD_FONT->tf_YSize - 4;
-	panel_width[LISTER_DUAL_LEFT] = (lister->window->GZZWidth - gap) / 2;
-	panel_width[LISTER_DUAL_RIGHT] = lister->window->GZZWidth - panel_width[LISTER_DUAL_LEFT] - gap;
+	panel_width[LISTER_DUAL_LEFT] = (lister_list_width(lister) - gap) / 2;
+	panel_width[LISTER_DUAL_RIGHT] = lister_list_width(lister) - panel_width[LISTER_DUAL_LEFT] - gap;
 	panel_left[LISTER_DUAL_LEFT] = lister->window->BorderLeft;
 	panel_left[LISTER_DUAL_RIGHT] = panel_left[LISTER_DUAL_LEFT] + panel_width[LISTER_DUAL_LEFT] + gap;
 	state->separator.MinX = panel_left[LISTER_DUAL_LEFT] + panel_width[LISTER_DUAL_LEFT];
@@ -1458,6 +1458,10 @@ static void lister_dual_layout(Lister *lister, ListerDualState *state)
 	state->path_border[LISTER_DUAL_LEFT].MaxX = state->separator.MinX - 1;
 	state->path_border[LISTER_DUAL_RIGHT] = lister->path_border;
 	state->path_border[LISTER_DUAL_RIGHT].MinX = panel_left[LISTER_DUAL_RIGHT];
+#ifdef DOPUS_AXRT
+	state->path_border[LISTER_DUAL_RIGHT].MaxX -= lister->window->GZZWidth - lister_list_width(lister);
+	DOPUS_ATOMIC_STORE(lister->preview_redraw, TRUE);
+#endif
 	state->separator.MaxY = lister->path_border.MaxY;
 	if (state->separator.MaxY < state->separator.MinY)
 		state->separator.MaxY = state->separator.MinY;

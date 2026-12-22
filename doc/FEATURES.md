@@ -27,6 +27,9 @@ The port is a work in progress. The lists below describe its current state.
   takes them typed, with `~` for the home directory. Alt+Left and Alt+Right
   go back and forward through the directories a lister showed, and Ctrl+H
   shows or hides hidden files.
+- In Name view a [preview panel](USAGE.md#preview-selected-files) shows
+  selected files and their details. It plays video without sound and shows
+  pictures, including ILBM, and the first lines of text files.
 - Delete moves files into the Trash of the desktop, which Linux Opus
   empties from its oldest items while the file system has less than 20%
   free.
