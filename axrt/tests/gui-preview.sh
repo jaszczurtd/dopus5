@@ -3,7 +3,9 @@
 # shellcheck source=lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 W=$TEST_WORK/preview
-mkdir -p "$W/Folder"
+mkdir -p "$W/Folder/Nested"
+printf 'abc' > "$W/Folder/Top"
+printf 'more' > "$W/Folder/Nested/Inside"
 mkfifo "$W/Pipe.mp4" || exit 1
 ffmpeg -v error -nostdin -y -f lavfi -i 'color=red:size=320x180:rate=10:duration=1' \
     -f lavfi -i 'color=blue:size=320x180:rate=10:duration=1' -f lavfi -i 'sine=d=2' \
@@ -23,6 +25,7 @@ movie_pixel() {
         red) [[ $rgb == f?0?0? ]] ;;
         blue) [[ $rgb == 0?0?f? ]] ;;
         green) [[ $rgb == 20c820 ]] ;;
+        folder) [[ $rgb == ffce62 ]] ;;
         blank) [[ $rgb == ffffff ]] ;;
         video) [[ $rgb == f?0?0? || $rgb == 0?0?f? ]] ;;
     esac
@@ -87,19 +90,19 @@ column_end=$(title_edge $((X + 565)) 20)
 [[ -n $column_end ]] && status_text "$cx" $((Y + 345))
 step "Preview is already present with No preview before selection" $?
 click_row "$folder"
-pause 0.6
-empty_panel_visible
-step "a folder keeps the empty preview and has no section" $?
+expect_pixel "$cx" $((cy + 25)) folder && wait_until "$(scaled 5)" status_text "$cx" $((Y + 335)) &&
+    [[ $(title_edge $((X + 565)) 20) == "$column_end" ]]
+step "a folder shows its icon and details without moving the columns" $?
 click_row "$photo"
-expect_pixel "$cx" "$cy" green && [[ $(title_edge $((X + 565)) 20) == "$column_end" ]]
-step "only the image appears for a folder and an image" $?
-mixed=$(panel_hash)
+expect_pixel "$cx" $((Y + 575)) green && movie_pixel "$cx" $((cy + 25)) folder
+step "the next selected image appears below the folder" $?
 click_row "$folder"
-expect_pixel "$cx" "$cy" green && [[ $(panel_hash) == "$mixed" ]]
-step "deselecting the folder keeps the same preview and count" $?
+expect_pixel "$cx" "$cy" green && [[ $(title_edge $((X + 565)) 20) == "$column_end" ]]
+step "deselecting the folder leaves the image at the top" $?
+image_panel=$(panel_hash)
 click_row "$pipe"
 pause 0.6
-[[ $(panel_hash) == "$mixed" ]]
+[[ $(panel_hash) == "$image_panel" ]]
 step "a named pipe adds no preview section" $?
 click_row "$photo"
 pause 0.6

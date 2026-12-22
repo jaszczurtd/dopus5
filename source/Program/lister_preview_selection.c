@@ -66,13 +66,18 @@ static const char *preview_trash_path(DirBuffer *buffer, DirEntry *entry)
 	return NULL;
 }
 
+static BOOL preview_folder(int type)
+{
+	return type == ST_USERDIR || type == ST_LINKDIR || type == ENTRY_DIRECTORY;
+}
+
 static BOOL preview_selected(DirBuffer *buffer, DirEntry *entry, size_t dir_len)
 {
 	const char *name = entry->de_Node.dn_Name;
 	int type = entry->de_Node.dn_Type;
 	if ((entry->de_Flags & (ENTF_SELECTED | ENTF_FAKE)) != ENTF_SELECTED)
 		return FALSE;
-	if (type != ST_FILE && type != ST_LINKFILE && type != ENTRY_FILE)
+	if (type != ST_FILE && type != ST_LINKFILE && type != ENTRY_FILE && !preview_folder(type))
 		return FALSE;
 	if (buffer->more_flags & DWF_TRASH)
 	{
@@ -88,7 +93,7 @@ static BOOL preview_empty(DirBuffer *buffer)
 		return TRUE;
 	if (buffer->buf_CustomHandler[0])
 		return !(buffer->more_flags & DWF_TRASH);
-	return !buffer->buf_SelectedFiles[0];
+	return !buffer->buf_SelectedFiles[0] && !buffer->buf_SelectedDirs[0];
 }
 
 static BOOL preview_current(PreviewSelection *state, DirBuffer *buffer, short side)
@@ -128,6 +133,7 @@ static char *preview_copy_entry(PreviewEntry *row, DirEntry *entry, char *text, 
 	const char *name = entry->de_Node.dn_Name;
 	row->resume_ms = 0;
 	row->paused = 0;
+	row->folder = preview_folder(entry->de_Node.dn_Type);
 	row->size = entry->de_Size;
 	row->revision = ((UQUAD)(ULONG)date->ds_Days << 32) | ((UQUAD)(UWORD)date->ds_Minute << 16) | (UWORD)date->ds_Tick;
 	strcpy(row->access, entry->de_ProtBuf);
@@ -191,8 +197,8 @@ static BOOL preview_equal(const PreviewSelection *a, const PreviewSelection *b)
 	for (index = 0; index < a->count; ++index)
 	{
 		const PreviewEntry *x = a->entries + index, *y = b->entries + index;
-		if (x->revision != y->revision || x->size != y->size || strcmp(x->name, y->name) || strcmp(x->path, y->path) ||
-			strcmp(x->access, y->access))
+		if (x->folder != y->folder || x->revision != y->revision || x->size != y->size || strcmp(x->name, y->name) ||
+			strcmp(x->path, y->path) || strcmp(x->access, y->access))
 			return FALSE;
 	}
 	return TRUE;

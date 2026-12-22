@@ -300,21 +300,24 @@ hides it.
 ### Preview selected files
 
 In **Name** view, **Preview** stays to the right of the file list.
-Selecting or deselecting files leaves the column widths and divider in
+Selecting or deselecting entries leaves the column widths and divider in
 place. Drag the divider below the header to adjust the panel width.
 Click **>** in the header to collapse the panel or **<** to expand it.
 A narrow lister starts with the panel collapsed. In a Dual Lister, the
 preview follows the active side.
 
-The panel shows **No preview** when no regular file is selected.
-Folders, devices and other special entries have no section and do not
-count towards the number of files in the header.
-
-Each selected file has a section in list order. Use the wheel over the
+Each selected file or folder has a section in list order. The header
+counts these sections. Devices and other special entries have no section.
+An empty panel shows **No preview**. Use the wheel over the
 panel or its vertical scrollbar to browse these sections independently of
 the file list. Click the path in the details to copy the full Linux path,
 including any part that does not fit on screen.
 
+- Below the folder icon, **Files** and **Folders** count the entries
+  directly inside the folder, including hidden ones. **Size** adds up
+  regular files in the whole tree in the background. The scan skips
+  symbolic links and nested mounts. Three dots indicate work in progress
+  and **Partial** means the scan could not read everything.
 - A video starts muted and loops. Click the picture to pause or
   resume, and click or drag on the time bar to seek. The details include
   duration, resolution, codec and bitrate when available.
@@ -325,7 +328,7 @@ including any part that does not fit on screen.
   Unsupported files show **No preview** above the available file details.
 - Previews start automatically, including on mounted shares. A **Never**
   preview setting on the desktop or file system still blocks loading
-  the file contents.
+  file contents and scanning folders.
 
 To turn previews off in every lister, clear **Environment -> Lister ->
 Lister Display -> Preview selected files**. **Use** applies the choice to

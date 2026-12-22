@@ -1,13 +1,18 @@
 /* Directory Opus 5, AxRT selection previews. AROS Public License 1.1.
- * This process handles one regular file. It has no connection to the UI
+ * This process handles one file or folder. It has no connection to the UI
  * and never opens a sound device. */
 #define _GNU_SOURCE
+#include <dirent.h>
+#include <errno.h>
 #include <fcntl.h>
+#include <linux/ioprio.h>
+#include <linux/openat2.h>
 #include <signal.h>
 #include <sys/mman.h>
 #include <sys/prctl.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <unistd.h>
 #include "linux_dialog_ilbm.h"
 #include "linux_preview_policy.h"
@@ -153,6 +158,114 @@ static int preview_file(PreviewWire *w, PreviewFrame *frame, const char *path, i
 	return 1;
 }
 
+/* Keep one stream per level, independent of the number of files. A nested
+   mount or a symlink must not take an automatic preview outside the tree. */
+static void descend(GPtrArray *dirs, int parent, const char *name, PreviewFrame *frame)
+{
+	struct open_how how = {.flags = O_RDONLY | O_DIRECTORY | O_CLOEXEC,
+						   .resolve = RESOLVE_NO_XDEV | RESOLVE_NO_SYMLINKS};
+	int fd = syscall(SYS_openat2, parent, name, &how, sizeof(how));
+	if (fd < 0)
+	{
+		if (errno != EXDEV)
+			frame->partial = 1;
+		return;
+	}
+	DIR *dir = fdopendir(fd);
+	if (dir)
+		g_ptr_array_add(dirs, dir);
+	else
+	{
+		close(fd);
+		frame->partial = 1;
+	}
+}
+
+static void add_entry(GPtrArray *dirs, int parent, const struct dirent *entry, PreviewFrame *frame)
+{
+	const char *name = entry->d_name;
+	int type = entry->d_type;
+	struct stat st;
+	if (!strcmp(name, ".") || !strcmp(name, ".."))
+		return;
+	/* Most filesystems give us the counts without a stat per entry.
+	   Fetch sizes only after publishing those counts. */
+	if (type == DT_UNKNOWN || (frame->counted && type == DT_REG))
+	{
+		if (fstatat(parent, name, &st, AT_SYMLINK_NOFOLLOW))
+		{
+			frame->partial = 1;
+			return;
+		}
+		type = IFTODT(st.st_mode);
+	}
+	if (!frame->counted)
+	{
+		frame->folders += type == DT_DIR;
+		frame->files += type == DT_REG;
+	}
+	else if (type == DT_DIR)
+		descend(dirs, parent, name, frame);
+	else if (type == DT_REG)
+	{
+		if (G_MAXUINT64 - frame->bytes < (guint64)st.st_size)
+			frame->partial = 1;
+		else
+			frame->bytes += st.st_size;
+	}
+}
+
+static int preview_folder(PreviewWire *w, PreviewFrame *frame, const char *path)
+{
+	setpriority(PRIO_PROCESS, 0, 15);
+	syscall(SYS_ioprio_set, IOPRIO_WHO_PROCESS, 0, IOPRIO_PRIO_VALUE(IOPRIO_CLASS_IDLE, 0));
+	if (!allowed(path))
+		return 0;
+	DIR *root = opendir(path);
+	if (!root)
+		return 0;
+	struct stat st;
+	if (!fstat(dirfd(root), &st))
+		permissions(frame->access, st.st_mode);
+	g_autoptr(GPtrArray) dirs = g_ptr_array_new();
+	g_ptr_array_add(dirs, root);
+	gint64 update = g_get_monotonic_time() + 250000;
+	while (dirs->len)
+	{
+		DIR *dir = g_ptr_array_index(dirs, dirs->len - 1);
+		errno = 0;
+		struct dirent *entry = readdir(dir);
+		if (entry)
+			add_entry(dirs, dirfd(dir), entry, frame);
+		else
+		{
+			if (errno)
+				frame->partial = 1;
+			if (!frame->counted && (frame->files || frame->folders))
+			{
+				frame->counted = 1;
+				preview_publish(w, frame);
+				rewinddir(root);
+			}
+			else
+			{
+				closedir(dir);
+				g_ptr_array_remove_index_fast(dirs, dirs->len - 1);
+			}
+		}
+		gint64 now = g_get_monotonic_time();
+		if (now >= update)
+		{
+			/* Time out a stalled read, not a large tree making progress. */
+			alarm(15);
+			preview_publish(w, frame);
+			update = now + 250000;
+		}
+	}
+	frame->counted = 1;
+	return 1;
+}
+
 static int inspect(PreviewWire *w, PreviewFrame *frame, const char *path)
 {
 	struct stat st;
@@ -199,7 +312,7 @@ int main(int argc, char **argv)
 	if (!wire)
 		return 1;
 	PreviewFrame frame = {0};
-	frame.blocked = !inspect(wire, &frame, argv[1]);
+	frame.blocked = !(wire->folder ? preview_folder(wire, &frame, argv[1]) : inspect(wire, &frame, argv[1]));
 	frame.complete = 1;
 	if (frame.blocked)
 		frame.width = frame.height = frame.playing = 0;

@@ -136,6 +136,29 @@ static void show_image(Canvas *c, const PreviewSection *s)
 		WritePixelArray((APTR)f->pixels, 0, skip, f->width * 4, &c->rp, x, top + skip, f->width, rows, RECTFMT_ARGB);
 }
 
+// The folder is available immediately, even while the worker waits on a mount.
+static void folder_icon(Canvas *c, const PreviewSection *s)
+{
+	ListerPreview *p = c->panel;
+	int unit = MIN(8, p->picture / 12);
+	int x = c->x + (p->image_width - 14 * unit) / 2;
+	int y = preview_picture_y(p, s) + (p->picture - 10 * unit) / 2;
+	int right = x + 14 * unit - 1, bottom = y + 10 * unit - 1;
+	fill(c, x + 2, y, x + 5 * unit, y + 2 * unit, 0xffc38324);
+	for (int i = 0; i < unit; ++i)
+		fill(c, x + 5 * unit, y + i, x + 5 * unit + i, y + i, 0xffc38324);
+	fill(c, x, y + unit, right, bottom - 2, 0xffc38324);
+	fill(c, x + unit, y + 2 * unit, right - unit, bottom - unit, RULE);
+	fill(c, x + unit, y + 2 * unit + 2, right - unit, bottom - unit, PAPER);
+	fill(c, x + 2, bottom, right - 2, bottom + 1, 0xffb37321);
+	for (int i = 0; i < 6 * unit; i += 2)
+	{
+		int offset = (6 * unit - i) / 3;
+		int top = y + 4 * unit + i;
+		fill(c, x + offset, top, right + offset, top + 1, i ? 0xffffce62 : 0xffffe39b);
+	}
+}
+
 // Keep line breaks and wrap a long line at the last whole character.
 static void sample_lines(Canvas *c, const char *text, int y, int bottom)
 {
@@ -219,13 +242,36 @@ static void video_details(Canvas *c, const PreviewFrame *f, int y)
 	property(c, y + 3 * line, f->total_bitrate ? MSG_LINUX_TOTAL_RATE : MSG_LINUX_BITRATE, buf);
 }
 
-static void details(Canvas *c, PreviewSection *s, const PreviewEntry *e)
+static int folder_details(Canvas *c, const PreviewFrame *f, int y)
 {
-	ListerPreview *p = c->panel;
-	const PreviewFrame *f = &s->frame;
-	int line = p->line, y = preview_controls_y(p, s) + 8;
+	int line = c->panel->line;
+	char buf[48];
+	UQUAD files = f->files, folders = f->folders;
+	const char *pending = f->complete ? "-" : "...";
+	ItoaU64(&files, buf, sizeof(buf), 0);
+	property(c, y, MSG_LINUX_PREVIEW_FILES, f->counted ? buf : pending);
+	ItoaU64(&folders, buf, sizeof(buf), 0);
+	property(c, y + line, MSG_LINUX_PREVIEW_FOLDERS, f->counted ? buf : pending);
+	if (f->counted)
+	{
+		lister_size_units(f->bytes, buf, sizeof(buf));
+		if (!f->complete)
+			strcat(buf, " ...");
+		else if (f->partial || f->blocked)
+		{
+			strcat(buf, " (");
+			stccpy(buf + strlen(buf), GetString(&locale, MSG_LINUX_PREVIEW_PARTIAL), sizeof(buf) - strlen(buf) - 1);
+			strcat(buf, ")");
+		}
+	}
+	property(c, y + 2 * line, MSG_LISTER_TITLE_SIZE, f->counted ? buf : pending);
+	return y + 3 * line;
+}
+
+static int file_details(Canvas *c, const PreviewFrame *f, const PreviewEntry *e, int y)
+{
+	int line = c->panel->line;
 	char buf[48] = {0};
-	int n;
 	if (f->video)
 		y += line + 6;
 	property(c, y, MSG_LISTER_TITLE_FILETYPE, f->mime);
@@ -243,9 +289,17 @@ static void details(Canvas *c, PreviewSection *s, const PreviewEntry *e)
 		property(c, y, MSG_LINUX_RESOLUTION, buf);
 		y += line;
 	}
+	return y;
+}
+
+static void details(Canvas *c, PreviewSection *s, const PreviewEntry *e)
+{
+	const PreviewFrame *f = &s->frame;
+	int line = c->panel->line, y = preview_controls_y(c->panel, s) + 8;
+	y = s->folder ? folder_details(c, f, y) : file_details(c, f, e, y);
 	property(c, y, MSG_LISTER_TITLE_PROTECT, f->access[0] ? f->access : e->access);
 	s->path_y = y + line;
-	n = property(c, s->path_y, MSG_PATH, e->path);
+	int n = property(c, s->path_y, MSG_PATH, e->path);
 	if (n && e->path[n])
 		label(c, c->x, y + 2 * line, c->end + 1, e->path + n, INK);
 }
@@ -263,7 +317,9 @@ static void draw_section(Canvas *c, PreviewSection *s)
 		label(c, c->x, s->top + 5, c->end, e->name, INK);
 		SetSoftStyle(&c->rp, 0, FSF_BOLD);
 		details(c, s, e);
-		if (!s->frame.pixels)
+		if (s->folder)
+			folder_icon(c, s);
+		else if (!s->frame.pixels)
 			show_sample(c, s);
 	}
 	if (s->frame.pixels)

@@ -81,8 +81,9 @@ failing GUI step leaves a screenshot in `logs/shots`.
   (`icon-info-host.c`), the scroll bar skin (`scrollbar-theme.c`),
   thumbnails (`thumbnail-queue.c`, `thumbnail-content.c`), selection previews
   (`preview-host.c` checks frames, seeking, pausing, cancellation, text,
-  permissions, non-files and unreadable files, with `preview-remote.c`
-  simulating automatic playback and the **Never** policy on a share), Today and
+  permissions, special entries, folder counts and recursive sizes.
+  `preview-remote.c` simulates a slow folder scan and the **Never** policy
+  on a share), Today and
   Yesterday in the date column (`date-host.c`), Select by size and kind
   (`select-host.c`), the places of GTK bookmarks, GVfs and Recent
   (`places-desktop-host.c`), the Trash, the free space it keeps, the age of
@@ -141,7 +142,7 @@ and add the test that precedes the one you check.
 | `themeicons` | icon theme images on the desktop for objects without an icon |
 | `media` | a medium mounted under `/mnt`: hidden from the Environment, its Information and GTK icon editor with the image of the desktop, its menu and Eject (needs user and mount namespaces) |
 | `label` | a new name for a medium under `/media/<user>/` through UDisks2, Volume to read for a disk under `/mnt` (needs user and mount namespaces) |
-| `preview` | stable panel geometry, empty and unsupported previews, folders and named pipes in mixed selections, resizing and resetting the last column, MP4 playback, pause, seek, a file menu during writes, scrolling, divider, narrow mode and live Environment changes |
+| `preview` | stable panel geometry, empty and unsupported previews, folder icons and details, mixed selections with images and named pipes, resizing and resetting the last column, MP4 playback, pause, seek, a file menu during writes, scrolling, divider, narrow mode and live Environment changes |
 | `images` | PNG and JPEG in the toolbar, in Show and as icons, ILBM decoding (`dialog-ilbm.c`), actual size, zoom, fit and fullscreen in Show |
 | `gone` | directory removal, redundant reads, menu access during continuous writes and the final file size |
 | `execute` | Execute Command, the Terminal button, the `Linux` command, NewShell |

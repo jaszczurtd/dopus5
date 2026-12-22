@@ -9,7 +9,7 @@ typedef struct
 	char access[16];
 	unsigned long long revision;  // Modification time as known to the lister
 	long long resume_ms;
-	int paused;
+	int paused, folder;
 } PreviewEntry;
 
 typedef struct PreviewSelection PreviewSelection;

@@ -18,7 +18,7 @@ typedef struct PreviewSection
 	PreviewFrame frame;
 	unsigned long long size, revision;
 	unsigned int index;
-	int top, width, changed, requested, details, path_y;
+	int top, width, changed, requested, details, path_y, folder;
 	char access[16];
 	char path[];
 } PreviewSection;

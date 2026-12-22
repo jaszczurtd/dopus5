@@ -37,33 +37,43 @@ static void write_movie(void)
 	CHECK(!fclose(file));
 }
 
-static PreviewHost *start(const char *file, int play)
+static PreviewHost *open_job(const char *file, int play, int folder)
 {
 	char *dir = getcwd(NULL, 0);
 	CHECK(dir);
 	char *path = malloc(strlen(dir) + strlen(file) + 2);
 	CHECK(path);
 	sprintf(path, "%s/%s", dir, file);
-	PreviewHost *job = previewhost_open(path, 48, 48, play, 0);
+	PreviewHost *job = previewhost_open(path, 48, 48, play, 0, folder);
 	free(path);
 	free(dir);
 	CHECK(job);
 	return job;
 }
 
-static PreviewFrame receive(PreviewHost *job)
+static PreviewHost *start(const char *file, int play)
+{
+	return open_job(file, play, 0);
+}
+
+static PreviewFrame wait_frame(PreviewHost *job, int counts)
 {
 	PreviewFrame frame;
 	for (int n = 0; n < 500; ++n)
 	{
 		int status = previewhost_poll(job, &frame);
 		CHECK(status >= 0);
-		if (status && (frame.complete || frame.pixels))
+		if (status && (frame.complete || frame.pixels || (counts && frame.counted)))
 			return frame;
 		usleep(10000);
 	}
 	fprintf(stderr, "timed out waiting for a preview\n");
 	exit(1);
+}
+
+static PreviewFrame receive(PreviewHost *job)
+{
+	return wait_frame(job, 0);
 }
 
 static void poster(PreviewHost *job)
@@ -142,6 +152,42 @@ static void files(void)
 	CHECK(still("playlist.mp4").blocked);
 }
 
+static PreviewFrame folder(const char *path)
+{
+	PreviewHost *job = open_job(path, 0, 1);
+	PreviewFrame frame = receive(job);
+	CHECK(frame.complete && !frame.pixels && !frame.not_file);
+	previewhost_close(job);
+	return frame;
+}
+
+static void folders(void)
+{
+	CHECK(!mkdir("tree", 0700));
+	PreviewFrame f = folder("tree");
+	CHECK(f.counted && !f.blocked && !f.partial && !f.files && !f.folders && !f.bytes);
+	CHECK(!strcmp(f.access, "rwx------"));
+	CHECK(!mkdir("tree/dir", 0700) && !mkdir("tree/dir/sub", 0700));
+	CHECK(!mkdir("tree/empty", 0700));
+	make_file("tree/.hidden", "abc");
+	make_file("tree/file", "12345");
+	make_file("tree/dir/nested", "abcd");
+	make_file("tree/dir/sub/large", "");
+	CHECK(!truncate("tree/dir/sub/large", 1LL << 33));
+	CHECK(!symlink("dir", "tree/link") && !mkfifo("tree/pipe", 0600));
+	f = folder("tree");
+	CHECK(f.counted && !f.blocked && !f.partial);
+	CHECK(f.files == 2 && f.folders == 2 && f.bytes == (1ULL << 33) + 12);
+	if (geteuid())
+	{
+		CHECK(!chmod("tree/dir", 0000));
+		f = folder("tree");
+		CHECK(f.partial && !f.blocked && f.bytes == 8);
+		CHECK(folder("tree/dir").blocked);
+		CHECK(!chmod("tree/dir", 0700));
+	}
+}
+
 static void cancel_jobs(void)
 {
 	PreviewHost *jobs[16];
@@ -158,12 +204,31 @@ static void cancel_jobs(void)
 	previewhost_close(jobs[15]);
 }
 
+static void slow_folder(void)
+{
+	CHECK(!mkdir("slow", 0700) && !mkdir("slow/sub", 0700) && !mkdir("next", 0700));
+	make_file("slow/file", "abc");
+	make_file("slow/sub/stalled", "xyz");
+	PreviewHost *job = open_job("slow", 0, 1);
+	PreviewFrame f = wait_frame(job, 1);
+	CHECK(!f.complete && f.counted && f.files == 1 && f.folders == 1);
+	PreviewHost *queued = open_job("next", 0, 1);
+	CHECK(!strcmp(still("notes.txt").text, "visible"));
+	CHECK(!previewhost_poll(queued, &f));
+	previewhost_close(job);
+	f = receive(queued);
+	CHECK(f.counted && !f.blocked && !f.bytes && !f.files && !f.folders);
+	previewhost_close(queued);
+}
+
 static void mounted_share(void)
 {
 	make_file("never.txt", "hidden");
 	CHECK(still("never.txt").blocked);
 	make_file("notes.txt", "visible");
 	CHECK(!strcmp(still("notes.txt").text, "visible"));
+	CHECK(!mkdir("never", 0700) && folder("never").blocked);
+	slow_folder();
 	write_movie();
 	PreviewHost *job = start("test.y4m", 1);
 	PreviewFrame frame = receive(job);
@@ -185,6 +250,7 @@ int main(int argc, char **argv)
 	{
 		movie();
 		files();
+		folders();
 		cancel_jobs();
 	}
 	previewhost_cleanup();

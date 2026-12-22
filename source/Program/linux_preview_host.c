@@ -33,7 +33,7 @@ static pthread_t pool[WORKERS];
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t available = PTHREAD_COND_INITIALIZER;
 static PreviewHost *head, **tail = &head;
-static int threads, playing, stopping;
+static int threads, playing, scanning, stopping;
 
 static void release(PreviewHost *h)
 {
@@ -65,17 +65,30 @@ static void remove_job(PreviewHost **link)
 	h->queued = 0;
 }
 
+/* Only one tree walk at a time. Leave the other workers free for files,
+   even when several folders precede them in the selection. */
+static PreviewHost **next_job(void)
+{
+	PreviewHost **link = &head;
+	while (*link && scanning && (*link)->wire->folder)
+		link = &(*link)->next;
+	return link;
+}
+
 static PreviewHost *take_job(void)
 {
 	pthread_mutex_lock(&lock);
-	while (!head && !stopping)
+	PreviewHost **link;
+	while (!*(link = next_job()) && !stopping)
 		pthread_cond_wait(&available, &lock);
-	PreviewHost *h = head;
+	PreviewHost *h = *link;
 	if (h)
 	{
-		remove_job(&head);
+		remove_job(link);
 		h->active = 1;
 		PreviewWire *w = h->wire;
+		if (w->folder)
+			scanning = 1;
 		w->play = h->play && playing < MOVIES;
 		playing += w->play;
 		w->initial = !h->seen;
@@ -92,6 +105,11 @@ static void finished(PreviewHost *h, int success)
 {
 	pthread_mutex_lock(&lock);
 	playing -= h->wire->play;
+	if (h->wire->folder)
+	{
+		scanning = 0;
+		pthread_cond_signal(&available);
+	}
 	h->active = 0;
 	int closed = h->closed;
 	if (h->cancelled && !closed && !stopping)
@@ -185,6 +203,10 @@ void previewhost_cleanup(void)
 
 static int prepare(PreviewHost *h, int width, int height)
 {
+	if (width > PREVIEW_MAX_EDGE)
+		width = PREVIEW_MAX_EDGE;
+	if (height > PREVIEW_MAX_EDGE)
+		height = PREVIEW_MAX_EDGE;
 	h->length = sizeof(PreviewWire) + 3u * width * height * 4;
 	h->fd = memfd_create("dopus-preview", MFD_CLOEXEC);
 	if (h->fd < 0 || ftruncate(h->fd, h->length))
@@ -199,16 +221,15 @@ static int prepare(PreviewHost *h, int width, int height)
 	return 1;
 }
 
-PreviewHost *previewhost_open(const char *path, int width, int height, int play, long long start_ms)
+PreviewHost *previewhost_open(const char *path, int width, int height, int play, long long start_ms, int folder)
 {
 	if (!program[0] || !path || path[0] != '/' || width <= 0 || height <= 0)
 		return NULL;
 	PreviewHost *h = calloc(1, sizeof(*h) + strlen(path) + 1);
 	if (!h)
 		return NULL;
-	if (!prepare(h,
-				 width > PREVIEW_MAX_EDGE ? PREVIEW_MAX_EDGE : width,
-				 height > PREVIEW_MAX_EDGE ? PREVIEW_MAX_EDGE : height))
+	/* A folder sends only metadata. It never needs a full image buffer. */
+	if (!prepare(h, folder ? 1 : width, folder ? 1 : height))
 	{
 		if (h->fd >= 0)
 			close(h->fd);
@@ -216,7 +237,8 @@ PreviewHost *previewhost_open(const char *path, int width, int height, int play,
 		return NULL;
 	}
 	strcpy(h->path, path);
-	h->play = play;
+	h->wire->folder = folder;
+	h->play = play && !folder;
 	h->position = start_ms > 0 ? start_ms : 0;
 	pthread_mutex_lock(&lock);
 	if (threads < WORKERS && !pthread_create(&pool[threads], NULL, worker, NULL))

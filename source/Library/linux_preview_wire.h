@@ -11,7 +11,7 @@
 enum { PREVIEW_DIRTY = 4, PREVIEW_MAX_EDGE = 1024 };
 typedef struct
 {
-	int width, height, play, initial;
+	int width, height, play, initial, folder;
 	long long start_ms;
 	atomic_llong seek_ms;
 	atomic_uint middle;

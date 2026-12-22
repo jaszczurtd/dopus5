@@ -132,8 +132,8 @@ static void panel_geometry(Lister *lister, ListerPreview *p)
 
 static BOOL same_file(const PreviewSection *s, const PreviewEntry *e)
 {
-	return e && s->revision == e->revision && s->size == e->size && !strcmp(s->access, e->access) &&
-		   !strcmp(s->path, e->path);
+	return e && s->folder == e->folder && s->revision == e->revision && s->size == e->size &&
+		   !strcmp(s->access, e->access) && !strcmp(s->path, e->path);
 }
 
 static PreviewSection *take_section(PreviewSection **list, const PreviewEntry *e, int width)
@@ -141,7 +141,7 @@ static PreviewSection *take_section(PreviewSection **list, const PreviewEntry *e
 	while (*list)
 	{
 		PreviewSection *s = *list;
-		if (width == s->width && same_file(s, e))
+		if ((s->folder || width == s->width) && same_file(s, e))
 		{
 			*list = s->next;
 			return s;
@@ -161,8 +161,9 @@ static PreviewSection *new_section(ListerPreview *p, PreviewEntry *e)
 	s->size = e->size;
 	s->revision = e->revision;
 	s->width = p->image_width;
-	s->requested = p->count == 1 && !e->paused;
-	s->host = previewhost_open(s->path, s->width, p->picture, s->requested, e->resume_ms);
+	s->folder = e->folder;
+	s->requested = !s->folder && p->count == 1 && !e->paused;
+	s->host = previewhost_open(s->path, s->width, p->picture, s->requested, e->resume_ms, s->folder);
 	if (!s->host)
 		s->frame.complete = TRUE;
 	return s;
@@ -272,9 +273,9 @@ static ULONG update_media(ListerPreview *p)
 	{
 		if (s->frame.video && !s->frame.blocked && s->requested != (active == s))
 			control(s, active == s, -1);
-		if (!s->frame.complete)
+		if (!s->frame.complete && !s->folder)
 			delay = 40000;
-		else if (s->frame.waiting && !delay)
+		else if ((!s->frame.complete || s->frame.waiting) && !delay)
 			delay = 250000;
 	}
 	return delay;

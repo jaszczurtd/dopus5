@@ -622,6 +622,9 @@ For more information on Directory Opus for Windows please see:
 	#define MSG_LINUX_BITRATE 13641
 	#define MSG_LINUX_TOTAL_RATE 13642
 	#define MSG_LINUX_NO_PREVIEW 13643
+	#define MSG_LINUX_PREVIEW_FILES 13644
+	#define MSG_LINUX_PREVIEW_FOLDERS 13645
+	#define MSG_LINUX_PREVIEW_PARTIAL 13646
 
 #endif /* CATCOMP_NUMBERS */
 
@@ -1211,6 +1214,9 @@ For more information on Directory Opus for Windows please see:
 	#define MSG_LINUX_BITRATE_STR "Bitrate"
 	#define MSG_LINUX_TOTAL_RATE_STR "Total bitrate"
 	#define MSG_LINUX_NO_PREVIEW_STR "No preview"
+	#define MSG_LINUX_PREVIEW_FILES_STR "Files"
+	#define MSG_LINUX_PREVIEW_FOLDERS_STR "Folders"
+	#define MSG_LINUX_PREVIEW_PARTIAL_STR "Partial"
 
 #endif /* CATCOMP_STRINGS */
 
@@ -1795,6 +1801,9 @@ static const struct CatCompArrayType CatCompArray[] = {
 	{MSG_LINUX_BITRATE, (STRPTR)MSG_LINUX_BITRATE_STR},
 	{MSG_LINUX_TOTAL_RATE, (STRPTR)MSG_LINUX_TOTAL_RATE_STR},
 	{MSG_LINUX_NO_PREVIEW, (STRPTR)MSG_LINUX_NO_PREVIEW_STR},
+	{MSG_LINUX_PREVIEW_FILES, (STRPTR)MSG_LINUX_PREVIEW_FILES_STR},
+	{MSG_LINUX_PREVIEW_FOLDERS, (STRPTR)MSG_LINUX_PREVIEW_FOLDERS_STR},
+	{MSG_LINUX_PREVIEW_PARTIAL, (STRPTR)MSG_LINUX_PREVIEW_PARTIAL_STR},
 };
 
 #endif /* CATCOMP_ARRAY */
@@ -2941,7 +2950,13 @@ static const char CatCompBlock[] = {"\x00\x00\x00\x00\x00\x0C" MSG_ABORTED_STR
 									"\x00"
 									"\x00\x00\x35\x4A\x00\x0E" MSG_LINUX_TOTAL_RATE_STR
 									"\x00"
-									"\x00\x00\x35\x4B\x00\x0C" MSG_LINUX_NO_PREVIEW_STR "\x00\x00"};
+									"\x00\x00\x35\x4B\x00\x0C" MSG_LINUX_NO_PREVIEW_STR
+									"\x00\x00"
+									"\x00\x00\x35\x4C\x00\x06" MSG_LINUX_PREVIEW_FILES_STR
+									"\x00"
+									"\x00\x00\x35\x4D\x00\x08" MSG_LINUX_PREVIEW_FOLDERS_STR
+									"\x00"
+									"\x00\x00\x35\x4E\x00\x08" MSG_LINUX_PREVIEW_PARTIAL_STR "\x00"};
 
 #endif /* CATCOMP_BLOCK */
 
