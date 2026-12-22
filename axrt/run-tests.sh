@@ -1159,11 +1159,16 @@ if want probes; then
     echo "$([[ $status == 0 ]] && echo PASS || echo FAIL) probe thumbnail-queue"
 
     # Preview the same files through the native host and the packaged decoder.
+    read -r -a preview_flags <<< "$(pkg-config --cflags --libs gio-2.0)"
     if gcc -O2 -Wall -I"$repo/source/Program" "$tests/preview-host.c" \
         "$repo/source/Program/linux_preview_host.c" "$repo/source/Library/linux_host_env.c" \
         -pthread -o "$work/probes/preview-host" > "$logs/probe-preview-host-build.log" 2>&1 &&
+        gcc -O2 -Wall -shared -fPIC "$tests/preview-remote.c" "${preview_flags[@]}" \
+            -o "$work/probes/preview-remote.so" >> "$logs/probe-preview-host-build.log" 2>&1 &&
         timeout 30 "$work/probes/preview-host" "$run/DOpus5/dopus-preview" "$work/probes/preview-files" \
-            > "$logs/probe-preview-host.log" 2>&1; then
+            > "$logs/probe-preview-host.log" 2>&1 &&
+        timeout 30 "$work/probes/preview-host" "$run/DOpus5/dopus-preview" "$work/probes/preview-share" \
+            "$work/probes/preview-remote.so" >> "$logs/probe-preview-host.log" 2>&1; then
         status=0
     else
         status=1

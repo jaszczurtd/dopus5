@@ -25,6 +25,16 @@ PreviewEntry *preview_selection_entry(PreviewSelection *state, unsigned int inde
 	return index < preview_selection_count(state) ? state->entries + index : NULL;
 }
 
+void preview_selection_remove(PreviewSelection *state, unsigned int index)
+{
+	PreviewEntry *row = preview_selection_entry(state, index);
+	if (row)
+	{
+		--state->count;
+		memmove(row, row + 1, (state->count - index) * sizeof(*row));
+	}
+}
+
 void preview_selection_free(PreviewSelection *state)
 {
 	FreeVec(state);
@@ -56,21 +66,31 @@ static const char *preview_trash_path(DirBuffer *buffer, DirEntry *entry)
 	return NULL;
 }
 
-static BOOL preview_selected(DirEntry *entry)
+static BOOL preview_selected(DirBuffer *buffer, DirEntry *entry, size_t dir_len)
 {
-	return (entry->de_Flags & ENTF_SELECTED) && entry->de_Node.dn_Type != ENTRY_DEVICE;
+	const char *name = entry->de_Node.dn_Name;
+	int type = entry->de_Node.dn_Type;
+	if ((entry->de_Flags & (ENTF_SELECTED | ENTF_FAKE)) != ENTF_SELECTED)
+		return FALSE;
+	if (type != ST_FILE && type != ST_LINKFILE && type != ENTRY_FILE)
+		return FALSE;
+	if (buffer->more_flags & DWF_TRASH)
+	{
+		const char *path = preview_trash_path(buffer, entry);
+		return path && *path == '/';
+	}
+	return dir_len && *name && !strchr(name, '/') && strcmp(name, ".") && strcmp(name, "..");
 }
 
-// Ordinary buffers maintain selected counts. A custom handler can set
-// flags directly, without updating these counts.
 static BOOL preview_empty(DirBuffer *buffer)
 {
 	if (buffer->more_flags & (DWF_DEVICE_LIST | DWF_CACHE_LIST))
 		return TRUE;
-	return !buffer->buf_CustomHandler[0] && !buffer->buf_SelectedDirs[0] && !buffer->buf_SelectedFiles[0];
+	if (buffer->buf_CustomHandler[0])
+		return !(buffer->more_flags & DWF_TRASH);
+	return !buffer->buf_SelectedFiles[0];
 }
 
-// GetSizes can update selected directories in place, without a new list.
 static BOOL preview_current(PreviewSelection *state, DirBuffer *buffer, short side)
 {
 	return state && state->version && state->version == buffer->buf_PreviewVersion && state->side == side &&
@@ -89,7 +109,7 @@ static PreviewSelection *preview_allocate(DirBuffer *buffer, size_t dir_len)
 		 entry = (DirEntry *)entry->de_Node.dn_Succ)
 	{
 		const char *trash;
-		if (!preview_selected(entry))
+		if (!preview_selected(buffer, entry, dir_len))
 			continue;
 		trash = preview_trash_path(buffer, entry);
 		bytes += sizeof(PreviewEntry) + strlen(entry->de_Node.dn_Name) + 1 + (trash ? strlen(trash) : dir_len) + 1;
@@ -108,14 +128,13 @@ static char *preview_copy_entry(PreviewEntry *row, DirEntry *entry, char *text, 
 	const char *name = entry->de_Node.dn_Name;
 	row->resume_ms = 0;
 	row->paused = 0;
-	row->directory = entry->de_Node.dn_Type > 0;
 	row->size = entry->de_Size;
 	row->revision = ((UQUAD)(ULONG)date->ds_Days << 32) | ((UQUAD)(UWORD)date->ds_Minute << 16) | (UWORD)date->ds_Tick;
 	strcpy(row->access, entry->de_ProtBuf);
 	row->path = text;
-	if (trash || !*dir || !*name || strchr(name, '/') || !strcmp(name, ".") || !strcmp(name, ".."))
+	if (trash)
 	{
-		strcpy(text, trash ? trash : "");
+		strcpy(text, trash);
 		text += strlen(text) + 1;
 	}
 	else
@@ -136,7 +155,8 @@ static PreviewSelection *preview_copy(DirBuffer *buffer, short side)
 	static UQUAD version;
 	char root[sizeof(buffer->buf_ExpandedPath)];
 	const char *dir = preview_directory(buffer, root);
-	PreviewSelection *copy = preview_allocate(buffer, strlen(dir));
+	size_t dir_len = strlen(dir);
+	PreviewSelection *copy = preview_allocate(buffer, dir_len);
 	unsigned int index = 0;
 	DirEntry *entry;
 	char *text;
@@ -146,7 +166,7 @@ static PreviewSelection *preview_copy(DirBuffer *buffer, short side)
 	text = (char *)(copy->entries + copy->count);
 	for (entry = (DirEntry *)buffer->entry_list.mlh_Head; index < copy->count && entry->de_Node.dn_Succ;
 		 entry = (DirEntry *)entry->de_Node.dn_Succ)
-		if (preview_selected(entry))
+		if (preview_selected(buffer, entry, dir_len))
 			text = preview_copy_entry(&copy->entries[index++], entry, text, dir, preview_trash_path(buffer, entry));
 
 	// Use a unique number even when the lister switches between cached
@@ -171,8 +191,8 @@ static BOOL preview_equal(const PreviewSelection *a, const PreviewSelection *b)
 	for (index = 0; index < a->count; ++index)
 	{
 		const PreviewEntry *x = a->entries + index, *y = b->entries + index;
-		if (x->revision != y->revision || x->size != y->size || x->directory != y->directory ||
-			strcmp(x->name, y->name) || strcmp(x->path, y->path) || strcmp(x->access, y->access))
+		if (x->revision != y->revision || x->size != y->size || strcmp(x->name, y->name) || strcmp(x->path, y->path) ||
+			strcmp(x->access, y->access))
 			return FALSE;
 	}
 	return TRUE;
@@ -195,7 +215,7 @@ static void preview_resume(PreviewSelection *old, PreviewSelection *copy)
 	for (i = 0; i < old->count; ++i)
 	{
 		PreviewEntry *row = &old->entries[i];
-		if ((row->resume_ms || row->paused) && *row->path)
+		if (row->resume_ms || row->paused)
 			old->entries[used++] = *row;
 	}
 	if (!used)
@@ -206,7 +226,7 @@ static void preview_resume(PreviewSelection *old, PreviewSelection *copy)
 	{
 		PreviewEntry *row = &copy->entries[i];
 		const PreviewEntry *saved = bsearch(row, old->entries, used, sizeof(PreviewEntry), preview_path_order);
-		if (saved && !row->directory && saved->size == row->size && saved->revision == row->revision)
+		if (saved && saved->size == row->size && saved->revision == row->revision)
 		{
 			row->resume_ms = saved->resume_ms;
 			row->paused = saved->paused;

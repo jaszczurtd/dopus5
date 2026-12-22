@@ -22,7 +22,7 @@ struct PreviewHost
 	PreviewWire *wire;
 	size_t length;
 	unsigned reader;
-	int fd, play, explicit_start, manual, seen, active, cancelled, queued, closed, failed, waiting;
+	int fd, play, seen, active, cancelled, queued, closed, failed, waiting;
 	long long position;
 	char path[];
 };
@@ -79,7 +79,6 @@ static PreviewHost *take_job(void)
 		w->play = h->play && playing < MOVIES;
 		playing += w->play;
 		w->initial = !h->seen;
-		w->explicit_start = h->explicit_start;
 		w->start_ms = h->position;
 		atomic_store(&w->seek_ms, -1);
 		/* Even a decoder killed mid-publication cannot take the front slot. */
@@ -235,7 +234,6 @@ static void read_frame(PreviewHost *h, PreviewFrame *out)
 	PreviewWire *w = h->wire;
 	h->reader = atomic_exchange(&w->middle, h->reader) & ~PREVIEW_DIRTY;
 	*out = w->frames[h->reader];
-	h->manual = out->manual;
 	out->pixels = out->width && out->height ? preview_slot(w, h->reader) : NULL;
 	if (out->pixels)
 	{
@@ -273,12 +271,11 @@ void previewhost_control(PreviewHost *h, int play, long long seek_ms)
 		return;
 	pthread_mutex_lock(&lock);
 	h->play = play;
-	h->explicit_start = 1;
 	if (seek_ms >= 0)
 		h->position = seek_ms;
 	if (!h->active)
 		enqueue(h);
-	else if (h->wire->play && play && !h->manual && !h->cancelled)
+	else if (h->wire->play && play && !h->cancelled)
 	{
 		if (seek_ms >= 0)
 			atomic_store(&h->wire->seek_ms, seek_ms);

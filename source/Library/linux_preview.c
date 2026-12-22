@@ -38,9 +38,9 @@ static void permissions(char *access, mode_t mode)
 		access[8] = mode & S_IXOTH ? 't' : 'T';
 }
 
-/* The mounted-video exception in the thumbnailer is for sampling a still.
-   Playing a stream from a share requires an explicit request. */
-static int allowed(const char *path, PreviewFrame *frame, int explicit_start)
+/* Selecting a file requests its preview, including on mounted shares.
+   Keep the desktop and filesystem opt-outs for previews. */
+static int allowed(const char *path)
 {
 	g_autofree char *policy = NULL;
 	guint64 limit;
@@ -48,18 +48,10 @@ static int allowed(const char *path, PreviewFrame *frame, int explicit_start)
 	if (!strcmp(policy, "never"))
 		return 0;
 	g_autoptr(GFile) file = g_file_new_for_path(path);
-	g_autoptr(GFileInfo) fs =
-		g_file_query_filesystem_info(file, "filesystem::remote,filesystem::use-preview", NULL, NULL);
-	if (!fs)
-		return 0;
-	guint32 preview = G_FILESYSTEM_PREVIEW_TYPE_IF_LOCAL;
-	if (g_file_info_has_attribute(fs, G_FILE_ATTRIBUTE_FILESYSTEM_USE_PREVIEW))
-		preview = g_file_info_get_attribute_uint32(fs, G_FILE_ATTRIBUTE_FILESYSTEM_USE_PREVIEW);
-	if (preview == G_FILESYSTEM_PREVIEW_TYPE_NEVER)
-		return 0;
-	frame->manual = !explicit_start && (preview == G_FILESYSTEM_PREVIEW_TYPE_IF_ALWAYS ||
-										g_file_info_get_attribute_boolean(fs, G_FILE_ATTRIBUTE_FILESYSTEM_REMOTE));
-	return !frame->manual;
+	g_autoptr(GFileInfo) fs = g_file_query_filesystem_info(file, G_FILE_ATTRIBUTE_FILESYSTEM_USE_PREVIEW, NULL, NULL);
+	return !fs || !g_file_info_has_attribute(fs, G_FILE_ATTRIBUTE_FILESYSTEM_USE_PREVIEW) ||
+		   g_file_info_get_attribute_uint32(fs, G_FILE_ATTRIBUTE_FILESYSTEM_USE_PREVIEW) !=
+			   G_FILESYSTEM_PREVIEW_TYPE_NEVER;
 }
 
 static void identify(PreviewFrame *frame, const char *path, const guint8 *head, size_t count)
@@ -165,22 +157,21 @@ static int inspect(PreviewWire *w, PreviewFrame *frame, const char *path)
 {
 	struct stat st;
 	identify(frame, path, NULL, 0);
-	if (stat(path, &st))
-		return 0;
-	permissions(frame->access, st.st_mode);
-	if (S_ISDIR(st.st_mode))
+	if (stat(path, &st) || !S_ISREG(st.st_mode))
 	{
-		strcpy(frame->mime, "inode/directory");
-		frame->video = 0;
-		return 1;
+		frame->not_file = 1;
+		return 0;
 	}
-	if (!S_ISREG(st.st_mode) || !allowed(path, frame, w->explicit_start))
-		return frame->manual;
+	permissions(frame->access, st.st_mode);
+	if (!allowed(path))
+		return 0;
 	int fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOCTTY);
 	if (fd < 0)
 		return 0;
 	int result = 0;
-	if (!fstat(fd, &st) && S_ISREG(st.st_mode))
+	if (fstat(fd, &st) || !S_ISREG(st.st_mode))
+		frame->not_file = 1;
+	else
 	{
 		permissions(frame->access, st.st_mode);
 		result = preview_file(w, frame, path, fd, st.st_size);

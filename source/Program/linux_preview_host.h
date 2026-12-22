@@ -9,7 +9,7 @@ typedef struct
 	int width, height, source_width, source_height;
 	long long duration_ms, position_ms, bitrate;
 	int video, total_bitrate;
-	int manual, blocked;   /* remote (explicit play only), or no preview */
+	int not_file, blocked; /* drop non-files, keep details for unsupported files */
 	int waiting;		   /* poster until a playback slot becomes available */
 	int playing, complete; /* complete marks the final still or paused frame */
 	char mime[96], codec[64], access[16], text[512];

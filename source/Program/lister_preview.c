@@ -36,6 +36,7 @@ void lister_preview_close(Lister *lister)
 		lister->preview = NULL;
 	}
 	lister->preview_width = 0;
+	lister->preview_tab_left = 0;
 }
 
 static ListerPreview *new_panel(Lister *lister)
@@ -44,6 +45,7 @@ static ListerPreview *new_panel(Lister *lister)
 	if (p)
 	{
 		p->preferred = -1;
+		p->dirty = TRUE;
 		p->timer = AllocTimer(UNIT_MICROHZ, lister->timer_port);
 		if (!p->timer)
 		{
@@ -65,7 +67,7 @@ static int reserve_width(Lister *lister, ListerPreview *p)
 	int min_panel = MAX(238, 25 * FIELD_FONT->tf_XSize);
 	int list_min = dual ? 280 : 65;
 	p->compact = FALSE;
-	if (!p->count || w < 90)
+	if (w < 90)
 		return 0;
 	if (p->mode == MODE_COLLAPSED || w < list_min + 120 || (p->mode == MODE_AUTO && w < minimum + min_panel))
 	{
@@ -93,24 +95,29 @@ static void scroll_panel(ListerPreview *p, long long offset)
 	p->dirty = TRUE;
 }
 
+static int preview_right(Lister *lister, BOOL tab)
+{
+	int right = lister->window->Width - lister->window->BorderRight - 1;
+	// Leave the close button in place in a narrow Dual.
+	if (tab && lister_dual_one_window(lister))
+		right -= MAX(8, lister->window->BorderRight);
+	return right;
+}
+
 // Stable section heights keep the scroll position independent of probe
 // order. Scrolling to any page costs only as much as its visible entries.
 static void panel_geometry(Lister *lister, ListerPreview *p)
 {
 	int line = lister->title_area.rast.TxHeight + 3;
 	int previous = p->stride;
-	p->right = lister->window->Width - lister->window->BorderRight - 1;
+	p->right = preview_right(lister, lister->preview_tab_left != 0);
 	p->top = lister->toolbar_area.rect.MaxY + 1;
 	p->bottom = lister->path_border.MinY - 1;
 	if (lister_dual_one_window(lister))
 	{
 		p->bottom = lister->path_border.MaxY;
-		// Leave both panels and the close button in place in a narrow Dual.
-		if (!lister->preview_width && p->compact)
-		{
-			p->right -= MAX(8, lister->window->BorderRight);
+		if (lister->preview_tab_left)
 			p->top = lister->title_area.box.Top;
-		}
 	}
 	p->left = p->right - (p->compact ? PREVIEW_TAB : lister->preview_width) + 1;
 	p->body = p->top + lister->title_area.box.Height;
@@ -125,7 +132,7 @@ static void panel_geometry(Lister *lister, ListerPreview *p)
 
 static BOOL same_file(const PreviewSection *s, const PreviewEntry *e)
 {
-	return e && s->revision == e->revision && s->size == e->size && *s->path && !strcmp(s->access, e->access) &&
+	return e && s->revision == e->revision && s->size == e->size && !strcmp(s->access, e->access) &&
 		   !strcmp(s->path, e->path);
 }
 
@@ -154,11 +161,8 @@ static PreviewSection *new_section(ListerPreview *p, PreviewEntry *e)
 	s->size = e->size;
 	s->revision = e->revision;
 	s->width = p->image_width;
-	if (*s->path && !e->directory)
-	{
-		s->requested = p->count == 1 && !e->paused;
-		s->host = previewhost_open(s->path, s->width, p->picture, s->requested, e->resume_ms);
-	}
+	s->requested = p->count == 1 && !e->paused;
+	s->host = previewhost_open(s->path, s->width, p->picture, s->requested, e->resume_ms);
 	if (!s->host)
 		s->frame.complete = TRUE;
 	return s;
@@ -223,10 +227,32 @@ static void control(PreviewSection *s, BOOL play, long long seek)
 	s->changed = TRUE;
 }
 
+// AxRT can report a pipe or socket as ST_FILE. Only the helper checks
+// the host file type, so a slow mount never blocks the lister.
+static BOOL poll_sections(ListerPreview *p)
+{
+	PreviewSection *s;
+	unsigned int removed = 0;
+	for (s = p->visible; s; s = s->next)
+	{
+		s->index -= removed;
+		poll_section(p, s);
+		if (s->frame.not_file)
+		{
+			preview_selection_remove(p->selection, s->index);
+			++removed;
+			if (p->preferred > (int)s->index)
+				--p->preferred;
+		}
+	}
+	p->count -= removed;
+	return removed != 0;
+}
+
 static BOOL can_play(ListerPreview *p, PreviewSection *s)
 {
 	int y = preview_picture_y(p, s);
-	if (!s->frame.video || s->frame.blocked || s->frame.manual)
+	if (!s->frame.video || s->frame.blocked)
 		return FALSE;
 	if (preview_selection_entry(p->selection, s->index)->paused)
 		return FALSE;
@@ -240,14 +266,11 @@ static ULONG update_media(ListerPreview *p)
 	PreviewSection *s, *active = NULL;
 	ULONG delay = 0;
 	for (s = p->visible; s; s = s->next)
-	{
-		poll_section(p, s);
 		if (can_play(p, s) && (!active || (int)s->index == p->preferred))
 			active = s;
-	}
 	for (s = p->visible; s; s = s->next)
 	{
-		if (s->frame.video && !s->frame.blocked && !s->frame.manual && s->requested != (active == s))
+		if (s->frame.video && !s->frame.blocked && s->requested != (active == s))
 			control(s, active == s, -1);
 		if (!s->frame.complete)
 			delay = 40000;
@@ -276,14 +299,14 @@ static void restore_title(Lister *lister)
 
 static void update_layout(Lister *lister, ListerPreview *p)
 {
-	BOOL was_tab = p->compact && !lister->preview_width;
+	int previous_tab = lister->preview_tab_left;
 	int width = reserve_width(lister, p);
+	lister->preview_tab_left = p->compact && !width ? preview_right(lister, TRUE) - PREVIEW_TAB + 1 : 0;
 	if (width != lister->preview_width)
 		refresh_list(lister, width);
-	else if (was_tab && !p->count && (lister->more_flags & LISTERF_TITLE))
+	else if (previous_tab != lister->preview_tab_left && (lister->more_flags & LISTERF_TITLE))
 		restore_title(lister);
-	if (p->count)
-		panel_geometry(lister, p);
+	panel_geometry(lister, p);
 	if (!p->count || p->compact || p->image_width < 1 || p->bottom < p->body)
 		clear_sections(p);
 	else
@@ -349,11 +372,10 @@ void lister_preview_idle(Lister *lister)
 		update_selection(p);
 	if (p->dirty || DOPUS_ATOMIC_LOAD(lister->preview_redraw))
 		update_layout(lister, p);
-	if (!p->count)
-	{
-		p->dirty = FALSE;
+	if (poll_sections(p))
+		update_layout(lister, p);
+	if (!p->dirty && !p->visible)
 		return;
-	}
 	schedule(p, update_media(p));
 	lister_preview_paint(lister, p);
 }
@@ -389,13 +411,6 @@ static void press_section(ListerPreview *p, PreviewSection *s, int x, int y)
 	}
 	if (!s->host || s->frame.blocked || y < preview_picture_y(p, s) || y > bar + p->line + 6)
 		return;
-	if (s->frame.manual)
-	{
-		s->frame.manual = FALSE;
-		p->preferred = s->index;
-		control(s, TRUE, -1);
-		return;
-	}
 	if (!s->frame.video)
 		return;
 	if (y >= bar && x >= preview_seek_x(p) && x < preview_image_x(p) + p->image_width - 26)
@@ -483,7 +498,7 @@ static int wheel_steps(struct IntuiMessage *msg)
 static BOOL inside_panel(const ListerPreview *p, const Lister *lister, int x, int y)
 {
 	int bottom = p->compact && !lister->preview_width ? p->body - 1 : p->bottom;
-	return p->count && x >= p->left && x <= p->right && y >= p->top && y <= bottom;
+	return x >= p->left && x <= p->right && y >= p->top && y <= bottom;
 }
 
 BOOL lister_preview_input(Lister *lister, struct IntuiMessage *msg)

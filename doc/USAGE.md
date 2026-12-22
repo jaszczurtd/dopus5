@@ -246,6 +246,9 @@ hides it.
   **Back** and **Forward**. A lister remembers 32 directories.
 - The date column says **Today**, **Yesterday** or **Tomorrow** with the
   time, unless the date format of the Environment turns names of days off.
+- Drag the right edge of a column heading to change its width. This also
+  works on the last column, usually **Access**. Double-click its right
+  edge to restore automatic sizing.
 - `Select` also picks by size and kind: `SIZEMIN=1.5M`, `SIZEMAX=500K`
   (K, M, G and T in units of 1024, a `B` after them is optional),
   `KIND=image` (`audio`, `video`, `text`, `archive`, `document`), and
@@ -296,27 +299,33 @@ hides it.
 
 ### Preview selected files
 
-Select a file in **Name** view. **Preview** appears to the right of the
-last column, normally **Access**. Drag the divider to adjust the width.
+In **Name** view, **Preview** stays to the right of the file list.
+Selecting or deselecting files leaves the column widths and divider in
+place. Drag the divider below the header to adjust the panel width.
 Click **>** in the header to collapse the panel or **<** to expand it.
-A narrow lister starts with the panel collapsed. Deselecting the last
-entry returns the space to the list. In a Dual Lister, the preview follows
-the active side.
+A narrow lister starts with the panel collapsed. In a Dual Lister, the
+preview follows the active side.
+
+The panel shows **No preview** when no regular file is selected.
+Folders, devices and other special entries have no section and do not
+count towards the number of files in the header.
 
 Each selected file has a section in list order. Use the wheel over the
 panel or its vertical scrollbar to browse these sections independently of
 the file list. Click the path in the details to copy the full Linux path,
 including any part that does not fit on screen.
 
-- A local video starts muted and loops. Click the picture to pause or
+- A video starts muted and loops. Click the picture to pause or
   resume, and click or drag on the time bar to seek. The details include
   duration, resolution, codec and bitrate when available.
 - One visible movie plays per lister, up to two across all listers.
   Click another movie to switch playback. Scrolling a movie out of view
   leaves its position saved while the entry stays selected.
 - An image shows its dimensions. A text file shows its opening lines.
-  Other entries still show the available file details. Remote files
-  require a click to load when the desktop allows previews.
+  Unsupported files show **No preview** above the available file details.
+- Previews start automatically, including on mounted shares. A **Never**
+  preview setting on the desktop or file system still blocks loading
+  the file contents.
 
 To turn previews off in every lister, clear **Environment -> Lister ->
 Lister Display -> Preview selected files**. **Use** applies the choice to

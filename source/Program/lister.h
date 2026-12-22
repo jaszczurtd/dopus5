@@ -583,7 +583,7 @@ typedef struct ListerWindow
 	BOOL trash_due;
 	// Owned by the lister task. Only the space reservation is needed by layout.
 	struct ListerPreview *preview;
-	short preview_width;
+	short preview_width, preview_tab_left;
 	BOOL preview_redraw;
 #endif
 } Lister;

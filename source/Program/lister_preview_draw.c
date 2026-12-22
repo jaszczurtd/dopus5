@@ -63,7 +63,8 @@ static void header(Canvas *c)
 	if (!p->compact)
 	{
 		stccpy(heading, GetString(&locale, MSG_LINUX_PREVIEW), sizeof(heading) - 16);
-		lsprintf(heading + strlen(heading), " (%lu)", (ULONG)p->count);
+		if (p->count)
+			lsprintf(heading + strlen(heading), " (%lu)", (ULONG)p->count);
 		label(c, c->x, p->top + 1, p->right - PREVIEW_TAB, heading, INK);
 	}
 	label(c, p->right - 14, p->top + 1, p->right, p->compact ? "<" : ">", INK);
@@ -164,6 +165,15 @@ static void sample_lines(Canvas *c, const char *text, int y, int bottom)
 	}
 }
 
+static void preview_status(Canvas *c, int top, int bottom, BOOL complete)
+{
+	const char *text = complete ? (const char *)GetString(&locale, MSG_LINUX_NO_PREVIEW) : "...";
+	lister_text_encoding(&c->rp, text);
+	int width = TextLength(&c->rp, (STRPTR)text, strlen(text));
+	int x = c->x + MAX(0, (c->panel->image_width - width) / 2);
+	label(c, x, (top + bottom - c->rp.TxHeight) / 2, c->end, text, LABEL);
+}
+
 static void show_sample(Canvas *c, const PreviewSection *s)
 {
 	int top = preview_picture_y(c->panel, s), bottom = top + c->panel->picture;
@@ -172,10 +182,7 @@ static void show_sample(Canvas *c, const PreviewSection *s)
 	fill(c, c->x, top, c->end, bottom - 1, 0xfff1f3f5);
 	if (!*text)
 	{
-		const char *status = f->complete ? (const char *)GetString(&locale, MSG_LINUX_NO_PREVIEW) : "...";
-		if (f->manual)
-			status = GetString(&locale, MSG_LINUX_LOAD_PREVIEW);
-		label(c, c->x + 8, (top + bottom - c->rp.TxHeight) / 2, c->end, status, LABEL);
+		preview_status(c, top, bottom, f->complete);
 		return;
 	}
 	sample_lines(c, text, top + 5, bottom);
@@ -221,9 +228,8 @@ static void details(Canvas *c, PreviewSection *s, const PreviewEntry *e)
 	int n;
 	if (f->video)
 		y += line + 6;
-	property(c, y, MSG_LISTER_TITLE_FILETYPE, e->directory ? "inode/directory" : f->mime);
-	if (!e->directory)
-		lister_size_units(e->size, buf, sizeof(buf));
+	property(c, y, MSG_LISTER_TITLE_FILETYPE, f->mime);
+	lister_size_units(e->size, buf, sizeof(buf));
 	property(c, y + line, MSG_LISTER_TITLE_SIZE, buf);
 	y += 2 * line;
 	if (f->video)
@@ -262,7 +268,7 @@ static void draw_section(Canvas *c, PreviewSection *s)
 	}
 	if (s->frame.pixels)
 		show_image(c, s);
-	if (s->frame.video)
+	if (s->frame.video && !s->frame.blocked)
 		controls(c, s);
 	s->changed = s->details = FALSE;
 }
@@ -287,7 +293,11 @@ void lister_preview_paint(Lister *lister, ListerPreview *p)
 			fill(c, p->right - PREVIEW_SCROLL + 3, p->thumb, p->right - 2, p->thumb + p->thumb_height - 1, LABEL);
 		}
 		if (!p->compact)
+		{
 			fill(c, p->left, p->body, p->left + PREVIEW_SPLIT - 1, p->bottom, RULE);
+			if (!p->count)
+				preview_status(c, p->body, p->bottom + 1, TRUE);
+		}
 	}
 	c->clip_top = p->body;
 	for (PreviewSection *s = p->visible; s; s = s->next)

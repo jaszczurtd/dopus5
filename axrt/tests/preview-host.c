@@ -131,11 +131,13 @@ static void files(void)
 	CHECK(!memcmp(frame.pixels, "\xff\x20\x60\xb0", 4));
 	previewhost_close(job);
 
-	CHECK(still("missing.mp4").blocked);
+	CHECK(still("missing.mp4").not_file);
+	CHECK(still(".").not_file);
 	CHECK(!mkfifo("pipe.mp4", 0600));
-	CHECK(still("pipe.mp4").blocked);
+	CHECK(still("pipe.mp4").not_file);
 	make_file("broken.mp4", "not a movie");
-	CHECK(still("broken.mp4").blocked);
+	frame = still("broken.mp4");
+	CHECK(frame.blocked && !frame.not_file);
 	make_file("playlist.mp4", "#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXTINF:2,\ntest.y4m\n#EXT-X-ENDLIST\n");
 	CHECK(still("playlist.mp4").blocked);
 }
@@ -156,14 +158,35 @@ static void cancel_jobs(void)
 	previewhost_close(jobs[15]);
 }
 
+static void mounted_share(void)
+{
+	make_file("never.txt", "hidden");
+	CHECK(still("never.txt").blocked);
+	make_file("notes.txt", "visible");
+	CHECK(!strcmp(still("notes.txt").text, "visible"));
+	write_movie();
+	PreviewHost *job = start("test.y4m", 1);
+	PreviewFrame frame = receive(job);
+	CHECK(frame.playing && frame.pixels);
+	previewhost_close(job);
+}
+
 int main(int argc, char **argv)
 {
-	CHECK(argc == 3 && argv[1][0] == '/');
+	CHECK((argc == 3 || argc == 4) && argv[1][0] == '/');
 	CHECK(!mkdir(argv[2], 0700) && !chdir(argv[2]));
 	previewhost_init(argv[1]);
-	movie();
-	files();
-	cancel_jobs();
+	if (argc == 4)
+	{
+		CHECK(!setenv("LD_PRELOAD", argv[3], 1));
+		mounted_share();
+	}
+	else
+	{
+		movie();
+		files();
+		cancel_jobs();
+	}
 	previewhost_cleanup();
 	CHECK(waitpid(-1, NULL, WNOHANG) < 0 && errno == ECHILD);
 	puts("result: PASS");

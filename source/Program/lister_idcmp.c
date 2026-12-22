@@ -241,6 +241,64 @@ static BOOL lister_accepts_keys(const Lister *lister)
 		   (!(lister->flags & LISTERF_VIEW_ICONS) || (lister->flags & LISTERF_ICON_ACTION));
 }
 
+static void lister_resize_column(Lister *lister)
+{
+	DirBuffer *buffer = lister->cur_buffer;
+	TitleBox *box = &lister->title_boxes[lister->title_click];
+#ifdef DOPUS_AXRT
+	// Empty fields can be skipped. Use the field actually drawn and
+	// measure from its unclipped left edge, even for a stretched title.
+	short num = box->tb_Item;
+	short left = box->tb_Left;
+	if (num < 0 || num >= DISPLAY_LAST || left < 0)
+		return;
+	if (buffer->buf_HorizOffset > box->tb_Position)
+		left -= buffer->buf_HorizOffset - box->tb_Position;
+#else
+	short num = buffer->buf_ListFormat.display_pos[lister->title_click];
+	short left = box->tb_Right - buffer->buf_FieldWidth[num];
+#endif
+	short pos = lister->title_drag_x - left + 1;
+#ifdef DOPUS_AXRT
+	if (lister->title_drag_x < box->tb_Right - 1 || lister->title_drag_x > box->tb_Right + 1)
+#else
+	if (pos < buffer->buf_FieldWidth[num] - 1 || pos > buffer->buf_FieldWidth[num] + 1)
+#endif
+	{
+		if (!(lister->more_flags & LISTERF_PROP_FONT))
+		{
+			short cell = lister->text_area.rast.TxWidth;
+			pos = ((pos + cell - 1) / cell) * cell;
+		}
+#ifndef DOPUS_AXRT
+		if (pos == buffer->buf_FieldWidth[num])
+		{
+			lister_title_highlight_sep(lister);
+			return;
+		}
+#endif
+		buffer->buf_FieldWidth[num] = pos;
+		buffer->buf_CustomWidthFlags |= 1 << num;
+		lister_refresh_display(lister, REFRESHF_SLIDERS);
+		return;
+	}
+
+	lister_title_highlight_sep(lister);
+	if (DoubleClick(lister->sep_old_seconds, lister->sep_old_micros, lister->seconds, lister->micros))
+	{
+		if (buffer->buf_CustomWidthFlags & (1 << num))
+		{
+			buffer->buf_CustomWidthFlags &= ~(1 << num);
+			lister_refresh_display(lister, REFRESHF_SLIDERS);
+		}
+	}
+	else
+	{
+		lister->sep_old_seconds = lister->seconds;
+		lister->sep_old_micros = lister->micros;
+	}
+}
+
 // Process lister IDCMP messages
 void lister_process_msg(Lister *lister, struct IntuiMessage *msg)
 {
@@ -1353,71 +1411,7 @@ void lister_process_msg(Lister *lister, struct IntuiMessage *msg)
 				// Dragging separator?
 				if (lister->title_sel == 2)
 				{
-					short num, pos, left;
-
-					// Cache item type, get new position
-					num = lister->cur_buffer->buf_ListFormat.display_pos[lister->title_click];
-					left = lister->title_boxes[lister->title_click].tb_Right - lister->cur_buffer->buf_FieldWidth[num];
-					pos = lister->title_drag_x - left + 1;
-
-					// Changed significantly?
-					if (pos < lister->cur_buffer->buf_FieldWidth[num] - 1 ||
-						pos > lister->cur_buffer->buf_FieldWidth[num] + 1)
-					{
-						// Non-proportional font?
-						if (!(lister->more_flags & LISTERF_PROP_FONT))
-						{
-							// Make sure field width is a multiple of the font width
-							pos = ((pos + lister->text_area.rast.TxWidth - 1) / lister->text_area.rast.TxWidth) *
-								  lister->text_area.rast.TxWidth;
-						}
-
-						// Check width has changed
-						if (lister->cur_buffer->buf_FieldWidth[num] != pos)
-						{
-							// Get new field width
-							lister->cur_buffer->buf_FieldWidth[num] = pos;
-
-							// Set custom width bit
-							lister->cur_buffer->buf_CustomWidthFlags |= 1 << num;
-
-							// Refresh lister
-							lister_refresh_display(lister, REFRESHF_SLIDERS);
-						}
-
-						// Not refreshing, so remove separator highlight
-						else
-							lister_title_highlight_sep(lister);
-					}
-
-					// Didn't move
-					else
-					{
-						// Not refreshing, so remove separator highlight
-						lister_title_highlight_sep(lister);
-
-						// Check for doubleclick
-						if (DoubleClick(
-								lister->sep_old_seconds, lister->sep_old_micros, lister->seconds, lister->micros))
-						{
-							// Custom bit set?
-							if (lister->cur_buffer->buf_CustomWidthFlags & (1 << num))
-							{
-								// Clear custom width bit
-								lister->cur_buffer->buf_CustomWidthFlags &= ~(1 << num);
-
-								// Refresh lister
-								lister_refresh_display(lister, REFRESHF_SLIDERS);
-							}
-						}
-
-						// Not double-click
-						else
-						{
-							lister->sep_old_seconds = lister->seconds;
-							lister->sep_old_micros = lister->micros;
-						}
-					}
+					lister_resize_column(lister);
 				}
 
 				// Was dragging?

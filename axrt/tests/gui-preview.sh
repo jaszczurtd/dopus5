@@ -3,12 +3,14 @@
 # shellcheck source=lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 W=$TEST_WORK/preview
-mkdir -p "$W"
+mkdir -p "$W/Folder"
+mkfifo "$W/Pipe.mp4" || exit 1
 ffmpeg -v error -nostdin -y -f lavfi -i 'color=red:size=320x180:rate=10:duration=1' \
     -f lavfi -i 'color=blue:size=320x180:rate=10:duration=1' -f lavfi -i 'sine=d=2' \
     -filter_complex '[0][1]concat=n=2:v=1:a=0' -c:v libx264 -threads 1 -c:a aac "$W/Coast.mp4" || exit 1
 printf 'P6\n2 1\n255\n\040\310\040\040\310\040' > "$W/Lake.ppm"
 printf 'First line\nSecond line\n' > "$W/Notes.txt"
+printf '\000\377\000' > "$W/Unknown.bin"
 goto_dir left "$W" || exit 1
 read -r w _ <<< "$(lister_window left)"
 eval "$(window_shell "$w")"
@@ -27,6 +29,24 @@ movie_pixel() {
 }
 expect_pixel() { wait_until "$(scaled 5)" movie_pixel "$@"; }
 toggle_preview() { local X Y WIDTH HEIGHT; gtk_env_keys alt+v alt+u; }
+# The right edge of a title is black, followed by the next box's white edge.
+title_edge() {
+    screen_part "$1" $((ROW1 - 20)) "$2" 1 | pamdepth 255 2>/dev/null |
+        tail -c "$((3 * $2))" | od -An -v -tu1 -w3 |
+        awk -v x="$1" 'dark && $1+$2+$3==765 { print x+NR-2; exit } { dark=($1+$2+$3==0) }'
+}
+shrink_access() {
+    local from=$1 to=$2 y=$((ROW1 - 15))
+    [[ -n $from ]] || return 1
+    xd mousemove "$from" "$y" mousedown 1
+    pause 0.3
+    xd mousemove "$to" "$y"
+    pause 0.3
+    xd mouseup 1
+    pause 0.5
+    edge=$(title_edge "$to" 9)
+    [[ -n $edge ]]
+}
 # A writer keeps a file open in the same drawer as the playing video.
 menu_during_write() (
     local before writer
@@ -35,7 +55,7 @@ menu_during_write() (
     trap 'wait "$writer"' EXIT
     sleep 0.3
     before=$(windows_now)
-    xd mousemove "$LIST_X" "$ROW1" click 3
+    xd mousemove "$LIST_X" "$movie" click 3
     for ((i = 0; i < 40; ++i)); do
         if [[ -n $(new_windows "$before") ]]; then
             xd key Escape
@@ -50,7 +70,64 @@ xd windowraise "$w" windowsize "$w" 930 645
 pause 1
 eval "$(window_shell "$w")"
 cx=$((X + 735)) cy=$((Y + 205))
-click_row "$ROW1"
+folder=$ROW1 movie=$ROW2 photo=$ROW3 pipe=$((ROW4 + ROW_STEP))
+unknown=$((pipe + ROW_STEP))
+# Include the header and scroll track, excluding the window border that
+# changes colour when the Environment editor takes focus.
+panel_hash() { screen_part $((X + 590)) $((Y + 82)) 308 500 | md5sum; }
+empty_panel_visible() { [[ $(panel_hash) == "$empty_panel" ]]; }
+# Look for the dark lettering of No preview in the otherwise empty centre.
+status_text() {
+    screen_part $(($1 - 65)) $(($2 - 30)) 130 60 | ppmtopgm 2>/dev/null |
+        pamdepth 255 2>/dev/null | tail -c 7800 | od -An -v -tu1 |
+        awk '{for(i=1;i<=NF;i++) if ($i < 160) ++n} END {exit !(n > 30)}'
+}
+empty_panel=$(panel_hash)
+column_end=$(title_edge $((X + 565)) 20)
+[[ -n $column_end ]] && status_text "$cx" $((Y + 345))
+step "Preview is already present with No preview before selection" $?
+click_row "$folder"
+pause 0.6
+empty_panel_visible
+step "a folder keeps the empty preview and has no section" $?
+click_row "$photo"
+expect_pixel "$cx" "$cy" green && [[ $(title_edge $((X + 565)) 20) == "$column_end" ]]
+step "only the image appears for a folder and an image" $?
+mixed=$(panel_hash)
+click_row "$folder"
+expect_pixel "$cx" "$cy" green && [[ $(panel_hash) == "$mixed" ]]
+step "deselecting the folder keeps the same preview and count" $?
+click_row "$pipe"
+pause 0.6
+[[ $(panel_hash) == "$mixed" ]]
+step "a named pipe adds no preview section" $?
+click_row "$photo"
+pause 0.6
+empty_panel_visible
+step "deselecting the last regular file restores the empty panel" $?
+click_row "$pipe"
+click_row "$unknown"
+wait_until "$(scaled 5)" status_text "$cx" "$cy"
+step "an unsupported file shows No preview in its section" $?
+# Keep deselection outside the double-click interval of the filetype sniffer.
+pause 0.6
+click_row "$unknown"
+click_row "$photo"
+expect_pixel "$cx" "$cy" green && shrink_access "$(title_edge $((X + 565)) 20)" $((X + 460))
+step "the last column shrinks with Preview open" $?
+toggle_preview && expect_pixel "$cx" "$cy" blank && [[ -n $edge && $(title_edge "$edge" 2) == "$edge" ]] &&
+    shrink_access "$edge" $((X + 420))
+step "Access keeps its width and can shrink again without Preview" $?
+if [[ -n $edge ]]; then
+    xd mousemove "$edge" $((ROW1 - 15)) click --repeat 2 --delay 100 1
+    pause 0.6
+    [[ -z $(title_edge $((X + 420)) 56) ]]
+    step "double-clicking the last separator restores automatic width" $?
+fi
+click_row "$photo"
+toggle_preview && wait_until "$(scaled 5)" empty_panel_visible
+step "Use restores the empty preview" $?
+click_row "$movie"
 r=1
 expect_pixel "$cx" "$cy" red && expect_pixel "$cx" "$cy" blue && r=0
 step "a selected MP4 with sound plays both colours in the lister" $r
@@ -69,13 +146,13 @@ if ((r == 0)); then
     step "resuming reaches the blue frame again" $?
     menu_during_write
     step "a file menu opens during playback and continuous writes" $?
-    click_row "$ROW2"
+    click_row "$photo"
     expect_pixel "$cx" $((Y + 575)) green && expect_pixel "$cx" "$cy" video
     step "the second selection has its own image below the video" $?
     xd mousemove "$cx" "$cy" click --repeat 6 5
     expect_pixel "$cx" $((Y + 300)) green
     step "the wheel over Preview scrolls the selected files" $?
-    click_row "$ROW1"
+    click_row "$movie"
     expect_pixel "$cx" "$cy" green
     step "deselecting the movie leaves only the image" $?
     toggle_preview && expect_pixel "$cx" "$cy" blank
@@ -91,17 +168,18 @@ if ((r == 0)); then
     xd mousemove $((X + 500)) "$cy" mouseup 1
     expect_pixel $((X + 537)) "$cy" green
     step "dragging the divider widens the preview" $?
-    click_row "$ROW2"
-    expect_pixel "$cx" "$cy" blank
-    step "deselecting the last entry removes Preview" $?
+    click_row "$photo"
+    expect_pixel "$cx" "$cy" blank && status_text $((X + 700)) $((Y + 345)) &&
+        [[ $(pixel $((X + 501)) "$cy") == b7bcc0 ]]
+    step "deselecting the last entry keeps the wider panel and divider" $?
 else
-    click_row "$ROW1"
+    click_row "$movie"
 fi
 xd windowsize "$w" "$original_width" "$original_height"
 pause 1
 if ((r == 0)); then
     eval "$(window_shell "$w")"
-    click_row "$ROW2"
+    click_row "$photo"
     cx=$((X + WIDTH - 90))
     movie_pixel "$cx" "$cy" blank
     step "a narrow lister keeps its columns" $?
@@ -111,6 +189,8 @@ if ((r == 0)); then
     xd mousemove $((X + WIDTH - 34)) $((Y + 84)) click 1
     expect_pixel "$cx" "$cy" blank
     step "the header button collapses the preview" $?
-    click_row "$ROW2"
+    shrink_access "$(title_edge $((X + WIDTH - 54)) 18)" $((X + WIDTH - 70))
+    step "the last separator stays accessible beside the collapsed preview" $?
+    click_row "$photo"
 fi
 finish preview

@@ -775,11 +775,37 @@ void lister_set_title(Lister *lister)
 	DOPUS_ATOMIC_AND(lister->flags, ~LISTERF_TITLE_DEFERRED);
 }
 
+// By default the last title fills the space left beside the other fields.
+// A manually sized column keeps its own edge even when it is last.
+static short title_length(DirBuffer *buffer, short item, short length)
+{
+	short next;
+	BOOL devices = buffer->more_flags & DWF_DEVICE_LIST;
+#ifdef DOPUS_AXRT
+	if (!devices && (buffer->buf_CustomWidthFlags & (1 << buffer->buf_ListFormat.display_pos[item])))
+		return length;
+#endif
+	for (next = item + 1; next < DISPLAY_LAST; next++)
+	{
+		short field = buffer->buf_ListFormat.display_pos[next];
+		if (field < 0 || field >= DISPLAY_LAST)
+		{
+			if (!devices)
+				break;
+			field = next;
+		}
+		if (buffer->buf_FieldWidth[field] > 0)
+			return length;
+	}
+	return -1;
+}
+
 // Show title
 void lister_show_title(Lister *lister, BOOL show)
 {
 	DirBuffer *buffer;
 	short item, start, end, len, x, num;
+	short right = lister->title_area.rect.MaxX;
 	struct RastPort *rp;
 
 	// Get buffer pointer
@@ -791,6 +817,8 @@ void lister_show_title(Lister *lister, BOOL show)
 
 #ifdef DOPUS_AXRT
 	// A collapsed preview shares the last few pixels of this header.
+	if (lister->preview_tab_left && lister->preview_tab_left <= right)
+		right = lister->preview_tab_left - 1;
 	DOPUS_ATOMIC_STORE(lister->preview_redraw, TRUE);
 #endif
 
@@ -857,7 +885,7 @@ void lister_show_title(Lister *lister, BOOL show)
 	// Go through items
 	for (item = 0, num = 0, start = 0; item < DISPLAY_LAST; item++)
 	{
-		short length, next, display_item, field_item;
+		short length, display_item, field_item;
 		BOOL visible = 0;
 		char *text = 0;
 
@@ -873,30 +901,7 @@ void lister_show_title(Lister *lister, BOOL show)
 		if (length < 1 && !(buffer->more_flags & DWF_DEVICE_LIST))
 			continue;
 
-		// Find the next valid item
-		for (next = item + 1; next < DISPLAY_LAST; next++)
-		{
-			short next_item;
-
-			next_item = buffer->buf_ListFormat.display_pos[next];
-			if (!(buffer->more_flags & DWF_DEVICE_LIST) && (next_item < 0 || next_item >= DISPLAY_LAST))
-				break;
-			if ((buffer->more_flags & DWF_DEVICE_LIST) && (next_item < 0 || next_item >= DISPLAY_LAST))
-				next_item = next;
-
-			// Use if field has something in it
-			if (buffer->buf_FieldWidth[next_item] > 0)
-				break;
-		}
-
-		// Get length to use (if last item, will fill lister)
-		len = (next >= DISPLAY_LAST || item == DISPLAY_LAST - 1) ? -1 : length;
-		if (!(buffer->more_flags & DWF_DEVICE_LIST) && next < DISPLAY_LAST)
-		{
-			short next_item = buffer->buf_ListFormat.display_pos[next];
-			if (next_item < 0 || next_item >= DISPLAY_LAST)
-				len = -1;
-		}
+		len = title_length(buffer, item, length);
 
 		// Get end position of this item
 		end = start + length - 1;
@@ -934,7 +939,7 @@ void lister_show_title(Lister *lister, BOOL show)
 		lister->title_boxes[num].tb_Width = length;
 
 		// Item to display?
-		if (text)
+		if (text && x <= right)
 		{
 			struct Rectangle rect;
 			short tlen, tx;
@@ -942,7 +947,7 @@ void lister_show_title(Lister *lister, BOOL show)
 
 			// Last item?
 			if (len == -1)
-				rect.MaxX = lister->title_area.rect.MaxX;
+				rect.MaxX = right;
 
 			// Otherwise
 			else
@@ -960,9 +965,9 @@ void lister_show_title(Lister *lister, BOOL show)
 			rect.MinY = lister->title_area.rect.MinY;
 			rect.MaxY = lister->title_area.rect.MaxY;
 
-			// Clip to left-edge
-			if (rect.MaxX > lister->title_area.rect.MaxX)
-				rect.MaxX = lister->title_area.rect.MaxX;
+			// Keep the separator inside the visible part of the header.
+			if (rect.MaxX > right)
+				rect.MaxX = right;
 
 			// Store position
 			lister->title_boxes[num].tb_Left = rect.MinX;
@@ -1062,7 +1067,7 @@ void lister_show_title(Lister *lister, BOOL show)
 	}
 
 	// Kludge for the end
-	if (show && x < lister->title_area.rect.MaxX)
+	if (show && x < right)
 	{
 		struct Rectangle rect;
 
@@ -1070,7 +1075,7 @@ void lister_show_title(Lister *lister, BOOL show)
 		rect.MinX = x;
 		rect.MinY = lister->title_area.rect.MinY;
 		rect.MaxY = lister->title_area.rect.MaxY;
-		rect.MaxX = lister->title_area.rect.MaxX;
+		rect.MaxX = right;
 
 		// Draw rectangle
 		do3dbox(rp, &rect, FALSE);
