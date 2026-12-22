@@ -211,9 +211,14 @@ static void show_sample(Canvas *c, const PreviewSection *s)
 	sample_lines(c, text, top + 5, bottom);
 }
 
+static int value_column(const Canvas *c)
+{
+	return c->x + c->panel->image_width / 3;
+}
+
 static int property(Canvas *c, int y, ULONG id, const char *value)
 {
-	int column = c->x + c->panel->image_width / 3;
+	int column = value_column(c);
 	label(c, c->x, y, column - 3, GetString(&locale, id), LABEL);
 	return label(c, column, y, c->end + 1, value && *value ? value : "-", INK);
 }
@@ -242,16 +247,37 @@ static void video_details(Canvas *c, const PreviewFrame *f, int y)
 	property(c, y + 3 * line, f->total_bitrate ? MSG_LINUX_TOTAL_RATE : MSG_LINUX_BITRATE, buf);
 }
 
-static int folder_details(Canvas *c, const PreviewFrame *f, int y)
+// Compare the formatted text: different byte totals may round to the same size.
+static void folder_value(Canvas *c, PreviewSection *s, int row, ULONG id, const char *value)
 {
-	int line = c->panel->line;
-	char buf[48];
+	ListerPreview *p = c->panel;
+	int y = preview_controls_y(p, s) + 8 + row * p->line;
+	char *previous = s->folder_values[row];
+	if (!value[0])
+		value = "-";
+	if (p->dirty)
+		property(c, y, id, value);
+	else
+	{
+		if (!strcmp(previous, value))
+			return;
+		int column = value_column(c);
+		fill(c, column, y, c->end, y + p->line - 1, PAPER);
+		label(c, column, y, c->end + 1, value, INK);
+	}
+	stccpy(previous, value, sizeof(s->folder_values[row]));
+}
+
+static void folder_details(Canvas *c, PreviewSection *s)
+{
+	const PreviewFrame *f = &s->frame;
+	char buf[sizeof(s->folder_values[0])];
 	UQUAD files = f->files, folders = f->folders;
 	const char *pending = f->complete ? "-" : "...";
 	ItoaU64(&files, buf, sizeof(buf), 0);
-	property(c, y, MSG_LINUX_PREVIEW_FILES, f->counted ? buf : pending);
+	folder_value(c, s, 0, MSG_LINUX_PREVIEW_FILES, f->counted ? buf : pending);
 	ItoaU64(&folders, buf, sizeof(buf), 0);
-	property(c, y + line, MSG_LINUX_PREVIEW_FOLDERS, f->counted ? buf : pending);
+	folder_value(c, s, 1, MSG_LINUX_PREVIEW_FOLDERS, f->counted ? buf : pending);
 	if (f->counted)
 	{
 		lister_size_units(f->bytes, buf, sizeof(buf));
@@ -264,8 +290,8 @@ static int folder_details(Canvas *c, const PreviewFrame *f, int y)
 			strcat(buf, ")");
 		}
 	}
-	property(c, y + 2 * line, MSG_LISTER_TITLE_SIZE, f->counted ? buf : pending);
-	return y + 3 * line;
+	folder_value(c, s, 2, MSG_LISTER_TITLE_SIZE, f->counted ? buf : pending);
+	folder_value(c, s, 3, MSG_LISTER_TITLE_PROTECT, f->access[0] ? f->access : s->access);
 }
 
 static int file_details(Canvas *c, const PreviewFrame *f, const PreviewEntry *e, int y)
@@ -296,8 +322,16 @@ static void details(Canvas *c, PreviewSection *s, const PreviewEntry *e)
 {
 	const PreviewFrame *f = &s->frame;
 	int line = c->panel->line, y = preview_controls_y(c->panel, s) + 8;
-	y = s->folder ? folder_details(c, f, y) : file_details(c, f, e, y);
-	property(c, y, MSG_LISTER_TITLE_PROTECT, f->access[0] ? f->access : e->access);
+	if (s->folder)
+	{
+		folder_details(c, s);
+		y += 3 * line;
+	}
+	else
+	{
+		y = file_details(c, f, e, y);
+		property(c, y, MSG_LISTER_TITLE_PROTECT, f->access[0] ? f->access : e->access);
+	}
 	s->path_y = y + line;
 	int n = property(c, s->path_y, MSG_PATH, e->path);
 	if (n && e->path[n])
@@ -322,6 +356,8 @@ static void draw_section(Canvas *c, PreviewSection *s)
 		else if (!s->frame.pixels)
 			show_sample(c, s);
 	}
+	else if (s->folder)
+		folder_details(c, s);
 	if (s->frame.pixels)
 		show_image(c, s);
 	if (s->frame.video && !s->frame.blocked)

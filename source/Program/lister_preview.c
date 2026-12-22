@@ -209,11 +209,14 @@ static void poll_section(ListerPreview *p, PreviewSection *s)
 	{
 		frame->complete = frame->blocked = TRUE;
 		frame->waiting = frame->playing = FALSE;
-		p->dirty = TRUE;
+		if (s->folder)
+			s->changed = TRUE;
+		else
+			p->dirty = TRUE;
 	}
 	else if (result > 0)
 	{
-		s->details = !known || !frame->pixels;
+		s->details = !s->folder && (!known || !frame->pixels);
 		if (frame->pixels)
 			e->resume_ms = frame->position_ms;
 		s->changed = TRUE;

@@ -6,6 +6,7 @@ W=$TEST_WORK/preview
 mkdir -p "$W/Folder/Nested"
 printf 'abc' > "$W/Folder/Top"
 printf 'more' > "$W/Folder/Nested/Inside"
+truncate -s 1M "$W/Folder/Nested/progress-"{1..32} || exit 1
 mkfifo "$W/Pipe.mp4" || exit 1
 ffmpeg -v error -nostdin -y -f lavfi -i 'color=red:size=320x180:rate=10:duration=1' \
     -f lavfi -i 'color=blue:size=320x180:rate=10:duration=1' -f lavfi -i 'sine=d=2' \
@@ -85,11 +86,38 @@ status_text() {
         pamdepth 255 2>/dev/null | tail -c 7800 | od -An -v -tu1 |
         awk '{for(i=1;i<=NF;i++) if ($i < 160) ++n} END {exit !(n > 30)}'
 }
+# Slow down metadata reads in the test copy of the helper. Once the counts
+# are visible, only the Size value should receive X11 drawing requests.
+folder_progress() (
+    local helper=$RUN_DIR/DOpus5/dopus-preview probe=$TEST_WORK/preview-remote.so
+    local damage=$TEST_WORK/preview-damage.txt steady=$TEST_WORK/preview-steady.txt
+    local -a gio_flags
+    read -r -a gio_flags <<< "$(pkg-config --cflags --libs gio-2.0)"
+    gcc -O2 -Wall -shared -fPIC "$(dirname "${BASH_SOURCE[0]}")/preview-remote.c" \
+        "${gio_flags[@]}" -o "$probe" || exit 1
+    [[ ! -e $helper.real ]] || exit 1
+    mv "$helper" "$helper.real" || exit 1
+    trap 'mv -f "$helper.real" "$helper"' EXIT
+    printf '#!/bin/bash\nexport LD_PRELOAD=%q\nexec %q "$@"\n' "$probe" "$helper.real" > "$helper" || exit 1
+    chmod +x "$helper" || exit 1
+    click_row "$folder"
+    expect_pixel "$cx" $((cy + 25)) folder || exit 1
+    sleep 0.8
+    "$DAMAGE_WATCH" "$w" 1.6 580 90 325 470 > "$damage" || exit 1
+    awk '$1 == "rect" { if ($2 < 680 || $3 < 328 || $3+$5 > 357) bad++; else size++ }
+         END {exit !(size && !bad)}' "$damage" || exit 1
+    # The remaining files now add one byte each. The displayed MB stay the same.
+    truncate -s 1 "$W/Folder/Nested"/progress-* || exit 1
+    sleep 0.7
+    "$DAMAGE_WATCH" "$w" 1.2 580 90 325 470 > "$steady" || exit 1
+    grep -qx 'damage 0' "$steady"
+)
 empty_panel=$(panel_hash)
 column_end=$(title_edge $((X + 565)) 20)
 [[ -n $column_end ]] && status_text "$cx" $((Y + 345))
 step "Preview is already present with No preview before selection" $?
-click_row "$folder"
+folder_progress
+step "folder size updates leave the icon, labels and unchanged values untouched" $?
 expect_pixel "$cx" $((cy + 25)) folder && wait_until "$(scaled 5)" status_text "$cx" $((Y + 335)) &&
     [[ $(title_edge $((X + 565)) 20) == "$column_end" ]]
 step "a folder shows its icon and details without moving the columns" $?

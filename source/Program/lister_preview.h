@@ -20,6 +20,7 @@ typedef struct PreviewSection
 	unsigned int index;
 	int top, width, changed, requested, details, path_y, folder;
 	char access[16];
+	char folder_values[4][48];	// Last displayed file count, folder count, size and access
 	char path[];
 } PreviewSection;
 

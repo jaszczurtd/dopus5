@@ -12,6 +12,9 @@ int fstatat(int dir, const char *path, struct stat *st, int flags)
 	int (*next)(int, const char *, struct stat *, int) = dlsym(RTLD_NEXT, "fstatat");
 	if (!strcmp(path, "stalled") && getpriority(PRIO_PROCESS, 0) >= 10)
 		sleep(12);
+	/* Let the GUI observe several size updates with fixed entry counts. */
+	if (!strncmp(path, "progress-", 9))
+		usleep(350000);
 	return next(dir, path, st, flags);
 }
 
