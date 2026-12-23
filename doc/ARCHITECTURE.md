@@ -96,6 +96,7 @@ on these changes:
 | Icons | `Program/linux_mime.c`, `Program/linux_mime_host.c`, `Program/lister_show.c` | images of the icon theme by MIME type, thumbnails, drive and assign icons |
 | Listers | `Program/lister_proc.c`, `Program/function_readdir.c`, `Program/lister_menus.c`, `Library/popup_menus.c` | rereads after Linux changes, a deleted directory, the path field menu, pop-up menus inside the work area |
 | Launching | `Program/linux_launch.c`, `Program/linux_launch_host.c`, `Program/file_openwith.c`, `Program/linux_apps_host.c` | Linux programs, Wine, `xdg-open`, Open With, the `Linux` command and shell lines from AmigaDOS instructions |
+| Priority | `axrt/run-dopus.sh`, `Library/linux_host_env.c`, `Program/linux_launch_host.c` | `run-dopus` puts DOpus in a systemd user scope with the highest CPU weight: its own scope from the desktop menu, otherwise a new one. Threads and helpers stay there. Programs DOpus starts for the user get their own scopes with the default weight |
 | Drag and drop, clipboard | `Program/linux_xdnd.c`, `Program/linux_xdnd_host.c` | XDND with X11 programs on a connection of its own; libX11 loaded at run time |
 | Session | `Program/linux_session.c`, `Program/linux_session_host.c` | quit signals through a pipe, ASL requesters aborted at quit, mount table watching |
 | Environment | `Program/environment.c`, `Modules/configopus/config_environment*.c`, `Modules/configopus/string_data.c` | first-start defaults on Linux, the Terminal page, options without a meaning on Linux removed |
@@ -122,6 +123,10 @@ and `guide2html.py` turns the AmigaGuide manual into HTML for the help.
   or its close gadget works.
 - No test runs ARexx scripts. xadopus uses the internal message
   interface of DOpus and needs no RexxMast.
+- The CPU weight of DOpus counts only among the cgroups of the user. Without
+  root, it does not reach virtual machines or system services. Disk access
+  gets no priority, because systemd does not delegate the io controller to
+  users by default.
 - AxRT commands started by double-click or from Execute Command run as
   Workbench programs. An ELF file that is neither an AxRT program (with the
   start-up entry) nor a Linux program, such as a shared library, does not

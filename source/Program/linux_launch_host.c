@@ -232,19 +232,60 @@ int launchhost_has_program(const char *name)
 
 /************************************ Starting ************************************/
 
-/* launchhost_spawn() with vars set in the environment of the program; with
-   wait, returns when the program has ended */
-static int spawn_env(const char *dir, char *const argv[], char *const vars[], int wait, int *exit_ok)
+/* 0 when there is the program posix_spawnp() starts by name in dir, else an
+   errno: a program of the user found missing before the programs that go in
+   front of it (hostenv_user_argv()) start */
+static int program_error(const char *dir, const char *name)
+{
+	char file[PATH_MAX];
+
+	if (!strchr(name, '/'))
+		return launchhost_has_program(name) ? 0 : ENOENT;
+	if (name[0] != '/' && dir && *dir)
+	{
+		if (snprintf(file, sizeof(file), "%s/%s", dir, name) >= (int)sizeof(file))
+			return ENAMETOOLONG;
+		name = file;
+	}
+	return access(name, X_OK) == 0 ? 0 : errno;
+}
+
+/* The command line and environment of a program: for the user (user), as
+   the session would run it; for a helper, as DOpus runs. 0 or an errno */
+static int command_for(const char *dir, char *const argv[], char *const vars[], int user, char ***run, char ***env)
+{
+	int err;
+
+	*run = (char **)argv;
+	*env = 0;
+	if (!user)
+		return (*env = hostenv_with(vars)) ? 0 : ENOMEM;
+	if (!(*run = hostenv_user_argv(argv)))
+		return ENOMEM;
+	if (*run != argv && (err = program_error(dir, argv[0])))
+		return err;
+	return (*env = hostenv_user_env(vars)) ? 0 : ENOMEM;
+}
+
+/* launchhost_spawn() with vars set in the environment of the program, for
+   the user or for DOpus (user 0: a helper); with wait, returns when the
+   program has ended */
+static int spawn_env(const char *dir, char *const argv[], char *const vars[], int user, int wait, int *exit_ok)
 {
 	posix_spawn_file_actions_t fa;
 	posix_spawnattr_t attr;
 	sigset_t none, all;
-	char **env;
+	char **run, **env;
 	pid_t pid;
 	int err;
 
-	if (!(env = hostenv_with(vars)))
-		return ENOMEM;
+	if ((err = command_for(dir, argv, vars, user, &run, &env)))
+	{
+		if (run != argv)
+			free(run);
+		hostenv_free(env);
+		return err;
+	}
 
 	// A DOpus task may block signals; the program starts with none blocked,
 	// default handlers and in its own session, so it outlives DOpus
@@ -264,10 +305,12 @@ static int spawn_env(const char *dir, char *const argv[], char *const vars[], in
 	if (dir && *dir)
 		posix_spawn_file_actions_addchdir_np(&fa, dir);
 
-	err = posix_spawnp(&pid, argv[0], &fa, &attr, argv, env);
+	err = posix_spawnp(&pid, run[0], &fa, &attr, run, env);
 
 	posix_spawn_file_actions_destroy(&fa);
 	posix_spawnattr_destroy(&attr);
+	if (run != argv)
+		free(run);
 	hostenv_free(env);
 	if (err)
 		return err;
@@ -293,7 +336,7 @@ static int spawn_env(const char *dir, char *const argv[], char *const vars[], in
 int launchhost_spawn_wait(const char *dir, char *const argv[], int *exit_ok)
 {
 	*exit_ok = 0;
-	return spawn_env(dir, argv, 0, 1, exit_ok);
+	return spawn_env(dir, argv, 0, 1, 1, exit_ok);
 }
 
 int launchhost_missing(int err)
@@ -303,7 +346,12 @@ int launchhost_missing(int err)
 
 int launchhost_spawn(const char *dir, char *const argv[])
 {
-	return spawn_env(dir, argv, 0, 0, 0);
+	return spawn_env(dir, argv, 0, 1, 0, 0);
+}
+
+int launchhost_spawn_helper(const char *dir, char *const argv[])
+{
+	return spawn_env(dir, argv, 0, 0, 0, 0);
 }
 
 /************************************ Shell and terminal ************************************/
@@ -391,7 +439,7 @@ int launchhost_shell(const char *dir, const char *command, char *const args[], c
 
 	if (!(argv = with_args(head, 4, args)))
 		return ENOMEM;
-	err = spawn_env(start_dir(dir), argv, vars, 0, 0);
+	err = spawn_env(start_dir(dir), argv, vars, 1, 0, 0);
 	free(argv);
 	return err;
 }
@@ -462,7 +510,7 @@ static int terminal_run(const char *program,
 		err = ENOMEM;
 	else
 	{
-		err = spawn_env(start_dir(dir), argv, vars, wait, 0);
+		err = spawn_env(start_dir(dir), argv, vars, 1, wait, 0);
 		free(argv);
 	}
 	free(copy);
@@ -492,7 +540,7 @@ int launchhost_script(const char *program,
 	int err;
 
 	if (!terminal)
-		return spawn_env(0, argv, vars, wait, 0);
+		return spawn_env(0, argv, vars, 1, wait, 0);
 
 	// "/bin/sh '<script>'" for the terminal's shell, the name quoted
 	for (p = script; *p; p++)

@@ -30,6 +30,7 @@ modify it under the terms of the AROS Public License version 1.1.
 #include <stdlib.h>
 #include <string.h>
 #include "linux_dialog_update.h"
+#include "linux_host_env.h"
 #include "linux_update_host.h"
 
 #define RELEASES_URL "https://api.github.com/repos/jaszczurtd/dopus5/releases?per_page=30"
@@ -114,22 +115,30 @@ static void state_write(const struct UpdateState *state)
 static void open_page(const char *page)
 {
 	char *argv[] = {"xdg-open", (char *)page, NULL};
+	char **run = NULL, **env = NULL;
 	GError *error = NULL;
 
-	// Its own input and output: not those of the helper, which belong to DOpus
-	if (updatehost_page_ok(page) &&
-		!g_spawn_async(NULL,
-					   argv,
-					   NULL,
-					   G_SPAWN_SEARCH_PATH | G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDERR_TO_DEV_NULL,
-					   NULL,
-					   NULL,
-					   NULL,
-					   &error))
+	if (!updatehost_page_ok(page))
+		return;
+	// The browser runs as the session would run it (linux_host_env.h), with
+	// input and output of its own: not those of the helper, which belong to DOpus
+	if (!(run = hostenv_user_argv(argv)) || !(env = hostenv_user_env(NULL)))
+		g_printerr("dopus-dialog: xdg-open: out of memory\n");
+	else if (!g_spawn_async(NULL,
+							run,
+							env,
+							G_SPAWN_SEARCH_PATH | G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDERR_TO_DEV_NULL,
+							NULL,
+							NULL,
+							NULL,
+							&error))
 	{
 		g_printerr("dopus-dialog: xdg-open: %s\n", error->message);
 		g_error_free(error);
 	}
+	if (run != argv)
+		free(run);
+	hostenv_free(env);
 }
 
 static void close_bubble(void)

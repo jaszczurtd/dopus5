@@ -174,6 +174,32 @@ if [[ -f $bundle/installed ]]; then
 fi
 cd "$bundle"
 
+# DOpus runs above the rest of the session, so that work in the background
+# does not slow it down: in a scope of the user's systemd with the highest
+# CPU weight. A scope that holds only run-dopus (a start from the menu) gets
+# the weight; else DirectoryOpus starts in a scope of its own (systemd-run
+# keeps the process, its files and environment). Its threads and helpers
+# stay there, while the programs it starts for the user get a scope of their
+# own with the usual weight (DOPUS_LAUNCH_SCOPE; Library/linux_host_env.h).
+# Without the user's systemd, DOpus runs where it was started
+unset DOPUS_LAUNCH_SCOPE
+scope=()
+cgroup=$(sed -n 's/^0:://p' /proc/self/cgroup 2> /dev/null) || cgroup=
+if [[ -n $cgroup ]] && command -v systemd-run > /dev/null; then
+    unit=${cgroup##*/}
+    procs=()
+    if [[ $cgroup == */user@"$EUID".service/* && $unit == *.scope && -r /sys/fs/cgroup$cgroup/cgroup.procs ]]; then
+        mapfile -t procs < "/sys/fs/cgroup$cgroup/cgroup.procs" || procs=()
+    fi
+    if ((${#procs[@]} == 1)) && [[ ${procs[0]} == "$$" ]] &&
+        systemctl --user set-property --runtime -- "$unit" CPUWeight=10000 &> /dev/null; then
+        export DOPUS_LAUNCH_SCOPE=1
+    elif systemd-run --user --scope --quiet --collect -- true &> /dev/null; then
+        scope=(systemd-run --user --scope --quiet --collect --description="Linux Opus" -p CPUWeight=10000 --)
+        export DOPUS_LAUNCH_SCOPE=1
+    fi
+fi
+
 # Seed the shared Environment once, from the bundle the user launches first.
 unset DOPUS_ENVIRONMENT_DIR
 env_file=
@@ -258,6 +284,6 @@ fi
 # so that logging out ends it with SIGTERM before the X server goes away
 if [[ -n ${DESKTOP_AUTOSTART_ID:-} && -f session-client.py ]] &&
     python3 -c 'import gi; gi.require_version("Gio", "2.0")' 2> /dev/null; then
-    exec python3 session-client.py "${cmd[@]}" "$@"
+    exec ${scope[@]+"${scope[@]}"} python3 session-client.py "${cmd[@]}" "$@"
 fi
-exec "${cmd[@]}" "$@"
+exec ${scope[@]+"${scope[@]}"} "${cmd[@]}" "$@"

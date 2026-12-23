@@ -891,7 +891,7 @@ DOPUS_FUNC(function_checksum)
 			argv[1] = "--checksum";
 			for (i = 0; i < count; i++)
 				argv[i + 2] = files[i];
-			err = launchhost_spawn(dir, argv);
+			err = launchhost_spawn_helper(dir, argv);
 			FreeVec(argv);
 		}
 		linux_free_args(files);

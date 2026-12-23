@@ -27,8 +27,15 @@ int launchhost_has_program(const char *name);
 /* Starts argv[0] (searched in PATH) in directory dir, in its own session,
    with stdin from /dev/null and the environment of hostenv_environ()
    (Library/linux_host_env.h);
-   nothing waits for it. Returns 0, or the errno of the failed start. */
+   nothing waits for it. Returns 0, or the errno of the failed start. The
+   program is the user's: it runs with the priority and cgroup the session
+   would give it (hostenv_user_argv()), as do the programs of the starts
+   below. */
 int launchhost_spawn(const char *dir, char *const argv[]);
+
+/* As launchhost_spawn() for a helper of DOpus (dopus-dialog), which keeps
+   the priority and cgroup of DOpus */
+int launchhost_spawn_helper(const char *dir, char *const argv[]);
 
 /* As launchhost_spawn(), waiting for completion. exit_ok is set to 1
    only if the child exits with status zero. */

@@ -1326,6 +1326,13 @@ if want gui; then
         grep '^FAIL' "$logs/update.log"
         record "gui: the check for a new version: its bubble, the ETag and the option of Environment" $status
     fi
+    # the scope and CPU weight of DOpus as run-dopus starts it; starts DOpus itself
+    if [[ -z $gui_tests || ,$gui_tests, == *,priority,* ]]; then
+        bash "$tests/gui-priority.sh" "$run" > "$logs/priority.log" 2>&1
+        status=$?
+        grep '^FAIL\|^SKIP' "$logs/priority.log"
+        record "gui: DOpus and its helpers in a scope with the highest CPU weight, programs of the user in their own (run-dopus)" $status
+    fi
     # the frame of the window manager: needs the window manager
     [[ -n $wm ]] && frames_host
     # a colour of a file from before the start (Set Colour), which

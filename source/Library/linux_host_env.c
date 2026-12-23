@@ -31,6 +31,8 @@ extern char **environ;
 
 #define HOST_PREFIX "DOPUS_HOST_"
 #define HOST_PREFIX_LEN (sizeof(HOST_PREFIX) - 1)
+#define LAUNCH_PREFIX "DOPUS_LAUNCH_"
+#define LAUNCH_PREFIX_LEN (sizeof(LAUNCH_PREFIX) - 1)
 
 /********************************** Environment ***********************************/
 
@@ -57,6 +59,8 @@ static int env_dropped(const char *entry)
 #ifdef CHILD_DROPS_PRELOAD
 	if (env_is(entry, "LD_PRELOAD", 10))
 		return 1;
+#else
+	(void)entry;
 #endif
 	return 0;
 }
@@ -179,4 +183,40 @@ char **hostenv_with(char *const vars[])
 			return 0;
 		}
 	return out;
+}
+
+/****************************** Programs of the user ******************************/
+
+char **hostenv_user_argv(char *const argv[])
+{
+	static char *const scope[] = {"systemd-run", "--user", "--scope", "--quiet", "--collect", "--"};
+	enum { SCOPE_ARGS = sizeof(scope) / sizeof(scope[0]) };
+	const char *own = getenv(LAUNCH_PREFIX "SCOPE");
+	size_t count = 0;
+	char **out;
+
+	if (!own || strcmp(own, "1"))
+		return (char **)argv;
+	while (argv[count])
+		count++;
+	if (!(out = malloc(sizeof(char *) * (SCOPE_ARGS + count + 1))))
+		return 0;
+	memcpy(out, scope, sizeof(scope));
+	memcpy(out + SCOPE_ARGS, argv, sizeof(char *) * (count + 1));
+	return out;
+}
+
+char **hostenv_user_env(char *const vars[])
+{
+	char **env, **e, **kept;
+
+	if (!(env = hostenv_with(vars)))
+		return 0;
+	for (e = kept = env; *e; e++)
+		if (!strncmp(*e, LAUNCH_PREFIX, LAUNCH_PREFIX_LEN))
+			free(*e);
+		else
+			*kept++ = *e;
+	*kept = 0;
+	return env;
 }

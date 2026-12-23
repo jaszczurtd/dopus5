@@ -129,6 +129,7 @@ and add the test that precedes the one you check.
 | `lister-session` | open listers come back after a restart (runs on its own) |
 | `scrollbars` | scroll bars of a GTK theme in the lister borders (starts through `run-dopus`) |
 | `update` | the check for a new version against a fake GitHub: the request, one bubble per release closed after 30 s, a click opening the release page, the ETag and 304 after a restart, an hour between checks, the Environment option (starts DOpus itself) |
+| `priority` | DOpus, its threads and helpers in a scope of the user's systemd with the highest CPU weight, from a shared cgroup and from a scope of its own; a program of the user in a scope of its own (starts through `run-dopus`; skipped without the user's systemd) |
 | `scenario` | a second lister, copy with dates, delete (also of names with `:`), makedir, tar and LHA extraction, archives with a password, the type-ahead field |
 | `replace` | the replace requester and its keys, Keep Both, Replace If Newer, Pause and Resume in the progress window |
 | `dialog` | requesters as GTK dialogs over their lister |

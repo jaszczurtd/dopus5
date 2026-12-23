@@ -8,8 +8,11 @@
    Started programs get
    the session's values of the variables that run-dopus changes back from the
    DOPUS_HOST_ variables, and run in the given directory without the file
-   descriptors of DOpus. Prints
+   descriptors of DOpus. With DOPUS_LAUNCH_SCOPE, programs of the user start
+   in a scope of the user's systemd of their own, helpers in the cgroup of
+   DOpus (skipped without that systemd). Prints
    "result: PASS" when every check passes. */
+#define _GNU_SOURCE /* memrchr */
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -59,6 +62,131 @@ static int env_has_prefix(char **env, const char *prefix)
 		if (!strncmp(*env, prefix, strlen(prefix)))
 			return 1;
 	return 0;
+}
+
+/* Reads the file into buf (empty when missing), waiting up to 5 s for it */
+static void read_when_there(const char *path, char *buf, size_t size)
+{
+	FILE *f;
+	size_t n = 0;
+	int i;
+
+	for (i = 0; i < 100 && access(path, F_OK) != 0; i++)
+		usleep(50000);
+	if ((f = fopen(path, "r")))
+	{
+		n = fread(buf, 1, size - 1, f);
+		fclose(f);
+	}
+	buf[n] = 0;
+}
+
+/* Runs report (a shell command writing <dir>/report) as a program of the
+   user (user) or a helper and reads its lines into buf */
+static int run_report(const char *dir, const char *report, int user, char *buf, size_t size)
+{
+	char *sh[] = {"sh", "-c", (char *)report, 0};
+	char path[4096];
+	int err;
+
+	snprintf(path, sizeof(path), "%s/report", dir);
+	unlink(path);
+	buf[0] = 0;
+	if ((err = user ? launchhost_spawn(dir, sh) : launchhost_spawn_helper(dir, sh)) == 0)
+		read_when_there(path, buf, size);
+	return err;
+}
+
+/* Are the lists the same (want ending with 0)? */
+static int same_list(char **got, char *const want[])
+{
+	int i;
+
+	if (!got)
+		return 0;
+	for (i = 0; want[i]; i++)
+		if (!got[i] || strcmp(got[i], want[i]))
+			return 0;
+	return !got[i];
+}
+
+/* The command line and environment of a program of the user, without and
+   with DOPUS_LAUNCH_SCOPE */
+static void check_user_command(void)
+{
+	char *argv[] = {"dopus-test", "arg", 0};
+	char *scoped[] = {"systemd-run", "--user", "--scope", "--quiet", "--collect", "--", "dopus-test", "arg", 0};
+	char **run, **env;
+
+	unsetenv("DOPUS_LAUNCH_SCOPE");
+	check(hostenv_user_argv(argv) == argv, "without a scope of DOpus a program of the user runs as it is");
+	setenv("DOPUS_LAUNCH_SCOPE", "1", 1);
+	run = hostenv_user_argv(argv);
+	check(run != argv && same_list(run, scoped), "a program of the user starts through systemd-run --user --scope");
+	if (run != argv)
+		free(run);
+	env = hostenv_user_env(0);
+	check(env && !env_has_prefix(env, "DOPUS_LAUNCH_") && env_count(env, "KEEP_ME=kept") == 1,
+		  "a program of the user gets no DOPUS_LAUNCH_ variables");
+	hostenv_free(env);
+	unsetenv("DOPUS_LAUNCH_SCOPE");
+}
+
+/* Is report ("<cgroup>\n<DOPUS_LAUNCH_SCOPE>\n<directory>\n") that of a
+   program in a scope of systemd-run (run-<id>.scope) other than mine
+   ("<cgroup>\n"), in dir, without DOPUS_LAUNCH_SCOPE? */
+static int in_own_scope(const char *report, const char *mine, const char *dir)
+{
+	size_t len = strcspn(report, "\n");
+	const char *name = memrchr(report, '/', len);
+	char rest[4096];
+
+	snprintf(rest, sizeof(rest), "\nnone\n%s\n", dir);
+	if (!name || strncmp(name, "/run-", 5) || len < 6 || strncmp(report + len - 6, ".scope", 6))
+		return 0;
+	return (len + 1 != strlen(mine) || strncmp(report, mine, len)) && !strcmp(report + len, rest);
+}
+
+/* Programs of the user in a scope of their own, helpers in the cgroup of
+   DOpus (DOPUS_LAUNCH_SCOPE from run-dopus) */
+static void check_user_scope(const char *dir)
+{
+	static const char report[] =
+		"{ sed -n 's/^0:://p' /proc/self/cgroup; echo \"${DOPUS_LAUNCH_SCOPE-none}\"; pwd; } > report.tmp && "
+		"mv report.tmp report";
+	char *probe[] = {"systemd-run", "--user", "--scope", "--quiet", "--collect", "--", "true", 0};
+	char *success[] = {"/bin/sh", "-c", "exit 0", 0};
+	char *failure[] = {"/bin/sh", "-c", "exit 7", 0};
+	char *missing[] = {"dopus-no-such-program", 0};
+	char *relative[] = {"./dopus-no-such-program", 0};
+	char mine[4096], line[4096], want[4096];
+	int exit_ok = 0;
+
+	check_user_command();
+	if (launchhost_spawn_wait(0, probe, &exit_ok) != 0 || !exit_ok)
+	{
+		printf("SKIP no systemd of the user: programs in scopes of their own\n");
+		return;
+	}
+	setenv("DOPUS_LAUNCH_SCOPE", "1", 1);
+	run_report(dir, "sed -n 's/^0:://p' /proc/self/cgroup > report.tmp && mv report.tmp report", 0, mine, sizeof(mine));
+	check(mine[0] == '/', "cgroup of the test");
+
+	check(run_report(dir, report, 1, line, sizeof(line)) == 0, "program of the user starts in a scope");
+	check(in_own_scope(line, mine, dir),
+		  "a program of the user runs in a scope of its own, in its directory, without DOPUS_LAUNCH_SCOPE");
+	check(run_report(dir, report, 0, line, sizeof(line)) == 0, "helper starts");
+	snprintf(want, sizeof(want), "%s1\n%s\n", mine, dir);
+	check(!strcmp(line, want), "a helper stays in the cgroup of DOpus with DOPUS_LAUNCH_SCOPE");
+
+	check(launchhost_spawn_wait(0, success, &exit_ok) == 0 && exit_ok,
+		  "wait through the scope reports a successful child");
+	check(launchhost_spawn_wait(0, failure, &exit_ok) == 0 && !exit_ok,
+		  "wait through the scope reports a failed child");
+	check(launchhost_spawn(dir, missing) == ENOENT, "a missing program in PATH reports ENOENT through the scope");
+	check(launchhost_spawn(dir, relative) == ENOENT,
+		  "a missing program in the directory reports ENOENT through the scope");
+	unsetenv("DOPUS_LAUNCH_SCOPE");
 }
 
 static void check_long_names(const char *dir)
@@ -244,7 +372,6 @@ int main(int argc, char **argv)
 {
 	char path[4096], out[4096], line[4096];
 	char **env;
-	int i;
 
 	if (argc != 4)
 	{
@@ -310,7 +437,6 @@ int main(int argc, char **argv)
 		char cmd[256];
 		char *sh[] = {"sh", "-c", cmd, 0};
 		char *missing[] = {"dopus-no-such-program", 0};
-		FILE *f;
 		int fd;
 
 		snprintf(out, sizeof(out), "%s/held", argv[3]);
@@ -322,21 +448,14 @@ int main(int argc, char **argv)
 		snprintf(out, sizeof(out), "%s/started", argv[3]);
 		unlink(out);
 		check(fd >= 3 && launchhost_spawn(argv[3], sh) == 0, "program starts");
-		for (i = 0; i < 100 && access(out, F_OK) != 0; i++)
-			usleep(50000);
-		line[0] = 0;
-		if ((f = fopen(out, "r")))
-		{
-			size_t n = fread(line, 1, sizeof(line) - 1, f);
-			line[n] = 0;
-			fclose(f);
-		}
+		read_when_there(out, line, sizeof(line));
 		snprintf(path, sizeof(path), "%s\npl_PL.UTF-8\nclosed\n", argv[3]);
 		check(!strcmp(line, path), "program runs in the directory with the session's LC_ALL, no DOpus file open");
 		if (fd >= 0)
 			close(fd);
 		check(launchhost_spawn(argv[3], missing) == ENOENT, "missing program reports ENOENT");
 	}
+	check_user_scope(argv[3]);
 
 	printf("result: %s\n", failed ? "FAIL" : "PASS");
 	return failed != 0;

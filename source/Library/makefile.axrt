@@ -31,14 +31,14 @@ $(HELPER) : linux_dialog_helper.c linux_dialog_viewer.c linux_dialog_viewer.h li
             linux_dialog_checksum.c linux_dialog_checksum.h linux_checksum_host.c linux_checksum_host.h \
             linux_dialog_remote.c linux_dialog_remote.h linux_remote_host.c linux_remote_host.h linux_dialog_rate.c linux_dialog_rate.h \
             linux_autostart_host.c linux_autostart_host.h \
-            linux_dialog_update.c linux_dialog_update.h linux_update_host.c linux_update_host.h \
+            linux_dialog_update.c linux_dialog_update.h linux_update_host.c linux_update_host.h linux_host_env.c linux_host_env.h \
             $(X11_KEYMAP)/x11_keytable_default.c $(X11_KEYMAP)/x11_keytable-en_gb.c $(X11_KEYMAP)/x11_keytable.h \
             $(RAW_KEYS)/abstractkeycodes.h
 	@mkdir -p $(DESTDIR)
 	@echo ">>>>>Compiling $<"
 	@gcc -O2 -g -Wall -Wextra -I$(X11_KEYMAP) -I$(RAW_KEYS) -o $@ $< linux_dialog_key.c linux_dialog_viewer.c linux_dialog_panel.c linux_dialog_console.c linux_font_writer.c linux_scrollbar_theme.c linux_dialog_tray.c linux_dialog_pie.c linux_dialog_udisks.c \
 		linux_dialog_ilbm.c linux_dialog_icon.c linux_dialog_tooltypes.c \
-		linux_dialog_update.c linux_update_host.c linux_dialog_checksum.c linux_checksum_host.c \
+		linux_dialog_update.c linux_update_host.c linux_host_env.c linux_dialog_checksum.c linux_checksum_host.c \
 		linux_dialog_remote.c linux_remote_host.c linux_autostart_host.c linux_dialog_rate.c \
 		$$(pkg-config --cflags --libs gtk+-3.0 x11 xext fontconfig libsoup-3.0 json-glib-1.0) -lm
 
