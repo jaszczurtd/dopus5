@@ -76,14 +76,9 @@ static short string_paste_text(char *text, short capacity, ULONG flags, ULONG co
 			text[size] = ch - 'a' + 'A';
 	}
 
-	// The clipboard cut a longer UTF-8 text to the field: keep whole characters
-	if (size > 0 && size == clip.result && clip.result >= capacity - 1 && UTF8Valid(text, UTF8Previous(text, size)))
-	{
-		ULONG last = UTF8Previous(text, size);
-
-		if (!UTF8Sequence(text + last, size - last))
-			size = last;
-	}
+	// The clipboard cut a longer text to the field: keep whole characters
+	if (size == clip.result && clip.result >= capacity - 1)
+		size = UTF8Cut(text, size);
 	return size;
 }
 
@@ -297,7 +292,6 @@ static void string_draw_selection(StringData *data, struct Gadget *gadget, struc
 	struct RastPort *rp = render->gpr_RPort;
 	struct DrawInfo *draw = gi->gi_DrInfo;
 	UWORD flags = DOPUS_ATOMIC_LOAD(gadget->Flags);
-	UWORD rp_flags = rp->Flags;
 	const char *text = info->Buffer + info->DispPos;
 	short start, end, left, top, width, height;
 
@@ -317,8 +311,6 @@ static void string_draw_selection(StringData *data, struct Gadget *gadget, struc
 	width = gadget->Width + ((flags & GFLG_RELWIDTH) ? gi->gi_Domain.Width : 0);
 	height = gadget->Height + ((flags & GFLG_RELHEIGHT) ? gi->gi_Domain.Height : 0);
 	SetFont(rp, info->Extension->Font ? info->Extension->Font : draw->dri_Font);
-	if ((info->Extension->InitialModes & SGM_UTF8) && UTF8Multibyte(info->Buffer, info->NumChars))
-		rp->Flags |= RPF_UTF8;
 
 	if (gadget->Activation & (GACT_STRINGCENTER | GACT_STRINGRIGHT))
 	{
@@ -333,7 +325,6 @@ static void string_draw_selection(StringData *data, struct Gadget *gadget, struc
 	SetABPenDrMd(rp, draw->dri_Pens[FILLTEXTPEN], draw->dri_Pens[FILLPEN], JAM2);
 	Move(rp, left, top);
 	Text(rp, info->Buffer + start, end - start);
-	rp->Flags = rp_flags;
 }
 #endif
 

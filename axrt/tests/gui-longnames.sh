@@ -10,7 +10,9 @@
 # a double-click hands the whole path to xdg-open; an in-place edit renames
 # a long file; Delete PERMANENT deletes one. Edits of UTF-8 names and of a
 # UTF-8 path in the path field keep whole characters, also after a click
-# into the field and a paste cut to its size.
+# into the field and a paste cut to its size. With the pl layout of X,
+# AltGr+a types "ą" in both, names sort with the case of "ą" folded, and
+# Copy Path gives UTF-8 to a clipboard that offers no Latin-1.
 # Each long entry takes three rows of the lister (gui-wrap.sh).
 # shellcheck source=lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
@@ -261,4 +263,69 @@ step "Ctrl+V of more than the path field takes keeps whole characters" $r \
 
 # Removing the displayed directory earlier can reset the path during paste.
 rm -rf "$C8"
+
+# The pl layout of X, from which AxRT builds its keymap: AltGr+a types "ą"
+# in an in-place edit and in the path field. Names sort with the case of
+# letters beyond ASCII folded ("ąa" before "Ąb"; before, the bytes of "Ą"
+# came first), the title of the lister and Copy Path carry UTF-8, and the
+# clipboard offers UTF8_STRING without STRING (Latin-1). The display has its
+# own layout again afterwards. An X server that does not take the layout
+# skips the AltGr steps, and a double-click opens the drawer ą instead
+K=$TEST_WORK/utf8-pl
+a_ogonek=$'\xc4\x85'
+rm -rf "$K"; mkdir -p "$K/sort" "$K/$a_ogonek"
+echo 1 > "$K/sort/b"; echo 2 > "$K/sort/${a_ogonek}a"; echo 3 > "$K/sort/"$'\xc4\x84'b
+layout=$(setxkbmap -query | awk '$1 == "layout:" { print $2 }')
+setxkbmap -layout pl
+keys=; pl_layout && keys=yes
+r=1; goto_dir left "$K/sort" && r=0
+step "the lister shows the drawer of names with ą and Ą" $r
+wait_screen "$(scaled 20)" 2
+order=$(for y in "$ROW1" "$ROW2" "$ROW3"; do printf '%s ' "$(printed_entry "$LIST_X" "$y")"; done)
+r=1; [[ $order == "b ${a_ogonek}a "$'\xc4\x84'"b " ]] && r=0
+step "names sort with the case of ą and Ą folded" $r "($order)"
+click "$BUTTON_NONE"; pause 0.5
+if [[ $keys ]]; then
+    activate_lister left
+    xd mousemove "$LIST_X" "$ROW1" click 2; pause 1
+    xd key shift+Right ISO_Level3_Shift+a Return; pause 2
+    r=1; [[ -f $K/sort/b$a_ogonek ]] && r=0
+    step "AltGr+a of the pl layout types ą in an in-place edit" $r "($(names_hex "$K/sort"))"
+    dismiss; wait_screen "$(scaled 10)" 1
+    read -r -a geo <<< "$(lister_window left)" || true
+    r=1
+    if [[ ${#geo[@]} == 5 ]]; then
+        xd mousemove $((geo[1] + 196)) $((geo[2] + geo[4] - 35)) click 1; pause 0.4
+        if guard; then
+            xd key ctrl+x; xd type --delay 40 "$(aros_path "$K")/"; xd key ISO_Level3_Shift+a Return
+            wait_until "$(scaled 10)" showing left "$a_ogonek" && r=0
+        fi
+    fi
+    step "AltGr+a types ą in the path field, and the lister title shows it" $r "($(lister_title left))"
+else
+    echo "SKIP AltGr+a in an in-place edit and in the path field: the X server did not take the pl layout"
+    # the drawers sort and ą, in this order
+    r=1
+    if goto_dir left "$K"; then
+        wait_screen "$(scaled 20)" 2
+        xd mousemove "$LIST_X" "$ROW2" click --repeat 2 --delay 120 1
+        wait_until "$(scaled 10)" showing left "$a_ogonek" && r=0
+    fi
+    step "a double-click opens the drawer ą, and the lister title shows it" $r "($(lister_title left))"
+fi
+wait_screen "$(scaled 10)" 1
+targets=
+read -r -a geo <<< "$(lister_window left)" || true
+copied_utf8() { [[ $(timeout 3 "$CLIPBOARD_PEER" read) == "$K/$a_ogonek" ]]; }
+# the owner refuses STRING (exit 1), rather than giving UTF-8 for it
+string_refused() { timeout 3 "$CLIPBOARD_PEER" read STRING > /dev/null; [[ $? == 1 ]]; }
+r=1
+if [[ ${#geo[@]} == 5 ]] && path_menu $((geo[1] + 196)) $((geo[2] + geo[4] - 35)) 3 &&
+    wait_until "$(scaled 12)" copied_utf8; then
+    targets=$(timeout 3 "$CLIPBOARD_PEER" read TARGETS | sort | tr '\n' ' ')
+    grep -qx UTF8_STRING <<< "${targets// /$'\n'}" && ! grep -qx STRING <<< "${targets// /$'\n'}" &&
+        string_refused && r=0
+fi
+step "Copy Path of the drawer ą: UTF-8 in the clipboard, which offers and gives no STRING" $r "(targets: $targets)"
+setxkbmap -layout "${layout:-us}"
 finish gui-longnames

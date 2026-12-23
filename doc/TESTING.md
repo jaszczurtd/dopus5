@@ -69,8 +69,15 @@ failing GUI step leaves a screenshot in `logs/shots`.
   `:` (`colonnames.c`), change
   notifications, datatypes, icons with ARGB images saved and read back, the
   clipboard, `RAM:`, `ChangeWindowBox()`, the modules of the run directory,
-  the start watchdog and more. `run-tests.sh` builds every `.c` file there
-  as a probe; shared code lives in `probe.h`.
+  the start watchdog, UTF-8 text with bytes outside it (`utf8text.c`),
+  comparisons and AmigaDOS patterns without case (`utf8compare.c`) and more.
+  `run-tests.sh` builds every `.c` file there as a probe; shared code lives
+  in `probe.h`. It runs `keyboard.c` itself: with the `pl` layout of X,
+  keys typed into a string gadget must give `aąĄ`, and the title of its
+  window must reach X in UTF-8. Xvfb resets its keymap when its last
+  client leaves, so a client holds the display while the layout changes.
+  On a server that does not take the layout, the probe checks only the
+  title and prints a SKIP for the keys.
   The part also builds and runs the host tests, plain Linux programs that
   check the `*_host.c` code in fixtures: starting programs (`launch-host.c`), the
   desktop's applications (`apps-host.c`), sound playback (`play-host.c`),
@@ -85,12 +92,15 @@ failing GUI step leaves a screenshot in `logs/shots`.
   permissions, special entries, folder counts and recursive sizes.
   `preview-remote.c` simulates a slow folder scan and the **Never** policy
   on a share), Today and
-  Yesterday in the date column (`date-host.c`), Select by size and kind
+  Yesterday in the date column (`date-host.c`), the order of names in the
+  language of the session (`collate-host.c`), Select by size and kind
   (`select-host.c`), the places of GTK bookmarks, GVfs and Recent
-  (`places-desktop-host.c`), the Trash, the free space it keeps, the age of
-  the files it keeps, the trashes that hold items, the trashes of network
-  shares, which only the thread looks into, Empty Trash and Delete in the
-  Trash view, the count of finished changes that an open view follows
+  (`places-desktop-host.c`), the places on network shares and automount
+  points that DOpus does not look into (`places-host.c`), the Trash, the
+  free space it keeps, the age of the files it keeps, the trashes that hold
+  items, the trashes of network shares, which only the thread looks into,
+  Empty Trash and Delete in the Trash view, the count of finished changes
+  that an open view follows
   (`trash-host.c`), the icons of network shares, copied by a
   thread (`share-host.c`),
   directories and commands from other programs and FileManager1
@@ -154,7 +164,7 @@ and add the test that precedes the one you check.
 | `menus` | file menus after selection and slight pointer movement, clock, Dual Lister, Print and Format |
 | `resize` | the size gadget and the size in the title |
 | `wrap` | long names broken into rows |
-| `longnames` | Linux names beyond 107 characters |
+| `longnames` | Linux names beyond 107 characters; UTF-8 names with the `pl` layout: AltGr+a in an in-place edit and in the path field, sorting without case, Copy Path to a clipboard without `STRING`. An X server that ignores the layout skips the AltGr steps |
 | `copy-tree` | Copy of directory trees with Linux names: case, AmigaDOS pattern characters, long and deep names, UTF-8 and Latin-1, links, 3000 files, names with `:` |
 | `hidden` | hidden files and their opacity, Ctrl+H and `Set HIDDEN` |
 | `select` | Select by size and kind, Today, Yesterday and Tomorrow in the date column, Back and Forward of a lister |

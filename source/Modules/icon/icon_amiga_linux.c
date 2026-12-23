@@ -374,15 +374,14 @@ static int show_editor(struct IconEditor *edit, icon_data *data, BOOL next)
 							  .button_count = next ? 3 : 2,
 							  .default_button = 0,
 							  .cancel_button = next ? 2 : 1,
-							  .changes_only = TRUE,
-							  .latin2 = linux_fonts_on()};
+							  .changes_only = TRUE};
 	DialogHost *dialog = dialoghost_form(edit->program, &form);
 	int result = edit_loop(edit, data, dialog);
 	if (dialog)
 		dialoghost_stop(dialog);
 	if (result == 2 && !save_editor(edit, data))
 	{
-		native_message(data, edit->program, edit->title, edit->value, form.latin2);
+		native_message(data, edit->program, edit->title, edit->value);
 		result = 0;
 	}
 	return result;

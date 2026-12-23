@@ -593,9 +593,8 @@ IPC_EntryCode(clock_proc)
 							char program[512];
 							if (linux_dialog_program(program, sizeof(program)))
 							{
-								BOOL latin2 = linux_fonts_on();
 								clock_dialog = dialoghost_clock(
-									program, environment->env->clock_left, environment->env->clock_top, latin2);
+									program, environment->env->clock_left, environment->env->clock_top);
 								if (clock_dialog)
 								{
 									update = TRUE;

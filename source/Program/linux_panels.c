@@ -25,7 +25,6 @@ static DialogHost *open_panel(const char *title,
 		.top = box->Top,
 		.width = box->Width,
 		.height = box->Height,
-		.latin2 = linux_fonts_on(),
 	};
 	return linux_dialog_program(program, sizeof(program)) ? dialoghost_panel(program, &request) : NULL;
 }

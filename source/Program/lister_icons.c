@@ -395,7 +395,7 @@ void lister_get_icons(FunctionHandle *handle, Lister *lister, char *add_name, sh
 						{
 							unsigned int hash = lister_icon_name_hash(name, NULL);
 							const unsigned char *p = (const unsigned char *)name;
-							// The DOS case-insensitive lookup also folds Latin-1.
+							// The DOS case-insensitive lookup also folds letters beyond ASCII.
 							while (*p && *p < 128)
 								++p;
 							if (!*p && !(sidecar_names[hash / 8] & (1u << (hash % 8))))

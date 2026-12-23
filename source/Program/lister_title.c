@@ -665,9 +665,6 @@ void select_show_info(Lister *lister, BOOL dodef)
 		buffer_unlock(buffer);
 
 		// Get amount of text that will fit
-#ifdef DOPUS_AXRT
-		lister_text_encoding(&lister->name_area.rast, title_buffer);
-#endif
 		title_len = TextFit(&lister->name_area.rast,
 							title_buffer,
 							strlen(title_buffer),
@@ -685,9 +682,6 @@ void select_show_info(Lister *lister, BOOL dodef)
 			 lister->name_area.box.Left + 2,
 			 lister->name_area.box.Top + lister->name_area.rast.Font->tf_Baseline);
 		Text(&lister->name_area.rast, title_buffer, title_len);
-#ifdef DOPUS_AXRT
-		lister->name_area.rast.Flags &= ~RPF_UTF8;
-#endif
 
 		// Clear beginning of box
 		SetAPen(&lister->name_area.rast, lister->name_area.rast.BgPen);

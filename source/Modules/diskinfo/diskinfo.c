@@ -77,8 +77,7 @@ static BOOL diskinfo_native(diskinfo_data *data, IPCData *ipc, IPCData *main_ipc
 									.field_count = count,
 									.default_button = 0,
 									.cancel_button = 1,
-									.changes_only = TRUE,
-									.latin2 = linux_fonts_on()};
+									.changes_only = TRUE};
 	BOOL handled = FALSE, reopen;
 	do
 	{

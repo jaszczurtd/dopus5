@@ -248,7 +248,7 @@ if wait_until "$(scaled 20)" about_dialog > /dev/null; then
         done
     fi
 fi
-r=1; grep -qx "Linux port: Marcin 'Jaszczur' Kielesinski" <<< "$info" && grep -qx 'Based on AxRuntime' <<< "$info" && r=0
+r=1; grep -qx "Linux port: Marcin 'Jaszczur' Kielesiński" <<< "$info" && grep -qx 'Based on AxRuntime' <<< "$info" && r=0
 step "Project/About says that the port is based on AxRuntime" $r "($(tr '\n' '|' <<< "$info"))"
 version=$(sed -n 's/^LINUX_OPUS_VERSION=//p' "$(dirname "${BASH_SOURCE[0]}")/../version")
 about_build=$(sed -n '/^Build date: /p' <<< "$info")
@@ -260,7 +260,7 @@ thanked=$(awk 'found && NF { print; if (++n == 2) exit } /following people:$/ { 
 r=1
 if [[ -n $id ]]; then
     xd key Escape
-    wait_until "$(scaled 10)" no_about_dialog && [[ $thanked == "Krzysztof 'deadwood' Smiechowicz|Mark Allen" ]] && r=0
+    wait_until "$(scaled 10)" no_about_dialog && [[ $thanked == "Krzysztof 'deadwood' Śmiechowicz|Mark Allen" ]] && r=0
 fi
 alive || r=1
 step "the author of AxRuntime opens the list of the people thanked; Escape closes About" $r "($thanked)"

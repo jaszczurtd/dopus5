@@ -109,8 +109,10 @@ status 1.
   Cinnamon, MATE or GNOME, else fontconfig's `Sans` and `Monospace`) and
   writes AxRT outline fonts that point at them: `Linux Desktop` for title
   bars, menus, requesters and lister bars, `Linux Monospace` as the system
-  font. Sizes follow the desktop at its DPI and the glyphs map through
-  ISO-8859-2, so Polish letters show. Font changes apply at the next start.
+  font. Sizes follow the desktop at its DPI. These fonts hold the letters of
+  ISO-8859-2, and Pango draws any other character of the UTF-8 text in the
+  same desktop font (in `Sans` or `Monospace` for the other AxRT fonts).
+  Font changes apply at the next start.
 - **Fonts of the Linux Desktop** (Fonts and Frames tab of Appearance) makes
   the file list, icons, button banks and Start menus use the screen font too.
   A new configuration has it on. With it off, the **Font** field on the
@@ -176,6 +178,12 @@ directory, and its Volumes list shows the same places.
   takes the icon of the share again. DOpus itself never reads the share
   for the desktop, so a slow or silent share delays neither the start nor
   the other icons. A share also gets no icon from a file type.
+- A place on a network share or on an automount point (a share or disk
+  that systemd mounts on first use) shows as the mount table gives it.
+  DOpus looks into it only when you open it, so a server that does not
+  answer delays neither the start nor the device list, and an idle share
+  unmounts as usual. On the desktop, an automount point with nothing mounted
+  on it shows the image of the icon theme.
 
 After those places the device list shows the GTK bookmarks that name a
 local directory, **Recent**, **Trash** once the Trash of the home directory
@@ -228,7 +236,15 @@ hides it.
 - Opus fields take **Ctrl+C**, **Ctrl+V** and **Ctrl+A** with the Linux
   clipboard; a middle click pastes the mouse selection.
 - Names are UTF-8. In-place editing (middle button on an entry) and the path
-  field move over and delete whole characters.
+  field move over and delete whole characters. A byte that is not part of
+  UTF-8, as in names from older systems, shows as � and counts as one
+  character. An edit keeps that byte unless you delete it.
+- Keys type the characters of the X keyboard layout and follow a switch of
+  the layout. AltGr gives the third level of a key, for example ą for
+  AltGr+a in the `pl` layout, and left Alt gives the same. Dead keys, Compose
+  and input methods type nothing.
+- Sort by name follows the session's language (`LC_ALL`, `LC_COLLATE` or
+  `LANG`) and ignores case: in `pl_PL.UTF-8`, ą sorts after a, before b.
 - The **Access** column shows the Linux permissions, for example
   `rwxr-sr-x`. Edit it in place to change them. **R**, **W** and **X**
   switch that permission for the owner, the group or others, depending on
@@ -558,6 +574,8 @@ wakes her again and `quit` closes the console.
   another program has taken, such as a window manager shortcut, stays with
   that program.
 - AxRT programs share the text of their clipboard with the X11 clipboard.
+  They offer it as `UTF8_STRING` only, so a program that asks for `STRING`
+  (Latin-1) gets nothing.
 
 ## GTK dialogs
 
@@ -587,8 +605,10 @@ editor has none of its own and does not open.
   the Amiga version is not part of Linux Opus.
 - **Viewers.** Read, ANSIRead, HexRead and SmartRead show local files up to
   16 MiB in a GTK viewer with Ctrl+F, F3 and Shift+F3 search and a Hex
-  switch. **Show** opens Amiga IFF ILBM pictures (`.iff` or `.ilbm`) and
-  images supported by GdkPixbuf in GTK. The window starts at actual size,
+  switch. Text shows as UTF-8, with � for other bytes; ANSIRead and SmartRead
+  also take the one-byte CSI (0x9B) of Amiga ANSI text. **Show** opens Amiga
+  IFF ILBM pictures (`.iff` or `.ilbm`) and images supported by GdkPixbuf in
+  GTK. The window starts at actual size,
   with one screen pixel per image pixel. Scroll to see the rest of a large
   picture or press **F** to fit it to the window. Use **+** and **−** to
   zoom and **1** to return to actual size. The window follows the zoom

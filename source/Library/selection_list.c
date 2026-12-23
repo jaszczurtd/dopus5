@@ -214,7 +214,6 @@ static BOOL native_selection_list(Att_List *list,
 		.default_button = 0,
 		.cancel_button = 1,
 		.modal = parent && DOPUS_ATOMIC_LOAD(parent->FirstRequest),
-		.latin2 = linux_fonts_on(),
 	};
 	DialogHost *dialog = dialoghost_form(program, &form);
 	FreeVec(choices);

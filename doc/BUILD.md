@@ -181,6 +181,10 @@ stay readable.
 
 - The X11 driver opens `libXxf86vm.so.1` at startup. The package requires
   `libxxf86vm1`; a portable installation needs it on the system too.
+- The keyboard driver opens `libxkbcommon.so.0` to turn keys into
+  characters, and the package requires `libxkbcommon0`. Without it, only
+  keys of Latin-1 and of Unicode keysyms type; the older X keysyms of other
+  letters, such as ą, ł and ż of the `pl` layout, type nothing.
 - Both packages carry the JPEG library of the build system and its notices
   in `lib/jpeg/`, which only `jpeg.datatype` searches. A build from Mint
   with `libjpeg.so.8` therefore opens JPEGs on Debian with `libjpeg.so.62`.

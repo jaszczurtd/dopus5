@@ -24,6 +24,11 @@ window_shell() {
         END { if (w != "") printf "WINDOW=%s\nX=%s\nY=%s\nWIDTH=%s\nHEIGHT=%s\n", id, x, y, w, h }'
 }
 
+# pl_layout: the X server took the pl layout of setxkbmap: AltGr with the
+# key A types aogonek. Xvfb goes back to its first keymap when its last
+# client leaves, so another client must stay connected meanwhile
+pl_layout() { xkbcomp -xkb "$DISPLAY" - 2> /dev/null | grep -A2 'key <AC01>' | grep -q aogonek; }
+
 # lister_ids: X windows of DOpus listers, sorted (see lister_window)
 lister_ids() {
     # WINDOW comes from window_shell, SCREEN stays unused

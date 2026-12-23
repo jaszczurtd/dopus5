@@ -36,10 +36,13 @@ struct Library *CodesetsBase = NULL;
 
 static int libinit_extra_init(void)
 {
+#ifndef DOPUS_AXRT
 	// codesets.library is optional; UTF-8 conversion degrades gracefully without it.
 	// The library is re-entrant (uses internal semaphores for its conversion tables),
 	// so opening it once here and using it from main/IPC/transfer tasks is safe.
+	// On Linux the names are UTF-8 like those of the server, so none is converted.
 	CodesetsBase = OpenLibrary("codesets.library", 6);
+#endif
 #ifdef __amigaos4__
 	if (CodesetsBase)
 		ICodesets = (struct CodesetsIFace *)GetInterface(CodesetsBase, "main", 1, NULL);

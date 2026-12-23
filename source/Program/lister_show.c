@@ -139,18 +139,18 @@ short lister_name_icon_padding(const Lister *lister, const DirEntry *entry)
 	return lister->cur_buffer->buf_FieldWidth[DISPLAY_NAME] >= space + lister->text_area.rast.TxWidth ? space : 0;
 }
 
-static BOOL lister_entry_uses_utf8(DirEntry *entry)
+static BOOL lister_entry_beyond_ascii(DirEntry *entry)
 {
 	NetworkInfo *network = NULL;
 
-	if (lister_utf8_string(entry->de_Node.dn_Name) ||
-		lister_utf8_string((char *)GetTagData(DE_DisplayString, 0, entry->de_Tags)) ||
-		lister_utf8_string((char *)GetTagData(DE_Comment, 0, entry->de_Tags)) ||
-		lister_utf8_string((char *)GetTagData(DE_Filetype, 0, entry->de_Tags)))
+	if (lister_beyond_ascii(entry->de_Node.dn_Name) ||
+		lister_beyond_ascii((char *)GetTagData(DE_DisplayString, 0, entry->de_Tags)) ||
+		lister_beyond_ascii((char *)GetTagData(DE_Comment, 0, entry->de_Tags)) ||
+		lister_beyond_ascii((char *)GetTagData(DE_Filetype, 0, entry->de_Tags)))
 		return TRUE;
 	if (entry->de_Flags & ENTF_NETWORK)
 		network = (NetworkInfo *)GetTagData(DE_NetworkInfo, 0, entry->de_Tags);
-	return network && (lister_utf8_string(network->owner) || lister_utf8_string(network->group));
+	return network && (lister_beyond_ascii(network->owner) || lister_beyond_ascii(network->group));
 }
 #endif
 
@@ -527,7 +527,7 @@ static void lister_draw_entry(Lister *lister,
 	if (prop
 #ifdef DOPUS_AXRT
 		|| lister->drive_icon || lister->assign_icon || lister_name_icon_padding(lister, entry) ||
-		(entry->de_Node.dn_Succ && (lister_entry_uses_utf8(entry) || lister_utf8_string(display_date)))
+		(entry->de_Node.dn_Succ && (lister_entry_beyond_ascii(entry) || lister_beyond_ascii(display_date)))
 #endif
 	)
 	{
@@ -856,16 +856,11 @@ short lister_name_rows(struct RastPort *rp,
 					   BOOL *dots)
 {
 	short pos = 0, rows = 0, total, room, dots_room, chars;
-	struct RastPort measure = *rp;
 
 	*dots = FALSE;
 	total = (name) ? strlen(name) : 0;
-	if (UTF8Multibyte(name, total))
-	{
-		measure.Flags |= RPF_UTF8;
-		rp = &measure;
+	if (lister_beyond_ascii(name))
 		prop = TRUE;
-	}
 	room = width - rp->TxWidth;
 	chars = (rp->TxWidth > 0) ? room / rp->TxWidth : 0;
 	dots_room = (prop) ? TextLength(rp, "...", 3) : 3 * rp->TxWidth;
@@ -899,7 +894,7 @@ short lister_name_rows(struct RastPort *rp,
 		else
 			fit = (left < chars) ? left : chars;
 		if (fit < 1)
-			fit = (rp->Flags & RPF_UTF8) ? UTF8Sequence(name + pos, left) : 1;
+			fit = UTF8Char(name + pos, left);
 
 		// The rest fits
 		if (fit >= left)
@@ -1880,13 +1875,10 @@ static BOOL builddisplaystring_prop(DirEntry *entry,
 		if (name_offset)
 			lister_draw_name_icon(
 				lister, rp, lister_device_icon(lister, entry), PEXTRA, margin, lister->row_height, FALSE);
-		lister_text_encoding(rp, src_ptr);
 #endif
 		Move(rp, PEXTRA + name_offset, margin + rp->TxBaseline + lister_row_text_top(lister));
 		TabbedTextOut(rp, src_ptr, strlen(src_ptr), LISTER_TABSIZE, PEXTRA + tab_origin);
 #ifdef DOPUS_AXRT
-		rp->Flags &= ~RPF_UTF8;
-
 		// The row of a section of the Trash view: a rule to the end of the row
 		if (TRASH_VIEW_SECTION(buffer, entry) && rp->cp_x + 2 * rp->TxWidth < PEXTRA + width)
 			RectFill(rp,
@@ -2019,9 +2011,6 @@ static BOOL builddisplaystring_prop(DirEntry *entry,
 		{
 			short tlen, used = 0;
 			struct TextExtent ex;
-#ifdef DOPUS_AXRT
-			lister_text_encoding(rp, src_ptr);
-#endif
 
 			// Editing line?
 			if (line == lister->cursor_line)
@@ -2128,9 +2117,6 @@ static BOOL builddisplaystring_prop(DirEntry *entry,
 				// Draw text
 				Text(rp, src_ptr, tlen);
 			}
-#ifdef DOPUS_AXRT
-			rp->Flags &= ~RPF_UTF8;
-#endif
 		}
 
 		// Increment position

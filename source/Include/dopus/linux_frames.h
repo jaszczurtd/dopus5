@@ -18,8 +18,7 @@ static inline BOOL linux_frames_on(void)
 }
 
 /* The runtime has the fonts of the desktop (dopus/LinuxFonts): DOpus draws
-   in them, and its text goes to the dialog helper as ISO-8859-2 (the latin2
-   of the dialog requests) rather than ISO-8859-1. */
+   in them. */
 static inline BOOL linux_fonts_on(void)
 {
 	char value[4];

@@ -24,6 +24,9 @@ For more information on Directory Opus for Windows please see:
 #include <stdlib.h>
 
 #include "dopus.h"
+#ifdef DOPUS_AXRT
+	#include "linux_collate_host.h"
+#endif
 
 // Array of sort functions
 STATIC CONST_APTR sort_functions[] = {buffer_sort_entries_name,
@@ -671,8 +674,13 @@ int ASM namesort(REG(a0, char *str1), REG(a1, char *str2))
 			++str2;
 	}
 
+#ifdef DOPUS_AXRT
+	// In the order of the session's language
+	return linux_collate_names(str1, str2);
+#else
 	// Return value of the comparison (uses utility.library strcmp routine)
 	return Stricmp(str1, str2);
+#endif
 }
 
 // Change the reverse or separation state of a buffer (must be already sorted)

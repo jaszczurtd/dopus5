@@ -90,12 +90,13 @@ short places_copy_targets(char names[][PLACES_NAME_LEN], short max);
 short places_media_kind(const char *device_name);
 
 	// The icon of a volume of the desktop (device_name with the colon):
-	// PLACES_ICON_LOCAL for all but a network share, which shows the image of
-	// the icon theme (PLACES_ICON_THEME) unless a thread found a Disk.info at
-	// its top: then PLACES_ICON_OWN or more, another number for each new copy
-	// of it in the cache of DOpus, with icon (len bytes, may be NULL) the path
-	// of the copy without its .info. With look, the thread looks at the share
-	// again (sharehost_icon()). Nothing on the share is read here
+	// PLACES_ICON_LOCAL for all but a network share and an automount point.
+	// These show the image of the icon theme (PLACES_ICON_THEME), a share
+	// unless a thread found a Disk.info at its top: then PLACES_ICON_OWN or
+	// more, another number for each new copy of it in the cache of DOpus,
+	// with icon (len bytes, may be NULL) the path of the copy without its
+	// .info. With look, the thread looks at the share again
+	// (sharehost_icon()). Nothing on the share is read here
 	#define PLACES_ICON_LOCAL 0
 	#define PLACES_ICON_THEME 1
 	#define PLACES_ICON_OWN 2

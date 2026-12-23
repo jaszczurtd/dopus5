@@ -11,8 +11,10 @@ modify it under the terms of the AROS Public License version 1.1.
 /* An outline font of AxRT is a .font file of four bytes and an .otag file
    of tags for diskfont.library and its freetype2 engine
    (workbench/libs/diskfont/bullet.c, workbench/libs/freetype2): big-endian
-   (tag, data) pairs, the data of indirect tags after them. The glyphs 0-255
-   map to Unicode through ISO-8859-2, so the Polish letters show. The sizes
+   (tag, data) pairs, the data of indirect tags after them. The 256 glyphs
+   of the font are the characters of ISO-8859-2; text in AxRT is UTF-8, and
+   graphics.library draws the other characters in the font's Fontconfig
+   family (OT_AxRTFamily) through Pango. The sizes
    follow how freetype2 scales a font to a YSize (engine_em) and how bullet.c
    computes tf_XSize, so the font has the pixel em asked for. */
 
@@ -52,6 +54,8 @@ modify it under the terms of the AROS Public License version 1.1.
 #define OT_Spec4_Metric (TAG_L1 | 0x104)
 #define OT_Spec5_BBox (TAG_L1 | 0x105)
 #define OT_Spec6_FaceNum (TAG_L1 | 0x106)
+/* AxRT, <graphics/utf8text.h>: the family Fontconfig knows the file by */
+#define OT_AxRTFamily 0xc1588001u
 #define METRIC_CUSTOM_BBOX 5
 
 #define TAG(a, b, c, d) (((uint32_t)(a) << 24) | ((uint32_t)(b) << 16) | ((uint32_t)(c) << 8) | (uint32_t)(d))
@@ -396,7 +400,7 @@ long fontwriter_space_width(int xsize, int ysize)
 	return (long)width;
 }
 
-/* ISO-8859-2 to Unicode for the glyphs 0-255 */
+/* The Unicode values of the glyphs 0-255: the characters of ISO-8859-2 */
 static int codepage(unsigned int map[256])
 {
 	iconv_t convert = iconv_open("UCS-2LE", "ISO-8859-2");
@@ -424,10 +428,39 @@ struct OtagTag
 	size_t length;
 };
 
+/* The data of OT_AvailSizes in sizes: the sizes, sorted, with the YSize;
+   returns their count */
+static int otag_size_list(int ysize, unsigned char sizes[2 + 2 * (OTAG_SIZES + 1)])
+{
+	int all[OTAG_SIZES + 1], listed = 0, count = 0;
+
+	for (unsigned int i = 0; i < OTAG_SIZES; ++i)
+	{
+		all[count++] = otag_sizes[i];
+		listed |= otag_sizes[i] == ysize;
+	}
+	if (!listed)
+	{
+		int at = count++;
+		for (; at > 0 && all[at - 1] > ysize; --at)
+			all[at] = all[at - 1];
+		all[at] = ysize;
+	}
+	sizes[0] = count >> 8;
+	sizes[1] = count & 0xff;
+	for (int i = 0; i < count; ++i)
+	{
+		sizes[2 + 2 * i] = all[i] >> 8;
+		sizes[3 + 2 * i] = all[i] & 0xff;
+	}
+	return count;
+}
+
 unsigned char *fontwriter_otag(const struct FontFile *font,
 							   const char *path,
 							   int face,
 							   const char *family,
+							   const char *host_family,
 							   int ysize,
 							   int em,
 							   const int bounds[2],
@@ -451,27 +484,7 @@ unsigned char *fontwriter_otag(const struct FontFile *font,
 		codes[2 * i] = map[i] & 0xff;
 		codes[2 * i + 1] = map[i] >> 8;
 	}
-	/* the sizes, sorted, with the YSize */
-	int all[OTAG_SIZES + 1], listed = 0;
-	for (unsigned int i = 0; i < OTAG_SIZES; ++i)
-	{
-		all[size_count++] = otag_sizes[i];
-		listed |= otag_sizes[i] == ysize;
-	}
-	if (!listed)
-	{
-		int at = size_count++;
-		for (; at > 0 && all[at - 1] > ysize; --at)
-			all[at] = all[at - 1];
-		all[at] = ysize;
-	}
-	sizes[0] = size_count >> 8;
-	sizes[1] = size_count & 0xff;
-	for (int i = 0; i < size_count; ++i)
-	{
-		sizes[2 + 2 * i] = all[i] >> 8;
-		sizes[3 + 2 * i] = all[i] & 0xff;
-	}
+	size_count = otag_size_list(ysize, sizes);
 
 #define DIRECT(t, v)                 \
 	tags[count++] = (struct OtagTag) \
@@ -502,6 +515,8 @@ unsigned char *fontwriter_otag(const struct FontFile *font,
 	DIRECT(OT_Spec5_BBox, ((uint32_t)bounds[0] << 16) | ((uint32_t)bounds[1] & 0xffff));
 	INDIRECT(OT_Spec2_CodePage, codes, sizeof(codes));
 	INDIRECT(OT_AvailSizes, sizes, 2 + 2 * (size_t)size_count);
+	if (host_family && *host_family)
+		INDIRECT(OT_AxRTFamily, host_family, strlen(host_family) + 1);
 #undef DIRECT
 #undef INDIRECT
 
@@ -618,6 +633,7 @@ int fontwriter_write(const char *dir,
 					 const char *name,
 					 const char *path,
 					 int face,
+					 const char *host_family,
 					 int fixed_hint,
 					 int em,
 					 char *error,
@@ -641,7 +657,7 @@ int fontwriter_write(const char *dir,
 		return -1;
 	}
 	ysize = fontwriter_padded(&font.metrics, fontwriter_ysize_for(&font.metrics, em), bounds);
-	otag = fontwriter_otag(&font, path, face, name, ysize, em, bounds, &length);
+	otag = fontwriter_otag(&font, path, face, name, host_family, ysize, em, bounds, &length);
 	fontfile_close(&font);
 	if (!otag)
 	{

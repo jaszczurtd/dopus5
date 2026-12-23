@@ -51,13 +51,13 @@ int dialoghost_usable(const char *program);
 int dialoghost_save_clipboard_image(const char *program, const char *directory);
 
 /* Starts program for one dialog. title, message and labels (count buttons,
-   left to right) are in the code page of DOpus's fonts (latin2: ISO-8859-2,
-   else ISO-8859-1) or in UTF-8; the helper takes valid UTF-8 as it is.
-   okay: position of the button Return chooses, or -1. parent: address of
-   the Intuition window the dialog belongs to (0: none); the helper finds
-   its X window by the _AXRT_WINDOW property AxRT puts on it. modal: the
-   parent is blocked (an Intuition requester in it), the window manager is
-   told so. Returns 0 when the helper could not start. */
+   left to right) are UTF-8, like every text of the requests; the helper
+   shows a byte outside a sequence as U+FFFD. okay: position of the button
+   Return chooses, or -1. parent: address of the Intuition window the dialog
+   belongs to (0: none); the helper finds its X window by the _AXRT_WINDOW
+   property AxRT puts on it. modal: the parent is blocked (an Intuition
+   requester in it), the window manager is told so. Returns 0 when the
+   helper could not start. */
 DialogHost *dialoghost_start(const char *program,
 							 const char *title,
 							 const char *message,
@@ -65,8 +65,7 @@ DialogHost *dialoghost_start(const char *program,
 							 int count,
 							 int okay,
 							 unsigned long parent,
-							 int modal,
-							 int latin2);
+							 int modal);
 
 enum DialogChooserMode { DIALOG_CHOOSER_OPEN = 1, DIALOG_CHOOSER_SAVE, DIALOG_CHOOSER_FOLDER };
 
@@ -75,7 +74,7 @@ struct DialogChooser
 	const char *title, *okay, *cancel, *folder, *initial, *pattern;
 	unsigned long parent;
 	unsigned int path_capacity;
-	int latin2, mode, multiple, reject_icons, editable, filter;
+	int mode, multiple, reject_icons, editable, filter;
 };
 
 DialogHost *dialoghost_choose(const char *program, const struct DialogChooser *choice);
@@ -93,7 +92,7 @@ enum { LINUX_VIEWER_UNAVAILABLE = -1, LINUX_VIEWER_CLOSE, LINUX_VIEWER_NEXT, LIN
 struct DialogViewer
 {
 	const char *title, *path, *search;
-	int mode, next, latin2;
+	int mode, next;
 	int left, top, width, height;
 };
 
@@ -124,7 +123,7 @@ enum { DIALOG_DROP_DIR = 1, DIALOG_DROP_LINK = 2, DIALOG_DROP_STRIDE = 4, DIALOG
 struct DialogPanel
 {
 	const char *title;
-	int kind, columns, left, top, width, height, flags, font_pixels, latin2;
+	int kind, columns, left, top, width, height, flags, font_pixels;
 };
 
 struct DialogPanelItem
@@ -303,7 +302,7 @@ struct DialogForm
 	const struct DialogField *fields;
 	unsigned long parent;
 	int button_count, field_count, default_button, cancel_button;
-	int modal, latin2, changes_only;
+	int modal, changes_only;
 	int focus_field;
 	int action_choice, inactive_value; /* 1-based combo field controlling inactive_buttons */
 	unsigned int inactive_buttons;	   /* button indices as a bit mask; always inactive with action_choice 0 */
@@ -325,11 +324,7 @@ int dialoghost_list_select(DialogHost *dialog, int row);
 int dialoghost_form_accept(DialogHost *dialog);
 
 /* A Key Finder stays open across searches. SHOWN carries its X window ID. */
-DialogHost *dialoghost_keyfinder(const char *program,
-								 const char *title,
-								 const char *key,
-								 const char *found,
-								 int latin2);
+DialogHost *dialoghost_keyfinder(const char *program, const char *title, const char *key, const char *found);
 enum KeyFinderText { KEYFINDER_KEY, KEYFINDER_FOUND, KEYFINDER_LINE };
 int dialoghost_keyfinder_text(DialogHost *dialog, enum KeyFinderText part, const char *text);
 
@@ -350,11 +345,10 @@ DialogHost *dialoghost_progress(const char *program,
 								unsigned long parent,
 								int cancel,
 								int pause,
-								int latin2,
 								int center_screen);
 int dialoghost_progress_update(DialogHost *dialog, const struct DialogProgress *progress);
 
-DialogHost *dialoghost_clock(const char *program, int left, int top, int latin2);
+DialogHost *dialoghost_clock(const char *program, int left, int top);
 void dialoghost_clock_update(DialogHost *dialog, const char *text);
 
 /* The icon of DOpus in the tray of the desktop (a StatusNotifierItem, shown
@@ -371,7 +365,6 @@ struct DialogTray
 	const char *title;
 	const char *const *labels;
 	int count; /* 1 to 16 */
-	int latin2;
 	const char *version, *state;
 	int check;
 };
@@ -389,16 +382,14 @@ struct DialogAbout
 	const char *title, *info, *credits;
 	const unsigned char *logo;
 	unsigned int width, height, frames;
-	int latin2; /* the texts are ISO-8859-2 (desktop fonts on), else ISO-8859-1 */
 };
 
 DialogHost *dialoghost_about(const char *program, const struct DialogAbout *about);
 
-/* The console of the DOpus CLI, where Eliza talks: shows text (in the code
-   page of DOpus's fonts, or UTF-8) and gives each line entered as
-   DIALOGHOST_LINE (UTF-8, at most 255 bytes); closing it gives
-   DIALOGHOST_CODE. dialoghost_console_text() adds the answer. */
-DialogHost *dialoghost_console(const char *program, const char *title, const char *text, int latin2);
+/* The console of the DOpus CLI, where Eliza talks: shows text and gives
+   each line entered as DIALOGHOST_LINE (UTF-8, at most 255 bytes); closing
+   it gives DIALOGHOST_CODE. dialoghost_console_text() adds the answer. */
+DialogHost *dialoghost_console(const char *program, const char *title, const char *text);
 int dialoghost_console_text(DialogHost *dialog, const char *text);
 
 /* Waits up to timeout_ms for news from the helper; returns DIALOGHOST_* */

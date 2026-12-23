@@ -65,6 +65,22 @@ static int env_dropped(const char *entry)
 	return 0;
 }
 
+const char *hostenv_locale(const char *category)
+{
+	const char *value = getenv(HOST_PREFIX "LC_ALL");
+
+	/* "+value" when the session set LC_ALL, "-" when it did not */
+	if (value)
+		value = value[0] == '+' ? value + 1 : 0;
+	else
+		value = getenv("LC_ALL");
+	if (!value || !*value)
+		value = getenv(category);
+	if (!value || !*value)
+		value = getenv("LANG");
+	return value && *value ? value : 0;
+}
+
 char **hostenv_environ(void)
 {
 	char **env, **e;

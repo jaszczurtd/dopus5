@@ -30,53 +30,35 @@ For more information on Directory Opus for Windows please see:
 #include <libraries/multiuser.h>
 #include <proto/multiuser.h>
 
+static unsigned char lister_edit_command_key(unsigned char key);
+
 #ifdef DOPUS_AXRT
 static BOOL lister_edit_key_mode(Lister *lister, unsigned char key);
+static BOOL lister_edit_key_text(Lister *lister, struct IntuiMessage *msg);
 
-// Names and comments of Linux files are UTF-8, and the lister draws them a
-// character at a time: while the edited text is valid UTF-8 the cursor moves
-// and the keys delete and insert whole characters (offsets stay in bytes)
-static BOOL lister_edit_utf8(Lister *lister)
-{
-	return lister->edit_ptr && UTF8Valid(lister->edit_ptr, lister->edit_length);
-}
-
-// Bytes of the character at the edit position (1 outside UTF-8)
+// The edited text is UTF-8: the cursor moves and the keys delete and insert
+// whole characters (offsets stay in bytes, a bad byte is one character)
 static short lister_edit_char_bytes(Lister *lister)
 {
-	ULONG n = lister_edit_utf8(lister)
-				  ? UTF8Sequence(lister->edit_ptr + lister->edit_pos, lister->edit_length - lister->edit_pos)
-				  : 1;
-	return n ? n : 1;
+	return UTF8Char(lister->edit_ptr + lister->edit_pos, lister->edit_length - lister->edit_pos);
 }
 
-// Bytes of the character before the edit position (1 outside UTF-8)
 static short lister_edit_prev_bytes(Lister *lister)
 {
-	return lister_edit_utf8(lister) ? lister->edit_pos - UTF8Previous(lister->edit_ptr, lister->edit_pos) : 1;
+	return lister->edit_pos - UTF8Previous(lister->edit_ptr, lister->edit_pos);
 }
 #endif
 
 // Width of the character at the edit cursor (Called from the LISTER PROCESS)
 short lister_edit_cursor_width(Lister *lister, struct RastPort *rp)
 {
-	short width;
-#ifdef DOPUS_AXRT
-	UWORD flags = rp->Flags;
-	short bytes;
-#endif
-
 	if (!lister->edit_ptr || !lister->edit_ptr[lister->edit_pos])
 		return rp->TxWidth;
 #ifdef DOPUS_AXRT
-	bytes = lister_edit_char_bytes(lister);
-	lister_text_encoding(rp, lister->edit_ptr);
-	width = TextLength(rp, lister->edit_ptr + lister->edit_pos, bytes);
-	rp->Flags = flags;
+	return TextLength(rp, lister->edit_ptr + lister->edit_pos, lister_edit_char_bytes(lister));
 #else
-	width = TextLength(rp, lister->edit_ptr + lister->edit_pos, 1);
+	return TextLength(rp, lister->edit_ptr + lister->edit_pos, 1);
 #endif
-	return width;
 }
 
 #define UNDO (GUI->global_undo_buffer + 256)
@@ -1277,27 +1259,18 @@ BOOL lister_edit_key(Lister *lister, struct IntuiMessage *msg)
 			if (msg->Code & IECODE_UP_PREFIX)
 				break;
 
+#ifdef DOPUS_AXRT
+			if (lister_edit_key_text(lister, msg))
+				break;
+#endif
+
 			// Convert from rawkey
 			ConvertRawKey(msg->Code, msg->Qualifier, &key);
 
-			// Command key down?
+			// Command key down? Map command keys to control keys, others are invalid
 			if (msg->Qualifier & IEQUALIFIER_RCOMMAND)
 			{
-				// Map a few things
-				key = tolower(key);
-
-				// Map command keys to control keys
-				if (key == 'x')
-					key = 24;
-				else if (key == 'c')
-					key = 3;
-				else if (key == 'v')
-					key = 22;
-				else if (key == 'q' || key == 'u')
-					key = 17;
-
-				// Otherwise, invalid
-				else
+				if (!(key = lister_edit_command_key(key)))
 					break;
 			}
 
@@ -1778,6 +1751,84 @@ BOOL lister_edit_check_cursor(Lister *lister, short show)
 	return 0;
 }
 
+// The key of a command key combination as the control key it stands for
+// (cut, copy, paste, undo); 0 for any other key
+static unsigned char lister_edit_command_key(unsigned char key)
+{
+	key = tolower(key);
+	if (key == 'x')
+		return 24;
+	if (key == 'c')
+		return 3;
+	if (key == 'v')
+		return 22;
+	if (key == 'q' || key == 'u')
+		return 17;
+	return 0;
+}
+
+// Whether the edited text of a field of dynamic length stopped or started
+// being the longest of its column (EDITF_LONGEST follows it)
+static BOOL lister_edit_longest_changed(Lister *lister)
+{
+	short length = 0;
+
+	// Was string the longest, but now isn't?
+	if (lister->edit_length <= lister->edit_old_width && lister->edit_flags & EDITF_LONGEST)
+	{
+		lister->edit_flags &= ~EDITF_LONGEST;
+		return 1;
+	}
+
+	// Get length
+	if (lister->edit_type == DISPLAY_NAME)
+		length = lister->cur_buffer->name_length;
+	else if (lister->edit_type == DISPLAY_COMMENT)
+		length = lister->cur_buffer->comment_length;
+	else if (lister->edit_type == DISPLAY_OWNER)
+		length = lister->cur_buffer->owner_length;
+	else if (lister->edit_type == DISPLAY_GROUP)
+		length = lister->cur_buffer->group_length;
+
+	// Longest?
+	if (lister->edit_length > length || (lister->edit_length < length && lister->edit_length > lister->edit_old_width))
+	{
+		lister->edit_flags |= EDITF_LONGEST;
+		return 1;
+	}
+	return 0;
+}
+
+// Field widths after a change of the edited text
+static void lister_edit_check_width(Lister *lister)
+{
+	// Dynamic length fields?
+	if (lister->edit_type == DISPLAY_NAME || lister->edit_type == DISPLAY_COMMENT ||
+		lister->edit_type == DISPLAY_OWNER || lister->edit_type == DISPLAY_GROUP)
+	{
+		BOOL longest = lister_edit_longest_changed(lister);
+
+		// Need to recalculate lister width?
+#ifdef DOPUS_AXRT
+		if (!longest && lister->edit_type == DISPLAY_NAME &&
+			!(lister->cur_buffer->buf_CustomWidthFlags & (1 << DISPLAY_NAME)))
+		{
+			// A name with an icon can outgrow the column before it is the longest.
+			short padding = lister_entry_icon_space(lister, lister->edit_entry);
+			if (padding && padding + lister_get_length(lister, lister->edit_ptr) + lister->text_area.rast.TxWidth >
+							   lister->cur_buffer->buf_FieldWidth[DISPLAY_NAME])
+				longest = TRUE;
+		}
+#endif
+		if (longest)
+			lister->edit_flags |= EDITF_RECALC;
+	}
+
+	// A change to datestamp or protection fields needs a recalc if a proportional font is used
+	else if (lister->more_flags & LISTERF_PROP_FONT)
+		lister->edit_flags |= EDITF_RECALC;
+}
+
 // Key pressed in edit
 BOOL lister_edit_key_press(Lister *lister, unsigned char key, UWORD qual)
 {
@@ -1816,63 +1867,7 @@ BOOL lister_edit_key_press(Lister *lister, unsigned char key, UWORD qual)
 		break;
 	}
 
-	// Dynamic length fields?
-	if (lister->edit_type == DISPLAY_NAME || lister->edit_type == DISPLAY_COMMENT ||
-		lister->edit_type == DISPLAY_OWNER || lister->edit_type == DISPLAY_GROUP)
-	{
-		BOOL longest = 0;
-
-		// Was string the longest, but now isn't?
-		if (lister->edit_length <= lister->edit_old_width && lister->edit_flags & EDITF_LONGEST)
-		{
-			longest = 1;
-			lister->edit_flags &= ~EDITF_LONGEST;
-		}
-
-		// Is string the longest one?
-		else
-		{
-			short length = 0;
-
-			// Get length
-			if (lister->edit_type == DISPLAY_NAME)
-				length = lister->cur_buffer->name_length;
-			else if (lister->edit_type == DISPLAY_COMMENT)
-				length = lister->cur_buffer->comment_length;
-			else if (lister->edit_type == DISPLAY_OWNER)
-				length = lister->cur_buffer->owner_length;
-			else if (lister->edit_type == DISPLAY_GROUP)
-				length = lister->cur_buffer->group_length;
-
-			// Longest?
-			if (lister->edit_length > length ||
-				(lister->edit_length < length && lister->edit_length > lister->edit_old_width))
-			{
-				longest = 1;
-				lister->edit_flags |= EDITF_LONGEST;
-			}
-		}
-
-		// Need to recalculate lister width?
-#ifdef DOPUS_AXRT
-		if (!longest && lister->edit_type == DISPLAY_NAME &&
-			!(lister->cur_buffer->buf_CustomWidthFlags & (1 << DISPLAY_NAME)))
-		{
-			// A name with an icon can outgrow the column before it is the longest.
-			short padding = lister_entry_icon_space(lister, lister->edit_entry);
-			if (padding && padding + lister_get_length(lister, lister->edit_ptr) + lister->text_area.rast.TxWidth >
-							   lister->cur_buffer->buf_FieldWidth[DISPLAY_NAME])
-				longest = TRUE;
-		}
-#endif
-		if (longest)
-			lister->edit_flags |= EDITF_RECALC;
-	}
-
-	// A change to datestamp or protection fields needs a recalc if a proportional font is used
-	else if (lister->more_flags & LISTERF_PROP_FONT)
-		lister->edit_flags |= EDITF_RECALC;
-
+	lister_edit_check_width(lister);
 	return ret;
 }
 
@@ -2060,17 +2055,11 @@ BOOL lister_edit_key_string(Lister *lister, unsigned char key, UWORD qual)
 					// Fix length
 					lister->edit_length = strlen(lister->edit_ptr);
 #ifdef DOPUS_AXRT
-					// Cut to fit: whole UTF-8 characters only
-					if (lister->edit_length > 0 && lister->edit_length < (short)strlen(GUI->global_undo_buffer + 512) &&
-						UTF8Valid(GUI->global_undo_buffer + 512, strlen(GUI->global_undo_buffer + 512)))
+					// Cut to fit: whole characters only
+					if (lister->edit_length < (short)strlen(GUI->global_undo_buffer + 512))
 					{
-						ULONG last = UTF8Previous(lister->edit_ptr, lister->edit_length);
-
-						if (!UTF8Sequence(lister->edit_ptr + last, lister->edit_length - last))
-						{
-							lister->edit_length = last;
-							lister->edit_ptr[last] = 0;
-						}
+						lister->edit_length = UTF8Cut(lister->edit_ptr, lister->edit_length);
+						lister->edit_ptr[lister->edit_length] = 0;
 					}
 #endif
 					lister->edit_pos = lister->edit_length;
@@ -2097,6 +2086,11 @@ BOOL lister_edit_key_string(Lister *lister, unsigned char key, UWORD qual)
 	// Invalid key?
 	else if (key < 32)
 		fail = 1;
+#ifdef DOPUS_AXRT
+	// A character beyond ASCII comes as UTF-8 (lister_edit_key_text)
+	else if (key >= 0x80)
+		fail = 1;
+#endif
 
 	// See if buffer is full
 	else if (lister->edit_length == lister->edit_max_length)
@@ -2110,29 +2104,6 @@ BOOL lister_edit_key_string(Lister *lister, unsigned char key, UWORD qual)
 		return 0;
 	}
 
-#ifdef DOPUS_AXRT
-	// A character beyond ASCII goes into UTF-8 text as UTF-8: the one the
-	// lister's font shows for the key
-	if (key >= 0x80 && lister_edit_utf8(lister))
-	{
-		char sequence[3];
-		short bytes = UTF8FromNative(lister->text_area.rast.Font, key, sequence);
-
-		if (!bytes || lister->edit_length + bytes > lister->edit_max_length)
-		{
-			DisplayBeep(lister->window->WScreen);
-			return 0;
-		}
-		memmove(lister->edit_ptr + lister->edit_pos + bytes,
-				lister->edit_ptr + lister->edit_pos,
-				lister->edit_length - lister->edit_pos + 1);
-		memcpy(lister->edit_ptr + lister->edit_pos, sequence, bytes);
-		lister->edit_pos += bytes;
-		lister->edit_length += bytes;
-		return 0;
-	}
-#endif
-
 	// Make space in buffer
 	strcpy(temp, lister->edit_ptr + lister->edit_pos);
 	lister->edit_ptr[lister->edit_pos++] = key;
@@ -2143,6 +2114,38 @@ BOOL lister_edit_key_string(Lister *lister, unsigned char key, UWORD qual)
 }
 
 #ifdef DOPUS_AXRT
+// A key whose character is beyond ASCII: its UTF-8 sequence goes into a text
+// field whole. FALSE for other keys and fields.
+static BOOL lister_edit_key_text(Lister *lister, struct IntuiMessage *msg)
+{
+	struct InputEvent event = {0};
+	char sequence[8];
+	LONG bytes;
+
+	if (lister->edit_type == DISPLAY_PROTECT || lister->edit_type == DISPLAY_NETPROT ||
+		(msg->Qualifier & (IEQUALIFIER_LCOMMAND | IEQUALIFIER_RCOMMAND)))
+		return FALSE;
+	event.ie_Class = IECLASS_RAWKEY;
+	event.ie_Code = msg->Code;
+	event.ie_Qualifier = msg->Qualifier;
+	bytes = RawKeyConvert(&event, sequence, sizeof(sequence), 0);
+	if (bytes < 2 || UTF8Sequence(sequence, bytes) != (ULONG)bytes)
+		return FALSE;
+	if (lister->edit_length + bytes > lister->edit_max_length)
+	{
+		DisplayBeep(lister->window->WScreen);
+		return TRUE;
+	}
+	memmove(lister->edit_ptr + lister->edit_pos + bytes,
+			lister->edit_ptr + lister->edit_pos,
+			lister->edit_length - lister->edit_pos + 1);
+	memcpy(lister->edit_ptr + lister->edit_pos, sequence, bytes);
+	lister->edit_pos += bytes;
+	lister->edit_length += bytes;
+	lister_edit_check_width(lister);
+	return TRUE;
+}
+
 // Permissions of Linux in the nine letters of the Access column
 // (linux_permissions_key()); Delete sets those of a new file or drawer
 static BOOL lister_edit_key_mode(Lister *lister, unsigned char key)
@@ -2337,11 +2340,6 @@ void lister_edit_calc_position(Lister *lister, short type)
 		}
 		else
 		{
-#ifdef DOPUS_AXRT
-			UWORD flags = lister->window->RPort->Flags;
-
-			lister_text_encoding(lister->window->RPort, lister->edit_ptr);
-#endif
 			lister->edit_pos = TextFit(lister->window->RPort,
 									   lister->edit_ptr,
 									   strlen(lister->edit_ptr),
@@ -2350,9 +2348,6 @@ void lister_edit_calc_position(Lister *lister, short type)
 									   1,
 									   pos,
 									   lister->window->RPort->TxHeight);
-#ifdef DOPUS_AXRT
-			lister->window->RPort->Flags = flags;
-#endif
 		}
 
 		// Fix cursor position
@@ -2362,16 +2357,8 @@ void lister_edit_calc_position(Lister *lister, short type)
 	// Calculate cursor position
 	else
 	{
-#ifdef DOPUS_AXRT
-		UWORD flags = lister->window->RPort->Flags;
-
-		lister_text_encoding(lister->window->RPort, lister->edit_ptr);
-#endif
 		// Get cursor position within field
 		lister->cursor_pos = TextLength(lister->window->RPort, lister->edit_ptr, lister->edit_pos);
 		lister->cursor_pos += lister->edit_field_pos;
-#ifdef DOPUS_AXRT
-		lister->window->RPort->Flags = flags;
-#endif
 	}
 }

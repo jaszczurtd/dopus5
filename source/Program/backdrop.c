@@ -376,8 +376,8 @@ static struct DiskObject *backdrop_linux_drawer_icon(BackdropObject *object)
 
 // A network share of the desktop: its own icon from the copy of its
 // Disk.info that a thread made in the cache, else the image of the icon
-// theme. Nothing on the share is read, which every file of DOpus would wait
-// for. FALSE for any other object
+// theme, which an automount point always shows. Nothing there is read,
+// which every file of DOpus would wait for. FALSE for any other object
 static BOOL backdrop_linux_share_icon(BackdropObject *object)
 {
 	char *copy;

@@ -334,12 +334,10 @@ static BOOL keyfinder_native(IPCData *ipc, Att_List *lines)
 	char program[512], key[321];
 	if (!linux_dialog_program(program, sizeof(program)))
 		return FALSE;
-	BOOL latin2 = linux_fonts_on();
 	DialogHost *dialog = dialoghost_keyfinder(program,
 											  GetString(&locale, MSG_KEYFINDER_TITLE),
 											  GetString(&locale, MSG_KEYFINDER_KEY),
-											  GetString(&locale, MSG_KEYFINDER_FOUND),
-											  latin2);
+											  GetString(&locale, MSG_KEYFINDER_FOUND));
 	if (!dialog)
 		return FALSE;
 	BOOL shown = FALSE, quit = FALSE;

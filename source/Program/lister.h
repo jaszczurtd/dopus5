@@ -29,16 +29,15 @@ For more information on Directory Opus for Windows please see:
 
 	#define DLSTF_AXRT_SHOW_ALL_SET (1 << 15)  // Saved with Linux's Show All default
 
-static inline BOOL lister_utf8_string(const char *text)
+// Text with a byte beyond ASCII: the runtime draws it as UTF-8, so a column
+// of fixed-width cells does not hold it a byte to a cell
+static inline BOOL lister_beyond_ascii(const char *text)
 {
-	return text && UTF8Multibyte(text, strlen(text));
-}
-
-static inline void lister_text_encoding(struct RastPort *rp, const char *text)
-{
-	rp->Flags &= ~RPF_UTF8;
-	if (lister_utf8_string(text))
-		rp->Flags |= RPF_UTF8;
+	if (text)
+		for (; *text; ++text)
+			if ((UBYTE)*text >= 0x80)
+				return TRUE;
+	return FALSE;
 }
 #endif
 

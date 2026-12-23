@@ -14,6 +14,7 @@
 #define OT_Spec1_FontFile 0x80009101u
 #define OT_Spec2_CodePage 0x80009102u
 #define OT_Spec6_FaceNum 0x80001106u
+#define OT_AxRTFamily 0xc1588001u
 #define TAG_INDIRECT 0x8000u
 
 static int failures;
@@ -64,6 +65,19 @@ static unsigned char *read_file(const char *path, size_t *length)
 	if (file)
 		fclose(file);
 	return data;
+}
+
+/* The .otag file of a font with a Fontconfig family names it, for the
+   characters beyond the glyphs, and that of a font without one has none */
+static void check_family(const unsigned char *otag, size_t length, const unsigned char *bare, size_t bare_length)
+{
+	long family = otag_value(otag, length, OT_AxRTFamily, NULL);
+
+	check(".otag: the Fontconfig family for the characters beyond the glyphs",
+		  family > 0 && (size_t)family + sizeof("Bitstream Vera Sans") <= length &&
+			  !strcmp((const char *)otag + family, "Bitstream Vera Sans"),
+		  "");
+	check(".otag: no family tag without a family", bare && otag_value(bare, bare_length, OT_AxRTFamily, NULL) < 0, "");
 }
 
 int main(int argc, char **argv)
@@ -138,7 +152,8 @@ int main(int argc, char **argv)
 	/* the .otag file */
 	size_t length;
 	int bbox[2] = {sans.metrics.ascender, sans.metrics.descender};
-	unsigned char *otag = fontwriter_otag(&sans, argv[1], 0x40000, "Linux Desktop", 16, 13, bbox, &length);
+	unsigned char *otag =
+		fontwriter_otag(&sans, argv[1], 0x40000, "Linux Desktop", "Bitstream Vera Sans", 16, 13, bbox, &length);
 	if (!otag)
 	{
 		printf("FAIL .otag made\nresult: FAIL\n");
@@ -176,7 +191,7 @@ int main(int argc, char **argv)
 	unsigned int b3 = codes > 0 ? (otag[codes + 2 * 0xb3] | otag[codes + 2 * 0xb3 + 1] << 8) : 0;
 	unsigned int c41 = codes > 0 ? (otag[codes + 2 * 0x41] | otag[codes + 2 * 0x41 + 1] << 8) : 0;
 	snprintf(detail, sizeof(detail), "0x%x 0x%x", a1, b3);
-	check(".otag: ISO-8859-2 codepage in native byte order (0xA1 is U+0104, 0xB3 U+0142)",
+	check(".otag: glyphs of the ISO-8859-2 characters in native byte order (0xA1 is U+0104, 0xB3 U+0142)",
 		  a1 == 0x0104 && b3 == 0x0142 && c41 == 0x41,
 		  detail);
 	check(".otag: proportional font not fixed", otag_value(otag, length, OT_IsFixed, NULL) == 0, "");
@@ -190,15 +205,16 @@ int main(int argc, char **argv)
 	check(".otag: indirect data inside the file", inside, "");
 	size_t mono_length;
 	int mono_bbox[2] = {mono.metrics.ascender, mono.metrics.descender};
-	unsigned char *mono_otag = fontwriter_otag(&mono, argv[2], 0, "M", 17, 13, mono_bbox, &mono_length);
+	unsigned char *mono_otag = fontwriter_otag(&mono, argv[2], 0, "M", NULL, 17, 13, mono_bbox, &mono_length);
 	check(".otag: fixed font fixed", mono_otag && otag_value(mono_otag, mono_length, OT_IsFixed, NULL) == 1, "");
+	check_family(otag, length, mono_otag, mono_length);
 	free(mono_otag);
 	free(otag);
 
 	/* the files: the .otag of the YSize that reaches the em, and the header of
 	   an outline font */
 	snprintf(path, sizeof(path), "%s/new/Fonts", argv[3]);
-	int ysize = fontwriter_write(path, "Test Sans", argv[1], 0, 0, 13, error, sizeof(error));
+	int ysize = fontwriter_write(path, "Test Sans", argv[1], 0, "Bitstream Vera Sans", 0, 13, error, sizeof(error));
 	int want = fontwriter_padded(&sans.metrics, fontwriter_ysize_for(&sans.metrics, 13), bounds);
 	snprintf(detail,
 			 sizeof(detail),
@@ -220,7 +236,7 @@ int main(int argc, char **argv)
 	snprintf(path, sizeof(path), "%s/new/Fonts/Test Sans.otag", argv[3]);
 	size_t written_length = 0;
 	unsigned char *written = read_file(path, &written_length);
-	otag = fontwriter_otag(&sans, argv[1], 0, "Test Sans", want, 13, bounds, &length);
+	otag = fontwriter_otag(&sans, argv[1], 0, "Test Sans", "Bitstream Vera Sans", want, 13, bounds, &length);
 	check("write: the .otag file of the font",
 		  written && otag && written_length == length && !memcmp(written, otag, length),
 		  "");
@@ -243,7 +259,7 @@ int main(int argc, char **argv)
 		  "");
 	error[0] = 0;
 	check("write: a missing file fails",
-		  fontwriter_write(path, "X", "/nonexistent/font.ttf", 0, 0, 13, error, sizeof(error)) == -1 && *error,
+		  fontwriter_write(path, "X", "/nonexistent/font.ttf", 0, NULL, 0, 13, error, sizeof(error)) == -1 && *error,
 		  error);
 	/* a table directory with a head table and no glyf, CFF or CFF2 */
 	unsigned char bare[28 + 56] = {0,	1,	 0, 0, 0, 1, 0, 16, 0, 0,  0, 0, 'h', 'e',
@@ -254,11 +270,11 @@ int main(int argc, char **argv)
 	if (bare_file)
 		fclose(bare_file);
 	check("write: a font file without outlines fails",
-		  bare_written && fontwriter_write(path, "X", detail, 0, 0, 13, error, sizeof(error)) == -1 &&
+		  bare_written && fontwriter_write(path, "X", detail, 0, NULL, 0, 13, error, sizeof(error)) == -1 &&
 			  strstr(error, "no outlines"),
 		  error);
 	check("write: a name with a slash fails",
-		  fontwriter_write(path, "a/b", argv[1], 0, 0, 13, error, sizeof(error)) == -1,
+		  fontwriter_write(path, "a/b", argv[1], 0, NULL, 0, 13, error, sizeof(error)) == -1,
 		  "");
 
 	fontfile_close(&sans);

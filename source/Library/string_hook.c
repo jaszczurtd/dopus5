@@ -28,29 +28,11 @@ For more information on Directory Opus for Windows please see:
 #ifdef DOPUS_AXRT
 	#include <graphics/utf8text.h>
 
-// A field of the runtime's UTF-8 mode (SGM_UTF8) draws valid UTF-8 a character
-// at a time, so the cursor keys move over whole characters there
-static BOOL string_hook_utf8(struct SGWork *work)
-{
-	return (work->Modes & SGM_UTF8) && UTF8Valid(work->PrevBuffer, work->StringInfo->NumChars);
-}
-
-// Bytes of the character at pos (1 outside UTF-8)
-static short string_hook_char_bytes(struct SGWork *work, short pos)
-{
-	ULONG n = (string_hook_utf8(work) && pos >= 0 && pos < work->StringInfo->NumChars)
-				  ? UTF8Sequence(work->PrevBuffer + pos, work->StringInfo->NumChars - pos)
-				  : 1;
-	return n ? n : 1;
-}
-
-// A position moved by a page lands on the start of a character
+// The text is UTF-8: the cursor keys move over whole characters, and a
+// position moved by a page or a word lands on the start of a character
 static short string_hook_boundary(struct SGWork *work, short pos)
 {
-	if (string_hook_utf8(work))
-		while (pos > 0 && pos < work->StringInfo->NumChars && ((UBYTE)work->PrevBuffer[pos] & 0xc0) == 0x80)
-			--pos;
-	return pos;
+	return pos > 0 ? UTF8Start(work->PrevBuffer, work->StringInfo->NumChars, pos) : pos;
 }
 #endif
 
@@ -664,8 +646,7 @@ ULONG ASM string_edit_hook(REG(a0, HookData *hook), REG(a2, struct SGWork *work)
 					// Normal one character left
 					else
 #ifdef DOPUS_AXRT
-						buffer_pos =
-							string_hook_utf8(work) ? (short)UTF8Previous(work->PrevBuffer, buffer_pos) : buffer_pos - 1;
+						buffer_pos = UTF8Previous(work->PrevBuffer, buffer_pos);
 					buffer_pos = string_hook_boundary(work, buffer_pos);
 #else
 						--buffer_pos;
@@ -719,7 +700,7 @@ ULONG ASM string_edit_hook(REG(a0, HookData *hook), REG(a2, struct SGWork *work)
 					// Normal one character right
 					else
 #ifdef DOPUS_AXRT
-						buffer_pos += string_hook_char_bytes(work, buffer_pos);
+						buffer_pos += UTF8Char(work->PrevBuffer + buffer_pos, work->StringInfo->NumChars - buffer_pos);
 					buffer_pos = string_hook_boundary(work, buffer_pos);
 #else
 						++buffer_pos;

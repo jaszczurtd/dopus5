@@ -65,11 +65,13 @@ int fontwriter_padded(const struct FontMetrics *metrics, int ysize, int bounds[2
 int fontwriter_nominal_width(const struct FontFile *font, int em);
 /* OT_SpaceWidth for which bullet.c computes tf_XSize = xsize at ysize */
 long fontwriter_space_width(int xsize, int ysize);
-/* The .otag file (malloc(), *length bytes) */
+/* The .otag file (malloc(), *length bytes); host_family is the Fontconfig
+   family of the file, or NULL */
 unsigned char *fontwriter_otag(const struct FontFile *font,
 							   const char *path,
 							   int face,
 							   const char *family,
+							   const char *host_family,
 							   int ysize,
 							   int em,
 							   const int bounds[2],
@@ -84,11 +86,12 @@ int fontwriter_ysize(const char *path, int face, int fixed_hint, int em, char *e
    of a font written before; -1 with the reason in error */
 int fontwriter_em_for(const char *path, int face, int fixed_hint, int ysize, char *error, size_t size);
 /* Writes dir/name.font and dir/name.otag (dir made when missing); the
-   YSize, or -1 with the reason in error */
+   YSize, or -1 with the reason in error. host_family as in fontwriter_otag(). */
 int fontwriter_write(const char *dir,
 					 const char *name,
 					 const char *path,
 					 int face,
+					 const char *host_family,
 					 int fixed_hint,
 					 int em,
 					 char *error,

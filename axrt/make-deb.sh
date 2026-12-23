@@ -339,16 +339,17 @@ printf 'Source: %s\n\nPackage: %s\nArchitecture: amd64\n' "$name" "$name" > "$st
 shlibs=$(sed -n 's/^shlibs:Depends=//p' "$stage/shlibs")
 [[ -n $shlibs ]] || { echo "make-deb.sh: no shared library dependencies found" >&2; exit 1; }
 
-# The X11 driver opens libXxf86vm.so.1 at startup through HostLib_Open.
-# There is no DT_NEEDED entry for dpkg-shlibdeps to find. GIO loads TLS
-# from glib-networking when the check for a new version asks GitHub.
+# The X11 driver opens libXxf86vm.so.1 at startup through HostLib_Open, and
+# libxkbcommon.so.0 for the characters of the keyboard layout. There is no
+# DT_NEEDED entry for dpkg-shlibdeps to find. GIO loads TLS from
+# glib-networking when the check for a new version asks GitHub.
 cat > "$pkg/DEBIAN/control" << EOF
 Package: $name
 Version: $version
 Architecture: amd64
 Maintainer: $maintainer
 Installed-Size: $(du -sk "$pkg/usr" | cut -f1)
-Depends: $shlibs, libxxf86vm1, glib-networking, ffmpeg, ffmpegthumbnailer, python3, debconf (>= 0.5) | debconf-2.0
+Depends: $shlibs, libxxf86vm1, libxkbcommon0, glib-networking, ffmpeg, ffmpegthumbnailer, python3, debconf (>= 0.5) | debconf-2.0
 Recommends: python3-gi, xdg-utils, libglib2.0-bin
 Section: utils
 Priority: optional
@@ -436,7 +437,7 @@ depends=$(dpkg-deb --field "$package" Depends)
     -n $depends ]] || { echo "make-deb: wrong control fields" >&2; exit 1; }
 [[ ", $depends, " == *", libxxf86vm1, "* && ", $depends, " == *", glib-networking, "* && ", $depends" != *", libjpeg"* ]] ||
     { echo "make-deb: unexpected XFree86, TLS or JPEG dependency in $depends" >&2; exit 1; }
-for dep in ffmpeg ffmpegthumbnailer; do
+for dep in libxkbcommon0 ffmpeg ffmpegthumbnailer; do
     [[ ", $depends, " == *", $dep, "* ]] || { echo "make-deb: missing dependency $dep" >&2; exit 1; }
 done
 contents=$(dpkg-deb --contents "$package")

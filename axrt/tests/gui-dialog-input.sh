@@ -87,12 +87,11 @@ fi
 step "Key Finder captures modified navigation keys and mnemonics with Caps Lock or key repeat" $r "($actual)"
 stop_helper
 
-# Compare the actual GTK rendering of the Latin-2 and UTF-8 spellings.
-# The same raw byte 0xb3 is a different character in Latin-1.
+# A byte outside UTF-8 shows as U+FFFD, not as a character of a code page
+# (0xb3 is l with stroke in ISO-8859-2).
 r=1
 if open_helper 'Instruction rows' <<'FORM'
 title Instruction rows
-charset ISO-8859-2
 okay 1
 cancel-response 0
 button Cancel
@@ -106,20 +105,19 @@ FORM
 then
     row_pixels() { printf 'list-first %s\n' "$1" >&8; pause 0.4; xwd_sum -id "$window"; }
     raw=$(row_pixels $'Open \xb3.txt')
-    utf=$(row_pixels 'Open ł.txt')
-    other=$(row_pixels 'Open ³.txt')
+    replaced=$(row_pixels $'Open \xef\xbf\xbd.txt')
+    latin2=$(row_pixels 'Open ł.txt')
     printf 'list-append Open \xb3.txt\n' >&8
     pause 0.4; xd key End Return
     wait_until 5 reply_is 'button 1' && reply_is 'field 0 31' &&
-        [[ -n $raw && $raw == "$utf" && $raw != "$other" ]] && r=0
+        [[ -n $raw && $raw == "$replaced" && $raw != "$latin2" ]] && r=0
 fi
-step "Function Editor lists show incoming Latin-2 and UTF-8 names identically and return the appended row" $r
+step "Function Editor lists show a byte outside UTF-8 as U+FFFD and return the appended row" $r
 stop_helper
 
 r=1
 if open_helper 'Edit raw name' <<'FORM'
 title Edit raw name
-charset ISO-8859-2
 okay 1
 cancel-response 0
 button Cancel

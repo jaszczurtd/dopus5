@@ -32,6 +32,10 @@ modify it under the terms of the AROS Public License version 1.1.
  * directory of the runtime (C: for a medium on /mnt/c). The media stay
  * assigns when the Environment leaves them out of the device list
  * (ENVF_LINUX_NO_MEDIA): the desktop shows them.
+ * A place on a network share or an automount point, and a GVfs location,
+ * is taken as the mount table or the GVfs directory gives it: a look there
+ * would mount it or wait for a server, and every file of DOpus waits for
+ * the one task of the file system of the runtime meanwhile.
  */
 
 #include "dopus.h"
@@ -48,20 +52,24 @@ modify it under the terms of the AROS Public License version 1.1.
 #define PLACE_PATH_LEN PLACES_PATH_LEN
 
 // A medium: its mount point on the host, the kind of its drive
-// (PLACESHOST_*) and whether it is a network share
+// (PLACESHOST_*) and whether it is a network share. quiet, for any place:
+// it lies on a network share or an automount point, or GVfs mounted it,
+// and DOpus does not look at it by itself (placeshost_quiet_mount())
 typedef struct
 {
 	char host[PLACE_PATH_LEN];
 	short kind;
-	BOOL remote, gvfs;
+	BOOL remote, gvfs, quiet;
 } PlaceMedium;
 
-// A place to show: of the list, of the system or a medium
+// A place to show: of the list, of the system or a medium; cover is the
+// length of the mount point it lies on (placeshost_cover())
 typedef struct
 {
 	char name[PLACE_NAME_LEN];
 	char path[PLACE_PATH_LEN];
 	BOOL media;
+	int cover;
 	PlaceMedium medium;
 } Place;
 
@@ -140,6 +148,7 @@ static Place *places_add(PlaceList *places, const char *name, const char *path, 
 	strcpy(place->name, name);
 	strcpy(place->path, path);
 	place->media = media;
+	place->cover = -1;
 	memset(&place->medium, 0, sizeof(place->medium));
 	return place;
 }
@@ -190,7 +199,51 @@ static void places_read_xdg(PlaceList *places)
 	Close(file);
 }
 
-// Removable and extra media: what is mounted under /media, /run/media or /mnt
+// The medium of a line of the mount table under /media, /run/media or /mnt
+// (point: its mount point, ended and unescaped; path: that on ROOT:). A
+// later line at the same point is the mount over the earlier one (a share
+// over its automount point) and takes over the medium. From the line only:
+// nothing on the medium is read here
+static void places_read_medium(PlaceList *places, char *line, char *point, const char *path)
+{
+	Place *place;
+	short num;
+
+	if (!places_media_dir(point) || strlen(point) >= PLACE_PATH_LEN)
+		return;
+	if (!(place = places_add(places, places_basename(point), path, TRUE)))
+	{
+		for (num = 0; num < places->count; num++)
+			if (places->list[num].media && !strcmp(places->list[num].path, path))
+				break;
+		if (num == places->count)
+			return;
+		place = &places->list[num];
+	}
+	strcpy(place->medium.host, point);
+	place->medium.remote = placeshost_remote_source(line, point - 1 - line);
+	point[-1] = 0;
+	place->medium.kind = (short)placeshost_media_kind(line);
+}
+
+// Each place so far takes the mount at point (on ROOT:) when it lies on it
+// (placeshost_cover())
+static void places_cover(PlaceList *places, const char *point, BOOL quiet)
+{
+	short num;
+
+	for (num = 0; num < places->count; num++)
+	{
+		Place *place = &places->list[num];
+		int is_quiet = place->medium.quiet;
+
+		placeshost_cover(place->path, point, quiet, &place->cover, &is_quiet);
+		place->medium.quiet = (BOOL)is_quiet;
+	}
+}
+
+// Removable and extra media from the mount table, and the mount each place
+// lies on
 static void places_read_mounts(PlaceList *places)
 {
 	char line[600], path[PLACE_PATH_LEN];
@@ -202,23 +255,17 @@ static void places_read_mounts(PlaceList *places)
 	while (FGets(file, line, sizeof(line)))
 	{
 		char *point, *end;
-		Place *place;
+		BOOL quiet = placeshost_quiet_mount(line);
 
 		// device mountpoint type options ...
 		if (!(point = strchr(line, ' ')) || !(end = strchr(++point, ' ')))
 			continue;
 		*end = 0;
 		linux_mount_unescape(point);
-
-		if (!places_media_dir(point) || !linux_root_path(path, sizeof(path), point) ||
-			strlen(point) >= PLACE_PATH_LEN || !(place = places_add(places, places_basename(point), path, TRUE)))
+		if (!linux_root_path(path, sizeof(path), point))
 			continue;
-
-		// From the line only: nothing on the medium is read here
-		strcpy(place->medium.host, point);
-		place->medium.remote = placeshost_remote_source(line, point - 1 - line);
-		point[-1] = 0;
-		place->medium.kind = (short)placeshost_media_kind(line);
+		places_read_medium(places, line, point, path);
+		places_cover(places, path, quiet);
 	}
 
 	Close(file);
@@ -231,8 +278,9 @@ static BOOL places_assign(const Place *place, short taken, BPTR desktop, BOOL *i
 {
 	BPTR lock;
 
-	// The mount table and the GVfs directory confirm existing shares.
-	if (!place->medium.remote && !(place->medium.gvfs && taken == PLACE_CURRENT))
+	// The mount table and the GVfs directory confirm shares and automount
+	// points; a look there would wait for a server or mount a share.
+	if (!place->medium.quiet)
 	{
 		if (!(lock = Lock((char *)place->path, ACCESS_READ)))
 			return taken == PLACE_ASSIGN;
@@ -304,7 +352,7 @@ static void places_add_gvfs(void *data, const char *name, const char *path)
 	Place *place = places_host_entry(data, name, path);
 
 	if (place)
-		place->medium.gvfs = TRUE;
+		place->medium.gvfs = place->medium.quiet = TRUE;
 }
 
 // Rebuild the links only on entering Recent. Checking the targets can
@@ -590,8 +638,11 @@ ULONG places_medium_icon(const char *device_name, BOOL look, char *icon, size_t 
 
 	if (icon && len)
 		icon[0] = 0;
-	if (!places_medium(device_name, &medium) || !medium.remote)
+	if (!places_medium(device_name, &medium) || !medium.quiet)
 		return PLACES_ICON_LOCAL;
+	// An automount point: a look for its Disk.info would mount it
+	if (!medium.remote)
+		return PLACES_ICON_THEME;
 
 	// The copy as a path of DOpus, without its .info
 	if (icon && len && !(host = AllocVec(len, MEMF_ANY)))

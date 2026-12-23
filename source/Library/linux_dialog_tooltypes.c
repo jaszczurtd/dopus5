@@ -200,20 +200,13 @@ static void toggle_row(GtkTreeView *view, GtkTreePath *path, GtkTreeViewColumn *
 	g_free(raw);
 }
 
-static int author_quote(const char *raw)
-{
-	if (*raw == '\xab' || *raw == '\xbb')
-		return 1;
-	return (!strncmp(raw, "«", 2) || !strncmp(raw, "»", 2)) ? 2 : 0;
-}
-
 /* As in icon.module, put the author first and ignore an opening
    parenthesis. Shift+Sort groups disabled lines at the end. */
 static char *sort_key(GtkTreeModel *model, GtkTreeIter *iter, gboolean separate)
 {
-	char *text, *raw;
+	char *text;
 	char group[] = "1";
-	gtk_tree_model_get(model, iter, DISPLAY, &text, RAW, &raw, -1);
+	gtk_tree_model_get(model, iter, DISPLAY, &text, -1);
 	const char *name = text;
 	if (*name == '(')
 	{
@@ -222,21 +215,15 @@ static char *sort_key(GtkTreeModel *model, GtkTreeIter *iter, gboolean separate)
 			group[0] = '2';
 	}
 	else
-	{
-		const char *p = raw;
-		int bytes;
-		while (*name && (bytes = author_quote(p)))
+		while (!strncmp(name, "«", 2) || !strncmp(name, "»", 2))
 		{
 			group[0] = '0';
-			p += bytes;
 			name = g_utf8_next_char(name);
 		}
-	}
 	char *folded = g_utf8_casefold(name, -1);
 	char *key = g_strconcat(group, folded, NULL);
 	g_free(folded);
 	g_free(text);
-	g_free(raw);
 	return key;
 }
 

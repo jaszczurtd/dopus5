@@ -586,7 +586,6 @@ static short lister_display_string_width(Lister *lister, DirEntry *entry, char *
 	short tab_origin = 0, len;
 #ifdef DOPUS_AXRT
 	measure.cp_x = lister_drive_name_offset(lister, entry, &tab_origin);
-	lister_text_encoding(&measure, string);
 #else
 	(void)entry;
 	measure.cp_x = 0;
@@ -900,17 +899,15 @@ static void lister_check_column_length(Lister *lister, char *string, short *stor
 		// Proportional font in lister?
 		if ((lister->more_flags & LISTERF_PROP_FONT)
 #ifdef DOPUS_AXRT
-			|| lister_utf8_string(string)
+			|| lister_beyond_ascii(string)
 #endif
 		)
 		{
 #ifdef DOPUS_AXRT
-			struct RastPort measure = lister->text_area.rast;
-			lister_text_encoding(&measure, string);
-			len = (string) ? TextLength(&measure, string, len) : 0;
+			len = (string) ? TextLength(&lister->text_area.rast, string, len) : 0;
 
-			// A fixed font lays the columns out in whole cells: a UTF-8 name
-			// drawn with glyphs of another width takes whole cells too
+			// A fixed font lays the columns out in whole cells: a name beyond
+			// ASCII drawn with glyphs of another width takes whole cells too
 			if (!(lister->more_flags & LISTERF_PROP_FONT) && lister->text_area.rast.TxWidth > 0)
 				len = (len + lister->text_area.rast.TxWidth - 1) / lister->text_area.rast.TxWidth *
 					  lister->text_area.rast.TxWidth;
@@ -950,12 +947,8 @@ short lister_get_length(Lister *lister, char *string)
 	short len;
 
 #ifdef DOPUS_AXRT
-	if (lister_utf8_string(string))
-	{
-		struct RastPort measure = lister->text_area.rast;
-		measure.Flags |= RPF_UTF8;
-		return TextLength(&measure, string, strlen(string));
-	}
+	if (lister_beyond_ascii(string))
+		return TextLength(&lister->text_area.rast, string, strlen(string));
 #endif
 	// Proportional font in lister?
 	if (lister->more_flags & LISTERF_PROP_FONT)

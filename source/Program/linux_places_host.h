@@ -47,4 +47,47 @@ static inline int placeshost_remote_source(const char *source, size_t len)
 	return (len >= 2 && source[0] == '/' && source[1] == '/') || memchr(source, ':', len) != NULL;
 }
 
+/* A line of /proc/self/mounts (device mountpoint type ...) of a file system
+   that DOpus never looks at by itself: a network share, or an automount
+   point (type autofs), where a look mounts what it stands for. Either one
+   waits for a server, and the one task of the file system of the runtime
+   would hold every file of DOpus meanwhile. */
+static inline int placeshost_quiet_mount(const char *line)
+{
+	const char *point = strchr(line, ' '), *type;
+
+	if (!point || !(type = strchr(point + 1, ' ')))
+		return 0;
+	type++;
+	return placeshost_remote_source(line, (size_t)(point - line)) ||
+		   (!strncmp(type, "autofs", 6) && (type[6] == ' ' || type[6] == '\n' || !type[6]));
+}
+
+/* path is the directory dir or lies in it. Both paths have the same
+   notation; a dir that ends in '/' or ':' holds every path that starts with
+   it. */
+static inline int placeshost_path_in(const char *path, const char *dir)
+{
+	size_t len = strlen(dir);
+
+	return len && !strncmp(path, dir, len) &&
+		   (!path[len] || path[len] == '/' || dir[len - 1] == '/' || dir[len - 1] == ':');
+}
+
+/* The mount table read line by line: path takes the mount at point (quiet
+   as placeshost_quiet_mount() of its line) when point is the longest mount
+   point path lies in so far, or the same one again (the later mount covers
+   the earlier one). *cover is the length of the point taken, -1 before
+   any; *quiet is its quiet. */
+static inline void placeshost_cover(const char *path, const char *point, int quiet, int *cover, int *is_quiet)
+{
+	int len = (int)strlen(point);
+
+	if (len >= *cover && placeshost_path_in(path, point))
+	{
+		*cover = len;
+		*is_quiet = quiet;
+	}
+}
+
 #endif

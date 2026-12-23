@@ -5,6 +5,6 @@
 #include <gtk/gtk.h>
 #include "linux_dialog_host.h"
 
-GtkWidget *dialog_viewer_build(const struct DialogViewer *request, const char *charset);
+GtkWidget *dialog_viewer_build(const struct DialogViewer *request);
 
 #endif

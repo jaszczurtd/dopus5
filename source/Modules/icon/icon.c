@@ -380,6 +380,46 @@ void build_title(icon_data *data)
 	}
 }
 
+// The euro quotes around the author of an icon: Latin-1 bytes, or UTF-8 on
+// Linux, where tooltypes are UTF-8 text
+#ifdef DOPUS_AXRT
+	#define TOOLTYPE_QUOTE_LEN 2
+static BOOL tooltype_quote(const char *text)
+{
+	return text[0] == '\xc2' && (text[1] == '\xab' || text[1] == '\xbb');
+}
+#else
+	#define TOOLTYPE_QUOTE_LEN 1
+static BOOL tooltype_quote(const char *text)
+{
+	return text[0] == '\xab' || text[0] == '\xbb';
+}
+#endif
+
+static char *tooltype_skip_quotes(char *text)
+{
+	while (tooltype_quote(text))
+		text += TOOLTYPE_QUOTE_LEN;
+	return text;
+}
+
+// The author's name without the quotes and spaces at its end
+static void tooltype_trim_author(char *author)
+{
+	size_t len = strlen(author);
+
+	for (;;)
+	{
+		if (len > 0 && author[len - 1] == ' ')
+			--len;
+		else if (len >= TOOLTYPE_QUOTE_LEN && tooltype_quote(author + len - TOOLTYPE_QUOTE_LEN))
+			len -= TOOLTYPE_QUOTE_LEN;
+		else
+			break;
+	}
+	author[len] = 0;
+}
+
 // Build tooltype list
 void icon_build_tooltypes(icon_data *data)
 {
@@ -398,15 +438,12 @@ void icon_build_tooltypes(icon_data *data)
 				if (!*data->author)
 				{
 					// Author string?
-					if ((char)*data->icon->do_ToolTypes[num] == '\xab' || (char)*data->icon->do_ToolTypes[num] == '\xbb')
+					if (tooltype_quote((char *)data->icon->do_ToolTypes[num]))
 					{
 						char *ptr;
-						size_t len;
 
 						// Skip through
-						ptr = data->icon->do_ToolTypes[num];
-						while (*ptr == '\xab' || *ptr == '\xbb')
-							++ptr;
+						ptr = tooltype_skip_quotes((char *)data->icon->do_ToolTypes[num]);
 
 						// Find 'Icon by' string
 						while (*ptr && strncmp(ptr, "Icon by ", 8) != 0)
@@ -420,10 +457,7 @@ void icon_build_tooltypes(icon_data *data)
 							data->author[127] = 0;
 
 							// Strip trailing characters
-							len = strlen(data->author);
-							while (len > 0 && (data->author[len - 1] == '\xab' || data->author[len - 1] == '\xbb' ||
-											   data->author[len - 1] == ' '))
-								data->author[--len] = 0;
+							tooltype_trim_author(data->author);
 
 							// Get next tooltype
 							// continue;
@@ -2249,14 +2283,14 @@ static short icon_volume_native(icon_data *data, const char *name, struct Node *
 
 // A message of the Linux desktop with an OK button; returns when answered
 // (TRUE) or when DOpus asks the window to go (FALSE)
-BOOL native_message(icon_data *data, const char *program, const char *title, const char *message, BOOL latin2)
+BOOL native_message(icon_data *data, const char *program, const char *title, const char *message)
 {
 	const char *const ok[] = {"_OK"};
 	DialogHost *dialog;
 	int value, event;
 	BOOL stay = TRUE;
 
-	if (!(dialog = dialoghost_start(program, title, message, ok, 1, 0, 0, 0, latin2)))
+	if (!(dialog = dialoghost_start(program, title, message, ok, 1, 0, 0, 0)))
 		return TRUE;
 	do
 		event = dialoghost_read(dialog, 100, &value, NULL, 0);
@@ -2282,7 +2316,7 @@ static short icon_info_native(icon_data *data, char *name, struct Node *next)
 	struct IconHostInfo *info;
 	int count = 0, access, idle;
 	unsigned int mode;
-	BOOL latin2, shown = FALSE;
+	BOOL shown = FALSE;
 	DialogHost *dialog;
 	short ret = -1;
 
@@ -2332,7 +2366,6 @@ static short icon_info_native(icon_data *data, char *name, struct Node *next)
 			.choices = native_access};
 
 	snprintf(title, ICONHOST_PATH, "Information: %s", info->name);
-	latin2 = linux_fonts_on();
 	{
 		// Skip only when another file follows; Cancel then stops them all
 		const char *shown_buttons[] = {buttons[BUTTON_OK], buttons[BUTTON_SKIP], buttons[BUTTON_CANCEL]};
@@ -2344,8 +2377,7 @@ static short icon_info_native(icon_data *data, char *name, struct Node *next)
 										.field_count = count,
 										.default_button = 0,
 										.cancel_button = next ? 2 : 1,
-										.changes_only = TRUE,
-										.latin2 = latin2};
+										.changes_only = TRUE};
 
 		dialog = dialoghost_form(program, &form);
 	}
@@ -2394,7 +2426,7 @@ static short icon_info_native(icon_data *data, char *name, struct Node *next)
 				else
 				{
 					snprintf(buf, ICONHOST_PATH, "The permissions of %s could not be changed:\n%s", info->name, error);
-					if (!native_message(data, program, title, buf, latin2))
+					if (!native_message(data, program, title, buf))
 						ret = 0;
 				}
 			}
@@ -2779,7 +2811,7 @@ static short icon_volume_edit(icon_data *data, const char *name)
 			{
 				Fault(IoErr(), (STRPTR)v->file, v->message, sizeof(v->message));
 				if (linux_dialog_program(v->program, sizeof(v->program)))
-					native_message(data, v->program, v->title, v->message, linux_fonts_on());
+					native_message(data, v->program, v->title, v->message);
 				result = 0;
 			}
 		}
@@ -4057,20 +4089,17 @@ BOOL icon_save(icon_data *data, char *save_name, BOOL err)
 int tooltype_strcmp(char *name1, char *name2, ULONG flags)
 {
 	// Ignore euro quotes if both are authors
-	if ((name1[0] == '\xab' || name1[0] == '\xbb') && (name2[0] == '\xab' || name2[0] == '\xbb'))
+	if (tooltype_quote(name1) && tooltype_quote(name2))
 	{
-		while (*name1 == '\xab' || *name1 == '\xbb')
-			++name1;
-
-		while (*name2 == '\xab' || *name2 == '\xbb')
-			++name2;
+		name1 = tooltype_skip_quotes(name1);
+		name2 = tooltype_skip_quotes(name2);
 	}
 
 	// Author comes before all else
-	else if (name1[0] == '\xab' || name1[0] == '\xbb')
+	else if (tooltype_quote(name1))
 		return -1;
 
-	else if (name2[0] == '\xab' || name2[0] == '\xbb')
+	else if (tooltype_quote(name2))
 		return 1;
 
 	// Enabled tooltypes at top when seperated

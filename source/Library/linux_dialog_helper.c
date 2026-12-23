@@ -39,6 +39,7 @@ modify it under the terms of the AROS Public License version 1.1.
 #include <gtk/gtk.h>
 #include <gdk/gdkx.h>
 #include <fontconfig/fontconfig.h>
+#include <fontconfig/fcfreetype.h>
 #include <X11/Xlib.h>
 #include <X11/Xatom.h>
 #include <math.h>
@@ -94,7 +95,6 @@ static struct
 	long pid;
 	unsigned long parent;
 	int modal;
-	char charset[32];
 	char *title;
 	GString *text;
 	GString *credits;
@@ -147,7 +147,6 @@ static GtkWidget *dialog;
 static gboolean answered;
 static GtkWidget *pattern_entry;
 static char *applied_pattern_text;
-static gboolean legacy_pattern;
 static GtkFileFilter *chooser_filter;
 static GHashTable *filter_results;
 static GQueue pending_matches = G_QUEUE_INIT;
@@ -303,7 +302,6 @@ static gboolean read_request(void)
 {
 	char *line;
 
-	strcpy(req.charset, "ISO-8859-1");
 	req.okay = -1;
 	req.form_cancel = -1;
 	req.path_capacity = 256;
@@ -327,8 +325,6 @@ static gboolean read_request(void)
 			req.parent = strtoul(value, 0, 16);
 		else if (!strcmp(line, "modal"))
 			req.modal = atoi(value);
-		else if (!strcmp(line, "charset"))
-			g_strlcpy(req.charset, value, sizeof(req.charset));
 		else if (!strcmp(line, "title"))
 			req.title = g_strdup(value);
 		else if (!strcmp(line, "text"))
@@ -658,24 +654,32 @@ static gboolean valid_request(void)
 	return read_request() && dialog_icon_valid(req.fields, req.field_count);
 }
 
-/* UTF-8 as it is, else from the code page of DOpus's fonts */
+/* The text to show: a byte outside a UTF-8 sequence as U+FFFD */
 static char *to_utf8(const char *s)
 {
-	char *u;
+	return s ? g_utf8_make_valid(s, -1) : g_strdup("");
+}
 
-	if (!s)
-		return g_strdup("");
-	if (g_utf8_validate(s, -1, 0))
-		return g_strdup(s);
-	u = g_convert_with_fallback(s, -1, "UTF-8", req.charset, "?", 0, 0, 0);
-	return u ? u : g_strdup("?");
+/* The key of the character at *p in lower case, 0 for a byte outside
+   UTF-8; *p moves past it */
+static gunichar next_key(const char **p)
+{
+	gunichar c = g_utf8_get_char_validated(*p, -1);
+
+	if (c > 0x10ffff)
+	{
+		(*p)++;
+		return 0;
+	}
+	*p = g_utf8_next_char(*p);
+	return g_unichar_tolower(c);
 }
 
 /* A label may mark its key with an underscore before it, as the GadTools
    buttons of DOpus do ("_OK" of AsyncRequest()): the underscore goes and
-   that letter (in lower case) is the key the button asks for; two
+   that character (in lower case) is the key the button asks for; two
    underscores stay one */
-static unsigned char marked[MAX_BUTTONS];
+static gunichar marked[MAX_BUTTONS];
 
 static void take_marked_keys(void)
 {
@@ -690,10 +694,10 @@ static void take_marked_keys(void)
 				*out++ = *in++;
 			else if (*in == '_' && in[1])
 			{
-				unsigned char c = (unsigned char)in[1];
+				const char *key = in + 1;
 
 				if (!marked[pos])
-					marked[pos] = (c >= 'A' && c <= 'Z') ? c + ('a' - 'A') : c;
+					marked[pos] = next_key(&key);
 			}
 			else
 				*out++ = *in;
@@ -702,54 +706,31 @@ static void take_marked_keys(void)
 	}
 }
 
+/* A button before pos has key c */
+static gboolean key_taken(int pos, gunichar c)
+{
+	for (int prior = 0; prior < pos; prior++)
+		if (keys[prior] == c)
+			return TRUE;
+	return FALSE;
+}
+
 /* The key of each button, as Library/simplerequest.c chooses it: the key a
-   label marks, else the first byte of the label (letters in lower case) that
+   label marks, else the first character of the label (in lower case) that
    no button before it has */
 static void choose_keys(void)
 {
-	unsigned char kbyte[MAX_BUTTONS];
-	int pos, prior;
-
-	for (pos = 0; pos < req.count; pos++)
+	for (int pos = 0; pos < req.count; pos++)
 	{
-		const unsigned char *p;
+		const char *p = req.labels[pos];
 
-		kbyte[pos] = 0;
-		keys[pos] = 0;
-		if (marked[pos])
+		keys[pos] = marked[pos] && !key_taken(pos, marked[pos]) ? marked[pos] : 0;
+		while (*p && !keys[pos])
 		{
-			for (prior = 0; prior < pos; prior++)
-				if (kbyte[prior] == marked[pos])
-					break;
-			if (prior == pos)
-				kbyte[pos] = marked[pos];
-		}
-		for (p = (const unsigned char *)req.labels[pos]; *p && !kbyte[pos]; p++)
-		{
-			unsigned char c = *p;
+			gunichar c = next_key(&p);
 
-			if (c >= 'A' && c <= 'Z')
-				c += 'a' - 'A';
-			for (prior = 0; prior < pos; prior++)
-				if (kbyte[prior] == c)
-					break;
-			if (pos == 0 || prior == pos)
-			{
-				kbyte[pos] = c;
-				break;
-			}
-		}
-
-		// A byte beyond ASCII: its character in the code page
-		if (kbyte[pos] < 0x80)
-			keys[pos] = kbyte[pos];
-		else
-		{
-			char one[2] = {(char)kbyte[pos], 0};
-			char *u = g_convert(one, 1, "UTF-8", req.charset, 0, 0, 0);
-
-			keys[pos] = u ? g_unichar_tolower(g_utf8_get_char(u)) : 0;
-			g_free(u);
+			if (pos == 0 || !key_taken(pos, c))
+				keys[pos] = c;
 		}
 	}
 }
@@ -1523,7 +1504,6 @@ static gboolean apply_pattern(GtkFileChooser *chooser)
 {
 	const char *text = gtk_entry_get_text(GTK_ENTRY(pattern_entry));
 	GtkStyleContext *style = gtk_widget_get_style_context(pattern_entry);
-	char *encoded;
 	gboolean accepted;
 
 	if (!strcmp(text, applied_pattern_text))
@@ -1531,9 +1511,7 @@ static gboolean apply_pattern(GtkFileChooser *chooser)
 		gtk_style_context_remove_class(style, GTK_STYLE_CLASS_ERROR);
 		return TRUE;
 	}
-	encoded = legacy_pattern ? g_convert(text, -1, req.charset, "UTF-8", NULL, NULL, NULL) : g_strdup(text);
-	accepted = encoded && strlen(encoded) < sizeof(req.pattern) && filter_request("pattern", encoded);
-	g_free(encoded);
+	accepted = strlen(text) < sizeof(req.pattern) && filter_request("pattern", text);
 	if (!accepted)
 	{
 		gtk_style_context_add_class(style, GTK_STYLE_CLASS_ERROR);
@@ -1672,7 +1650,6 @@ static void build_chooser(const char *title)
 			char *pattern = to_utf8(req.pattern);
 
 			pattern_entry = gtk_entry_new();
-			legacy_pattern = !g_utf8_validate(req.pattern, -1, NULL);
 			gtk_entry_set_max_length(GTK_ENTRY(pattern_entry), CHOOSER_PATTERN_BYTES - 1);
 			gtk_entry_set_text(GTK_ENTRY(pattern_entry), pattern);
 			gtk_widget_set_tooltip_text(pattern_entry, "AmigaDOS pattern, for example #?.theme");
@@ -2002,6 +1979,24 @@ static char *font_file(const PangoFontDescription *font, int *face, int *fixed)
 	return path;
 }
 
+/* The family Fontconfig knows a font file by (g_free()), or NULL: AxRT draws
+   the characters beyond the glyphs of the font in it */
+static char *font_file_family(const char *path, int face)
+{
+	FcPattern *query;
+	FcChar8 *found;
+	char *family = NULL;
+	int count;
+
+	if ((query = FcFreeTypeQuery((const FcChar8 *)path, face, NULL, &count)))
+	{
+		if (FcPatternGetString(query, FC_FAMILY, 0, &found) == FcResultMatch)
+			family = g_strdup((const char *)found);
+		FcPatternDestroy(query);
+	}
+	return family;
+}
+
 /* The name of the font of AxRT made of a Pango description: its family and
    style in ASCII, without the characters of AmigaDOS paths; shorter than
    room bytes */
@@ -2065,11 +2060,14 @@ static char *font_field_value(const struct FormField *field)
 	{
 		/* room for ".font/" and the YSize */
 		char *name = font_name(font, (size_t)field->maximum - 8);
-		ysize = *name ? fontwriter_write(
-							req.font_dir, name, path, face, fixed, fontwriter_em(points, dpi), error, sizeof(error))
-					  : -1;
+		char *family = font_file_family(path, face);
+		ysize =
+			*name ? fontwriter_write(
+						req.font_dir, name, path, face, family, fixed, fontwriter_em(points, dpi), error, sizeof(error))
+				  : -1;
 		if (ysize > 0 && ysize < 256)
 			value = g_strdup_printf("%s.font/%d", name, ysize);
+		g_free(family);
 		g_free(name);
 	}
 	if (!value)
@@ -4166,6 +4164,7 @@ static void build_clock(const char *title)
 static int write_font(int argc, char **argv)
 {
 	char error[FONT_WRITER_ERROR];
+	char *family;
 	int ysize;
 
 	if (argc != 9)
@@ -4173,14 +4172,17 @@ static int write_font(int argc, char **argv)
 		g_printerr("usage: dopus-dialog --write-font <directory> <name> <file> <face> <fixed> <points> <dpi>\n");
 		return 2;
 	}
+	family = font_file_family(argv[4], atoi(argv[5]));
 	ysize = fontwriter_write(argv[2],
 							 argv[3],
 							 argv[4],
 							 atoi(argv[5]),
+							 family,
 							 atoi(argv[6]) != 0,
 							 fontwriter_em(g_ascii_strtod(argv[7], NULL), g_ascii_strtod(argv[8], NULL)),
 							 error,
 							 sizeof(error));
+	g_free(family);
 	if (ysize < 0)
 	{
 		g_printerr("dopus-dialog: %s\n", error);
@@ -4320,7 +4322,7 @@ int main(int argc, char **argv)
 		req.viewer.title = title;
 		req.viewer.path = req.viewer_path;
 		req.viewer.search = req.viewer_search ? to_utf8(req.viewer_search) : NULL;
-		dialog = dialog_viewer_build(&req.viewer, req.charset);
+		dialog = dialog_viewer_build(&req.viewer);
 		g_free((char *)req.viewer.search);
 		if (!dialog)
 			return 1;

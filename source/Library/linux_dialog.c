@@ -57,7 +57,7 @@ BOOL linux_dialog_request(struct Window *parent, struct DOpusSimpleRequest *simp
 	short count, okay = -1, signal = -1;
 	short cancel = -1;
 	BOOL shown = FALSE, done = FALSE, fallback = FALSE;
-	int waited = 0, modal, latin2;
+	int waited = 0, modal;
 	struct DialogField fields[3];
 	int field_count = 0, received = 0, text_count = 0;
 	int check_index = -1;
@@ -82,7 +82,6 @@ BOOL linux_dialog_request(struct Window *parent, struct DOpusSimpleRequest *simp
 	// (an Intuition requester in it, as SetWindowBusy() puts there)
 	window = (parent && !(simple->flags & SRF_SCREEN_PARENT)) ? parent : 0;
 	modal = window && DOPUS_ATOMIC_LOAD(window->FirstRequest);
-	latin2 = linux_fonts_on();
 
 	// Waits for what the requester of Intuition waits for
 	if (simple->flags & SRF_IPC && simple->ipc)
@@ -174,15 +173,13 @@ BOOL linux_dialog_request(struct Window *parent, struct DOpusSimpleRequest *simp
 							  .fields = fields,
 							  .parent = (unsigned long)(IPTR)window,
 							  .modal = modal,
-							  .latin2 = latin2,
 							  .button_count = count,
 							  .field_count = field_count,
 							  .default_button = okay,
 							  .cancel_button = cancel,
 							  .focus_field = text_count == 2 ? 1 : 0};
-	dialog = field_count
-				 ? dialoghost_form(program, &form)
-				 : dialoghost_start(program, form.title, form.message, labels, count, okay, form.parent, modal, latin2);
+	dialog = field_count ? dialoghost_form(program, &form)
+						 : dialoghost_start(program, form.title, form.message, labels, count, okay, form.parent, modal);
 	if (!dialog)
 	{
 		FreeVec(history);
@@ -283,8 +280,7 @@ BOOL linux_dialog_request(struct Window *parent, struct DOpusSimpleRequest *simp
 						form.modal = 0;
 						dialog = field_count
 									 ? dialoghost_form(program, &form)
-									 : dialoghost_start(
-										   program, form.title, form.message, labels, count, okay, 0, 0, latin2);
+									 : dialoghost_start(program, form.title, form.message, labels, count, okay, 0, 0);
 						if (!dialog)
 						{
 							*answer = 0;

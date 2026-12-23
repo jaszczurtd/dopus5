@@ -25,7 +25,6 @@ int linux_viewer(IPCData *ipc, const char *name, struct DialogViewer *request)
 			name, paths, CHOOSER_PATH_BYTES, paths + CHOOSER_PATH_BYTES, CHOOSER_PATH_BYTES, linux_mount_to_host))
 	{
 		request->path = paths + CHOOSER_PATH_BYTES;
-		request->latin2 = linux_fonts_on();
 		dialog = dialoghost_viewer(program, request);
 		request->path = NULL;
 	}

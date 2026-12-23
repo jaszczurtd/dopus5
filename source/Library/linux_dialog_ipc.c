@@ -38,15 +38,8 @@ static DialogHost *form_message(const char *program, const struct DialogForm *fo
 		labels[i][length] = 0;
 		pointers[i] = labels[i];
 	}
-	return dialoghost_start(program,
-							form->title,
-							form->message,
-							pointers,
-							count,
-							form->default_button,
-							form->parent,
-							form->modal,
-							form->latin2);
+	return dialoghost_start(
+		program, form->title, form->message, pointers, count, form->default_button, form->parent, form->modal);
 }
 
 DialogHost *linux_dialog_form_start(struct DialogForm *form, struct DialogFormRead *state)
@@ -54,7 +47,6 @@ DialogHost *linux_dialog_form_start(struct DialogForm *form, struct DialogFormRe
 	char program[512];
 	if (!linux_dialog_program(program, sizeof(program)))
 		return NULL;
-	form->latin2 = linux_fonts_on();
 	*state = (struct DialogFormRead){.fields = form->field_count, .buttons = form->button_count};
 	return form->field_count ? dialoghost_form(program, form) : form_message(program, form);
 }

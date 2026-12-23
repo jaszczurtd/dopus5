@@ -42,7 +42,6 @@ static int label(Canvas *c, int x, int y, int limit, const char *text, ULONG rgb
 	int n;
 	if (!text || !*text || limit <= x)
 		return 0;
-	lister_text_encoding(rp, text);
 	n = TextFit(rp, (STRPTR)text, strlen(text), &extent, NULL, 1, limit - x, rp->TxHeight);
 	if (n > 0 && y >= c->clip_top && y + rp->TxHeight <= c->panel->bottom + 1)
 	{
@@ -191,7 +190,6 @@ static void sample_lines(Canvas *c, const char *text, int y, int bottom)
 static void preview_status(Canvas *c, int top, int bottom, BOOL complete)
 {
 	const char *text = complete ? (const char *)GetString(&locale, MSG_LINUX_NO_PREVIEW) : "...";
-	lister_text_encoding(&c->rp, text);
 	int width = TextLength(&c->rp, (STRPTR)text, strlen(text));
 	int x = c->x + MAX(0, (c->panel->image_width - width) / 2);
 	label(c, x, (top + bottom - c->rp.TxHeight) / 2, c->end, text, LABEL);

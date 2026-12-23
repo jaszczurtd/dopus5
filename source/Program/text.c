@@ -82,8 +82,7 @@ static short text_middle_ellipsis(struct RastPort *rp, char *text, short len, sh
 	short extension = len - 1;
 
 #ifdef DOPUS_AXRT
-	if (rp->Flags & RPF_UTF8)
-		first = UTF8Sequence(text, len);
+	first = UTF8Char(text, len);
 #endif
 	max_suffix = room - TextLength(rp, text, first);
 	suffix_room = room / 2;
@@ -116,7 +115,7 @@ void TextMultiLine(struct RastPort *rp,
 	short x, startx, y, first = 1;
 	short lines_left = max_lines;
 #ifdef DOPUS_AXRT
-	UWORD rast_flags = rp->Flags;
+	BOOL beyond_ascii = lister_beyond_ascii(text);
 #endif
 
 	// No text?
@@ -126,10 +125,6 @@ void TextMultiLine(struct RastPort *rp,
 	// Get length
 	if (text_len == -1)
 		text_len = strlen(text);
-#ifdef DOPUS_AXRT
-	if (text_len > 0 && UTF8Multibyte(text, text_len))
-		rp->Flags |= RPF_UTF8;
-#endif
 
 	// Get current position
 	x = rp->cp_x;
@@ -174,9 +169,6 @@ void TextMultiLine(struct RastPort *rp,
 			Text(rp, text, text_len);
 		}
 
-#ifdef DOPUS_AXRT
-		rp->Flags = rast_flags;
-#endif
 		return;
 	}
 
@@ -207,7 +199,7 @@ void TextMultiLine(struct RastPort *rp,
 			if (!max_lines)
 				break;
 #ifdef DOPUS_AXRT
-			fit = (rp->Flags & RPF_UTF8) ? UTF8Sequence(text, text_len) : 1;
+			fit = UTF8Char(text, text_len);
 #else
 			fit = 1;
 #endif
@@ -235,7 +227,8 @@ void TextMultiLine(struct RastPort *rp,
 			if (max_lines)
 				search_from = fit - (text[fit] != ' ');
 #ifdef DOPUS_AXRT
-			else if (rp->Flags & RPF_UTF8)
+			// Unlimited lines of text beyond ASCII break within what fits too
+			else if (beyond_ascii)
 				search_from = fit - (text[fit] != ' ');
 #endif
 
@@ -323,9 +316,6 @@ void TextMultiLine(struct RastPort *rp,
 		extent->te_Extent.MaxX = extent->te_Extent.MinX + extent->te_Width - 1;
 		extent->te_Extent.MaxY = extent->te_Extent.MinY + extent->te_Height - 1;
 	}
-#ifdef DOPUS_AXRT
-	rp->Flags = rast_flags;
-#endif
 }
 
 void TabbedTextOut(struct RastPort *rp, char *string, short len, short tabsize, short tab_origin)

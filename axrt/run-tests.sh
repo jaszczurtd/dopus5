@@ -640,8 +640,8 @@ if want probes; then
             record "probe $name (build)" 1
             continue
         fi
-        [[ $name == windowbox || $name == frames || $name == dialogs || $name == mounts || $name == startwatchdog ]] &&
-            continue # below
+        [[ $name == windowbox || $name == frames || $name == dialogs || $name == mounts || $name == startwatchdog ||
+            $name == keyboard ]] && continue # below
         (cd "$run" && LD_LIBRARY_PATH=$run/lib META_DIR=ROOT:${TEST_WORK#/}/meta \
             ICON_A=ROOT:${TEST_WORK#/}/icons/a ICON_B=ROOT:${TEST_WORK#/}/icons/b PICTURES_DIR=ROOT:${PICTURES#/} \
             DOPUS_DIR=ROOT:${run#/}/DOpus5 \
@@ -739,6 +739,64 @@ if want probes; then
         status=1; [[ $box == "240x160 at 60,50" ]] && status=0
         record "probe windowbox: the same with the atoms of a window manager that quit (X window $box)" $status
         echo "$([[ $status == 0 ]] && echo PASS || echo FAIL) probe windowbox, atoms without a window manager (X window $box)"
+    fi
+    # The keyboard of the X layout: probes/keyboard.c gets a, AltGr+a and
+    # Shift+AltGr+a of the pl layout in a string gadget, and X gets the title
+    # of its window as UTF-8, a byte outside UTF-8 as U+FFFD. Xvfb resets
+    # its keymap when its last client leaves, so xprop holds the display
+    # while the layout is set. A server that does not take the layout
+    # (pl_layout) gets no keys: then only the title counts. The display has
+    # its own layout again afterwards
+    if [[ -x $work/probes/keyboard ]]; then
+        log=$logs/probe-keyboard.log
+        # xprop is connected once it prints its first line
+        stdbuf -oL xprop -root -spy > "$work/keyboard-holder" 2>&1 &
+        holder=$!
+        for _ in $(seq 50); do
+            [[ -s $work/keyboard-holder ]] && break
+            sleep 0.1
+        done
+        layout=$(setxkbmap -query | awk '$1 == "layout:" { print $2 }')
+        rm -f "$work/keyboard-done"
+        setxkbmap -layout pl
+        no_keys=1; pl_layout && no_keys=
+        (cd "$run" && LD_LIBRARY_PATH=$run/lib KEYBOARD_DONE=ROOT:${work#/}/keyboard-done \
+            KEYBOARD_NO_KEYS=$no_keys timeout 120 "$work/probes/keyboard") > "$log" 2>&1 < /dev/null &
+        pid=$!
+        for _ in $(seq 600); do
+            grep -q '^ready' "$log" && break
+            kill -0 "$pid" 2>/dev/null || break
+            sleep 0.1
+        done
+        window=$(xdotool search --name '^keyboard probe' 2>/dev/null | head -n 1)
+        titles=
+        if [[ -n $window ]]; then
+            # a click into the string gadget gives the window the keys
+            eval "$(window_shell "$window")"
+            xdotool mousemove $((X + 60)) $((Y + 36)) click 1; sleep 0.5
+            [[ -z $no_keys ]] && xdotool key --delay 100 a ISO_Level3_Shift+a ISO_Level3_Shift+shift+a
+            sleep 0.5
+            titles=$(xprop -id "$window" WM_NAME _NET_WM_NAME)
+        fi
+        touch "$work/keyboard-done"
+        wait "$pid"
+        rm -f "$work/keyboard-done"
+        setxkbmap -layout "${layout:-us}"
+        kill "$holder" 2> /dev/null
+        wait "$holder" 2> /dev/null
+        rm -f "$work/keyboard-holder"
+        echo "$titles" >> "$log"
+        status=1
+        grep -q "^result: PASS" "$log" &&
+            [[ $titles == *"WM_NAME(UTF8_STRING) = \"keyboard probe "$'\xef\xbf\xbd'\"* &&
+                $titles == *"_NET_WM_NAME(UTF8_STRING) = \"keyboard probe "$'\xef\xbf\xbd'\"* ]] && status=0
+        if [[ -z $no_keys ]]; then
+            record "probe keyboard: the pl layout of X types aąĄ, the title with a byte outside UTF-8 has U+FFFD" $status
+        else
+            echo "SKIP probe keyboard, the keys: the X server did not take the pl layout"
+            record "probe keyboard: the title with a byte outside UTF-8 has U+FFFD" $status
+        fi
+        echo "$([[ $status == 0 ]] && echo PASS || echo FAIL) probe keyboard"
     fi
     if [[ -x $work/probes/frames ]]; then
         # A window opened active has its frame drawn without a window manager
@@ -1081,7 +1139,10 @@ if want probes; then
     }
 
     # dates in listers: Yesterday, Today and Tomorrow by the local calendar
-    host_probe date-host "$repo/source/Program/linux_date_host.c"
+    host_probe date-host "$repo/source/Program/linux_date_host.c" "$repo/source/Library/linux_host_env.c" -lpthread
+
+    # the order of names in listers: the collation of the session's locale
+    host_probe collate-host "$repo/source/Program/linux_collate_host.c" "$repo/source/Library/linux_host_env.c" -lpthread
 
     # Select by size and kind of file, the kind by the MIME database
     host_probe select-host "$repo/source/Program/linux_select_host.c" "$repo/source/Program/linux_mime_host.c" \
@@ -1089,6 +1150,10 @@ if want probes; then
 
     # the places of the desktop: GTK bookmarks, GVfs locations, Recent
     host_probe places-desktop-host "$repo/source/Program/linux_places_desktop_host.c"
+
+    # the places DOpus does not look at by itself: on network shares and
+    # automount points, by the mount table
+    host_probe places-host
 
     # the Trash of the desktop and the free share it keeps
     host_probe trash-host "$repo/source/Program/linux_trash_host.c" -lpthread

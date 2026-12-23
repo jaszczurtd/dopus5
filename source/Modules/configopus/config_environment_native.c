@@ -901,7 +901,6 @@ static DialogHost *open_form(const char *program,
 							 const Att_List *path_list,
 							 const Att_List *places,
 							 const Att_List *places_system,
-							 BOOL latin2,
 							 const struct EnvEdit *edits,
 							 unsigned int extra_count)
 {
@@ -1191,7 +1190,6 @@ static DialogHost *open_form(const char *program,
 		.field_count = EXTRA_FIELDS_START + extra_count,
 		.default_button = -1,
 		.cancel_button = ENV_CANCEL,
-		.latin2 = latin2,
 		.changes_only = TRUE,
 		.pens = form_data->pens,
 		.pen_count = LAST_PEN + 1,
@@ -1274,7 +1272,6 @@ BOOL config_env_native(config_env_data *data,
 	Att_List *paths = NULL, *places = NULL, *receiving = NULL;
 	int idle = 0;
 	BOOL handled = FALSE, shown = FALSE, done = FALSE;
-	BOOL latin2 = linux_fonts_on();
 
 	if (!data->path_list || env_fields[PATH_FIELD].kind != DIALOG_FIELD_PATH_LIST ||
 		env_fields[PLACE_FIELD].kind != DIALOG_FIELD_PLACE_LIST || !linux_dialog_program(program, sizeof(program)))
@@ -1299,7 +1296,6 @@ BOOL config_env_native(config_env_data *data,
 					   data->path_list,
 					   data->places,
 					   data->places_system,
-					   latin2,
 					   edits,
 					   extra_count);
 	if (!dialog)
@@ -1342,7 +1338,6 @@ BOOL config_env_native(config_env_data *data,
 								   data->path_list,
 								   data->places,
 								   data->places_system,
-								   latin2,
 								   edits,
 								   extra_count);
 				idle = 0;

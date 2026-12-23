@@ -43,6 +43,11 @@ char **hostenv_user_argv(char *const argv[]);
 /* hostenv_with() without the DOPUS_LAUNCH_ variables, for those programs */
 char **hostenv_user_env(char *const vars[]);
 
+/* The session's locale for a category (category names its variable, as
+   "LC_TIME"): its LC_ALL as run-dopus kept it, else that variable, else
+   LANG. 0 when none of them is set. */
+const char *hostenv_locale(const char *category);
+
 /* Collects the exit status of a started program in a thread of its own, so
    that no zombie stays behind */
 void hostenv_reap(pid_t pid);

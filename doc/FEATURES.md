@@ -85,6 +85,10 @@ The port is a work in progress. The lists below describe its current state.
   finds the file that has a pasted sum.
 - Text on the clipboard of AxRT programs is shared between them and with
   the X11 clipboard.
+- All text is UTF-8: names, fields, window titles, the clipboard and the
+  GTK windows. Keys type the characters of the X keyboard layout, so AltGr+a
+  of the `pl` layout gives ą, and names sort as the session's language
+  orders them, regardless of case.
 - With Wine installed, a double-click on a Windows program starts it in
   Wine.
 
@@ -98,6 +102,9 @@ The port is a work in progress. The lists below describe its current state.
 - Hotkeys without Control, Alt or Amiga, and the default pop-up key, work
   only while Linux Opus has the focus.
 - The type-ahead field of a lister shows its frame but not the typed text.
+- Dead keys, Compose and input methods such as IBus type nothing. Both Alt
+  keys give the third level of a key, so in the `pl` layout left Alt+a also
+  types ą.
 - Files dragged from a Linux program do not open folders of a lister on
   the way; they go where you drop them.
 - ARexx is outside the scope of the port and has not been tested.

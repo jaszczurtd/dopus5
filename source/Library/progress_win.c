@@ -248,7 +248,6 @@ static BOOL progress_host_open(ProgressWindow *prog)
 	char program[512];
 	ULONG flags = DOPUS_ATOMIC_LOAD(prog->pw_Flags);
 	BOOL cancel = (prog->pw_SigTask || flags & PWF_ABORT) && !(flags & PWF_NOABORT);
-	BOOL latin2 = linux_fonts_on();
 
 	if (prog->pw_Host)
 	{
@@ -262,7 +261,6 @@ static BOOL progress_host_open(ProgressWindow *prog)
 										(IPTR)prog->pw_OwnerWindow,
 										cancel,
 										cancel && (flags & PWF_PAUSE),
-										latin2,
 										(flags & PWF_CENTER_SCREEN) != 0);
 	if (prog->pw_Host)
 		prog->pw_UpdateTimer = L_AllocTimer(UNIT_MICROHZ, NULL);

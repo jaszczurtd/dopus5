@@ -704,7 +704,26 @@ static int viewer_smart_mode(const char *text)
 	return strchr(text, 27) || strstr(text, "\xc2\x9b") ? DIALOG_VIEW_ANSI : DIALOG_VIEW_TEXT;
 }
 
-static int viewer_load_text(Viewer *v, const struct DialogViewer *request, const char *charset)
+// The text as UTF-8: a byte outside a sequence shows as U+FFFD, except the
+// one-byte CSI of Amiga ANSI text (0x9b), which becomes the control U+009B
+static char *viewer_valid_text(const char *bytes, gsize size)
+{
+	GString *out = g_string_sized_new(size);
+	const char *end = bytes + size, *valid;
+
+	while (bytes < end)
+	{
+		g_utf8_validate(bytes, end - bytes, &valid);
+		g_string_append_len(out, bytes, valid - bytes);
+		if (valid == end)
+			break;
+		g_string_append(out, (unsigned char)*valid == 0x9b ? "\xc2\x9b" : "\xef\xbf\xbd");
+		bytes = valid + 1;
+	}
+	return g_string_free(out, FALSE);
+}
+
+static int viewer_load_text(Viewer *v, const struct DialogViewer *request)
 {
 	v->file = g_mapped_file_new(request->path, FALSE, NULL);
 	if (!v->file)
@@ -714,17 +733,15 @@ static int viewer_load_text(Viewer *v, const struct DialogViewer *request, const
 	if (size > 16 * 1024 * 1024)
 		return 0;
 	gboolean binary = size && memchr(bytes, 0, size);
-	if (size && !binary && !g_utf8_validate(bytes, size, NULL))
-		v->text = g_convert(bytes, size, "UTF-8", charset, NULL, &v->text_size, NULL);
-	else if (!binary)
+	if (!binary)
 	{
-		v->text = size ? g_strndup(bytes, size) : g_strdup("");
-		v->text_size = size;
+		v->text = viewer_valid_text(bytes, size);
+		v->text_size = strlen(v->text);
 	}
 	return !v->text || request->mode == DIALOG_VIEW_AUTO ? viewer_smart_mode(v->text) : request->mode;
 }
 
-GtkWidget *dialog_viewer_build(const struct DialogViewer *request, const char *charset)
+GtkWidget *dialog_viewer_build(const struct DialogViewer *request)
 {
 	Viewer *v = g_new0(Viewer, 1);
 	int mode = request->mode;
@@ -738,7 +755,7 @@ GtkWidget *dialog_viewer_build(const struct DialogViewer *request, const char *c
 	}
 	else
 	{
-		mode = viewer_load_text(v, request, charset);
+		mode = viewer_load_text(v, request);
 		if (!mode)
 			goto unavailable;
 		v->ansi = mode == DIALOG_VIEW_ANSI;

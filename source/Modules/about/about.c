@@ -48,13 +48,14 @@ short count = 0, first = 1;
 
 #ifdef DOPUS_AXRT
 // A copy of the scroll message with the author of AxRuntime, on which the
-// Linux port runs, first among the people thanked (ISO-8859-1 text has no S
-// with acute), to free with FreeVec(); NULL without memory or without that
-// list in the message
+// Linux port runs, first among the people thanked, to free with FreeVec();
+// NULL without memory or without that list in the message
 static STRPTR axrt_thanks_message(const char *message)
 {
 	static const char list[] = "following people:\n\n";
-	static const char name[] = "Krzysztof 'deadwood' Smiechowicz\n";
+	static const char name[] =
+		"Krzysztof 'deadwood' \xc5\x9a"
+		"miechowicz\n";
 	const char *at = strstr(message, list);
 	size_t head, tail;
 	STRPTR copy;
@@ -110,8 +111,7 @@ static BOOL show_linux_about(struct List *files, IPCData *ipc)
 									  (const unsigned char *)logo_image,
 									  logo_width,
 									  logo_height,
-									  logo_frames,
-									  linux_fonts_on()};
+									  logo_frames};
 	dialog = dialoghost_about(program, &about);
 	if (!dialog)
 		done = TRUE;

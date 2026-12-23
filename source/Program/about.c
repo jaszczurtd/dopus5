@@ -74,8 +74,7 @@ void show_about(struct Screen *screen, IPCData *ipc)
 
 	Att_NewNode(list, "", 1, 0);
 #ifdef DOPUS_AXRT
-	// Author of the Linux port (ISO-8859-1 text has no n with acute)
-	Att_NewNode(list, "Linux port: Marcin 'Jaszczur' Kielesinski", 1, 0);
+	Att_NewNode(list, "Linux port: Marcin 'Jaszczur' Kielesi\xc5\x84ski", 1, 0);
 	Att_NewNode(list, "Based on AxRuntime", 1, 0);
 	Att_NewNode(list, "Build date: " DOPUSDATE "  |  Package version: " STRI(LINUX_OPUS_VERSION), 1, 0);
 #else

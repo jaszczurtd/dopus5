@@ -14,8 +14,8 @@ modify it under the terms of the AROS Public License version 1.1.
  * input, one item per line:
  *
  *   pid <process id of DOpus>      parent <address of the Intuition window>
- *   modal 0|1                      charset ISO-8859-1|ISO-8859-2
- *   title <text>                   text <one line of the message>
+ *   modal 0|1                      title <text>
+ *   text <one line of the message>
  *   button <label>                 okay <position of the Return button>
  *   show
  *
@@ -233,13 +233,12 @@ static DialogHost *start(const char *program, Text *req)
 	return d;
 }
 
-static void common_request(Text *req, const char *title, unsigned long parent, int modal, int latin2)
+static void common_request(Text *req, const char *title, unsigned long parent, int modal)
 {
 	text_number(req, "pid", (unsigned long)getpid(), 0);
 	if (parent)
 		text_number(req, "parent", parent, 1);
 	text_number(req, "modal", modal != 0, 0);
-	text_item(req, "charset", latin2 ? "ISO-8859-2" : "ISO-8859-1");
 	text_item(req, "title", title);
 }
 
@@ -253,7 +252,7 @@ DialogHost *dialoghost_viewer(const char *program, const struct DialogViewer *vi
 	if (!dialoghost_usable(program) || strlen(viewer->path) >= CHOOSER_PATH_BYTES || stat(viewer->path, &st) ||
 		!S_ISREG(st.st_mode))
 		return NULL;
-	common_request(&req, viewer->title, 0, 0, viewer->latin2);
+	common_request(&req, viewer->title, 0, 0);
 	snprintf(options,
 			 sizeof(options),
 			 "%d %d %d %d %d %d",
@@ -282,7 +281,7 @@ DialogHost *dialoghost_panel(const char *program, const struct DialogPanel *pane
 
 	if (!dialoghost_usable(program))
 		return NULL;
-	common_request(&req, panel->title, 0, 0, panel->latin2);
+	common_request(&req, panel->title, 0, 0);
 	snprintf(options,
 			 sizeof(options),
 			 "%d %d %d %d %d %d %d %d",
@@ -349,8 +348,7 @@ DialogHost *dialoghost_start(const char *program,
 							 int count,
 							 int okay,
 							 unsigned long parent,
-							 int modal,
-							 int latin2)
+							 int modal)
 {
 	Text req = {0};
 	DialogHost *d;
@@ -358,7 +356,7 @@ DialogHost *dialoghost_start(const char *program,
 
 	if (!dialoghost_usable(program) || count < 1)
 		return 0;
-	common_request(&req, title, parent, modal, latin2);
+	common_request(&req, title, parent, modal);
 	text_lines(&req, "text", message);
 	for (i = 0; i < count; i++)
 		text_item(&req, "button", labels[i]);
@@ -444,13 +442,13 @@ int dialoghost_save_clipboard_image(const char *program, const char *directory)
 	return event == DIALOGHOST_CODE && saved == 1;
 }
 
-DialogHost *dialoghost_keyfinder(const char *program, const char *title, const char *key, const char *found, int latin2)
+DialogHost *dialoghost_keyfinder(const char *program, const char *title, const char *key, const char *found)
 {
 	Text req = {0};
 	DialogHost *d;
 	if (!dialoghost_usable(program))
 		return NULL;
-	common_request(&req, title, 0, 0, latin2);
+	common_request(&req, title, 0, 0);
 	text_item(&req, "keyfinder", key);
 	text_item(&req, "text", found);
 	text_add(&req, "show\n", 5);
@@ -475,13 +473,13 @@ int dialoghost_keyfinder_text(DialogHost *dialog, enum KeyFinderText part, const
 	return send_text(dialog, names[part], text);
 }
 
-DialogHost *dialoghost_console(const char *program, const char *title, const char *text, int latin2)
+DialogHost *dialoghost_console(const char *program, const char *title, const char *text)
 {
 	Text req = {0};
 	DialogHost *d;
 	if (!dialoghost_usable(program))
 		return NULL;
-	common_request(&req, title, 0, 0, latin2);
+	common_request(&req, title, 0, 0);
 	text_path(&req, "console", text);
 	text_add(&req, "show\n", 5);
 	d = start(program, &req);
@@ -501,7 +499,7 @@ DialogHost *dialoghost_choose(const char *program, const struct DialogChooser *c
 
 	if (!dialoghost_usable(program))
 		return 0;
-	common_request(&req, choice->title, choice->parent, choice->parent != 0, choice->latin2);
+	common_request(&req, choice->title, choice->parent, choice->parent != 0);
 	text_number(&req, "chooser", choice->mode, 0);
 	text_number(&req, "multiple", choice->multiple, 0);
 	text_number(&req, "reject-icons", choice->reject_icons, 0);
@@ -528,7 +526,7 @@ DialogHost *dialoghost_form(const char *program, const struct DialogForm *form)
 	if (!dialoghost_usable(program) || form->field_count < 1 || form->field_count > DIALOG_FORM_FIELDS_MAX ||
 		form->button_count < 1 || form->pen_count < 0 || form->pen_count > DIALOG_FORM_PENS_MAX)
 		return NULL;
-	common_request(&req, form->title, form->parent, form->modal, form->latin2);
+	common_request(&req, form->title, form->parent, form->modal);
 	if (form->message)
 		text_lines(&req, "text", form->message);
 	if (form->cancel_button >= 0)
@@ -650,7 +648,6 @@ DialogHost *dialoghost_progress(const char *program,
 								unsigned long parent,
 								int cancel,
 								int pause,
-								int latin2,
 								int center_screen)
 {
 	Text req = {0};
@@ -658,7 +655,7 @@ DialogHost *dialoghost_progress(const char *program,
 
 	if (!dialoghost_usable(program))
 		return NULL;
-	common_request(&req, title, parent, 0, latin2);
+	common_request(&req, title, parent, 0);
 	// 1 no button, 2 Abort, 3 Pause and Abort
 	text_number(&req, "progress", cancel ? (pause ? 3 : 2) : 1, 0);
 	if (center_screen)
@@ -669,13 +666,13 @@ DialogHost *dialoghost_progress(const char *program,
 	return d;
 }
 
-DialogHost *dialoghost_clock(const char *program, int left, int top, int latin2)
+DialogHost *dialoghost_clock(const char *program, int left, int top)
 {
 	Text request = {0};
 	char position[48];
 	if (!dialoghost_usable(program))
 		return NULL;
-	common_request(&request, "Clock", 0, 0, latin2);
+	common_request(&request, "Clock", 0, 0);
 	snprintf(position, sizeof(position), "%d %d", left, top);
 	text_item(&request, "clock", position);
 	text_add(&request, "show\n", 5);
@@ -689,7 +686,7 @@ DialogHost *dialoghost_tray(const char *program, const struct DialogTray *tray)
 	Text request = {0};
 	if (!dialoghost_usable(program) || tray->count < 1 || tray->count > 16)
 		return NULL;
-	common_request(&request, tray->title, 0, 0, tray->latin2);
+	common_request(&request, tray->title, 0, 0);
 	text_item(&request, "tray", "1");
 	for (int i = 0; i < tray->count; ++i)
 		text_item(&request, "button", tray->labels[i]);
@@ -716,7 +713,7 @@ DialogHost *dialoghost_remote(const char *program)
 	Text request = {0};
 	if (!dialoghost_usable(program))
 		return NULL;
-	common_request(&request, "Linux Opus", 0, 0, 0);
+	common_request(&request, "Linux Opus", 0, 0);
 	text_item(&request, "remote", "1");
 	text_add(&request, "show\n", 5);
 	DialogHost *dialog = start(program, &request);
@@ -768,7 +765,7 @@ DialogHost *dialoghost_about(const char *program, const struct DialogAbout *abou
 
 	if (!dialoghost_usable(program) || frame_size * 2 >= sizeof(hex))
 		return NULL;
-	common_request(&req, about->title, 0, 0, about->latin2);
+	common_request(&req, about->title, 0, 0);
 	text_number(&req, "about", 1, 0);
 	text_lines(&req, "text", about->info);
 	text_lines(&req, "credits", about->credits);

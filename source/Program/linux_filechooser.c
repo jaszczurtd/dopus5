@@ -191,7 +191,6 @@ int session_filechooser(const struct AxrtFileChooser *request)
 	choice.initial = buffers->initial;
 	choice.pattern = buffers->pattern;
 	choice.parent = (IPTR)request->window;
-	choice.latin2 = linux_fonts_on();
 	choice.mode = (request->flags2 & FRF_DRAWERSONLY)  ? DIALOG_CHOOSER_FOLDER
 				  : (request->flags1 & FRF_DOSAVEMODE) ? DIALOG_CHOOSER_SAVE
 													   : DIALOG_CHOOSER_OPEN;

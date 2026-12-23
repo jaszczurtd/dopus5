@@ -94,7 +94,7 @@ static int next_event(DialogHost *d, int *value, char *path, unsigned long capac
 static void check_progress(const char *program, const char *out)
 {
 	struct DialogProgress progress = {"Copy", "link" C "to", "From 'c" C "d' to 'e'", "", "", 50, 50, 1, 2};
-	DialogHost *d = dialoghost_progress(program, "Copying " C "x", 0, 1, 1, 0, 0);
+	DialogHost *d = dialoghost_progress(program, "Copying " C "x", 0, 1, 1, 0);
 	char text[512];
 	int value = 0, event;
 

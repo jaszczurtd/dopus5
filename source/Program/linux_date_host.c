@@ -1,6 +1,7 @@
 /* Directory Opus 5, AxRT (Linux) port. */
 #define _GNU_SOURCE
 #include "linux_date_host.h"
+#include "../Library/linux_host_env.h"
 
 #include <locale.h>
 #include <pthread.h>
@@ -13,15 +14,9 @@ static pthread_once_t date_locale_once = PTHREAD_ONCE_INIT;
 
 static void init_date_locale(void)
 {
-	const char *saved = getenv("DOPUS_HOST_LC_ALL");
-	const char *name = saved ? (saved[0] == '+' ? saved + 1 : NULL) : getenv("LC_ALL");
+	const char *name = hostenv_locale("LC_TIME");
 
-	/* run-dopus sets its own LC_ALL. Use the session's settings here. */
-	if (!name || !*name)
-		name = getenv("LC_TIME");
-	if (!name || !*name)
-		name = getenv("LANG");
-	date_locale = newlocale(LC_TIME_MASK, name && *name ? name : "C", NULL);
+	date_locale = newlocale(LC_TIME_MASK, name ? name : "C", NULL);
 	if (!date_locale)
 		date_locale = newlocale(LC_TIME_MASK, "C", NULL);
 }

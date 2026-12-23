@@ -1,5 +1,7 @@
-/* AxRT graphics UTF-8 uses byte offsets and paints complete glyphs; U+F03A
-   (a ':' of a Linux name) is drawn as ':'. */
+/* AxRT graphics draws text as UTF-8 by default (InitRastPort() sets
+   RPF_UTF8), with byte offsets and complete glyphs; a byte outside a UTF-8
+   sequence is one character, U+FFFD, and U+F03A (a ':' of a Linux name) is
+   drawn as ':'. */
 #include <graphics/utf8text.h>
 #include <intuition/intuition.h>
 #include <proto/diskfont.h>
@@ -60,6 +62,46 @@ static int same_glyphs(struct RastPort *rp, const char *native, const char *utf8
 	return 1;
 }
 
+// A Latin-2 byte in a name (0xb3, l with stroke) draws as U+FFFD: it has
+// width and ink, the text after it is drawn and TextFit() takes all of it
+static int bad_byte(struct RastPort *rp, int x, int y)
+{
+	const char text[] =
+		"a\xb3"
+		"b";
+	struct TextExtent extent;
+	int width = TextLength(rp, text, 3), plain = TextLength(rp, "ab", 2);
+	int mark = TextLength(rp, text + 1, 1), a = TextLength(rp, "a", 1);
+	ULONG fitted = TextFit(rp, text, 3, &extent, NULL, 1, 20 * rp->TxWidth, rp->TxHeight);
+
+	Move(rp, x, y + rp->TxBaseline);
+	Text(rp, text, 3);
+	int advance = rp->cp_x - x;
+	int ink = cell_has_ink(rp, x + a, y, mark), after = cell_has_ink(rp, x + a + mark, y, width - a - mark);
+
+	printf("bad byte: width=%d (ab %d, mark %d) advance=%d fit=%lu ink=%d,%d\n",
+		   width,
+		   plain,
+		   mark,
+		   advance,
+		   (unsigned long)fitted,
+		   ink,
+		   after);
+	return mark > 0 && width == plain + mark && advance == width && fitted == 3 && ink && after;
+}
+
+// The RastPort of a window and one of InitRastPort() draw UTF-8 unasked
+static int utf8_by_default(struct RastPort *window_rp)
+{
+	struct RastPort plain;
+	int both;
+
+	InitRastPort(&plain);
+	both = (window_rp->Flags & RPF_UTF8) && (plain.Flags & RPF_UTF8);
+	printf("RPF_UTF8 of the window and of InitRastPort: %d\n", both);
+	return both;
+}
+
 int main(void)
 {
 	struct TextAttr font_attr = {(STRPTR) "topaz.font", 8, FS_NORMAL, FPF_ROMFONT};
@@ -73,10 +115,10 @@ int main(void)
 	{
 		struct RastPort *rp = window->RPort;
 		int x = window->BorderLeft + 6, y = window->BorderTop + 6;
+		int defaults = utf8_by_default(rp);
 
 		SetFont(rp, font);
 		SetABPenDrMd(rp, 1, 0, JAM2);
-		rp->Flags |= RPF_UTF8;
 		Move(rp, x, y + rp->TxBaseline);
 		Text(rp, (CONST_STRPTR) "ąę", 4);
 
@@ -94,18 +136,21 @@ int main(void)
 			   (unsigned long)backward);
 		status = !(width == 2 * rp->TxWidth && first && second && forward == 3 && backward == 3);
 
-		// AxRT 092: going backwards the valid tail of the region counts, for a
-		// region that starts inside a character and for an invalid byte in it
+		// Going backwards a byte outside a sequence is a character too: the
+		// region that starts inside a character and the one with an invalid byte
+		// fit whole
 		const UBYTE inside[] = "a\xc5\xbc\xc5\xbc";
 		const UBYTE invalid[] =
 			"abc\xff"
 			"d";
 		ULONG tail = TextFit(rp, inside + 4, 3, &extent, NULL, -1, 20 * rp->TxWidth, rp->TxHeight);
 		ULONG after = TextFit(rp, invalid + 4, 5, &extent, NULL, -1, 20 * rp->TxWidth, rp->TxHeight);
-		printf("backward: tail of a region from inside a character=%lu, after an invalid byte=%lu\n",
+		printf("backward: region from inside a character=%lu, with an invalid byte=%lu\n",
 			   (unsigned long)tail,
 			   (unsigned long)after);
-		status |= !(tail == 2 && after == 1);
+		status |= !defaults;
+		status |= !(tail == 3 && after == 5);
+		status |= !bad_byte(rp, x + 300, y + 110);
 		status |= !same_glyphs(rp, "Szkolenie techniczne", "Szkolenie techniczne - część", 20, x, y + 20);
 		// U+F03A, a ':' of a Linux name (<dos/hostnames.h>), is drawn as ':'
 		status |= !same_glyphs(rp,

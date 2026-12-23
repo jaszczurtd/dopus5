@@ -63,10 +63,10 @@ DEPS=(git gcc g++ make gawk bison flex bzip2 netpbm autoconf automake
       valgrind ca-certificates libgtk-3-dev libcinnamon-desktop-dev libpango1.0-dev
       libsoup-3.0-dev libjson-glib-dev ffmpeg ffmpegthumbnailer pkg-config dpkg-dev
       libavformat-dev libavcodec-dev libavutil-dev libswscale-dev)
-# run-tests.sh: X server, input and screenshots, pgrep, the MIME database,
-# SVG icons drawn by the dialog helper (gui-themeicons.sh), a session bus of
-# the run (the tray of gui-tray.sh)
-TEST_DEPS=(xvfb xdotool x11-apps x11-utils procps shared-mime-info librsvg2-common elfutils dbus-daemon gvfs)
+# run-tests.sh: X server, input, keyboard layouts and screenshots, pgrep,
+# the MIME database, SVG icons drawn by the dialog helper
+# (gui-themeicons.sh), a session bus of the run (the tray of gui-tray.sh)
+TEST_DEPS=(xvfb xdotool x11-apps x11-utils x11-xkb-utils procps shared-mime-info librsvg2-common elfutils dbus-daemon gvfs)
 
 DOPUS_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 AXRT_DIR=$DOPUS_DIR/third_party/AxRuntime

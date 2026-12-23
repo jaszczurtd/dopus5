@@ -369,7 +369,6 @@ DialogHost *ftp_native_file(const char *path, int title, BOOL save)
 		.folder = have_folder ? host : NULL,
 		.initial = name,
 		.path_capacity = 256,
-		.latin2 = linux_fonts_on(),
 	};
 	return dialoghost_choose(program, &chooser);
 }

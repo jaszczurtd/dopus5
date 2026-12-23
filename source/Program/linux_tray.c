@@ -77,7 +77,6 @@ static void tray_proc(void)
 		struct DialogTray tray = {"Linux Opus",
 								  labels,
 								  TRAY_ENTRIES,
-								  linux_fonts_on(),
 								  TRAY_VERSION,
 								  tray_check_file[0] ? tray_check_file : NULL,
 								  tray_check_sent};

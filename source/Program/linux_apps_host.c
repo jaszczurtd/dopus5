@@ -28,6 +28,7 @@ modify it under the terms of the AROS Public License version 1.1.
 #include "linux_apps_host.h"
 #include "linux_launch_host.h"
 #include "linux_mime_host.h"
+#include "../Library/linux_host_env.h"
 
 #define MAX_DIRS 16
 #define MAX_FILES 64
@@ -254,18 +255,9 @@ static int program_exists(const char *prog)
 /* The language of the session's messages ("pl_PL"), for localised names */
 static void session_language(char *out, int len)
 {
-	const char *value = getenv("DOPUS_HOST_LC_ALL");
+	const char *value = hostenv_locale("LC_MESSAGES");
 
-	/* run-dopus keeps the session's LC_ALL as "+value", or "-" when unset */
-	if (value)
-		value = (value[0] == '+' && value[1]) ? value + 1 : 0;
-	else
-		value = getenv("LC_ALL");
-	if (!value || !*value)
-		value = getenv("LC_MESSAGES");
-	if (!value || !*value)
-		value = getenv("LANG");
-	if (!value || !*value || !strcmp(value, "C") || !strncmp(value, "C.", 2) || !strcmp(value, "POSIX"))
+	if (!value || !strcmp(value, "C") || !strncmp(value, "C.", 2) || !strcmp(value, "POSIX"))
 		value = "";
 	snprintf(out, len, "%s", value);
 	out[strcspn(out, ".@")] = 0;

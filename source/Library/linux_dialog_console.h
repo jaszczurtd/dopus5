@@ -12,7 +12,7 @@
 GtkWidget *dialog_console_build(const char *title, const char *text);
 
 /* "console-text <hex>" from DOpus: text it writes, before the line being
-   typed; utf8 converts it from the code page of DOpus's fonts */
+   typed; utf8 makes it the text to show (a byte outside UTF-8 as U+FFFD) */
 void dialog_console_write(const char *hex, char *(*utf8)(const char *));
 
 #endif

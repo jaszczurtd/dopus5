@@ -67,6 +67,11 @@ on these changes:
 - input: commodities that cannot deadlock input.device, global hotkeys
   grabbed on the root window, keys released after a focus change, files
   dropped by X11 programs (XDND) as AppMessages;
+- text in UTF-8 only: every RastPort draws UTF-8, with Pango for the
+  characters a font lacks and U+FFFD for bytes outside UTF-8; string gadgets
+  edit whole characters; a keymap built from the X layout; window titles and
+  the clipboard without Latin-1; `Stricmp()` and AmigaDOS patterns compare
+  Unicode characters without case;
 - host files: notifications through inotify, comments and protection bits in
   extended attributes, dates with ticks, 64-bit sizes and
   `Seek64()`/`SetFileSize64()`, the host time zone, the date fix of mainline
@@ -97,6 +102,7 @@ on these changes:
 | Listers | `Program/lister_proc.c`, `Program/function_readdir.c`, `Program/lister_menus.c`, `Library/popup_menus.c` | rereads after Linux changes, a deleted directory, the path field menu, pop-up menus inside the work area |
 | Launching | `Program/linux_launch.c`, `Program/linux_launch_host.c`, `Program/file_openwith.c`, `Program/linux_apps_host.c` | Linux programs, Wine, `xdg-open`, Open With, the `Linux` command and shell lines from AmigaDOS instructions |
 | Priority | `axrt/run-dopus.sh`, `Library/linux_host_env.c`, `Program/linux_launch_host.c` | `run-dopus` puts DOpus in a systemd user scope with the highest CPU weight: its own scope from the desktop menu, otherwise a new one. Threads and helpers stay there. Programs DOpus starts for the user get their own scopes with the default weight |
+| Text | `Program/linux_collate_host.c`, `Program/buffers_sort.c`, `Program/lister_edit.c`, `Library/string_hook.c` | names sort in the order of the session's language; in-place edits and fields move over whole UTF-8 characters and insert what the keymap gives for a key |
 | Drag and drop, clipboard | `Program/linux_xdnd.c`, `Program/linux_xdnd_host.c` | XDND with X11 programs on a connection of its own; libX11 loaded at run time |
 | Session | `Program/linux_session.c`, `Program/linux_session_host.c` | quit signals through a pipe, ASL requesters aborted at quit, mount table watching |
 | Environment | `Program/environment.c`, `Modules/configopus/config_environment*.c`, `Modules/configopus/string_data.c` | first-start defaults on Linux, the Terminal page, options without a meaning on Linux removed |
@@ -121,6 +127,10 @@ and `guide2html.py` turns the AmigaGuide manual into HTML for the help.
   windowclose`, for example), the lister stays open in DOpus and the field's
   image stays on the screen; closing the lister through the window manager
   or its close gadget works.
+- The keymap gives each key the four levels of the X layout: none, Shift,
+  Alt and Shift+Alt. Left Alt selects the third level as AltGr does.
+  Dead keys and Compose give nothing, and input methods such as IBus do not
+  reach AxRT windows.
 - No test runs ARexx scripts. xadopus uses the internal message
   interface of DOpus and needs no RexxMast.
 - The CPU weight of DOpus counts only among the cgroups of the user. Without

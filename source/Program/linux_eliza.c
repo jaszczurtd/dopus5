@@ -86,7 +86,7 @@ void linux_eliza(IPCData *ipc)
 	console_print(console, ELIZA_CLI_BANNER("\xc2\xa9") ELIZA_PROMPT ELIZA_CLI_WAKE "\n");
 	eliza_cli_line(&console->eliza, &state, ELIZA_CLI_WAKE);
 	console_print(console, ELIZA_PROMPT);
-	if (!(dialog = dialoghost_console(program, ELIZA_TITLE, console->output, linux_fonts_on())))
+	if (!(dialog = dialoghost_console(program, ELIZA_TITLE, console->output)))
 		DisplayBeep(GUI->screen_pointer);
 
 	BOOL shown = FALSE, quit = !dialog;
