@@ -167,6 +167,11 @@ static void folders(void)
 	PreviewFrame f = folder("tree");
 	CHECK(f.counted && !f.blocked && !f.partial && !f.files && !f.folders && !f.bytes);
 	CHECK(!strcmp(f.access, "rwx------"));
+	CHECK(!chmod("tree", 0755));
+	CHECK(!strcmp(folder("tree").access, "rwxr-xr-x"));
+	CHECK(!chmod("tree", 03755));
+	CHECK(!strcmp(folder("tree").access, "rwxr-sr-t"));
+	CHECK(!chmod("tree", 0700));
 	CHECK(!mkdir("tree/dir", 0700) && !mkdir("tree/dir/sub", 0700));
 	CHECK(!mkdir("tree/empty", 0700));
 	make_file("tree/.hidden", "abc");

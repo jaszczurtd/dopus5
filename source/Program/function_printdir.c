@@ -24,6 +24,7 @@ For more information on Directory Opus for Windows please see:
 #include "dopus.h"
 #ifdef DOPUS_AXRT
 	#include "linux_launch.h"
+	#include <dopus/linux_permissions.h>
 #endif
 #include <proto/module.h>
 
@@ -158,7 +159,11 @@ DOPUS_FUNC(function_printdir)
 				strcpy(handle->temp_buffer, "<dir>");
 
 			// Get protection and date strings
+#ifdef DOPUS_AXRT
+			linux_permissions(handle->temp_buffer + 20, linux_mode(handle->s_info->fib_Protection, handle->s_info));
+#else
 			protect_get_string(handle->s_info->fib_Protection, handle->temp_buffer + 20);
+#endif
 			date_build_string(&handle->s_info->fib_Date, handle->temp_buffer + 40, 1);
 
 			// Build output string for this file

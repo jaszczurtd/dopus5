@@ -101,8 +101,10 @@ The port is a work in progress. The lists below describe its current state.
 - Files dragged from a Linux program do not open folders of a lister on
   the way; they go where you drop them.
 - ARexx is outside the scope of the port and has not been tested.
-- The protection bits a lister shows (`rwed`) are the owner's permissions
-  of the Linux file, not the permissions of the current user.
+- The Access column and the preview show Linux mode bits for the owner,
+  group and others, for example `rwxr-xr-x`. They include setuid, setgid
+  and the sticky bit. ACLs can affect your actual access. The in-place
+  protection editor still uses the eight Amiga flags.
 - The tests cover the GTK windows of the FTP module, but not a connection
   to a server or file transfers. For audio playback they check which player
   starts and with what volume, not the sound itself.

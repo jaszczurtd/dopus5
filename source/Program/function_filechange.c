@@ -664,10 +664,7 @@ void function_filechange_do(FunctionHandle *handle, BOOL strip)
 								if (entry->de_Protection != change->fib->fib_Protection)
 								{
 									// Store new protection
-									entry->de_Protection = change->fib->fib_Protection;
-
-									// Get new protection string
-									protect_get_string(entry->de_Protection, entry->de_ProtBuf);
+									direntry_set_protection(entry, change->fib->fib_Protection, change->fib);
 									show = TRUE;
 								}
 							}

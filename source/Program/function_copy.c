@@ -1157,8 +1157,7 @@ DOPUS_FUNC(function_copy)
 						if (copy_flags & COPY_ARC && !(entry->flags & FUNCENTF_ICON_ACTION) && entry->entry)
 						{
 							// Get new protection bits
-							entry->entry->de_Protection = handle->s_info->fib_Protection;
-							protect_get_string(entry->entry->de_Protection, entry->entry->de_ProtBuf);
+							direntry_set_protection(entry->entry, handle->s_info->fib_Protection, handle->s_info);
 						}
 					}
 

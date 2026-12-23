@@ -121,6 +121,10 @@ int ASM buffer_sort_entries_owner(REG(a0, DirEntry *), REG(a1, DirEntry *));
 int ASM buffer_sort_entries_group(REG(a0, DirEntry *), REG(a1, DirEntry *));
 int ASM buffer_sort_entries_netprot(REG(a0, DirEntry *), REG(a1, DirEntry *));
 
+#ifdef DOPUS_AXRT
+void direntry_set_mode(DirEntry *, UWORD);
+#endif
+void direntry_set_protection(DirEntry *, ULONG, const struct FileInfoBlock *);
 void direntry_add_network(DirBuffer *, DirEntry *entry, NetworkInfo *network_info);
 BOOL direntry_add_string(DirBuffer *buffer, DirEntry *entry, ULONG type, char *string);
 void direntry_add_version(DirBuffer *buffer, DirEntry *entry, UWORD ver, UWORD rev, UWORD days);

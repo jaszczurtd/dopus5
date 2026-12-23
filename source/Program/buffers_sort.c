@@ -423,6 +423,11 @@ int ASM buffer_sort_entries_size(REG(a0, DirEntry *entry1), REG(a1, DirEntry *en
 // Compare two entries for sort by protection
 int ASM buffer_sort_entries_protection(REG(a0, DirEntry *entry1), REG(a1, DirEntry *entry2))
 {
+#ifdef DOPUS_AXRT
+	if (entry1->de_Mode == entry2->de_Mode)
+		return namesort(entry1->de_Node.dn_Name, entry2->de_Node.dn_Name);
+	return (int)entry1->de_Mode - (int)entry2->de_Mode;
+#else
 	register LONG prot, sort_prot;
 
 	// If values are equal, do name sort
@@ -435,6 +440,7 @@ int ASM buffer_sort_entries_protection(REG(a0, DirEntry *entry1), REG(a1, DirEnt
 
 	// Return difference in values
 	return (prot - sort_prot);
+#endif
 }
 
 // Compare two entries for sort by date

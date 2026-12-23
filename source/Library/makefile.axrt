@@ -48,7 +48,7 @@ $(DESTDIR)/dopus-thumbnail : linux_thumbnail.c linux_preview_policy.h
 	@gcc -O2 -g -Wall -Wextra -o $@ $< $$(pkg-config --cflags --libs gio-2.0 cinnamon-desktop pangocairo)
 
 $(DESTDIR)/dopus-preview : linux_preview.c linux_preview_media.c linux_preview_wire.h linux_preview_policy.h \
-                           ../Program/linux_preview_host.h linux_dialog_ilbm.c linux_dialog_ilbm.h
+                           ../Program/linux_preview_host.h ../Include/dopus/linux_permissions.h linux_dialog_ilbm.c linux_dialog_ilbm.h
 	@mkdir -p $(DESTDIR)
 	@echo ">>>>>Compiling $<"
 	@gcc -O2 -g -Wall -Wextra -o $@ $< linux_preview_media.c linux_dialog_ilbm.c \

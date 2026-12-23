@@ -17,6 +17,7 @@
 #include "linux_dialog_ilbm.h"
 #include "linux_preview_policy.h"
 #include "linux_preview_wire.h"
+#include "../Include/dopus/linux_permissions.h"
 
 static PreviewWire *map_channel(void)
 {
@@ -29,18 +30,6 @@ static PreviewWire *map_channel(void)
 		w->height > PREVIEW_MAX_EDGE || w->writer > 2 || sizeof(*w) + 3 * preview_stride(w) != (size_t)st.st_size)
 		return NULL;
 	return w;
-}
-
-static void permissions(char *access, mode_t mode)
-{
-	for (int i = 0; i < 9; ++i)
-		access[i] = mode & (0400 >> i) ? "rwx"[i % 3] : '-';
-	if (mode & S_ISUID)
-		access[2] = mode & S_IXUSR ? 's' : 'S';
-	if (mode & S_ISGID)
-		access[5] = mode & S_IXGRP ? 's' : 'S';
-	if (mode & S_ISVTX)
-		access[8] = mode & S_IXOTH ? 't' : 'T';
 }
 
 /* Selecting a file requests its preview, including on mounted shares.
@@ -226,7 +215,7 @@ static int preview_folder(PreviewWire *w, PreviewFrame *frame, const char *path)
 		return 0;
 	struct stat st;
 	if (!fstat(dirfd(root), &st))
-		permissions(frame->access, st.st_mode);
+		linux_permissions(frame->access, st.st_mode);
 	g_autoptr(GPtrArray) dirs = g_ptr_array_new();
 	g_ptr_array_add(dirs, root);
 	gint64 update = g_get_monotonic_time() + 250000;
@@ -275,7 +264,7 @@ static int inspect(PreviewWire *w, PreviewFrame *frame, const char *path)
 		frame->not_file = 1;
 		return 0;
 	}
-	permissions(frame->access, st.st_mode);
+	linux_permissions(frame->access, st.st_mode);
 	if (!allowed(path))
 		return 0;
 	int fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOCTTY);
@@ -286,7 +275,7 @@ static int inspect(PreviewWire *w, PreviewFrame *frame, const char *path)
 		frame->not_file = 1;
 	else
 	{
-		permissions(frame->access, st.st_mode);
+		linux_permissions(frame->access, st.st_mode);
 		result = preview_file(w, frame, path, fd, st.st_size);
 	}
 	close(fd);

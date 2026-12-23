@@ -88,8 +88,7 @@ void ASM SAVEDS HookFileSet(REG(a0, Lister *lister), REG(a1, DirEntry *entry), R
 
 		// Protection
 		case HFFS_PROTECTION:
-			entry->de_Protection = tag->ti_Data;
-			protect_get_string(entry->de_Protection, entry->de_ProtBuf);
+			direntry_set_protection(entry, tag->ti_Data, NULL);
 			break;
 
 		// Date

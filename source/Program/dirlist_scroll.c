@@ -759,7 +759,7 @@ BOOL lister_fix_horiz_len(Lister *lister)
 #endif
 
 				// Check protection size
-				lister_check_max_length(lister, entry->de_ProtBuf, &length, DISPLAY_PROTECT);
+				lister_check_max_length(lister, ENTRY_ACCESS(entry), &length, DISPLAY_PROTECT);
 
 				// Check comment size
 				if ((ptr = (char *)GetTagData(DE_Comment, 0, entry->de_Tags)))

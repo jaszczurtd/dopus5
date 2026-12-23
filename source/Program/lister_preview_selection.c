@@ -136,7 +136,7 @@ static char *preview_copy_entry(PreviewEntry *row, DirEntry *entry, char *text, 
 	row->folder = preview_folder(entry->de_Node.dn_Type);
 	row->size = entry->de_Size;
 	row->revision = ((UQUAD)(ULONG)date->ds_Days << 32) | ((UQUAD)(UWORD)date->ds_Minute << 16) | (UWORD)date->ds_Tick;
-	strcpy(row->access, entry->de_ProtBuf);
+	strcpy(row->access, ENTRY_ACCESS(entry));
 	row->path = text;
 	if (trash)
 	{

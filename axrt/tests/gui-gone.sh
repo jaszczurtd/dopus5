@@ -16,7 +16,7 @@ echo text > "$G/sub/deeper/file.txt"
 # A notification for nothing the lister reads (only the access time and the
 # same mode set again: inotify reports both) leaves the lister alone; before,
 # each one read the whole directory again, the list emptied and filled.
-# A change of a mode (its group bits, which the lister does not show) reads
+# A change of a mode outside the visible rows reads
 # the drawer again with no change on the screen: no empty list, no "Reading
 # directory..." title, no BUSY or OFF in place of SRCE, not even for a
 # moment. A new file still shows. 300 files, so that
@@ -24,6 +24,7 @@ echo text > "$G/sub/deeper/file.txt"
 N=$TEST_WORK/notified
 rm -rf "$N"; mkdir -p "$N"
 for i in $(seq -w 1 300); do echo "$i" > "$N/n$i.txt"; done
+chmod 0640 "$N/n003.txt"
 # A second lister: the drawer's lister is then the source and the other one
 # the destination, which a busy lister hands back and forth
 listers_before=$(lister_ids)
@@ -66,8 +67,8 @@ transitions() {
     rm -f "$x"
     echo "$n"
 }
-mode=$(stat -c %a "$N/n003.txt")
-chmod "$(printf '%o' $((8#$mode ^ 8#20)))" "$N/n003.txt"
+mode=$(stat -c %a "$N/n300.txt")
+chmod "$(printf '%o' $((8#$mode ^ 8#20)))" "$N/n300.txt"
 changes=$(transitions)
 r=1; [[ $changes == 0 && $(lister_sum) == "$first" ]] && r=0
 [[ $r == 0 ]] || { mkdir -p "${SHOT_DIR:-$TEST_WORK}" && cp "$TEST_WORK"/gone-pictures/*.png "${SHOT_DIR:-$TEST_WORK}/" 2>/dev/null; }
@@ -81,15 +82,20 @@ if [[ -x ${DAMAGE_WATCH:-} ]]; then
     "$DAMAGE_WATCH" "${gw[0]}" "$(scaled 3)" $((gw[3] - 110)) 28 90 24 > "$TEST_WORK/gone-damage.txt" &
     watcher=$!
     wait_until 5 grep -q '^ready' "$TEST_WORK/gone-damage.txt"
-    chmod "$mode" "$N/n003.txt"
+    chmod "$mode" "$N/n300.txt"
     wait "$watcher"
     damage=$(sed -n 's/^damage //p' "$TEST_WORK/gone-damage.txt")
 fi
 r=1; [[ $damage == 0 ]] && r=0
 step "a reread for a change of a mode leaves the status of the lister undrawn" $r "($damage drawings: $(grep -c '^rect' "$TEST_WORK/gone-damage.txt" 2>/dev/null) rectangles)"
+# Group changes in a visible row must update the Linux permission column.
+first=$(lister_sum)
+changed() { [[ $(lister_sum) != "$first" ]]; }
+chmod 0660 "$N/n003.txt"
+r=1; wait_until "$(scaled 10)" changed && listing | grep -E '^n003[.]txt .*rw-rw----' >/dev/null && r=0
+step "a visible mode change updates the group permissions" $r
 first=$(lister_sum)
 echo new > "$N/a-new.txt"
-changed() { [[ $(lister_sum) != "$first" ]]; }
 r=1; wait_until "$(scaled 10)" changed && r=0
 step "a new file in the drawer still shows" $r
 

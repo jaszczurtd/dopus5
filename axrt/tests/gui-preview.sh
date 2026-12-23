@@ -14,7 +14,12 @@ ffmpeg -v error -nostdin -y -f lavfi -i 'color=red:size=320x180:rate=10:duration
 printf 'P6\n2 1\n255\n\040\310\040\040\310\040' > "$W/Lake.ppm"
 printf 'First line\nSecond line\n' > "$W/Notes.txt"
 printf '\000\377\000' > "$W/Unknown.bin"
+chmod 0755 "$W/Folder" || exit 1
+chmod 7640 "$W/Notes.txt" || exit 1
 goto_dir left "$W" || exit 1
+rows=$(listing)
+grep -Eq '^Folder +.*rwxr-xr-x$' <<< "$rows" && grep -Eq '^Notes[.]txt +.*rwSr-S--T$' <<< "$rows"
+step "the lister shows Linux folder permissions and special mode bits" $?
 read -r w _ <<< "$(lister_window left)"
 eval "$(window_shell "$w")"
 original_width=$WIDTH original_height=$HEIGHT

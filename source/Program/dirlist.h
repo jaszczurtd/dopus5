@@ -87,6 +87,8 @@ typedef struct DirectoryEntry
 	char de_ProtBuf[9];			   // Protection string
 	char de_DateBuf[23];		   // Date/time string
 #ifdef DOPUS_AXRT
+	UWORD de_Mode;
+	char de_Access[10];	 // Linux display only. ARexx and the editor use de_ProtBuf.
 	UWORD de_NameLen;  // Length of name field (Linux: up to 256, MAX_FILENAME_LEN)
 #else
 	unsigned char de_NameLen;	   // Length of name field
@@ -101,6 +103,12 @@ typedef struct DirectoryEntry
 	UQUAD de_Size;	// Entry size
 #endif
 } DirEntry;
+
+#ifdef DOPUS_AXRT
+	#define ENTRY_ACCESS(entry) ((entry)->de_Access)
+#else
+	#define ENTRY_ACCESS(entry) ((entry)->de_ProtBuf)
+#endif
 
 #ifndef __amigaos3__
 	#pragma pack()

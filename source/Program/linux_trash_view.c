@@ -143,6 +143,8 @@ static void view_item(const TrashEntry *item, void *data)
 									0)))
 		return;
 
+	direntry_set_mode(entry, item->mode & 07777);
+
 	// Where it is in files/
 	lsprintf(fill->text, "%s/files/%s", (IPTR)fill->trash, (IPTR)item->name);
 	if (!direntry_add_string(fill->buffer, entry, DE_LinuxTrash, fill->text))

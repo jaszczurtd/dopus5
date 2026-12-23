@@ -24,6 +24,7 @@ For more information on Directory Opus for Windows please see:
 #include "dopus.h"
 #ifdef DOPUS_AXRT
 	#include "linux_launch.h"
+	#include <dopus/linux_permissions.h>
 #endif
 
 #include <libraries/multiuser.h>
@@ -190,6 +191,25 @@ BOOL buffer_freedir(DirBuffer *buffer, BOOL clear_handler)
 	return 1;
 }
 
+#ifdef DOPUS_AXRT
+void direntry_set_mode(DirEntry *entry, UWORD mode)
+{
+	entry->de_Mode = mode;
+	linux_permissions(entry->de_Access, mode);
+}
+#endif
+
+void direntry_set_protection(DirEntry *entry, ULONG prot, const struct FileInfoBlock *fib)
+{
+	entry->de_Protection = prot;
+	protect_get_string(prot, entry->de_ProtBuf);
+#ifdef DOPUS_AXRT
+	direntry_set_mode(entry, linux_mode(prot, fib));
+#else
+	(void)fib;
+#endif
+}
+
 // Create a new entry for a directory buffer
 DirEntry *create_file_entry(DirBuffer *buffer,
 							BPTR lock,
@@ -212,6 +232,7 @@ DirEntry *create_file_entry(DirBuffer *buffer,
 	unsigned short size;
 	D_S(SoftLinkInfo, sinfo)
 	BOOL softlink = 0;
+	const struct FileInfoBlock *target = NULL;
 
 	// Valid buffer?
 	if (!buffer)
@@ -224,6 +245,7 @@ DirEntry *create_file_entry(DirBuffer *buffer,
 		if (ReadSoftLinkDopus(lock, buffer->buf_Path, entry_name, sinfo))
 		{
 			// Get info from soft link
+			target = &sinfo->sli_Fib;
 			entry_type = sinfo->sli_Fib.fib_DirEntryType;
 			entry_date = &sinfo->sli_Fib.fib_Date;
 			entry_comment = (char *)sinfo->sli_Fib.fib_Comment;
@@ -292,8 +314,7 @@ DirEntry *create_file_entry(DirBuffer *buffer,
 		date_build_string(&newentry->de_Date, newentry->de_DateBuf, 1);
 
 		// Store protection
-		newentry->de_Protection = entry_prot;
-		protect_get_string(entry_prot, newentry->de_ProtBuf);
+		direntry_set_protection(newentry, entry_prot, target);
 
 		// Soft link?
 		if (softlink)
@@ -340,6 +361,7 @@ DirEntry *create_file_entry_fib_named(DirBuffer *buffer,
 									  char *description,
 									  NetworkInfo *network_info)
 {
+	DirEntry *entry;
 #ifdef DOPUS_AXRT
 	char full[MAX_FILENAME_LEN];
 
@@ -362,18 +384,23 @@ DirEntry *create_file_entry_fib_named(DirBuffer *buffer,
 	if (!name)
 		name = fib->fib_FileName;
 
-	return create_file_entry(buffer,
-							 lock,
-							 name,
-							 GETFIBSIZE(fib),
-							 fib->fib_DirEntryType,
-							 &fib->fib_Date,
-							 fib->fib_Comment,
-							 fib->fib_Protection,
-							 entry_subtype,
-							 display_string,
-							 description,
-							 network_info);
+	entry = create_file_entry(buffer,
+							  lock,
+							  name,
+							  GETFIBSIZE(fib),
+							  fib->fib_DirEntryType,
+							  &fib->fib_Date,
+							  fib->fib_Comment,
+							  fib->fib_Protection,
+							  entry_subtype,
+							  display_string,
+							  description,
+							  network_info);
+#ifdef DOPUS_AXRT
+	if (entry && !(entry->de_Flags & ENTF_SOFTLINK))
+		direntry_set_mode(entry, linux_mode(fib->fib_Protection, fib));
+#endif
+	return entry;
 }
 
 // Copy a file entry
@@ -403,6 +430,10 @@ DirEntry *copy_file_entry(DirBuffer *buffer, DirEntry *entry)
 	newentry->de_Flags = entry->de_Flags;
 	newentry->de_Date = entry->de_Date;
 	strcpy(newentry->de_ProtBuf, entry->de_ProtBuf);
+#ifdef DOPUS_AXRT
+	newentry->de_Mode = entry->de_Mode;
+	strcpy(newentry->de_Access, entry->de_Access);
+#endif
 	strcpy(newentry->de_DateBuf, entry->de_DateBuf);
 
 	// Clear some important flags

@@ -24,6 +24,7 @@ For more information on Directory Opus for Windows please see:
 #include "dopus.h"
 #ifdef DOPUS_AXRT
 	#include "linux_launch.h"
+	#include <dopus/linux_permissions.h>
 	#include "linux_file_colours.h"
 	#include "linux_places.h"
 	#include "linux_trash_view.h"
@@ -67,6 +68,7 @@ static void signature_add(DirSignature *signature, BPTR lock, const char *path, 
 	UQUAD hash = 14695981039346656037ULL, size = GETFIBSIZE(fib);
 	LONG fields[] = {fib->fib_DirEntryType,
 					 (LONG)fib->fib_Protection,
+					 linux_mode(fib->fib_Protection, fib),
 					 fib->fib_Date.ds_Days,
 					 fib->fib_Date.ds_Minute,
 					 fib->fib_Date.ds_Tick,
