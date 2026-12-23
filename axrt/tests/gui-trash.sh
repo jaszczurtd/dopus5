@@ -2,8 +2,9 @@
 # gui-trash.sh: Delete moves files and drawers into the Trash of the desktop
 # (Program/linux_trash.c, freedesktop.org Trash specification 1.0). A name
 # with Polish letters and spaces gets a .trashinfo with its Path
-# percent-encoded and the DeletionDate of today, and gio puts the file back
-# where it was. Delete QUIET moves a drawer without a question. RAM Disk:
+# percent-encoded and the DeletionDate of today. Check the original path
+# with gio and restore both UTF-8 and ASCII names. Delete QUIET moves a
+# drawer without a question. RAM Disk:
 # has no trash: its files go for good. With the option of the Delete page
 # of the Environment editor off (Move deleted files to the Trash, Files
 # group), Delete deletes for good; on again, into the Trash. The place Trash
@@ -56,15 +57,41 @@ fi
 step "its .trashinfo: the Path percent-encoded, the DeletionDate of today" $r "(${info:-no .trashinfo})"
 
 # gio of GLib (GVfs through the bus of the test) lists the item with its
-# place and puts it back there
-if trash_keeps && gio trash --help 2>&1 | grep -q -- '--restore'; then
-    uri=$(timeout 20 gio trash --list 2>/dev/null | awk -F'\t' -v p="$(realpath "$T")/$NAME" '$2 == p { print $1; exit }')
-    r=1
-    [[ -n $uri ]] && timeout 20 gio trash --restore "$uri" 2>/dev/null &&
-        [[ $(cat "$T/$NAME" 2>/dev/null) == first ]] && ! in_trash "$T/$NAME" && r=0
-    step "gio lists the item at its place and restores it" $r "(${uri:-not listed})"
+# place and puts it back there. The gio first on PATH only records commands
+# such as mount -e for gui-media.sh.
+find_trash_uri() {
+    local entry path
+    uri=
+    while IFS=$'\t' read -r entry path; do
+        # gio can print non-ASCII bytes of the original path as \xNN.
+        if [[ $path == "$1" || $(printf '%b' "$path") == "$1" ]]; then
+            uri=$entry
+            [[ $uri == trash:///* ]]
+            return
+        fi
+    done < <(timeout 20 /usr/bin/gio trash --list)
+    return 1
+}
+if ! trash_keeps; then
+    echo "SKIP gio trash --restore: less than 21% free on $HOME"
 else
-    echo "SKIP gio trash --restore: no gio with --restore, or a full disk"
+    # gio 2.80.0 --restore uses the literal \xNN escapes even for files
+    # trashed by gio itself. Verify the original UTF-8 path before moving.
+    r=1
+    wait_until "$(scaled 10)" find_trash_uri "$(realpath "$T")/$NAME" &&
+        timeout 20 /usr/bin/gio move "$uri" "$T/$NAME" &&
+        [[ $(cat "$T/$NAME" 2>/dev/null) == first ]] && ! in_trash "$T/$NAME" && r=0
+    step "gio lists the original UTF-8 path and moves the file back there" $r "(${uri:-not listed})"
+
+    ascii=$TEST_WORK/restore.txt
+    echo restore > "$ascii"
+    uri=
+    r=1
+    dopus_cmd "+Delete $(aros_path "$ascii") QUIET" && wait_until "$(scaled 20)" trashed "$ascii" &&
+        wait_until "$(scaled 10)" find_trash_uri "$(realpath "$TEST_WORK")/restore.txt" &&
+        timeout 20 /usr/bin/gio trash --restore "$uri" &&
+        [[ $(cat "$ascii" 2>/dev/null) == restore ]] && ! in_trash "$ascii" && r=0
+    step "gio trash --restore puts an ASCII name back at its original path" $r "(${uri:-not listed})"
 fi
 
 # Delete QUIET: the drawer whole, no question

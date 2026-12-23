@@ -27,6 +27,8 @@ modify it under the terms of the AROS Public License version 1.1.
 #include <dopus/linux_mounts.h>
 #include "linux_apps_host.h"
 #include "linux_places_host.h"
+#include "linux_mode_host.h"
+#include "linux_trash.h"
 
 #define LAUNCH_PATH_LEN DOPUS_PATH_SIZE
 #define OPENWITH_MAX 32
@@ -238,6 +240,26 @@ BOOL linux_host_name(const char *name, char *out, LONG len)
 		strcat(out, "/");
 	FreeVec(buf);
 	return ok;
+}
+
+BOOL linux_set_mode(const char *name, UWORD mode)
+{
+	char *host = AllocVec(LAUNCH_PATH_LEN, 0);
+	LONG error = ERROR_NO_FREE_STORE;
+	int err;
+
+	if (host)
+	{
+		if (!linux_host_name(name, host, LAUNCH_PATH_LEN))
+			error = ERROR_OBJECT_NOT_FOUND;
+		else if ((err = modehost_set(host, mode)))
+			error = linux_host_error(err) ? linux_host_error(err) : ERROR_NOT_IMPLEMENTED;
+		else
+			error = 0;
+		FreeVec(host);
+	}
+	SetIoErr(error);
+	return !error;
 }
 
 #define SHELL_NESTING 32

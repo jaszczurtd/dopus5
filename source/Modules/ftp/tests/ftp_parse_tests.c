@@ -212,6 +212,51 @@ static void test_pasv_peer(void)
 	check_pasv_peer("pasv rewrites multicast host", 224, 0, 0, 1, 8, 8, 8, 8, 1);
 }
 
+static void format_ls_mode(unsigned int mode, char letters[10])
+{
+	int bit;
+
+	for (bit = 0; bit < 9; bit++)
+		letters[bit] = (mode & (0400u >> bit)) ? "rwx"[bit % 3] : '-';
+	if (mode & 04000)
+		letters[2] = (mode & 0100) ? 's' : 'S';
+	if (mode & 02000)
+		letters[5] = (mode & 0010) ? 's' : 'S';
+	if (mode & 01000)
+		letters[8] = (mode & 0001) ? 't' : 'T';
+	letters[9] = 0;
+}
+
+static void test_unix_mode(void)
+{
+	char letters[10];
+	unsigned int mode, wrong = 0;
+
+	for (mode = 0; mode < 010000; mode++)
+	{
+		format_ls_mode(mode, letters);
+		if (ftp_parse_unix_mode(letters) != mode && !wrong++)
+			printf("FAIL: unix mode %s gives %04o\n", letters, ftp_parse_unix_mode(letters));
+	}
+	check_uint("unix mode round trips", wrong, 0);
+	check_uint("unix mode reads each class", ftp_parse_unix_mode("r---w---x"), 0421);
+	check_uint("unix mode reads the listing after the type", ftp_parse_unix_mode("rwxr-x--- 1 user"), 0750);
+	check_uint("unix mode ignores unknown letters", ftp_parse_unix_mode("rwlr-xs-T"), 01650);
+	check_uint("unix mode stops at a short string", ftp_parse_unix_mode("rw"), 0600);
+	check_uint("unix mode of an empty string", ftp_parse_unix_mode(""), 0);
+}
+
+static void test_octal_mode(void)
+{
+	check_uint("octal mode", ftp_parse_octal_mode("0644"), 0644);
+	check_uint("octal mode with special bits", ftp_parse_octal_mode("4755"), 04755);
+	check_uint("octal mode is not decimal", ftp_parse_octal_mode("755"), 0755);
+	check_uint("octal mode after spaces", ftp_parse_octal_mode("  1777"), 01777);
+	check_uint("octal mode keeps the permission bits", ftp_parse_octal_mode("100644"), 0644);
+	check_uint("octal mode stops at a non-octal digit", ftp_parse_octal_mode("0758"), 075);
+	check_uint("octal mode of text", ftp_parse_octal_mode("rwx"), 0);
+}
+
 int main(void)
 {
 	test_epsv();
@@ -220,6 +265,8 @@ int main(void)
 	test_feat();
 	test_ipv4_scope();
 	test_pasv_peer();
+	test_unix_mode();
+	test_octal_mode();
 
 	if (failures)
 	{

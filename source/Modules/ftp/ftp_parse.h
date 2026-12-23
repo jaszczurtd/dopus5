@@ -31,4 +31,13 @@ int ftp_parse_pasv_tuple(const char *buf, unsigned int values[6]);
 int ftp_parse_ipv4_is_non_global(unsigned int a, unsigned int b, unsigned int c, unsigned int d);
 int ftp_parse_pasv_should_use_control_peer(const unsigned int pasv[4], const unsigned int peer[4]);
 
+/* The permissions (07777) of the nine letters of a Unix listing after the
+   type, as "rwxr-sr-T": s and t are the set-ID and sticky bits with the
+   execute bit, S and T without it */
+unsigned int ftp_parse_unix_mode(const char *letters);
+
+/* The permissions (07777) of an octal mode, as the UNIX.mode fact of MLSD
+   gives it ("0644") */
+unsigned int ftp_parse_octal_mode(const char *text);
+
 #endif /* _FTP_PARSE_H */

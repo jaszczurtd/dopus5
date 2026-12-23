@@ -139,6 +139,7 @@ static int list_update(void *userdata, const char *line)
 				   entry.ei_type,
 				   entry.ei_seconds,
 				   entry.ei_prot,
+				   entry.ei_unixprot,
 				   entry.ei_comment);
 		++ui->ui_entries;
 
@@ -211,6 +212,7 @@ static int sftp_list_update(void *userdata, const struct ftp_sftp_entry *entry)
 			   entry_info.ei_type,
 			   entry_info.ei_seconds,
 			   entry_info.ei_prot,
+			   entry_info.ei_unixprot,
 			   entry_info.ei_comment);
 	++ui->ui_entries;
 

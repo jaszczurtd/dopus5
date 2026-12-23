@@ -80,6 +80,9 @@ start() {
 count() { awk -v w="$1" '$2 == w' "$U/fake.log" | wc -l; }
 more() { [[ $(count "$1") -gt $2 ]]; }
 last() { awk -v w="$1" '$2 == w' "$U/fake.log" | tail -n 1; }
+# The fake logs Notify before replying. Only the reply gives Opus the
+# bubble ID for clicks and lets it persist the notified release.
+notified() { wait_until "$(scaled 10)" grep -Fxq "notified $1" "$STATE"; }
 # old_check: the state as after a check two hours ago
 old_check() { sed -i "s/^checked .*/checked $(($(date +%s) - 7200))/" "$STATE"; }
 
@@ -101,7 +104,7 @@ step "the newest release of Linux Opus gets a bubble with the picture of DOpus (
 id=${bubble##* id=}
 
 r=1
-grep -qx "latest 99.1 ${PAGE}99.1" "$STATE" && grep -qx "notified 99.1" "$STATE" && grep -q '^etag "' "$STATE" &&
+notified 99.1 && grep -Fxq "latest 99.1 ${PAGE}99.1" "$STATE" && grep -q '^etag "' "$STATE" &&
     grep -q '^checked [0-9]' "$STATE" && r=0
 step "DOpus5:System/update-check keeps the release, its bubble, the ETag of the list and the time" $r \
     "($(tr '\n' '|' < "$STATE" 2> /dev/null))"
@@ -144,7 +147,7 @@ old_check
 rm -f "$OPENED"
 start click 1
 r=1
-wait_until "$(scaled 20)" more Notify 1 && r=0
+wait_until "$(scaled 20)" more Notify 1 && notified 99.2 && r=0
 [[ $(last Notify) == *" summary=Linux Opus 99.2 is available "* ]] || r=1
 step "a newer release gets its own bubble" $r "($(last Notify))"
 opened() { grep -qF "|${PAGE}99.2" "$OPENED" 2> /dev/null; }

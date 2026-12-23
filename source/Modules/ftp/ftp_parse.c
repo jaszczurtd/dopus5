@@ -381,3 +381,31 @@ int ftp_parse_pasv_tuple(const char *buf, unsigned int values[6])
 
 	return 0;
 }
+
+unsigned int ftp_parse_unix_mode(const char *letters)
+{
+	unsigned int mode = 0;
+	int bit;
+
+	for (bit = 0; bit < 9 && letters[bit]; bit++)
+	{
+		char c = letters[bit];
+		int special = bit % 3 == 2 && ftp_parse_toupper(c) == (bit < 6 ? 'S' : 'T');
+
+		if (ftp_parse_toupper(c) == "RWX"[bit % 3] || (special && c != ftp_parse_toupper(c)))
+			mode |= 0400u >> bit;
+		if (special)
+			mode |= 04000u >> (bit / 3);
+	}
+	return mode;
+}
+
+unsigned int ftp_parse_octal_mode(const char *text)
+{
+	unsigned int mode = 0;
+
+	text = ftp_parse_skip_spaces(text);
+	while (*text >= '0' && *text <= '7')
+		mode = mode << 3 | (unsigned int)(*text++ - '0');
+	return mode & 07777;
+}

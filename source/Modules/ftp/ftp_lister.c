@@ -110,6 +110,9 @@ For more information on Directory Opus for Windows please see:
 #include "ftp_addressbook.h"
 #include "ftp_addrsupp_protos.h"
 #include "ftp_protect.h"
+#ifdef DOPUS_AXRT
+	#include <dopus/linux_permissions.h>
+#endif
 
 // The question before a delete: how many files and directories
 #ifdef DOPUS_AXRT
@@ -152,7 +155,14 @@ void STDARGS logprintf(char *fmt, ...)
 //
 //	Add entry to a lister using Opus callback hook
 //
-void lister_add(struct ftp_node *node, char *name, int size, int type, ULONG seconds, LONG prot, char *comment)
+void lister_add(struct ftp_node *node,
+				char *name,
+				int size,
+				int type,
+				ULONG seconds,
+				LONG prot,
+				ULONG mode,
+				char *comment)
 {
 	static D_S(struct FileInfoBlock, fib) APTR entry;
 	LONG etype;
@@ -204,6 +214,14 @@ void lister_add(struct ftp_node *node, char *name, int size, int type, ULONG sec
 	seconds_to_datestamp(&fib->fib_Date, seconds);
 
 	fib->fib_Protection = prot;
+#ifdef DOPUS_AXRT
+	if (mode)
+		linux_fib_set_mode(fib, mode);
+	else
+		memset(&fib->fib_Reserved[12], 0, sizeof(ULONG));
+#else
+	(void)mode;
+#endif
 
 	if ((entry = (APTR)DC_CALL3(
 			 infoptr, dc_CreateFileEntry, DC_REGA0, (APTR)node->fn_handle, DC_REGA1, fib, DC_REGD0, (BPTR)0)))
@@ -437,6 +455,26 @@ int parent_buffer(struct ftp_info *ftp, char *buf, int get_current)
 //
 //	Get information for an entry from its name
 //
+#ifdef DOPUS_AXRT
+//
+//	The Unix permissions of an entry of the lister, which the AxRT listers
+//	keep (the letters of ARexx carry only those of the owner); mode when the
+//	lister has no such entry
+//
+static ULONG lister_entry_mode(struct ftp_node *node, char *entryname, ULONG mode)
+{
+	DOpusCallbackInfo *infoptr = &node->fn_og->og_hooks;
+	struct TagItem tags[2] = {{HFFS_MODE, (IPTR)&mode}, {TAG_DONE}};
+	APTR entry;
+
+	DC_CALL2(infoptr, dc_LockFileList, DC_REGA0, (APTR)node->fn_handle, DC_REGD0, FALSE);
+	if ((entry = (APTR)DC_CALL2(infoptr, dc_FindFileEntry, DC_REGA0, (APTR)node->fn_handle, DC_REGA1, entryname)))
+		DC_CALL3(infoptr, dc_FileQuery, DC_REGA0, (APTR)node->fn_handle, DC_REGA1, entry, DC_REGA2, tags);
+	DC_CALL1(infoptr, dc_UnlockFileList, DC_REGA0, (APTR)node->fn_handle);
+	return mode;
+}
+#endif
+
 BOOL entry_info_from_lister(struct ftp_node *node, char *entryname, struct entry_info *ei, ULONG flags)
 {
 	char *fileinfo;
@@ -460,7 +498,11 @@ BOOL entry_info_from_lister(struct ftp_node *node, char *entryname, struct entry
 			ei->ei_seconds = parsed.seconds;
 			ei->ei_prot = parsed.prot;
 			stccpy(ei->ei_comment, parsed.comment, COMMENTLEN + 1);
+#ifdef DOPUS_AXRT
+			ei->ei_unixprot = lister_entry_mode(node, entryname, parsed.unixprot);
+#else
 			ei->ei_unixprot = parsed.unixprot;
+#endif
 		}
 
 		// Free ARexx result string
@@ -1397,6 +1439,7 @@ static void lister_makedir(struct ftp_node *ftpnode, IPCMessage *msg)
 					   1,	   // Type
 					   mdtm,   // Seconds
 					   prot,   // Protection
+					   0,	   // Permissions of the server
 					   NULL);  // Comment
 
 			if (msg->flags & MKDIR_SELECT)
@@ -1581,8 +1624,14 @@ static void lister_rename(struct ftp_node *ftpnode, IPCMessage *msg)
 									ei.ei_prot &= ~FIBF_HIDDEN;
 							}
 
-							lister_add(
-								ftpnode, newname, ei.ei_size, ei.ei_type, ei.ei_seconds, ei.ei_prot, ei.ei_comment);
+							lister_add(ftpnode,
+									   newname,
+									   ei.ei_size,
+									   ei.ei_type,
+									   ei.ei_seconds,
+									   ei.ei_prot,
+									   ei.ei_unixprot,
+									   ei.ei_comment);
 						}
 
 						ftplister_refresh(ftpnode, 0);
@@ -2340,6 +2389,46 @@ static int lister_favour(struct ftp_node *ftpnode, IPCMessage *msg)
 /********************************/
 
 //
+//	The Unix permissions and the Amiga bits of an edited protection: the
+//	nine letters of the Access column on AxRT (Linux), else "hsparwed" whose
+//	owner bits go to all users. FALSE for letters of neither
+//
+static BOOL edit_protection(const char *value, ULONG *mode, LONG *prot)
+{
+#ifdef DOPUS_AXRT
+	int permissions = linux_permissions_parse(value);
+
+	if (permissions < 0)
+		return FALSE;
+	*mode = permissions;
+	*prot = prot_unix_to_amiga(*mode);
+	return TRUE;
+#else
+	*mode = 0;
+	*prot = FIBF_READ | FIBF_WRITE | FIBF_EXECUTE | FIBF_DELETE;
+
+	if (value[4] == 'r')
+	{
+		*mode |= 0444;
+		*prot &= ~FIBF_READ;
+	}
+
+	if (value[5] == 'w' && value[7] == 'd')
+	{
+		*mode |= 0222;
+		*prot &= ~(FIBF_WRITE | FIBF_DELETE);
+	}
+
+	if (value[6] == 'e')
+	{
+		*mode |= 0111;
+		*prot &= ~FIBF_EXECUTE;
+	}
+	return TRUE;
+#endif
+}
+
+//
 //	Support for inline editing of lister fields
 //
 static void lister_edit(struct ftp_node *ftpnode, IPCMessage *msg)
@@ -2347,6 +2436,8 @@ static void lister_edit(struct ftp_node *ftpnode, IPCMessage *msg)
 	struct edit_msg *em;
 	struct entry_info ei = {0};
 	int rexx_result = 0;
+	ULONG mode;
+	LONG prot;
 
 	if (!ftpnode || !msg)
 		return;
@@ -2391,7 +2482,14 @@ static void lister_edit(struct ftp_node *ftpnode, IPCMessage *msg)
 
 				rexx_lst_remove(ftpnode->fn_opus, ftpnode->fn_handle, em->em_entry);
 
-				lister_add(ftpnode, em->em_value, ei.ei_size, ei.ei_type, ei.ei_seconds, ei.ei_prot, ei.ei_comment);
+				lister_add(ftpnode,
+						   em->em_value,
+						   ei.ei_size,
+						   ei.ei_type,
+						   ei.ei_seconds,
+						   ei.ei_prot,
+						   ei.ei_unixprot,
+						   ei.ei_comment);
 
 				ftplister_refresh(ftpnode, 0);
 			}
@@ -2406,29 +2504,9 @@ static void lister_edit(struct ftp_node *ftpnode, IPCMessage *msg)
 			lst_server_reply(ftpnode->fn_og, ftpnode, ftpnode, MSG_FTP_RENAME_ERROR);
 		}
 	}
-	else if (!strcmp(em->em_field, "protect"))
+	// (Letters the module does not know: the beep below)
+	else if (!strcmp(em->em_field, "protect") && edit_protection(em->em_value, &mode, &prot))
 	{
-		ULONG mode = 0;
-		LONG prot = FIBF_READ | FIBF_WRITE | FIBF_EXECUTE | FIBF_DELETE;
-
-		if (em->em_value[4] == 'r')
-		{
-			mode |= 0444;
-			prot &= ~FIBF_READ;
-		}
-
-		if (em->em_value[5] == 'w' && em->em_value[7] == 'd')
-		{
-			mode |= 0222;
-			prot &= ~(FIBF_WRITE | FIBF_DELETE);
-		}
-
-		if (em->em_value[6] == 'e')
-		{
-			mode |= 0111;
-			prot &= ~FIBF_EXECUTE;
-		}
-
 		if (ftpnode->fn_protocol == FTP_PROTOCOL_SFTP)
 		{
 			char *utf8_name = ftp_convert_path_to_utf8(em->em_entry, &ftpnode->fn_ftp);
@@ -2453,7 +2531,7 @@ static void lister_edit(struct ftp_node *ftpnode, IPCMessage *msg)
 				// Don't change HSPA bits
 				prot = (ei.ei_prot & 0xf0) | (prot & 0x0f);
 
-				lister_add(ftpnode, ei.ei_name, ei.ei_size, ei.ei_type, ei.ei_seconds, prot, ei.ei_comment);
+				lister_add(ftpnode, ei.ei_name, ei.ei_size, ei.ei_type, ei.ei_seconds, prot, mode, ei.ei_comment);
 				ftplister_refresh(ftpnode, 0);
 			}
 		}
@@ -3161,6 +3239,7 @@ static void lister_protect(struct ftp_node *ftpnode, IPCMessage *msg)
 										   ei.ei_type,
 										   ei.ei_seconds,
 										   ei.ei_prot,
+										   ei.ei_unixprot,
 										   ei.ei_comment);
 							}
 						}

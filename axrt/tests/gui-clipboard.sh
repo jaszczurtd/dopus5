@@ -59,6 +59,21 @@ if own write-type x-special/mate-copied-files "$(printf 'copy\nfile://%s/clipboa
 fi
 step "the editable User Menu still pastes a copied file" $r
 
+# If the owner exits between SelectionRequest and SelectionNotify, the
+# next Copy Path must still reach a different X11 client.
+copied_folder() { [[ $(timeout 3 "$CLIPBOARD_PEER" read) == "$folder" ]]; }
+r=1
+if own drop && wait_until "$(scaled 8)" grep -qx requested "$TEST_WORK/clipboard-ready" &&
+    wait "$peer"; then
+    peer=
+    if read -r _ x y _ height < <(lister_window left) &&
+        path_menu "$((x + 196))" "$((y + height - 35))" 3 &&
+        wait_until "$(scaled 12)" copied_folder; then
+        r=0
+    fi
+fi
+step "Copy Path recovers when the clipboard owner exits during a read" $r
+
 r=1
 screen_menu 70 80 116
 gone_all() { [[ -z $(lister_window left) && -z $(lister_window right) ]]; }

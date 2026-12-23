@@ -1121,6 +1121,10 @@ if want probes; then
     # link is itself) and the soft links it copies as links
     host_probe copy-host "$repo/source/Program/linux_copy_host.c"
 
+    # the Linux permissions of the Access column and of the Protect windows:
+    # letters, the keys of the editor, the form, the set-ID and sticky bits
+    host_probe mode-host "$repo/source/Program/linux_mode_host.c"
+
     # the check for a new version without the network, host code
     if gcc -O2 -g -Wall -Wextra -I"$repo/source/Library" "$tests/update-host.c" \
         "$repo/source/Library/linux_update_host.c" -o "$work/probes/update-host" \
@@ -1388,6 +1392,7 @@ if want gui; then
         gui_test "$log" gui-sort.sh
         gui_test "$log" gui-colours.sh
         gui_test "$log" gui-info.sh
+        gui_test "$log" gui-access.sh
         gui_test "$log" gui-longnames.sh
         gui_test "$log" gui-copy-tree.sh
         gui_test "$log" gui-shell.sh

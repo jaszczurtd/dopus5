@@ -37,6 +37,7 @@ For more information on Directory Opus for Windows please see:
 #include "ftp_opusftp.h"
 #include "ftp_list.h"
 #include "ftp_lister.h"
+#include "ftp_parse.h"
 #include "ftp_recursive.h"
 #include "ftp_util.h"
 
@@ -564,52 +565,8 @@ int unix_line_to_entryinfo(struct entry_info *entry, const char *line, ULONG fla
 
 	D(bug("type %ld ", (long)entry->ei_type));
 
-	entry->ei_prot = FIBF_READ | FIBF_WRITE | FIBF_EXECUTE | FIBF_DELETE;
-
-	// Readable? (Owner)
-	if (tolower(line[1]) == 'r')
-	{
-		entry->ei_prot &= ~FIBF_READ;
-		entry->ei_unixprot |= 0400;
-	}
-
-	// Writeable? (Owner)
-	if (tolower(line[2]) == 'w')
-	{
-		entry->ei_prot &= ~(FIBF_WRITE | FIBF_DELETE);
-		entry->ei_unixprot |= 0200;
-	}
-
-	// Executable? (Owner)
-	if (tolower(line[3]) == 'x')
-	{
-		entry->ei_prot &= ~FIBF_EXECUTE;
-		entry->ei_unixprot |= 0100;
-	}
-
-	// Readable? (Group)
-	if (tolower(line[1]) == 'r')
-		entry->ei_unixprot |= 0040;
-
-	// Writeable? (Group)
-	if (tolower(line[2]) == 'w')
-		entry->ei_unixprot |= 0020;
-
-	// Executable? (Group)
-	if (tolower(line[3]) == 'x')
-		entry->ei_unixprot |= 0010;
-
-	// Readable? (Other)
-	if (tolower(line[1]) == 'r')
-		entry->ei_unixprot |= 0004;
-
-	// Writeable? (Other)
-	if (tolower(line[2]) == 'w')
-		entry->ei_unixprot |= 0002;
-
-	// Executable? (Owner)
-	if (tolower(line[3]) == 'x')
-		entry->ei_unixprot |= 0001;
+	entry->ei_unixprot = ftp_parse_unix_mode(line + 1);
+	entry->ei_prot = prot_unix_to_amiga(entry->ei_unixprot);
 
 	// Must be a blank
 	if (line[10] != ' ')
@@ -1078,7 +1035,7 @@ int mlsd_line_to_entryinfo(struct entry_info *entry, const char *line, ULONG fla
 		}
 		else if (!stricmp(factname, "UNIX.mode"))
 		{
-			entry->ei_unixprot = atoi(value);
+			entry->ei_unixprot = ftp_parse_octal_mode(value);
 			entry->ei_prot = prot_unix_to_amiga(entry->ei_unixprot);
 			// entry->ei_prot = FIBF_READ|FIBF_WRITE|FIBF_EXECUTE|FIBF_DELETE;
 			D(bug(" -> unix protection bits %d amiga protection bits %d\n", entry->ei_unixprot, entry->ei_prot));
@@ -1625,7 +1582,7 @@ LONG prot_unix_to_amiga(ULONG mode)
 	LONG bits = 0xf;
 
 	// we don't need the group/other permissions
-	mode /= 100;
+	mode >>= 6;
 
 	if (mode & 4)
 		bits &= ~FIBF_READ;

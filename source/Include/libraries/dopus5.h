@@ -2578,6 +2578,9 @@ struct AllocBitmapPatchNode
 #define HFFS_VERSION (TAG_USER + 0xc)	  // VersionInfo *	- Version information
 #define HFFS_MENU (TAG_USER + 0xd)		  // struct List *	- Custom menus for entry
 #define HFFS_ICON (TAG_USER + 0xe)		  // struct DiskObject *	- not implemented
+#ifdef DOPUS_AXRT
+	#define HFFS_MODE (TAG_USER + 0xf)	// ULONG		- Linux permissions (07777), FileQuery only
+#endif
 
 // Additional file requester flags
 #define DCRFF_PATTERN (1 << 29)

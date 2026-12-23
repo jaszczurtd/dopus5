@@ -36,6 +36,10 @@ BOOL linux_existing_directory(const char *name);
 // trailing "/" stays. FALSE for "" or a drawer without a host path
 BOOL linux_host_name(const char *name, char *out, LONG len);
 
+// Sets the permissions of Linux (07777) of a DOpus name, which SetProtection()
+// cannot do with the set-ID bits. FALSE with the error in IoErr()
+BOOL linux_set_mode(const char *name, UWORD mode);
+
 // Appends text to a command line of the Linux shell, quoted for the place in
 // buf where it lands (outside quotes: '...'; in '...': ' escaped; in
 // "...": " \ $ ` escaped; within a command substitution, $(...) or `...`,

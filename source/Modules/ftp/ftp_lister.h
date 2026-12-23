@@ -280,7 +280,8 @@ get 1st field then skip two sets of number fields and get rest
 void STDARGS logprintf(char *fmt, ...);
 
 // Functions that once used ARexx but now use callbacks
-void lister_add(struct ftp_node *, char *name, int size, int type, ULONG seconds, LONG prot, char *comment);
+// mode: the Unix permissions the AxRT listers show, 0 when not known
+void lister_add(struct ftp_node *, char *name, int size, int type, ULONG seconds, LONG prot, ULONG mode, char *comment);
 void ftplister_refresh(struct ftp_node *, int date);
 
 struct ftp_node *find_ftpnode(struct opusftp_globals *, IPTR handle);

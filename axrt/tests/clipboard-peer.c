@@ -56,6 +56,12 @@ own_clipboard(Display *display, Window window, Atom clipboard, Atom type, int te
 			return 0;
 		if (event.type != SelectionRequest)
 			continue;
+		if (type == None)
+		{
+			/* The owner exits before sending SelectionNotify. */
+			puts("requested");
+			return 0;
+		}
 
 		property = request->property == None ? request->target : request->property;
 		if (request->target == targets)
@@ -84,6 +90,25 @@ own_clipboard(Display *display, Window window, Atom clipboard, Atom type, int te
 	}
 }
 
+/* Keep the fixture within one X11 property request. */
+static unsigned char *read_image(const char *path, size_t *length)
+{
+	const size_t limit = 64 * 1024;
+	FILE *file = fopen(path, "rb");
+	if (!file)
+		return NULL;
+	unsigned char *image = malloc(limit);
+	if (image)
+		*length = fread(image, 1, limit, file);
+	if (!*length || *length == limit || !feof(file) || ferror(file))
+	{
+		free(image);
+		image = NULL;
+	}
+	fclose(file);
+	return image;
+}
+
 int main(int argc, char **argv)
 {
 	Display *display;
@@ -94,33 +119,24 @@ int main(int argc, char **argv)
 	size_t length = 0;
 	int image_mode = argc == 3 && !strcmp(argv[1], "write-image");
 
-	if (!((argc == 2 && strcmp(argv[1], "read") == 0) || (argc == 3 && strcmp(argv[1], "write") == 0) ||
+	int drop = argc == 2 && !strcmp(argv[1], "drop");
+	if (!(drop || (argc == 2 && strcmp(argv[1], "read") == 0) || (argc == 3 && strcmp(argv[1], "write") == 0) ||
 		  (argc == 4 && strcmp(argv[1], "write-type") == 0) || image_mode))
 		return 2;
 	if (!(display = XOpenDisplay(NULL)))
 		return 1;
-	if (image_mode)
+	if (image_mode && !(image = read_image(argv[2], &length)))
 	{
-		/* Keep the fixture within one X11 property request. */
-		const size_t limit = 64 * 1024;
-		FILE *file = fopen(argv[2], "rb");
-		if (file && (image = malloc(limit)))
-			length = fread(image, 1, limit, file);
-		int valid = length && length < limit && feof(file) && !ferror(file);
-		if (file)
-			fclose(file);
-		if (!valid)
-		{
-			free(image);
-			XCloseDisplay(display);
-			return 1;
-		}
+		XCloseDisplay(display);
+		return 1;
 	}
 
 	window = XCreateSimpleWindow(display, DefaultRootWindow(display), 0, 0, 1, 1, 0, 0, 0);
 	clipboard = XInternAtom(display, "CLIPBOARD", False);
 	utf8 = XInternAtom(display, "UTF8_STRING", False);
-	if (argc == 2)
+	if (drop)
+		result = own_clipboard(display, window, clipboard, None, 0, NULL, 0);
+	else if (argc == 2)
 		result = read_clipboard(display, window, clipboard, utf8);
 	else if (image_mode)
 		result = own_clipboard(display, window, clipboard, XInternAtom(display, "image/png", False), 0, image, length);

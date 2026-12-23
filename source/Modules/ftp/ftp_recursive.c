@@ -2024,7 +2024,7 @@ int recursive_protect(struct hook_rec_data *hc, struct entry_info *entry, LONG s
 	case -3:  // Link to File
 		entry->ei_unixprot &= ~clr;
 		entry->ei_unixprot |= set;
-		entry->ei_unixprot &= 0777;
+		entry->ei_unixprot &= 07777;
 
 		if (hc->hc_source->ep_chmod(hc->hc_source, entry->ei_name, entry->ei_unixprot))
 			entry->ei_prot = prot_unix_to_amiga(entry->ei_unixprot);
@@ -2058,7 +2058,7 @@ int recursive_protect(struct hook_rec_data *hc, struct entry_info *entry, LONG s
 		{
 			entry->ei_unixprot &= ~clr;
 			entry->ei_unixprot |= set;
-			entry->ei_unixprot &= 0777;
+			entry->ei_unixprot &= 07777;
 
 			if (hc->hc_source->ep_chmod(hc->hc_source, entry->ei_name, entry->ei_unixprot))
 				entry->ei_prot = prot_unix_to_amiga(entry->ei_unixprot);

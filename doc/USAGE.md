@@ -229,6 +229,20 @@ hides it.
   clipboard; a middle click pastes the mouse selection.
 - Names are UTF-8. In-place editing (middle button on an entry) and the path
   field move over and delete whole characters.
+- The **Access** column shows the Linux permissions, for example
+  `rwxr-sr-x`. Edit it in place to change them. **R**, **W** and **X**
+  switch that permission for the owner, the group or others, depending on
+  the part the cursor is in. **S** switches set-user-ID or set-group-ID
+  there, **T** the sticky bit. A digit from 0 to 7 sets the three
+  permissions of that part, as in `chmod`, and moves to the next part.
+  **Space** switches the letter under the cursor, and **Backspace** sets
+  `rw-r--r--` (`rwxr-xr-x` for a directory). FTP listers send the change
+  to the server.
+- **Protect** asks for the same permissions, on the pages Owner, Group,
+  Other, Special and All users. A choice on All users applies to owner,
+  group and others at once. The AmigaOS flags hold, script, pure, archive
+  and delete stay with the file. Only `Protect` with `SET` or `CLEAR`
+  changes them.
 - On the Lister Display page: **Name rows** breaks long names into rows,
   **Sizes in units** shows sizes in KB, MB, GB and TB of 1024 bytes, and
   **Show hidden files and directories** (off by default) shows dot files at the

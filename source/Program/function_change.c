@@ -24,6 +24,9 @@ For more information on Directory Opus for Windows please see:
 #include "dopus.h"
 #ifdef DOPUS_AXRT
 	#include "linux_form.h"
+	#include "linux_launch.h"
+	#include "../Library/linux_dialog_mode.h"
+	#include <dopus/linux_permissions.h>
 #endif
 #include "function_change.h"
 
@@ -41,11 +44,80 @@ typedef union
 	char comment[80];
 	unsigned char prot[2];
 	struct DateStamp date;
+#ifdef DOPUS_AXRT
+	// The masks of the Protect window of Linux: permissions to set, to clear
+	struct
+	{
+		unsigned char prot[2];
+		UBYTE on;
+		UWORD set, clear;
+	} host;
+#endif
 } ChangeData;
 
 #ifndef __amigaos3__
 	#pragma pack()
 #endif
+
+#ifdef DOPUS_AXRT
+static int change_protect_ask(FunctionHandle *handle, char *file, ULONG old_prot, ChangeData *data);
+
+// Protect with the masks of the window of Linux, on the permissions the file
+// has now. 0 failed, 1 done, 2 done with new bits for the lister entry in fib
+static short change_protect_mode(FunctionEntry *entry, char *source_file, ChangeData *data, struct FileInfoBlock *fib)
+{
+	D_S(struct FileInfoBlock, now)
+	UWORD mode;
+
+	if (!GetFileInfo(source_file, now))
+		return 0;
+	mode = (linux_mode(now->fib_Protection, now) & ~data->host.clear) | data->host.set;
+	if (!linux_set_mode(source_file, mode))
+		return 0;
+	if (!entry->entry || entry->flags & FUNCENTF_ICON_ACTION)
+		return 1;
+
+	// The protection bits follow from the permissions
+	if (GetFileInfo(source_file, now))
+		mode = linux_mode(now->fib_Protection, now);
+	if (entry->entry->de_Mode == mode && entry->entry->de_Protection == now->fib_Protection)
+		return 1;
+	fib->fib_Protection = now->fib_Protection;
+	linux_fib_set_mode(fib, mode);
+	return 2;
+}
+#endif
+
+// Protect: the masks on one file. 0 failed, 1 done, 2 done with new bits for
+// the lister entry in fib
+static short change_protect(FunctionHandle *handle,
+							FunctionEntry *entry,
+							char *source_file,
+							ChangeData *data,
+							struct FileInfoBlock *fib)
+{
+	BOOL listed = entry->entry && !(entry->flags & FUNCENTF_ICON_ACTION);
+	ULONG set_bits = (data->prot[0] & 0xf0) | (data->prot[1] & 0xf);
+	ULONG clear_bits = (data->prot[1] & 0xf0) | (data->prot[0] & 0xf);
+	ULONG new_prot = listed ? entry->entry->de_Protection : handle->recurse_info.fib_Protection;
+
+#ifdef DOPUS_AXRT
+	if (data->host.on)
+		return change_protect_mode(entry, source_file, data, fib);
+#endif
+
+	// Apply changes
+	new_prot = (new_prot | set_bits) & ~clear_bits;
+
+	// A lister entry uses the original function, otherwise allow the patched
+	// function to be used
+	if (!(entry->entry ? OriginalSetProtection(source_file, new_prot) : SetProtection(source_file, new_prot)))
+		return 0;
+	if (!listed || entry->entry->de_Protection == new_prot)
+		return 1;
+	fib->fib_Protection = new_prot;
+	return 2;
+}
 
 // COMMENT/DATESTAMP/PROTECT internal function
 DOPUS_FUNC(function_change)
@@ -129,6 +201,9 @@ DOPUS_FUNC(function_change)
 						data->prot[a] = (data->prot[a] & 0xf0) | ((~data->prot[a]) & 0xf);
 					}
 				}
+#ifdef DOPUS_AXRT
+				data->host.on = 0;
+#endif
 				handle->inst_flags |= INSTF_NO_ASK;
 			}
 
@@ -283,8 +358,12 @@ DOPUS_FUNC(function_change)
 				if (entry->entry && !(entry->flags & FUNCENTF_ICON_ACTION))
 					old_prot = entry->entry->de_Protection;
 
-				// Ask for protection masks
+					// Ask for protection masks (Linux: permissions)
+#ifdef DOPUS_AXRT
+				ret = change_protect_ask(handle, source_file, old_prot, data);
+#else
 				ret = function_change_get_protect(handle, source_file, old_prot, data->prot);
+#endif
 			}
 
 			else
@@ -331,14 +410,17 @@ DOPUS_FUNC(function_change)
 			{
 				BOOL change = 0;
 				char *comment = 0;
-				ULONG protection = 0;
 				struct DateStamp date = {0};
+				struct FileInfoBlock fib = {0};
 
 				// Get existing settings
 				if (entry->entry && !(entry->flags & FUNCENTF_ICON_ACTION))
 				{
 					comment = (char *)GetTagData(DE_Comment, 0, entry->entry->de_Tags);
-					protection = entry->entry->de_Protection;
+					fib.fib_Protection = entry->entry->de_Protection;
+#ifdef DOPUS_AXRT
+					linux_fib_set_mode(&fib, entry->entry->de_Mode);
+#endif
 					date = entry->entry->de_Date;
 				}
 
@@ -372,50 +454,12 @@ DOPUS_FUNC(function_change)
 					}
 				}
 
-				// Protect?
+				// Protect? (Changes the entry with new bits)
 				else if (command->function == FUNC_PROTECT)
 				{
-					ULONG set_bits, clear_bits, new_prot;
-
-					// Get bits to set
-					set_bits = (data->prot[0] & 0xf0) | (data->prot[1] & 0xf);
-					clear_bits = (data->prot[1] & 0xf0) | (data->prot[0] & 0xf);
-
-					// Get current bits
-					if (entry->entry && !(entry->flags & FUNCENTF_ICON_ACTION))
-						new_prot = entry->entry->de_Protection;
-					else
-						new_prot = handle->recurse_info.fib_Protection;
-
-					// Apply changes
-					new_prot |= set_bits;
-					new_prot &= ~clear_bits;
-
-					// Got a lister entry?
-					if (entry->entry)
-					{
-						// Use original function
-						ret = OriginalSetProtection(source_file, new_prot);
-					}
-
-					// Otherwise, allow patched function to be used
-					else
-						ret = SetProtection(source_file, new_prot);
-
-					// Successful?
-					if (ret)
-					{
-						ret = 1;
-
-						// Are the new bits different?
-						if (entry->entry && !(entry->flags & FUNCENTF_ICON_ACTION) &&
-							entry->entry->de_Protection != new_prot)
-						{
-							// Need to change entry
-							change = 1;
-							protection = new_prot;
-						}
-					}
+					ret = change_protect(handle, entry, source_file, data, &fib);
+					change = ret > 1;
+					ret = ret != 0;
 				}
 
 				// Datestamp
@@ -451,7 +495,6 @@ DOPUS_FUNC(function_change)
 				// Need to change entry?
 				if (change && path->lister)
 				{
-					struct FileInfoBlock fib;
 					FileChange *filechange;
 
 					// Fill out dummy fileinfoblock (a name longer than the
@@ -464,7 +507,6 @@ DOPUS_FUNC(function_change)
 					SETFIBSIZE(&fib, entry->entry->de_Size);
 					fib.fib_DirEntryType = entry->entry->de_Node.dn_Type;
 					fib.fib_Date = date;
-					fib.fib_Protection = protection;
 
 					// Add new file
 					if ((filechange = function_filechange_addfile(
@@ -552,58 +594,46 @@ static int function_change_get_comment(FunctionHandle *handle, char *file, char 
 }
 
 #ifdef DOPUS_AXRT
-static int change_protection_native(FunctionHandle *handle,
-									struct Window *parent,
-									const char *name,
-									ULONG old_prot,
-									unsigned char *masks)
+// The Protect window of Linux (linux_dialog_mode.h), the Amiga one when it
+// cannot open: the masks for the file, -1 abort, 0 skip, 1 OK, 2 all
+static int change_protect_ask(FunctionHandle *handle, char *file, ULONG old_prot, ChangeData *data)
 {
 	const char *buttons[] = {GetString(&locale, MSG_OK_BUTTON),
 							 GetString(&locale, MSG_ALL_BUTTON),
 							 GetString(&locale, MSG_SKIP_BUTTON),
 							 GetString(&locale, MSG_ABORT_BUTTON)};
-	const char *choices[] = {
-		"Keep", GetString(&locale, MSG_SET_PROTECT_SET), GetString(&locale, MSG_SET_PROTECT_CLEAR)};
-	struct DialogField fields[8];
-	char labels[8][64], states[8][2];
-	char *values[8];
-	size_t capacities[8];
-	for (int i = 0; i < 8; ++i)
-	{
-		unsigned int bit = 1U << (7 - i);
-		snprintf(labels[i], sizeof(labels[i]), "%s - %s", linux_protection_names[i], choices[(old_prot & bit) ? 1 : 2]);
-		fields[i] = (struct DialogField){.page = "",
-										 .label = labels[i],
-										 .kind = DIALOG_FIELD_COMBO,
-										 .maximum = 2,
-										 .choices = choices,
-										 .number = (masks[0] & bit) ? 1 : ((masks[1] & bit) ? 2 : 0)};
-		values[i] = states[i];
-		capacities[i] = sizeof(states[i]);
-	}
+	Lister *lister = function_lister_current(&handle->source_paths);
+	struct Window *parent = lister ? lister->window : NULL;
+	unsigned int set, clear;
+	ModeForm mode;
+	D_S(struct FileInfoBlock, fib)
+
+	mode_form_init(&mode,
+				   GetFileInfo(file, fib) ? linux_mode(fib->fib_Protection, fib) : 0,
+				   data->host.on ? data->host.set : 0,
+				   data->host.on ? data->host.clear : 0);
 	struct DialogForm form = {.title = GetString(&locale, MSG_SELECT_PROTECTION_BITS),
-							  .message = name,
+							  .message = FilePart(file),
 							  .buttons = buttons,
-							  .fields = fields,
+							  .fields = mode.fields,
 							  .parent = (IPTR)parent,
 							  .button_count = 4,
-							  .field_count = 8,
+							  .field_count = MODE_FORM_FIELDS,
 							  .default_button = 0,
 							  .cancel_button = 3,
 							  .modal = parent != NULL};
-	int response = function_linux_form(handle, &form, values, capacities);
+	int response = function_linux_form(handle, &form, mode.values, mode.capacities);
 	if (response < 0)
-		return -2;
+	{
+		data->host.on = 0;
+		return function_change_get_protect(handle, file, old_prot, data->prot);
+	}
 	if (response == 3)
 		return -1;
-	masks[0] = masks[1] = 0;
-	for (int i = 0; i < 8; ++i)
-	{
-		if (states[i][0] == '1')
-			masks[0] |= 1U << (7 - i);
-		else if (states[i][0] == '2')
-			masks[1] |= 1U << (7 - i);
-	}
+	mode_form_masks(&mode, &set, &clear);
+	data->host.set = set;
+	data->host.clear = clear;
+	data->host.on = 1;
 	return response == 2 ? 0 : response + 1;
 }
 #endif
@@ -624,11 +654,6 @@ static int function_change_get_protect(FunctionHandle *handle, char *file, ULONG
 	// Fix old protection bits
 	old_prot = (old_prot & 0xf0) | ((~old_prot) & 0xf);
 	lister = function_lister_current(&handle->source_paths);
-#ifdef DOPUS_AXRT
-	int response = change_protection_native(handle, lister ? lister->window : NULL, FilePart(file), old_prot, masks);
-	if (response >= -1)
-		return response;
-#endif
 
 	// Get pointer to set/clear mask
 	set_mask = masks;

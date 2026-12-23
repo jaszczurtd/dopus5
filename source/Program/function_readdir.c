@@ -32,7 +32,13 @@ For more information on Directory Opus for Windows please see:
 #include <libraries/multiuser.h>
 #include <proto/multiuser.h>
 
-int read_dir(DirBuffer *, Lister *, FunctionHandle *, BPTR, struct InfoData *, ReselectionData *);
+typedef struct
+{
+	DirBuffer *displayed;
+	BOOL saw_entry;
+} DirectoryRead;
+
+static int read_dir(DirBuffer *, Lister *, FunctionHandle *, BPTR, DirectoryRead *, ReselectionData *);
 
 static DirBuffer *function_read_buffer(Lister *lister, ULONG side);
 
@@ -87,7 +93,7 @@ static void signature_add(DirSignature *signature, BPTR lock, const char *path, 
 
 // The entries of the directory read again for a change notification match
 // the buffer's last read: nothing to do. Called from the FUNCTION PROCESS
-static BOOL read_dir_unchanged(Lister *lister, ULONG side, BPTR lock, const char *path)
+static BOOL read_dir_unchanged(Lister *lister, ULONG side, BPTR lock, const char *path, DirectoryRead *scan)
 {
 	D_S(struct FileInfoBlock, fileinfo)
 	DirBuffer *buffer = function_read_buffer(lister, side);
@@ -113,6 +119,7 @@ static BOOL read_dir_unchanged(Lister *lister, ULONG side, BPTR lock, const char
 	while (ExNext(lock, fileinfo))
 	#endif
 	{
+		scan->saw_entry = TRUE;
 		// As read_dir(): directories have no size
 		if (fileinfo->fib_DirEntryType > 0)
 			SETFIBSIZE(fileinfo, 0);
@@ -130,6 +137,47 @@ static void read_dir_no_refresh(FunctionHandle *handle)
 {
 	if (!IsListEmpty((struct List *)&handle->source_paths.list))
 		((PathNode *)handle->source_paths.list.mlh_Head)->flags |= LISTNF_NO_REFRESH;
+}
+
+// Keep the visible list and its selection until the notified read succeeds.
+// The temporary buffer owns the new entries, including their tags.
+static DirBuffer *read_dir_destination(DirectoryRead *scan, DirBuffer *current, Lister *lister, ULONG flags, BOOL same)
+{
+	DirBuffer *pending;
+
+	if (!(flags & GETDIRF_HOSTCHANGE) || !same || (lister->flags & LISTERF_VIEW_ICONS))
+		return current;
+	if (!(pending = buffer_new()))
+		return 0;
+	pending->name_field_size = current->name_field_size;
+	pending->comment_field_size = current->comment_field_size;
+	scan->displayed = current;
+	return pending;
+}
+
+// Called with the displayed buffer locked, just before sorting the new list.
+static void read_dir_publish(DirBuffer *current, DirBuffer *pending)
+{
+	APTR old = current->memory;
+
+	buffer_freedir(current, FALSE);
+	current->memory = pending->memory;
+	pending->memory = old;
+	current->flags = pending->flags;
+	current->buf_ListFormat = pending->buf_ListFormat;
+	current->buf_DirectoryDate = pending->buf_DirectoryDate;
+	current->buf_DiskType = pending->buf_DiskType;
+	strcpy(current->buf_ObjectName, pending->buf_ObjectName);
+	strcpy(current->buf_VolumeLabel, pending->buf_VolumeLabel);
+}
+
+static DirBuffer *read_dir_lock(DirectoryRead *scan, DirBuffer *pending)
+{
+	DirBuffer *current = scan->displayed ? scan->displayed : pending;
+	buffer_lock(current, TRUE);
+	if (current != pending)
+		read_dir_publish(current, pending);
+	return current;
 }
 #endif
 void readdir_check_format(Lister *lister, ULONG side, char *path, ListFormat *, BOOL);
@@ -151,6 +199,23 @@ static DirBuffer *function_read_buffer(Lister *lister, ULONG side)
 	return (side) ? lister_dual_side_buffer(lister, side - 1) : lister->cur_buffer;
 }
 
+static void save_selection(Lister *lister, ULONG side, ReselectionData *reselect)
+{
+	ListerReselectData *packet;
+
+	InitReselect(reselect);
+	if ((packet = AllocVec(sizeof(ListerReselectData), MEMF_CLEAR)))
+	{
+		packet->reselect = reselect;
+		packet->flags = RESELF_SAVE_FILETYPES;
+		packet->side = side;
+		if (!IPC_Command(lister->ipc, LISTER_MAKE_RESELECT, 0, packet, packet, REPLY_NO_PORT))
+			FreeVec(packet);
+	}
+	else if (!side)
+		IPC_Command(lister->ipc, LISTER_MAKE_RESELECT, RESELF_SAVE_FILETYPES, reselect, 0, REPLY_NO_PORT);
+}
+
 // Sets up and reads a new directory. side is the 1-based dual panel to read
 // into, 0 for a normal lister or the active panel.
 // Called from FUNCTION PROCESS
@@ -168,6 +233,7 @@ void function_read_directory(FunctionHandle *handle, Lister *lister, ULONG side,
 	ULONG disktype = 0;
 	ListerReselectData *packet;
 	ListerBufferFindData *find_packet;
+	DirectoryRead scan = {0};
 #ifdef DOPUS_AXRT
 	char requested_path[PATH_FULL_LEN];
 
@@ -268,7 +334,7 @@ void function_read_directory(FunctionHandle *handle, Lister *lister, ULONG side,
 
 #ifdef DOPUS_AXRT
 	// A change notification for nothing the buffer holds: no reread
-	if ((handle->flags & GETDIRF_HOSTCHANGE) && lock && read_dir_unchanged(lister, side, lock, PATH_FULL_DEVICE))
+	if ((handle->flags & GETDIRF_HOSTCHANGE) && lock && read_dir_unchanged(lister, side, lock, PATH_FULL_DEVICE, &scan))
 	{
 		UnLock(lock);
 		read_dir_no_refresh(handle);
@@ -395,6 +461,15 @@ void function_read_directory(FunctionHandle *handle, Lister *lister, ULONG side,
 		if (stricmp(buffer->buf_Path, PATH_FULL_DEVICE) == 0)
 			same = 1;
 
+#ifdef DOPUS_AXRT
+		if (!(buffer = read_dir_destination(&scan, buffer, lister, handle->flags, same && lock)))
+		{
+			UnLock(lock);
+			function_error_text(handle, ERROR_NO_FREE_STORE);
+			return;
+		}
+#endif
+
 		// Store paths
 		strcpy(buffer->buf_Path, PATH_FULL_DEVICE);
 		strcpy(buffer->buf_ExpandedPath, PATH_FULL_NAME);
@@ -408,24 +483,11 @@ void function_read_directory(FunctionHandle *handle, Lister *lister, ULONG side,
 #endif
 			status_text_side(lister, side, GetString(&locale, MSG_READING_DIRECTORY));
 
-		// Need to do reslection? Asked before the buffer is locked: the lister
+		// Save selection before the buffer is locked. The lister
 		// may have to finish a refresh that waits for the buffer before it gets
 		// to this message (it locks the buffer itself for it)
 		if (handle->flags & GETDIRF_RESELECT)
-		{
-			InitReselect(&reselect);
-			if ((packet = AllocVec(sizeof(ListerReselectData), MEMF_CLEAR)))
-			{
-				packet->reselect = &reselect;
-				packet->flags = RESELF_SAVE_FILETYPES;
-				packet->side = side;
-
-				if (!IPC_Command(lister->ipc, LISTER_MAKE_RESELECT, 0, packet, packet, REPLY_NO_PORT))
-					FreeVec(packet);
-			}
-			else if (!side)
-				IPC_Command(lister->ipc, LISTER_MAKE_RESELECT, RESELF_SAVE_FILETYPES, (APTR)&reselect, 0, REPLY_NO_PORT);
-		}
+			save_selection(lister, side, &reselect);
 
 		// Lock buffer
 		buffer_lock(buffer, TRUE);
@@ -490,7 +552,14 @@ void function_read_directory(FunctionHandle *handle, Lister *lister, ULONG side,
 			buffer_unlock(buffer);
 
 			// Read directory
-			ret = read_dir(buffer, lister, handle, lock, info, (handle->flags & GETDIRF_RESELECT) ? &reselect : 0);
+			ret = read_dir(buffer, lister, handle, lock, &scan, (handle->flags & GETDIRF_RESELECT) ? &reselect : 0);
+#ifdef DOPUS_AXRT
+			if (scan.displayed)
+			{
+				buffer_free(buffer);
+				buffer = scan.displayed;
+			}
+#endif
 		}
 
 		// Unlock directory
@@ -571,14 +640,31 @@ void function_read_directory(FunctionHandle *handle, Lister *lister, ULONG side,
 #endif
 }
 
+static short directory_columns(DirBuffer *buffer, NetworkInfo **network_ptr, NetworkInfo *network)
+{
+	short item, sniff = SNIFFF_NO_FILETYPES;
+
+	for (item = 0; item < DISPLAY_LAST; item++)
+	{
+		short column = buffer->buf_ListFormat.display_pos[item];
+		if (column == DISPLAY_OWNER || column == DISPLAY_GROUP || column == DISPLAY_NETPROT)
+			*network_ptr = network;
+		else if (column == DISPLAY_FILETYPE)
+			sniff &= ~SNIFFF_NO_FILETYPES;
+		else if (column == DISPLAY_VERSION)
+			sniff |= SNIFFF_VERSION;
+	}
+	return sniff;
+}
+
 // Read a directory into a buffer
 // Called from FUNCTION PROCESS
-int read_dir(DirBuffer *buffer,
-			 Lister *lister,
-			 FunctionHandle *handle,
-			 BPTR lock,
-			 struct InfoData *info,
-			 ReselectionData *reselect)
+static int read_dir(DirBuffer *buffer,
+					Lister *lister,
+					FunctionHandle *handle,
+					BPTR lock,
+					DirectoryRead *scan,
+					ReselectionData *reselect)
 {
 	long file_count = 0, dir_count = 0;
 	D_S(struct FileInfoBlock, fileinfo)
@@ -587,34 +673,12 @@ int read_dir(DirBuffer *buffer,
 	struct MinList file_list;
 	struct DevProc *proc;
 	NetworkInfo network, *network_ptr = 0;
-	short sniff = SNIFFF_NO_FILETYPES;
-	short item;
+	short sniff = directory_columns(buffer, &network_ptr, &network);
 #ifdef DOPUS_AXRT
 	DirSignature signature = {0, 0};
 	BOOL complete = FALSE, failed = FALSE;
 	char *host_dir;
 #endif
-
-	// Go through display items
-	for (item = 0; item < DISPLAY_LAST; item++)
-	{
-		// Do we want to show network stuff?
-		if (buffer->buf_ListFormat.display_pos[item] == DISPLAY_OWNER ||
-			buffer->buf_ListFormat.display_pos[item] == DISPLAY_GROUP ||
-			buffer->buf_ListFormat.display_pos[item] == DISPLAY_NETPROT)
-		{
-			// Yes
-			network_ptr = &network;
-		}
-
-		// Or show filetypes?
-		else if (buffer->buf_ListFormat.display_pos[item] == DISPLAY_FILETYPE)
-			sniff &= ~SNIFFF_NO_FILETYPES;
-
-		// Or show versions?
-		else if (buffer->buf_ListFormat.display_pos[item] == DISPLAY_VERSION)
-			sniff |= SNIFFF_VERSION;
-	}
 
 	// Examine this object
 #ifdef USE_64BIT
@@ -739,6 +803,13 @@ int read_dir(DirBuffer *buffer,
 	// Free device process
 	FreeDeviceProc(proc);
 
+#ifdef DOPUS_AXRT
+	// A second pass returning no entries after the signature pass saw
+	// some is inconsistent. A real deletion also notifies the lister.
+	if (scan->displayed && (!complete || (scan->saw_entry && !signature.count)))
+		return 0;
+#endif
+
 	// Reselection list?
 	if (reselect && reselect->flags & RESELF_SAVE_FILETYPES)
 		GetReselectFiletypes(reselect, &file_list);
@@ -750,12 +821,10 @@ int read_dir(DirBuffer *buffer,
 	host_dir = file_colours_buffer_dir(buffer);
 	if (complete)
 		file_colours_prune(host_dir, &file_list);
-#endif
-
-	// Lock buffer
-	buffer_lock(buffer, TRUE);
-#ifdef DOPUS_AXRT
+	buffer = read_dir_lock(scan, buffer);
 	buffer->buf_HostDir = host_dir;
+#else
+	buffer_lock(buffer, TRUE);
 #endif
 
 	// Sort directory

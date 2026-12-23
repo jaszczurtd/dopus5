@@ -32,13 +32,6 @@ For more information on Directory Opus for Windows please see:
 
 #define PEXTRA 8
 
-static char *display_access(Lister *lister, DirEntry *entry)
-{
-	if (lister->edit_type == DISPLAY_PROTECT && lister->edit_entry == entry)
-		return entry->de_ProtBuf;
-	return ENTRY_ACCESS(entry);
-}
-
 // Display a directory list
 // Called from LISTER PROCESS
 // One row down the text view: the next row of the entry, else the first row
@@ -1239,7 +1232,7 @@ static void builddisplayrow(DirEntry *entry,
 		case DISPLAY_PROTECT:
 
 			// Get pointer to protection buffer
-			src_ptr = display_access(lister, entry);
+			src_ptr = ENTRY_ACCESS(entry);
 			len = buffer->buf_FieldWidth[DISPLAY_PROTECT] / lister->text_area.rast.TxWidth;
 
 			// Copy protection into buffer. Add a space on the end
@@ -1969,7 +1962,7 @@ static BOOL builddisplaystring_prop(DirEntry *entry,
 
 		// Protection
 		case DISPLAY_PROTECT:
-			src_ptr = display_access(lister, entry);
+			src_ptr = ENTRY_ACCESS(entry);
 			right = 1;
 			break;
 

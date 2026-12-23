@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Preview a movie with audio and a still image in the same name lister.
+# Last, Move takes a drawer whose size Preview is still counting.
 # shellcheck source=lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 W=$TEST_WORK/preview
@@ -91,20 +92,28 @@ status_text() {
         pamdepth 255 2>/dev/null | tail -c 7800 | od -An -v -tu1 |
         awk '{for(i=1;i<=NF;i++) if ($i < 160) ++n} END {exit !(n > 30)}'
 }
-# Slow down metadata reads in the test copy of the helper. Once the counts
-# are visible, only the Size value should receive X11 drawing requests.
-folder_progress() (
-    local helper=$RUN_DIR/DOpus5/dopus-preview probe=$TEST_WORK/preview-remote.so
-    local damage=$TEST_WORK/preview-damage.txt steady=$TEST_WORK/preview-steady.txt
+# slow_helper: until restore_helper, the test copy of the helper reads
+# metadata slowly (preview-remote.c)
+preview_helper=$RUN_DIR/DOpus5/dopus-preview
+slow_helper() {
+    local probe=$TEST_WORK/preview-remote.so
     local -a gio_flags
     read -r -a gio_flags <<< "$(pkg-config --cflags --libs gio-2.0)"
-    gcc -O2 -Wall -shared -fPIC "$(dirname "${BASH_SOURCE[0]}")/preview-remote.c" \
-        "${gio_flags[@]}" -o "$probe" || exit 1
-    [[ ! -e $helper.real ]] || exit 1
-    mv "$helper" "$helper.real" || exit 1
-    trap 'mv -f "$helper.real" "$helper"' EXIT
-    printf '#!/bin/bash\nexport LD_PRELOAD=%q\nexec %q "$@"\n' "$probe" "$helper.real" > "$helper" || exit 1
-    chmod +x "$helper" || exit 1
+    if [[ ! -e $probe ]]; then
+        gcc -O2 -Wall -shared -fPIC "$(dirname "${BASH_SOURCE[0]}")/preview-remote.c" \
+            "${gio_flags[@]}" -o "$probe" || return 1
+    fi
+    [[ ! -e $preview_helper.real ]] && mv "$preview_helper" "$preview_helper.real" || return 1
+    printf '#!/bin/bash\nexport LD_PRELOAD=%q\nexec %q "$@"\n' "$probe" "$preview_helper.real" \
+        > "$preview_helper" && chmod +x "$preview_helper" || { restore_helper; return 1; }
+}
+restore_helper() { mv -f "$preview_helper.real" "$preview_helper"; }
+# Once the counts are visible, only the Size value should receive X11
+# drawing requests.
+folder_progress() (
+    local damage=$TEST_WORK/preview-damage.txt steady=$TEST_WORK/preview-steady.txt
+    slow_helper || exit 1
+    trap restore_helper EXIT
     click_row "$folder"
     expect_pixel "$cx" $((cy + 25)) folder || exit 1
     sleep 0.8
@@ -225,8 +234,34 @@ if ((r == 0)); then
     xd mousemove $((X + WIDTH - 34)) $((Y + 84)) click 1
     expect_pixel "$cx" "$cy" blank
     step "the header button collapses the preview" $?
+    collapsed=1
     shrink_access "$(title_edge $((X + WIDTH - 54)) 18)" $((X + WIDTH - 70))
     step "the last separator stays accessible beside the collapsed preview" $?
     click_row "$photo"
 fi
+# Move of a drawer that Preview is still counting: the tree goes whole by a
+# rename, with no requester, and the lister drops it. Before, Move then
+# entered the drawer at its old place and asked about "object not found".
+preview_move() (
+    local m=$TEST_WORK/preview-move rows
+    rm -rf "$m"; mkdir -p "$m/src/Moving/Nested" "$m/dst" || exit 1
+    truncate -s 1M "$m/src/Moving/Nested/progress-"{1..40} || exit 1
+    slow_helper || exit 1
+    trap restore_helper EXIT
+    goto_dir left "$m/src" || exit 1
+    header() { [[ -z ${collapsed-} ]] || xd mousemove $((X + WIDTH - 34)) $((Y + 84)) click 1; }
+    header
+    click_row "$ROW1"
+    counting() { pgrep -f "dopus-preview[.]real $m/src/Moving" > /dev/null; }
+    moved() { [[ -d $m/dst/Moving/Nested && ! -e $m/src/Moving ]]; }
+    wait_until "$(scaled 5)" counting && remote_cmd "Move TO $(aros_path "$m/dst")" &&
+        wait_until "$(scaled 10)" moved || exit 1
+    if wait_until "$(scaled 3)" has_dialog; then
+        focus_gtk_window "$(dialog_window)" && xd key Escape
+        exit 1
+    fi
+    rows=$(listing) && ! grep -q '^Moving' <<< "$rows" && header
+)
+preview_move
+step "Move takes a drawer Preview is still counting, with no requester" $?
 finish preview

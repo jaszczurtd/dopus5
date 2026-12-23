@@ -24,11 +24,15 @@ For more information on Directory Opus for Windows please see:
 #include "dopus.h"
 #ifdef DOPUS_AXRT
 	#include "linux_file_colours.h"
+	#include "linux_launch.h"
+	#include <dopus/linux_permissions.h>
 #endif
 #include <libraries/multiuser.h>
 #include <proto/multiuser.h>
 
 #ifdef DOPUS_AXRT
+static BOOL lister_edit_key_mode(Lister *lister, unsigned char key);
+
 // Names and comments of Linux files are UTF-8, and the lister draws them a
 // character at a time: while the edited text is valid UTF-8 the cursor moves
 // and the keys delete and insert whole characters (offsets stay in bytes)
@@ -76,6 +80,59 @@ short lister_edit_cursor_width(Lister *lister, struct RastPort *rp)
 }
 
 #define UNDO (GUI->global_undo_buffer + 256)
+
+// Protection bits of the edit string (network bits for DISPLAY_NETPROT)
+static BOOL lister_edit_set_protection(Lister *lister)
+{
+	long value, old = lister->edit_entry->de_Protection;
+
+	// Network protection?
+	if (lister->edit_type == DISPLAY_NETPROT)
+	{
+		// Get protection value, clear changeable bits of the old one
+		value = netprot_from_string(lister->edit_ptr);
+		old &= ~(FIBF_GRP_READ | FIBF_GRP_WRITE | FIBF_GRP_EXECUTE | FIBF_GRP_DELETE | FIBF_OTR_READ | FIBF_OTR_WRITE |
+				 FIBF_OTR_EXECUTE | FIBF_OTR_DELETE);
+	}
+
+	// Normal protection
+	else
+	{
+		value = prot_from_string(lister->edit_ptr);
+		old &=
+			~((1 << 7) | FIBF_SCRIPT | FIBF_PURE | FIBF_ARCHIVE | FIBF_READ | FIBF_WRITE | FIBF_EXECUTE | FIBF_DELETE);
+	}
+
+	// Set new protection
+	return SetProtection(lister->edit_entry->de_Node.dn_Name, value | old);
+}
+
+#ifdef DOPUS_AXRT
+// Permissions of Linux from the nine letters of the Access column. The entry
+// then shows what the file has (a soft link: what the lister reads of it)
+static BOOL lister_edit_set_mode(Lister *lister)
+{
+	DirEntry *entry = lister->edit_entry;
+	int mode = linux_permissions_parse(lister->edit_ptr);
+	BOOL ok;
+	char *path;
+	D_S(struct FileInfoBlock, fib)
+
+	if (mode < 0 || !(path = AllocVec(DOPUS_PATH_SIZE, 0)))
+	{
+		SetIoErr(mode < 0 ? ERROR_BAD_NUMBER : ERROR_NO_FREE_STORE);
+		return FALSE;
+	}
+	stccpy(path, lister->cur_buffer->buf_Path, DOPUS_PATH_SIZE);
+	ok = AddPart(path, entry->de_Node.dn_Name, DOPUS_PATH_SIZE) && linux_set_mode(path, mode);
+	if (ok && GetFileInfo(path, fib))
+		direntry_set_protection(entry, fib->fib_Protection, (entry->de_Flags & ENTF_SOFTLINK) ? NULL : fib);
+	else if (ok)
+		direntry_set_mode(entry, mode);
+	FreeVec(path);
+	return ok;
+}
+#endif
 
 // End a direct edit
 void lister_end_edit(Lister *lister, short flags)
@@ -451,37 +508,14 @@ void lister_end_edit(Lister *lister, short flags)
 				// Otherwise
 				else
 				{
-					long value, old;
-
-					// Network protection?
-					if (lister->edit_type == DISPLAY_NETPROT)
-					{
-						// Get protection value
-						value = netprot_from_string(lister->edit_ptr);
-
-						// Get old value, clear changeable bits
-						old = lister->edit_entry->de_Protection;
-						old &= ~(FIBF_GRP_READ | FIBF_GRP_WRITE | FIBF_GRP_EXECUTE | FIBF_GRP_DELETE | FIBF_OTR_READ |
-								 FIBF_OTR_WRITE | FIBF_OTR_EXECUTE | FIBF_OTR_DELETE);
-					}
-
-					// Normal protection
+#ifdef DOPUS_AXRT
+					// The Access column: permissions of Linux
+					if (lister->edit_type == DISPLAY_PROTECT)
+						change = lister_edit_set_mode(lister);
 					else
-					{
-						// Get protection value
-						value = prot_from_string(lister->edit_ptr);
-
-						// Get old value, clear changeable bits
-						old = lister->edit_entry->de_Protection;
-						old &= ~((1 << 7) | FIBF_SCRIPT | FIBF_PURE | FIBF_ARCHIVE | FIBF_READ | FIBF_WRITE |
-								 FIBF_EXECUTE | FIBF_DELETE);
-					}
-
-					// Or into new value
-					value |= old;
-
-					// Set new protection
-					if ((change = SetProtection(lister->edit_entry->de_Node.dn_Name, value)))
+#endif
+						change = lister_edit_set_protection(lister);
+					if (change)
 						break;
 
 					// Failed
@@ -753,7 +787,8 @@ BOOL lister_start_edit(Lister *lister, short x, short y, short item)
 	if (line != lister->cursor_line)
 	{
 		DirEntry *entry;
-		short moved = (lister->edit_entry) ? lister_entry_lines(lister->edit_entry) : 1, sub;
+		// After editing ends a reread can free the previous entry.
+		short moved = (lister->cursor_line >= 0) ? lister_entry_lines(lister->edit_entry) : 1, sub;
 
 		// End old edit
 		lister_end_edit(lister, EDITF_KEEP | EDITF_OFFSET | EDITF_NO_TITLE);
@@ -1378,14 +1413,14 @@ BOOL lister_edit_init(Lister *lister, BOOL need_pos)
 		lister->edit_old_ptr = lister->edit_buffer;
 		break;
 
-	// Protection
+	// Protection (Linux: the nine letters of the Access column)
 	case DISPLAY_PROTECT:
 
 		// Fixed size
-		lister->edit_length = 8;
-		lister->edit_max_length = 8;
-		lister->edit_ptr = lister->edit_entry->de_ProtBuf;
-		strcpy(lister->edit_buffer, lister->edit_entry->de_ProtBuf);
+		lister->edit_ptr = ENTRY_ACCESS(lister->edit_entry);
+		lister->edit_length = strlen(lister->edit_ptr);
+		lister->edit_max_length = lister->edit_length;
+		strcpy(lister->edit_buffer, lister->edit_ptr);
 		lister->edit_old_ptr = lister->edit_buffer;
 		break;
 
@@ -1766,7 +1801,11 @@ BOOL lister_edit_key_press(Lister *lister, unsigned char key, UWORD qual)
 	case DISPLAY_PROTECT:
 
 		// Special edit
+#ifdef DOPUS_AXRT
+		ret = lister_edit_key_mode(lister, key);
+#else
 		ret = lister_edit_key_protect(lister, key);
+#endif
 		break;
 
 	// Net protection
@@ -2102,6 +2141,30 @@ BOOL lister_edit_key_string(Lister *lister, unsigned char key, UWORD qual)
 	++lister->edit_length;
 	return 0;
 }
+
+#ifdef DOPUS_AXRT
+// Permissions of Linux in the nine letters of the Access column
+// (linux_permissions_key()); Delete sets those of a new file or drawer
+static BOOL lister_edit_key_mode(Lister *lister, unsigned char key)
+{
+	if (key == 13)
+		return 1;
+	if (key == 27)
+	{
+		lister->edit_flags |= EDITF_CANCEL;
+		return 1;
+	}
+	if (key == 8 || key == 127)
+		linux_permissions(lister->edit_ptr, (lister->edit_entry->de_Node.dn_Type > 0) ? 0755 : 0644);
+	else if (linux_permissions_key(lister->edit_ptr, &lister->edit_pos, key))
+	{
+		DisplayBeep(lister->window->WScreen);
+		return 0;
+	}
+	lister->edit_flags |= EDITF_REFRESH;
+	return 0;
+}
+#endif
 
 // Edit protection bits
 BOOL lister_edit_key_protect(Lister *lister, unsigned char key)

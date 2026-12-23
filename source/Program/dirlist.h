@@ -88,7 +88,7 @@ typedef struct DirectoryEntry
 	char de_DateBuf[23];		   // Date/time string
 #ifdef DOPUS_AXRT
 	UWORD de_Mode;
-	char de_Access[10];	 // Linux display only. ARexx and the editor use de_ProtBuf.
+	char de_Access[10];	 // Linux permissions, shown and edited. ARexx uses de_ProtBuf.
 	UWORD de_NameLen;  // Length of name field (Linux: up to 256, MAX_FILENAME_LEN)
 #else
 	unsigned char de_NameLen;	   // Length of name field

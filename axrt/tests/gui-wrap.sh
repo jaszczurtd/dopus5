@@ -302,7 +302,9 @@ partial_row() (
     local win x y w h i bands row py result
     P=$TEST_WORK/partial-row
     mkdir -p "$P"
-    for i in $(seq -w 0 79); do echo x > "$P/HHHHHH-$i"; done
+    # One line per file even when Access leaves a narrow Name column.
+    # A wrapped suffix would make the band number differ from the file number.
+    for i in $(seq -w 0 79); do echo x > "$P/HHH$i"; done
     goto_dir left "$P" && wait_screen "$(scaled 10)" 1 || return 1
     read -r win x y w h <<< "$(lister_window left)"
     [[ -n $win ]] || return 1
@@ -312,7 +314,7 @@ partial_row() (
         pause 0.4
         xwd -root -silent > "$shot" || return 1
         # the names, after the column of the file icons
-        bands=$("$XWDLINES" "$shot" $((x + 30)) $((ROW1 - 4)) 50 $((y + h + i - ROW1 - 12)) pos) || return 1
+        bands=$("$XWDLINES" "$shot" $((x + 30)) $((ROW1 - 4)) 24 $((y + h + i - ROW1 - 12)) pos) || return 1
         read -r row py <<< "$(awk -v pitch="$ROW_STEP" '
             NR == 1 { top = $1; height = $2 - $1 }
             $1 == top + (NR - 1) * pitch && $2 - $1 < height && NR > 6 {
@@ -320,7 +322,7 @@ partial_row() (
             }' <<< "$bands")"
         [[ -n $row ]] || continue
         result=$(printed_entry "$LIST_X" "$py")
-        [[ $result == "$(printf 'HHHHHH-%02d' "$row")" ]] && return 0
+        [[ $result == "$(printf 'HHH%02d' "$row")" ]] && return 0
     done
     return 1
 )

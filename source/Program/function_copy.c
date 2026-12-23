@@ -1062,6 +1062,12 @@ DOPUS_FUNC(function_copy)
 							{
 								entry->flags |= FUNCENTF_REMOVE;
 								rename_flag = 1;
+#ifdef DOPUS_AXRT
+								// It is not entered: the drawer is gone from
+								// here, and reading it would ask about an error
+								entry->flags &= ~FUNCENTF_ENTERED;
+								top_date.ds_Days = 0;
+#endif
 							}
 						}
 

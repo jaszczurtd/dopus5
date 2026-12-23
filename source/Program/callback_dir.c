@@ -220,6 +220,15 @@ void ASM SAVEDS HookFileSet(REG(a0, Lister *lister), REG(a1, DirEntry *entry), R
 	}
 }
 
+// A string of the entry into the buffer of a query ("" without one)
+static void query_string(DirEntry *entry, Tag tag, char *buffer)
+{
+	char *ptr = (char *)GetTagData(tag, 0, entry->de_Tags);
+
+	if (buffer)
+		strcpy(buffer, ptr ? ptr : "");
+}
+
 BOOL ASM SAVEDS HookFileQuery(REG(a0, Lister *lister), REG(a1, DirEntry *entry), REG(a2, struct TagItem *tags))
 {
 	struct TagItem *tag, *tstate;
@@ -255,6 +264,14 @@ BOOL ASM SAVEDS HookFileQuery(REG(a0, Lister *lister), REG(a1, DirEntry *entry),
 				*((ULONG *)tag->ti_Data) = entry->de_Protection;
 			break;
 
+#ifdef DOPUS_AXRT
+		// Linux permissions
+		case HFFS_MODE:
+			if (tag->ti_Data)
+				*((ULONG *)tag->ti_Data) = entry->de_Mode;
+			break;
+#endif
+
 		// Date
 		case HFFS_DATE:
 			if (tag->ti_Data)
@@ -263,15 +280,7 @@ BOOL ASM SAVEDS HookFileQuery(REG(a0, Lister *lister), REG(a1, DirEntry *entry),
 
 		// Comment
 		case HFFS_COMMENT:
-			if (tag->ti_Data)
-			{
-				char *ptr;
-
-				if ((ptr = (char *)GetTagData(DE_Comment, 0, entry->de_Tags)))
-					strcpy((char *)tag->ti_Data, ptr);
-				else
-					*((char *)tag->ti_Data) = 0;
-			}
+			query_string(entry, DE_Comment, (char *)tag->ti_Data);
 			break;
 
 		// Selected (flags)
@@ -294,28 +303,12 @@ BOOL ASM SAVEDS HookFileQuery(REG(a0, Lister *lister), REG(a1, DirEntry *entry),
 
 		// Filetype
 		case HFFS_FILETYPE:
-			if (tag->ti_Data)
-			{
-				char *ptr;
-
-				if ((ptr = (char *)GetTagData(DE_Filetype, 0, entry->de_Tags)))
-					strcpy((char *)tag->ti_Data, ptr);
-				else
-					*((char *)tag->ti_Data) = 0;
-			}
+			query_string(entry, DE_Filetype, (char *)tag->ti_Data);
 			break;
 
 		// Display string
 		case HFFS_DISPLAY:
-			if (tag->ti_Data)
-			{
-				char *ptr;
-
-				if ((ptr = (char *)GetTagData(DE_DisplayString, 0, entry->de_Tags)))
-					strcpy((char *)tag->ti_Data, ptr);
-				else
-					*((char *)tag->ti_Data) = 0;
-			}
+			query_string(entry, DE_DisplayString, (char *)tag->ti_Data);
 			break;
 
 		// Version info
