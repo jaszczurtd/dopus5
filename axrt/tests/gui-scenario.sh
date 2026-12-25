@@ -3,7 +3,8 @@
 # lister, copies a file and a drawer (dates kept), moves a file and a drawer
 # into the Trash of the desktop with one question, deletes them for good
 # with Delete PERMANENT and its questions, makes a drawer, extracts a tar
-# archive with the xadopus module, opens the type-ahead field of a lister
+# archive with the xadopus module (dates and permissions kept, also when a
+# drawer is copied out of the archive), opens the type-ahead field of a lister
 # and closes it by activating the other lister, extracts an LHA archive
 # with xadopus.
 # shellcheck source=lib.sh
@@ -17,6 +18,11 @@ echo "probe file" > "$M/src/probe.txt"; echo child > "$M/src/nested/child.txt"
 echo a > "$M/src/zdeldir/a.txt"; echo b > "$M/src/zdel.txt"
 touch -d "2026-11-20 23:38:50" "$M/src/probe.txt" "$M/src/nested/child.txt" "$M/src/nested"
 echo "archived file" > "$FX/source/probe.txt"; echo "nested file" > "$FX/source/nested/child.txt"
+mkdir -p "$FX/source/nested/deep"; echo "open to all" > "$FX/source/nested/deep/open.txt"
+chmod 755 "$FX/source/probe.txt"; chmod 440 "$FX/source/nested/child.txt"
+chmod 666 "$FX/source/nested/deep/open.txt"; chmod 777 "$FX/source/nested/deep"; chmod 750 "$FX/source/nested"
+touch -d "2025-07-01 12:34:56" "$FX/source/probe.txt" "$FX/source/nested/deep/open.txt" "$FX/source/nested"
+touch -d "2024-01-02 03:04:05" "$FX/source/nested/child.txt" "$FX/source/nested/deep"
 tar -C "$FX/source" -cf "$FX/dot.tar" .
 
 # A second lister on the right. Do not start a copy into an incomplete
@@ -154,7 +160,18 @@ if ! no_dialog; then
     wait_until "$(scaled 8)" no_dialog
 fi
 
-extracted() { diff -r "$FX/source" "$M/xad"; }
+# attributes <directory> [<umask>]: name, permissions without the bits of the
+# umask, and time in seconds of everything in it
+attributes() {
+    local name mode time
+    find "$1" -mindepth 1 -printf '%P %m %Ts\n' | sort | while read -r name mode time; do
+        printf '%s %o %s\n' "$name" $((8#$mode & ~8#${2:-0})) "$time"
+    done
+}
+# extracted_as <source> <copy>: the same contents, times and permissions
+# (these through the umask, as with tar)
+extracted_as() { diff -r "$1" "$2" && [[ $(attributes "$1" "$(umask)") == "$(attributes "$2")" ]]; }
+extracted() { extracted_as "$FX/source" "$M/xad"; }
 r=1
 # Wait for the directory to finish loading before selecting dot.tar.
 # As in the LHA test, the drawer is first and the archive is second.
@@ -164,7 +181,7 @@ if goto_dir right "$M/xad" && goto_dir left "$FX" && wait_screen "$(scaled 20)" 
     wait_until "$(scaled 20)" extracted && r=0
 fi
 pause 2
-step "xadopus extract tar" $r
+step "xadopus extract tar: contents, dates and permissions, also of drawers" $r "($(attributes "$M/xad" | tr '\n' '|'))"
 
 # typing in a lister opens a field over its path field that jumps to the
 # name typed; when the lister window goes inactive without a click (here the
@@ -185,7 +202,12 @@ printf 'archived file\n' > "$L/files/one.txt"; printf 'second file\n' > "$L/file
 printf 'selected child\n' > "$L/files/nested/child.txt"
 printf 'other child\n' > "$L/files/nested/other.txt"
 binary_file "$L/files/blob.bin" 3000
-python3 "$(dirname "${BASH_SOURCE[0]}")/lha.py" --root "$L/files" "$L/test.lha" \
+touch -d "2025-07-01 12:34:56" "$L/files"/*.txt
+# one.txt: protected from writing and deleting (bits 0x05), with a comment.
+# two words.txt: a comment longer than the 79 characters a file can have
+long_note=$(printf 'note %.0s' {1..30})
+python3 "$(dirname "${BASH_SOURCE[0]}")/lha.py" --root "$L/files" \
+    --note "$L/files/one.txt" 0x05 "a note" --note "$L/files/two words.txt" 0 "$long_note" "$L/test.lha" \
     "$L/files"/*.txt "$L/files"/*.bin "$L/files/nested"/*.txt
 pause 1
 setpath right "$(aros_path "$M/xadlha")/" && setpath left "$(aros_path "$L")/"
@@ -197,6 +219,51 @@ lha_extracted() { diff -r "$L/files" "$M/xadlha"; }
 r=1; wait_until "$(scaled 20)" lha_extracted && r=0
 pause 2
 step "xadopus extract lha" $r
+# Bits of the Amiga: every file has e, which makes no program of it here;
+# the group and others get what the owner has, less the umask
+attribute() {
+    python3 -c 'import os, sys; print(os.getxattr(sys.argv[1], sys.argv[2]).decode())' "$1" "$2" 2>/dev/null
+}
+note() { attribute "$1" user.xdg.comment; }
+mark_original() { python3 -c 'import os, sys; os.setxattr(sys.argv[1], "user.xdg.comment", b"original")' "$1"; }
+lha_kept() {
+    [[ $(stat -c '%a %Y' "$M/xadlha/one.txt" "$M/xadlha/two words.txt") == \
+        "$(printf '%o %s\n' $((0444 & ~$(umask))) "$(stat -c %Y "$L/files/one.txt")" \
+            $((0666 & ~$(umask))) "$(stat -c %Y "$L/files/two words.txt")")" && $(note "$M/xadlha/one.txt") == "a note" &&
+        $(note "$M/xadlha/two words.txt") == "${long_note:0:79}" &&
+        $(attribute "$M/xadlha/one.txt" user.amiga.protection) == 1 && -z $(note "$M/xadlha/blob.bin") ]]
+}
+kept_now() {
+    stat -c '%a %y' "$M/xadlha/one.txt" "$M/xadlha/two words.txt" | tr '\n' '|'
+    echo " $(note "$M/xadlha/one.txt")|$(note "$M/xadlha/two words.txt")|$(attribute "$M/xadlha/one.txt" user.amiga.protection)"
+}
+r=1; wait_until "$(scaled 5)" lha_kept && r=0
+step "LHA files keep the date, write and delete protection and the first 79 characters of the comment" $r \
+    "($(kept_now))"
+
+# A skipped entry keeps its contents and metadata. Replace All must also
+# clear the old comment of a file whose replacement has none.
+chmod u+w "$M/xadlha/one.txt"; echo changed > "$M/xadlha/one.txt"; chmod 444 "$M/xadlha/one.txt"
+mark_original "$M/xadlha/blob.bin"
+extract_lha_again() {
+    click "$BUTTON_NONE"; pause 0.5
+    click_row "$ROW2"
+    dopus_cmd "+XADExtract"
+}
+skipped=$(stat -c '%i %a %y' "$M/xadlha/one.txt" "$M/xadlha")
+extract_lha_again
+r=1
+answer_dialog s && answer_dialog k && wait_until "$(scaled 10)" no_dialog && wait_screen "$(scaled 10)" 1 &&
+    [[ $(cat "$M/xadlha/one.txt") == changed && $(note "$M/xadlha/blob.bin") == original &&
+       $(stat -c '%i %a %y' "$M/xadlha/one.txt" "$M/xadlha") == "$skipped" ]] && r=0
+step "Skip and Skip All leave the files and target directory untouched" $r
+extract_lha_again
+r=1; answer_dialog e && wait_until "$(scaled 20)" lha_extracted && wait_until "$(scaled 5)" lha_kept && no_dialog && r=0
+step "extracted again with Replace All, a read-only file is replaced too" $r \
+    "(one.txt: $(head -n 1 "$M/xadlha/one.txt"); $(kept_now))"
+if ! no_dialog; then
+    xd windowfocus "$(dialog_window)"; pause 0.5; xd key Escape; pause 1
+fi
 
 # The factory double-click action browses an LHA in its source lister.
 double_row() { xd mousemove "$LIST_X" "$1" click --repeat 2 --delay 100 1; }
@@ -289,6 +356,51 @@ if icon_positions && goto_dir left "$L"; then
 fi
 step "closing a separate ZIP lister with Workbench icon positions leaves DOpus running" $r
 
+# Copy of a drawer out of a tar archive in a lister: the drawer and what is in
+# it keep their dates and permissions. The names in dot.tar start with ./
+mkdir -p "$M/xad-drawer"
+drawer_copied() {
+    extracted_as "$FX/source/nested" "$M/xad-drawer/nested" &&
+        [[ $(stat -c '%a %Y' "$M/xad-drawer/nested") == "$(stat -c '%a %Y' "$FX/source/nested")" ]]
+}
+r=1
+if goto_dir right "$M/xad-drawer" && goto_dir left "$FX"; then
+    read -r left _ <<< "$(lister_window left)"
+    before=$(windows_now)
+    tar_in_left() { [[ $(xd getwindowname "$left") == 'XADopus: dot.tar' && $(windows_now) == "$before" ]]; }
+    tar_left() { [[ $(xd getwindowname "$left") == "ROOT (/):"* ]]; }
+    double_row "$ROW2"
+    if wait_until "$(scaled 15)" tar_in_left && wait_screen "$(scaled 10)" 1; then
+        click_row "$ROW1"
+        click "$BUTTON_COPY"
+        wait_until "$(scaled 15)" drawer_copied && parent tar_left && r=0
+    fi
+fi
+step "Copy of a drawer out of a tar archive keeps the dates and permissions" $r \
+    "($(attributes "$M/xad-drawer" | tr '\n' '|'))"
+
+keep_original() {
+    printf 'original data\n' > "$1"
+    mark_original "$1"
+    touch -d @1234567890 "$1"
+    chmod 444 "$1"
+}
+original_intact() {
+    [[ -f $1 && $(cat "$1") == 'original data' && $(note "$1") == original &&
+       $(stat -c '%a %Y' "$1") == '444 1234567890' && $(find "${1%/*}" -mindepth 1 | wc -l) == 1 ]]
+}
+mkdir -p "$M/xad-conflict" "$M/xad-empty/same" "$M/xad-source"
+tar -C "$M/xad-empty" -cf "$M/xad-source/drawer.tar" same
+keep_original "$M/xad-conflict/same"
+r=1
+if goto_dir right "$M/xad-conflict" && goto_dir left "$M/xad-source"; then
+    click_row "$ROW1"
+    dopus_cmd "+XADExtract"
+    answer_dialog o && wait_until "$(scaled 10)" no_dialog && wait_screen "$(scaled 10)" 1 &&
+        original_intact "$M/xad-conflict/same" && r=0
+fi
+step "a drawer entry cannot change a regular file of the same name" $r
+
 # Verify the stock filetype and selective extraction for each format.
 A=$M/archive-formats
 mkdir -p "$A/source/nested"
@@ -374,6 +486,7 @@ for crypt in zipcrypt aes256; do
     source=$A/src-$crypt
     dest=$A/dst-$crypt
     mkdir -p "$source" "$dest"
+    [[ $crypt == aes256 ]] && keep_original "$dest/child.txt"
     r=1
     if bsdtar --options "zip:encryption=$crypt" --passphrase 'Sekret 1' -a -cf "$source/locked.zip" \
         -C "$A/source" nested && goto_dir right "$dest" && goto_dir left "$source"; then
@@ -387,7 +500,14 @@ for crypt in zipcrypt aes256; do
             click "$BUTTON_COPY"
             picked_locked() { cmp -s "$A/source/nested/child.txt" "$dest/child.txt"; }
             answered=0
-            [[ $crypt == aes256 ]] && { answer_dialog_text 'wrong one' || answered=1; }
+            if [[ $crypt == aes256 ]]; then
+                answer_dialog r && answer_dialog Escape && wait_until "$(scaled 10)" no_dialog &&
+                    wait_screen "$(scaled 10)" 1 && original_intact "$dest/child.txt" || answered=1
+                step "cancelling the password after Replace preserves the original" "$answered"
+                click_row "$ROW1"
+                click "$BUTTON_COPY"
+                answer_dialog r && answer_dialog_text 'wrong one' || answered=1
+            fi
             answer_dialog_text 'Sekret 1' || answered=1
             ((answered == 0)) && wait_until "$(scaled 15)" picked_locked && r=0
             returned_locked() { [[ $(xd getwindowname "$left") == "ROOT (/):"*"src-$crypt" ]]; }
@@ -396,6 +516,47 @@ for crypt in zipcrypt aes256; do
     fi
     step "$crypt ZIP: Copy asks for the password$([[ $crypt == aes256 ]] && echo ', again after a wrong one,') and extracts the entry" $r
 done
+
+# An encrypted 7z entry, which libarchive cannot decrypt: Copy reports an
+# error at once and does not ask for a password. The archive holds
+# nested/child.txt with the password of the ZIP archives above
+source=$A/src-locked-7z
+dest=$A/dst-locked-7z
+mkdir -p "$source" "$dest"
+base64 -d > "$source/locked.7z" <<'LOCKED7Z'
+N3q8ryccAAT9gM0PIAAAAAAAAAB6AAAAAAAAAH83gBq/GvPjTJkmop4PIJh10jQh569+oFntcxAXqOxv
+jUMzPQEEBgABCSAABwsBAAIkBvEHARJTD+4JaVpkPo1AL22Tw6PBHbQBAAEADBERAAgKASs4DWcAAAUB
+GQMAAAARIwBuAGUAcwB0AGUAZAAvAGMAaABpAGwAZAAuAHQAeAB0AAAAGQAUCgEAAEh7yXPq2wEVBgEA
+IIC0gQAA
+LOCKED7Z
+r=1
+if goto_dir right "$dest" && goto_dir left "$source"; then
+    read -r left _ <<< "$(lister_window left)"
+    before=$(windows_now)
+    opened_7z() { [[ $(xd getwindowname "$left") == "XADopus: locked.7z" && $(windows_now) == "$before" ]]; }
+    double_row "$ROW1"
+    if wait_until "$(scaled 10)" opened_7z; then
+        double_row "$ROW1"; wait_screen "$(scaled 10)" 1
+        click_row "$ROW1"
+        click "$BUTTON_COPY"
+        # The error has the button _OK, which o answers; o in the text
+        # field of a question about the password would answer nothing
+        fresh=1
+        answer_dialog o && pause 2 && no_dialog && alive && [[ ! -e $dest/child.txt ]] && fresh=0
+        step "an encrypted 7z entry: Copy reports an error without a password prompt or partial file" $fresh
+        keep_original "$dest/child.txt"
+        wait_screen "$(scaled 10)" 1
+        click_row "$ROW1"
+        click "$BUTTON_COPY"
+        answer_dialog r && answer_dialog o && pause 2 && no_dialog && alive && original_intact "$dest/child.txt" && r=0
+        if ! no_dialog; then
+            xd windowfocus "$(dialog_window)"; pause 0.5; xd key Escape; pause 1
+        fi
+        returned_7z() { [[ $(xd getwindowname "$left") == "ROOT (/):"*src-locked-7z ]]; }
+        parent && parent returned_7z || r=1
+    fi
+fi
+step "an encrypted 7z entry: Replace reports an error without asking for a password and leaves the original intact" $r
 
 mkdir -p "$A/whole-7z"
 r=1

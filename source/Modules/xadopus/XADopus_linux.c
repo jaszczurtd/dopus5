@@ -1,15 +1,19 @@
 /* Linux archive reader for the XAD lister. XAD still owns the file list,
- * destination, progress hook and overwrite decisions. An encrypted entry
- * (ZIP with ZipCrypto or AES, 7z, RAR) asks XADopus for the password
- * (XADERR_PASSWORD); its retry brings it as xai_Password. */
+ * destination, progress hook and overwrite decisions. An encrypted entry of
+ * a ZIP (ZipCrypto or AES) asks XADopus for the password (XADERR_PASSWORD);
+ * its retry brings it as xai_Password. libarchive cannot decrypt 7z and RAR,
+ * so an encrypted entry of these is an error. */
 #define _GNU_SOURCE
 #include <archive.h>
 #include <archive_entry.h>
 #include <locale.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <time.h>
 
 #include "module_deps.h"
+#include <dopus/linux_permissions.h>
+#include "XADopus_linux.h"
 
 struct linux_archive
 {
@@ -17,6 +21,8 @@ struct linux_archive
 	locale_t utf8;
 	BPTR file;
 	uint64_t ordinal;
+	BOOL (*stop)(void *arg);  // xad_linux_stop()
+	void *stop_arg;
 	char password[512];	 // the passphrase of the reader, "" for none
 	char buffer[32768];
 	unsigned char output[32768];
@@ -40,6 +46,8 @@ static la_ssize_t read_archive(struct archive *reader, void *arg, const void **b
 	struct linux_archive *input = arg;
 	(void)reader;
 
+	if (input->stop && input->stop(input->stop_arg))
+		return ARCHIVE_FATAL;
 	*buffer = input->buffer;
 	return Read(input->file, input->buffer, sizeof(input->buffer));
 }
@@ -55,12 +63,17 @@ static la_int64_t seek_archive(struct archive *reader, void *arg, la_int64_t off
 	return Seek64(input->file, 0, OFFSET_CURRENT);
 }
 
-static xadERROR start_reader(struct linux_archive *input)
+static void end_reader(struct linux_archive *input)
 {
 	if (input->reader)
 		archive_read_free(input->reader);
 	input->reader = NULL;
 	input->ordinal = 0;
+}
+
+static xadERROR start_reader(struct linux_archive *input)
+{
+	end_reader(input);
 	if (Seek64(input->file, 0, OFFSET_BEGINNING) < 0)
 		return XADERR_INPUT;
 	if (!(input->reader = archive_read_new()))
@@ -88,8 +101,7 @@ static void close_linux_archive(struct xadArchiveInfo *info)
 {
 	struct linux_archive *input = info->xai_PrivateClient;
 
-	if (input->reader)
-		archive_read_free(input->reader);
+	end_reader(input);
 	if (input->utf8)
 		freelocale(input->utf8);
 	Close(input->file);
@@ -97,9 +109,17 @@ static void close_linux_archive(struct xadArchiveInfo *info)
 	info->xai_PrivateClient = NULL;
 }
 
-static xadERROR extract_linux_entry(struct xadArchiveInfo *info)
+/* The error of an encrypted entry that could not be read */
+static xadERROR locked_entry(struct linux_archive *input)
 {
-	struct linux_archive *input = info->xai_PrivateClient;
+	int format = archive_format(input->reader) & ARCHIVE_FORMAT_BASE_MASK;
+
+	// Only for ZIP can libarchive use a password
+	return format == ARCHIVE_FORMAT_ZIP ? XADERR_PASSWORD : XADERR_NOTSUPPORTED;
+}
+
+static xadERROR read_linux_entry(struct xadArchiveInfo *info, struct linux_archive *input)
+{
 	struct archive_entry *entry;
 	const char *password = info->xai_Password ? (const char *)info->xai_Password : "";
 	uint64_t target;
@@ -124,15 +144,26 @@ static xadERROR extract_linux_entry(struct xadArchiveInfo *info)
 
 	// An encrypted entry needs the password; a wrong one fails the reading
 	if (archive_entry_is_encrypted(entry) > 0 && !input->password[0])
-		return XADERR_PASSWORD;
+		return locked_entry(input);
 	while ((size = archive_read_data(input->reader, input->output, sizeof(input->output))) > 0)
 	{
 		if ((error = xadHookAccess(XADAC_WRITE, size, input->output, info)))
 			return error;
 	}
 	if (size < 0)
-		return (archive_entry_is_encrypted(entry) > 0) ? XADERR_PASSWORD : XADERR_DECRUNCH;
+		return (archive_entry_is_encrypted(entry) > 0) ? locked_entry(input) : XADERR_DECRUNCH;
 	return XADERR_OK;
+}
+
+static xadERROR extract_linux_entry(struct xadArchiveInfo *info)
+{
+	struct linux_archive *input = info->xai_PrivateClient;
+	xadERROR error = read_linux_entry(info, input);
+
+	// An interrupted preview may leave libarchive unable to read the next header.
+	if (error)
+		end_reader(input);
+	return error;
 }
 
 static struct xadClient linux_archive_client = {
@@ -142,6 +173,57 @@ static struct xadClient linux_archive_client = {
 	.xc_UnArchive = extract_linux_entry,
 	.xc_Free = close_linux_archive,
 };
+
+/* The date of an entry, seconds of UTC, as the local time that the dates of
+ * XAD and of files in DOpus are; none outside what XAD takes. */
+static void set_linux_date(struct xadFileInfo *file, time_t date)
+{
+	struct tm local;
+
+	if (localtime_r(&date, &local))
+		date += local.tm_gmtoff;
+	else
+		date = -1;
+	if (date < 0 || date > UINT32_MAX)
+		file->xfi_Flags |= XADFIF_NODATE;
+	else
+		xadConvertDates(XAD_DATEUNIX, (IPTR)date, XAD_GETDATEXADDATE, (IPTR)&file->xfi_Date, TAG_DONE);
+}
+
+/* The umask, without umask(), which sets it for every thread. */
+static unsigned int current_umask(void)
+{
+	FILE *status = fopen("/proc/self/status", "re");
+	char line[256];
+	unsigned int mask = 022;
+
+	while (status && fgets(line, sizeof(line), status))
+		if (sscanf(line, "Umask: %o", &mask) == 1)
+			break;
+	if (status)
+		fclose(status);
+	return mask;
+}
+
+/* The protection bits for an extracted entry. As with tar and unzip, the
+ * permissions of the archive go through the umask and set-ID bits are left
+ * out. Bits of the Amiga or MS-DOS know no group or others, who get what the
+ * owner has; every Amiga file has e, which would make each a program. */
+ULONG xad_linux_protection(const struct xadFileInfo *file, BOOL directory)
+{
+	ULONG bits = file->xfi_Protection, extra = 0;
+	unsigned int mode;
+
+	if (file->xfi_Flags & XADFIF_UNIXPROTECTION)
+		mode = file->xfi_UnixProtect & 0777;
+	else
+	{
+		mode = (bits & FIBF_READ ? 0 : 0444) | (bits & FIBF_WRITE ? 0 : 0222) | (directory ? 0111 : 0);
+		// 1 << 7 is hold, which the headers of AROS do not name
+		extra = bits & (FIBF_DELETE | FIBF_PURE | FIBF_SCRIPT | 1 << 7);
+	}
+	return linux_protection(mode & ~current_umask()) | extra;
+}
 
 static xadERROR add_linux_entry(struct xadArchiveInfo *info,
 								struct archive_entry *entry,
@@ -171,12 +253,10 @@ static xadERROR add_linux_entry(struct xadArchiveInfo *info,
 		file->xfi_Size = (xadSize)size;
 
 	if (archive_entry_mtime_is_set(entry))
-		xadConvertDates(
-			XAD_DATEUNIX, (IPTR)archive_entry_mtime(entry), XAD_GETDATEXADDATE, (IPTR)&file->xfi_Date, TAG_DONE);
+		set_linux_date(file, archive_entry_mtime(entry));
 	else
 		file->xfi_Flags |= XADFIF_NODATE;
-	xadConvertProtection(
-		XAD_PROTUNIX, archive_entry_perm(entry), XAD_GETPROTAMIGA, (IPTR)&file->xfi_Protection, TAG_DONE);
+	xadConvertProtection(XAD_PROTUNIX, archive_entry_perm(entry), XAD_GETPROTFILEINFO, (IPTR)file, TAG_DONE);
 	return xadAddFileEntry(file, info, TAG_DONE);
 }
 
@@ -237,9 +317,16 @@ xadERROR xad_linux_open(struct xadArchiveInfo *info, const char *path)
 	if (error)
 		xadFreeInfo(info);
 	else
-	{
-		archive_read_free(input->reader);
-		input->reader = NULL;
-	}
+		end_reader(input);
 	return error;
+}
+
+void xad_linux_stop(struct xadArchiveInfo *info, BOOL (*stop)(void *arg), void *arg)
+{
+	struct linux_archive *input = info->xai_PrivateClient;
+
+	if (info->xai_Client != &linux_archive_client)
+		return;
+	input->stop = stop;
+	input->stop_arg = arg;
 }

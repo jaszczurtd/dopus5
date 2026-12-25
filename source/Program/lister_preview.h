@@ -6,6 +6,7 @@
 #undef ABS
 #include <clib/macros.h>
 #include "linux_preview_host.h"
+#include <dopus/linux_handler_preview.h>
 
 enum { PREVIEW_SPLIT = 5, PREVIEW_MARGIN = 9, PREVIEW_SCROLL = 13, PREVIEW_TAB = 22 };
 
@@ -15,6 +16,7 @@ typedef struct PreviewSection
 {
 	struct PreviewSection *next;
 	PreviewHost *host;
+	LinuxPreviewRequest *request;  // an entry its handler has not answered for yet
 	PreviewFrame frame;
 	unsigned long long size, revision;
 	unsigned int index;

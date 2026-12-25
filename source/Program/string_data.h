@@ -625,6 +625,8 @@ For more information on Directory Opus for Windows please see:
 	#define MSG_LINUX_PREVIEW_FILES 13644
 	#define MSG_LINUX_PREVIEW_FOLDERS 13645
 	#define MSG_LINUX_PREVIEW_PARTIAL 13646
+	#define MSG_LINUX_OPEN_VSCODE 13647
+	#define MSG_LINUX_OPEN_TERMINAL 13648
 
 #endif /* CATCOMP_NUMBERS */
 
@@ -1217,6 +1219,8 @@ For more information on Directory Opus for Windows please see:
 	#define MSG_LINUX_PREVIEW_FILES_STR "Files"
 	#define MSG_LINUX_PREVIEW_FOLDERS_STR "Folders"
 	#define MSG_LINUX_PREVIEW_PARTIAL_STR "Partial"
+	#define MSG_LINUX_OPEN_VSCODE_STR "Open this folder in VSCode"
+	#define MSG_LINUX_OPEN_TERMINAL_STR "Open this folder in Terminal"
 
 #endif /* CATCOMP_STRINGS */
 
@@ -1804,6 +1808,8 @@ static const struct CatCompArrayType CatCompArray[] = {
 	{MSG_LINUX_PREVIEW_FILES, (STRPTR)MSG_LINUX_PREVIEW_FILES_STR},
 	{MSG_LINUX_PREVIEW_FOLDERS, (STRPTR)MSG_LINUX_PREVIEW_FOLDERS_STR},
 	{MSG_LINUX_PREVIEW_PARTIAL, (STRPTR)MSG_LINUX_PREVIEW_PARTIAL_STR},
+	{MSG_LINUX_OPEN_VSCODE, (STRPTR)MSG_LINUX_OPEN_VSCODE_STR},
+	{MSG_LINUX_OPEN_TERMINAL, (STRPTR)MSG_LINUX_OPEN_TERMINAL_STR},
 };
 
 #endif /* CATCOMP_ARRAY */
@@ -2956,7 +2962,11 @@ static const char CatCompBlock[] = {"\x00\x00\x00\x00\x00\x0C" MSG_ABORTED_STR
 									"\x00"
 									"\x00\x00\x35\x4D\x00\x08" MSG_LINUX_PREVIEW_FOLDERS_STR
 									"\x00"
-									"\x00\x00\x35\x4E\x00\x08" MSG_LINUX_PREVIEW_PARTIAL_STR "\x00"};
+									"\x00\x00\x35\x4E\x00\x08" MSG_LINUX_PREVIEW_PARTIAL_STR
+									"\x00"
+									"\x00\x00\x35\x4F\x00\x1C" MSG_LINUX_OPEN_VSCODE_STR
+									"\x00\x00"
+									"\x00\x00\x35\x50\x00\x1E" MSG_LINUX_OPEN_TERMINAL_STR "\x00\x00"};
 
 #endif /* CATCOMP_BLOCK */
 

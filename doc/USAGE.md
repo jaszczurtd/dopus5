@@ -359,6 +359,12 @@ including any part that does not fit on screen.
 - Previews start automatically, including on mounted shares. A **Never**
   preview setting on the desktop or file system still blocks loading
   file contents and scanning folders.
+- For an [archive](#archives), Preview checks the desktop setting and the
+  file system that holds the archive before unpacking files or counting
+  folder contents. It unpacks each selected file in the background into
+  an unnamed temporary file. Folder sizes come from the archive. A file
+  above 256 MB shows **No preview**, as does an encrypted file until you
+  enter the password to copy it.
 
 To turn previews off in every lister, clear **Environment -> Lister ->
 Lister Display -> Preview selected files**. **Use** applies the choice to
@@ -369,15 +375,24 @@ the current session and **Save** keeps it for future sessions.
 Double-click an archive that the default Archive, XAD filetype recognises to
 browse it in the same lister; Copy to a destination lister extracts the
 selected entries, and Parent at its root returns to the archive's
-directory. ZIP, LHA and LZX use the readers of XAD, while 7z, RAR and TAR
+directory. LHA and LZX use the readers of XAD, while ZIP, 7z, RAR and TAR
 (also `.tar.gz` and `.tar.xz`) use libarchive. A single compressed stream
-such as `.gz` shows one file. Copying an encrypted entry (ZipCrypto or AES
-in a ZIP, 7z, RAR) asks for the password, and asks again after a wrong
-one.
+such as `.gz` shows one file. Copying an encrypted entry of a ZIP (ZipCrypto
+or AES) asks for the password, and asks again after a wrong one. Encrypted
+entries of 7z and RAR archives cannot be read and give an error.
+
+**Replace** and **Replace All** work even when the existing file is
+read-only. Linux Opus unpacks the new file before replacing the old one.
+If you cancel a password prompt or the archive reader fails, the original
+file stays in place. **Skip** keeps one file and **Skip All** keeps all
+remaining files that already exist.
+
 **View archive** in the User Menu runs `XADOpen` for a separate lister, and
 `+XADExtract` extracts the whole archive. Entries whose names would land
 outside the destination (a volume, a leading or doubled `/`, a `..`) are
-neither listed nor extracted.
+neither listed nor extracted. Extracted files and drawers keep the date,
+permissions and comment of the archive. The umask applies as with tar.
+AmigaOS bits never make a file executable.
 
 ## Opening files and running programs
 
@@ -522,7 +537,8 @@ wakes her again and `quit` closes the console.
   of the user for good, after a question. **Delete** (a bank button or the
   `Delete` command) in the list of names deletes only the selected items of
   the view for good, after a question; it leaves the files of the other
-  listers alone. A bank button finds the view that was active last,
+  listers alone. `Delete` with the name of a file takes that file and leaves
+  the items of the view alone. A bank button finds the view that was active last,
   although the click on the bank takes the activation from it; after a
   click in another lister it acts there. The buttons run the commands
   `TrashRestore` and `TrashEmpty`, which a button of a bank can run too. A
@@ -569,6 +585,11 @@ wakes her again and `quit` closes the console.
   never over an existing file. With no lister open, the User Menu pastes
   into the desktop directory. The entry is an ordinary User Menu entry after a
   separator, so **Settings > User Menus** can remove it.
+- **Open this folder in Terminal** and **Open this folder in VSCode**, in the
+  same background menu, start the desktop's terminal in the directory of that
+  lister and run `code .` there. The second item appears when the `code`
+  command is in `PATH`. A lister that shows no Linux directory, such as the
+  Trash, an archive or an FTP site, has neither.
 - **Global hotkeys** of the hotkey bank work while another program has the
   focus if they use Control, Alt or Amiga (Super). A combination that
   another program has taken, such as a window manager shortcut, stays with

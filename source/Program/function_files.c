@@ -351,6 +351,25 @@ short function_brace_name_arg(InstructionParsed *instruction)
 	return num;
 }
 
+#ifdef DOPUS_AXRT
+// Does the NAME of a Delete name files itself? Without one, or with nothing
+// but the codes of the selection ({f}, {fu}, {o} and so on), it is for the
+// selected files. FA_ArgArray[] keeps the codes also after their expansion
+BOOL function_names_files(InstructionParsed *instruction)
+{
+	const unsigned char *name;
+
+	if (!instruction->funcargs || !(name = (const unsigned char *)instruction->funcargs->FA_ArgArray[0]))
+		return FALSE;
+	for (; *name; name++)
+		if (!(*name >= FUNC_ONE_FILE && *name <= FUNC_ALL_PATHS) && *name != FUNC_ONE_FILE_NO_UNSELECT &&
+			*name != FUNC_ONE_PATH_NO_UNSELECT && *name != FUNC_QUOTES && *name != FUNC_NO_QUOTES &&
+			*name != FUNC_NORMAL)
+			return TRUE;
+	return FALSE;
+}
+#endif
+
 // An internal command whose NAME/file argument is a no-unselect code ({fu}/{ou}) means
 // "operate on the current selection and keep it selected". Drop the argument so
 // function_build_list() gathers the live selection (with its real lister entries) instead of

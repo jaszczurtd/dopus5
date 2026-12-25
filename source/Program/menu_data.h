@@ -276,6 +276,8 @@ enum {
 	MENU_FILE_CLEAR_COLOUR,	 // Linux: Clear Colour
 	MENU_SHOW_LISTERS,		 // Linux: a click on the icon in the tray (linux_tray.c)
 	MENU_LINUX_TRASH_DROP,	 // Linux: icons of the desktop dropped on its Trash (misc_proc)
+	MENU_LINUX_TERMINAL,	 // Linux: the directory of a lister in the terminal
+	MENU_LINUX_VSCODE,		 // Linux: the same in Visual Studio Code
 #endif
 
 	MENU_OPEN_WITH_BASE = 7900,

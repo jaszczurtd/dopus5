@@ -73,7 +73,14 @@ protect_page() {
     ANSWERED_PID=$(dialog_pid "$window")
     focus_gtk_window "$window" || return 1
     eval "$(window_shell "$window")"
-    xd mousemove $((X + 50)) $((Y + 57 + 40 * $1)) click 1; pause 0.5
+    # GTK themes give the sidebar rows different heights. Focus the
+    # first row and navigate by page, as in the Environment editor.
+    xd mousemove $((X + 50)) $((Y + 57)) click 1; pause 0.5
+    xd key Home
+    for ((i = 0; i < $1; i++)); do
+        xd key Down; pause 0.3
+    done
+    pause 0.5
     xd key "alt+$2"; pause 0.3
     xd key Home; pause 0.2
     for ((i = 0; i < $3; i++)); do

@@ -1,5 +1,23 @@
+[dopus5 next] Report missing system libraries at startup
+Program and library change; version bump deferred.
+
+- The AmigaOS 3 program no longer quits without a message when started
+  from Workbench on a system without rexxsyslib.library (#266).
+- When dopus5.library does not open, the requester says whether the
+  file is missing, names the system libraries that are missing or too
+  old, or says whether the file is too old or could not set itself up
+  (#266).
+- Opus loads a required system library that LIBS: lacks from its own
+  Libs drawer, so it can start from a boot disk without that library
+  (#266).
+- dopus5.library fails its open cleanly when its own setup fails,
+  instead of opening half set up, and a failed open no longer stops it
+  from being flushed from memory.
+- DOpus5.guide lists the system libraries Opus needs and the
+  Libs drawer fallback.
+
 [dopus5 next] Pens 4-7 on Opus's own screen hold the top four colours
-Program and configopus change; version bump deferred.
+Program, configopus and xadopus change; version bump deferred.
 
 - On its own screen with more than eight colours, Opus now also locks
   pens 4-7 to the last four system colours, as Workbench does with
@@ -19,6 +37,21 @@ Program and configopus change; version bump deferred.
   that checks whether the screen can close failed to start.  That
   process also no longer reads the main window, which a reset could
   close and free while it ran.
+
+- Files and drawers extracted by xadopus keep the date, protection
+  bits and comment stored in the archive, as with C:lha.  They were
+  all dated the time of extraction, with default protection and no
+  comment, because xadmaster.library writes only the data and leaves
+  the rest to the caller.  This covers XADExtract and copying out of
+  an archive lister.  As in Opus's own copy, the archive bit is
+  cleared.
+
+- An archive entry with a comment longer than 79 characters no longer
+  writes past the end of a buffer when xadopus lists the archive.  The
+  comment is cut to what a file can have, also on extraction.
+
+- xadopus replaces a file protected against writing or deleting when
+  Replace is chosen.  The extraction ended with an error instead.
 
 [dopus5 5.105] Release summary
 Program bumps to 5.105, library and modules to v73r9; the commands

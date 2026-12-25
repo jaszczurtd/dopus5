@@ -749,49 +749,9 @@ static AROS_LH1(struct LibraryHeader *,
 static struct LibraryHeader *LIBFUNC LibOpen(REG(d0, UNUSED ULONG version), REG(a6, struct LibraryHeader *base))
 {
 #endif
-	BOOL success = FALSE;
 	struct LibraryHeader *ret;
 
-	// LibOpen(), LibClose() and LibExpunge() are called while the system is in
-	// Forbid() state. That means that these functions should be quick and should
-	// not break this Forbid()!! Therefore the open counter should be increased
-	// as the very first instruction during LibOpen(), because a ClassOpen()
-	// which breaks a Forbid() and another task calling LibExpunge() will cause
-	// to expunge this library while it is not yet fully initialized. A crash
-	// is unavoidable then. Even the semaphore does not guarantee 100% protection
-	// against such a race condition, because waiting for the semaphore to be
-	// obtained will effectively break the Forbid()!
-
-	// increase the open counter ahead of anything else
-	base->libBase.lib_OpenCnt++;
-
-	// delete the late expunge flag
-	base->libBase.lib_Flags &= ~LIBF_DELEXP;
-
-	// protect access to initBase()
-	ObtainSemaphore(&base->libSem);
-
-	if (base->initialized == 0)
-	{
-		// If we are not running on AmigaOS4 (no stackswap required) we go and
-		// do an explicit StackSwap() in case the user wants to make sure we
-		// have enough stack for his user functions
-		success = callLibFunction(initBase, base);
-
-		if (success)
-			base->initialized = 1;
-	}
-
-	// Take the result while still holding the semaphore
-	ret = base->initialized ? base : NULL;
-
-	// unprotect initBase()
-	ReleaseSemaphore(&base->libSem);
-
-	// A failed first open must not leave the open count raised.
-	if (!ret)
-		base->libBase.lib_OpenCnt--;
-
+	LIBFRAME_OPEN(base, ret);
 	return ret;
 #ifdef __AROS__
 	AROS_LIBFUNC_EXIT

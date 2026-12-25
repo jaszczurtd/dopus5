@@ -191,17 +191,47 @@ static void devlist_sort_places(struct List *list)
 }
 #endif
 
-// Full name of the target of an assign of the DOS list for the FULL list
-static void devlist_entry_name(struct DosList *entry, char *buffer, long len)
+// Room for the path of an assign in the FULL list, after its name (32)
+#define DEVLIST_PATH_LEN 256
+
+// FULL list: the directories of the assigns in list, after UnLockDosList().
+// NameFromLock() sends a packet to a handler, which may need the DOS list
+// itself (a disk change), so the scan under LockDosList() only marks the
+// assigns with a lock (ln_Pri 1); a non-binding assign brings its path. The
+// further directories of a multi-directory assign follow it as rows of their
+// own (ln_Type 255).
+static void devlist_assign_paths(struct List *list, APTR memory)
 {
-	// a non-binding assign has its path, no lock
-	if (DEVLIST_PLACE(entry->dol_Type))
-		stccpy(buffer, (char *)entry->dol_misc.dol_assign.dol_AssignName, len);
-	else
-		devlist_lock_name(entry->dol_Lock, buffer, len);
+	struct Node *node, *last, *row;
+
+	for (node = list->lh_Head; node->ln_Succ; node = last->ln_Succ)
+	{
+		struct DevProc *dvp = 0;
+		char *path = (char *)(node + 1) + 32, name[DEVLIST_PATH_LEN];
+
+		last = node;
+		if (node->ln_Type == 255)
+			continue;
+		while (node->ln_Pri && (dvp = GetDeviceProc((char *)(node + 1), dvp)))
+		{
+			devlist_lock_name(dvp->dvp_Lock, name, sizeof(name));
+			if (!*path)
+				strcpy(path, name);
+			else if ((row = AllocMemH(memory, sizeof(struct Node) + strlen(name) + 1)))
+			{
+				row->ln_Type = 255;
+				strcpy((char *)(row + 1), name);
+				Insert(list, row, last);
+				last = row;
+			}
+			if (!(dvp->dvp_Flags & DVPF_ASSIGN))
+				break;
+		}
+		FreeDeviceProc(dvp);
 #ifdef DOPUS_AXRT
-	devlist_linux_place(buffer, len);
+		devlist_linux_place(path, DEVLIST_PATH_LEN);
 #endif
+	}
 }
 
 // DEVICELIST internal function
@@ -441,42 +471,20 @@ DOPUS_FUNC(function_devicelist)
 #endif
 					strcat(device_name, ":");
 
-					// Get pathname
-					if (full)
-						devlist_entry_name(list_entry, handle->work_buffer, 256);
-					else
-						handle->work_buffer[0] = 0;
-
-					// Create entry
+					// Create entry; an assign of the FULL list has room for its
+					// path (devlist_assign_paths())
 					if ((node = AllocMemH(handle->entry_memory,
-										  sizeof(struct Node) + 32 + strlen(handle->work_buffer) + 1)))
+										  sizeof(struct Node) + 32 + ((full && type == 2) ? DEVLIST_PATH_LEN : 1))))
 					{
 						node->ln_Type = list_entry->dol_Type;
 						strcpy((char *)(node + 1), device_name);
-						strcpy(((char *)(node + 1)) + 32, handle->work_buffer);
+						if (full && type == 2 && DEVLIST_PLACE(list_entry->dol_Type))
+							stccpy((char *)(node + 1) + 32,
+								   (char *)list_entry->dol_misc.dol_assign.dol_AssignName,
+								   DEVLIST_PATH_LEN);
+						else
+							node->ln_Pri = (full && type == 2);
 						AddTail(&list[type], node);
-					}
-
-					// Multi-path assign?
-					if (type_order[type] == LDF_ASSIGNS && list_entry->dol_misc.dol_assign.dol_List && full)
-					{
-						struct AssignList *assign;
-
-						// Go through assign list
-						for (assign = list_entry->dol_misc.dol_assign.dol_List; assign; assign = assign->al_Next)
-						{
-							// Get pathname
-							devlist_lock_name(assign->al_Lock, handle->work_buffer, 256);
-
-							// Create entry
-							if ((node = AllocMemH(handle->entry_memory,
-												  sizeof(struct Node) + strlen(handle->work_buffer) + 1)))
-							{
-								node->ln_Type = 255;
-								strcpy((char *)(node + 1), handle->work_buffer);
-								AddTail(&list[type], node);
-							}
-						}
 					}
 				}
 			}
@@ -484,6 +492,8 @@ DOPUS_FUNC(function_devicelist)
 
 		// Unlock DOS list
 		UnLockDosList(LDF_DEVICES | LDF_VOLUMES | LDF_ASSIGNS | LDF_READ);
+		if (full)
+			devlist_assign_paths(&list[2], handle->entry_memory);
 #ifdef DOPUS_AXRT
 		if (num > 2)
 			devlist_sort_places(&list[2]);

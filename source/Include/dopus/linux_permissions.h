@@ -85,6 +85,13 @@ static inline UWORD linux_mode(ULONG prot, const struct FileInfoBlock *fib)
 		   ((prot >> FIBB_OTR_EXECUTE) & 7) | ((prot & FIBF_SCRIPT) ? 01000 : 0);
 }
 
+// The protection bits of the nine permissions of mode
+static inline ULONG linux_protection(unsigned int mode)
+{
+	return (((~mode >> 6) & 7) << FIBB_EXECUTE) | (((mode >> 3) & 7) << FIBB_GRP_EXECUTE) |
+		   ((mode & 7) << FIBB_OTR_EXECUTE);
+}
+
 // The record of linux_mode() in a FileInfoBlock that DOpus fills itself
 static inline void linux_fib_set_mode(struct FileInfoBlock *fib, unsigned int mode)
 {

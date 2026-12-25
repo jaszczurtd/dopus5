@@ -41,6 +41,8 @@ static int allowed(const char *path)
 	preview_policy(&policy, &limit);
 	if (!strcmp(policy, "never"))
 		return 0;
+	if (!path)
+		return 1;
 	g_autoptr(GFile) file = g_file_new_for_path(path);
 	g_autoptr(GFileInfo) fs = g_file_query_filesystem_info(file, G_FILE_ATTRIBUTE_FILESYSTEM_USE_PREVIEW, NULL, NULL);
 	return !fs || !g_file_info_has_attribute(fs, G_FILE_ATTRIBUTE_FILESYSTEM_USE_PREVIEW) ||
@@ -255,19 +257,25 @@ static int preview_folder(PreviewWire *w, PreviewFrame *frame, const char *path)
 	return 1;
 }
 
+/* A file handed over (wire->file) has the contents of an entry of an archive:
+   path is its name there, and the lister knows its permissions. It is opened
+   again, as the descriptor shares its position with the other decoders. */
 static int inspect(PreviewWire *w, PreviewFrame *frame, const char *path)
 {
+	const char *contents = w->file ? PREVIEW_FILE_PATH : path;
 	struct stat st;
 	identify(frame, path, NULL, 0);
-	if (stat(path, &st) || !S_ISREG(st.st_mode))
+	if (stat(contents, &st) || !S_ISREG(st.st_mode))
 	{
 		frame->not_file = 1;
 		return 0;
 	}
-	linux_permissions(frame->access, st.st_mode);
-	if (!allowed(path))
+	if (!w->file)
+		linux_permissions(frame->access, st.st_mode);
+	// The handler checked the archive. Its entry name has no filesystem.
+	if (!allowed(w->file ? NULL : path))
 		return 0;
-	int fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOCTTY);
+	int fd = open(contents, O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOCTTY);
 	if (fd < 0)
 		return 0;
 	int result = 0;
@@ -275,7 +283,8 @@ static int inspect(PreviewWire *w, PreviewFrame *frame, const char *path)
 		frame->not_file = 1;
 	else
 	{
-		linux_permissions(frame->access, st.st_mode);
+		if (!w->file)
+			linux_permissions(frame->access, st.st_mode);
 		result = preview_file(w, frame, path, fd, st.st_size);
 	}
 	close(fd);
@@ -286,7 +295,7 @@ int main(int argc, char **argv)
 {
 	/* A blocked or broken decoder must not hold one of the pool slots. */
 	prctl(PR_SET_PDEATHSIG, SIGKILL);
-	if (getppid() == 1 || argc != 2 || argv[1][0] != '/')
+	if (getppid() == 1 || argc != 2)
 		return 1;
 	struct rlimit memory = {1536ULL << 20, 1536ULL << 20};
 	setrlimit(RLIMIT_AS, &memory);
@@ -298,10 +307,13 @@ int main(int argc, char **argv)
 	sigprocmask(SIG_UNBLOCK, &mask, NULL);
 	alarm(15);
 	PreviewWire *wire = map_channel();
-	if (!wire)
+	if (!wire || (!wire->file && argv[1][0] != '/'))
 		return 1;
 	PreviewFrame frame = {0};
-	frame.blocked = !(wire->folder ? preview_folder(wire, &frame, argv[1]) : inspect(wire, &frame, argv[1]));
+	if (wire->policy_only)
+		frame.blocked = !allowed(argv[1]);
+	else
+		frame.blocked = !(wire->folder ? preview_folder(wire, &frame, argv[1]) : inspect(wire, &frame, argv[1]));
 	frame.complete = 1;
 	if (frame.blocked)
 		frame.width = frame.height = frame.playing = 0;

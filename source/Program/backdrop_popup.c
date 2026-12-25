@@ -95,6 +95,24 @@ BOOL backdrop_test_rmb(BackdropInfo *info, struct IntuiMessage *msg, struct Intu
 	return ret;
 }
 
+#ifdef DOPUS_AXRT
+// The commands of the pop-up menu that only Linux has; TRUE when res was one
+static BOOL popup_linux_command(BackdropInfo *info, char *filename, UWORD res)
+{
+	// A mode change may replace the entries and icons the popup still holds.
+	// Let the lister apply it after the menu is gone.
+	if (filename && info->lister && lister_is_view_command(res))
+		backdrop_command(info, res, 0);
+	else if (res == MENU_LINUX_TERMINAL)
+		linux_open_terminal(info->lister);
+	else if (res == MENU_LINUX_VSCODE)
+		linux_open_vscode(info->lister);
+	else
+		return FALSE;
+	return TRUE;
+}
+#endif
+
 BOOL backdrop_popup(BackdropInfo *info, short x, short y, UWORD qual, long bpflags, char *filename, DirEntry *entry)
 {
 	BackdropObject *object = 0;
@@ -548,12 +566,8 @@ BOOL backdrop_popup(BackdropInfo *info, short x, short y, UWORD qual, long bpfla
 		}
 
 #ifdef DOPUS_AXRT
-		else if (filename && info->lister && lister_is_view_command(res))
-		{
-			// A mode change may replace the entries and icons this popup
-			// still holds. Let the lister apply it after the menu is gone.
-			backdrop_command(info, res, 0);
-		}
+		else if (popup_linux_command(info, filename, res))
+			goto menu_done;
 #endif
 		// Got filename?
 		else if (filename)
@@ -564,15 +578,7 @@ BOOL backdrop_popup(BackdropInfo *info, short x, short y, UWORD qual, long bpfla
 				char *path = AllocVec(DOPUS_PATH_SIZE, 0);
 
 				if (path && linux_host_path(filename, path, DOPUS_PATH_SIZE))
-				{
-					struct ClipHandle *clip = OpenClipBoard(0);
-
-					if (clip)
-					{
-						WriteClipString(clip, path, -1);
-						CloseClipBoard(clip);
-					}
-				}
+					lister_clip_text(path, -1);
 				FreeVec(path);
 			}
 #endif
@@ -845,7 +851,9 @@ BOOL backdrop_popup(BackdropInfo *info, short x, short y, UWORD qual, long bpfla
 				break;
 			}
 
-		// Clear busy pointer
+#ifdef DOPUS_AXRT
+	menu_done:
+#endif
 		ClearPointer(info->window);
 	}
 
@@ -1473,6 +1481,18 @@ BOOL popup_lister_view_menu(Lister *lister, PopUpHandle *menu)
 	return 1;
 }
 
+#ifdef DOPUS_AXRT
+static void popup_linux_items(Lister *lister, PopUpHandle *menu)
+{
+	PopUpNewItem(
+		menu, MSG_PASTE_CLIPBOARD, MENU_PASTE_CLIPBOARD, linux_paste_destination(lister) ? 0 : POPUPF_DISABLED);
+	if (linux_terminal_available(lister))
+		PopUpNewItem(menu, MSG_LINUX_OPEN_TERMINAL, MENU_LINUX_TERMINAL, 0);
+	if (linux_vscode_available(lister))
+		PopUpNewItem(menu, MSG_LINUX_OPEN_VSCODE, MENU_LINUX_VSCODE, 0);
+}
+#endif
+
 // Default lister popup menu
 void popup_default_menu(BackdropInfo *info, PopUpHandle *menu, short *extnum)
 {
@@ -1655,8 +1675,7 @@ void popup_default_menu(BackdropInfo *info, PopUpHandle *menu, short *extnum)
 	unlock_listlock(&GUI->popupext_list);
 
 #ifdef DOPUS_AXRT
-	PopUpNewItem(
-		menu, MSG_PASTE_CLIPBOARD, MENU_PASTE_CLIPBOARD, linux_paste_destination(info->lister) ? 0 : POPUPF_DISABLED);
+	popup_linux_items(info->lister, menu);
 #endif
 }
 

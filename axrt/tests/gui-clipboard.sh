@@ -38,13 +38,13 @@ same_image() {
 }
 
 r=1
-if goto_dir left "$folder" && own write-image "$fixture" && paste_last_item popup; then
+if goto_dir left "$folder" && own write-image "$fixture" && paste_clipboard_item popup; then
     wait_until "$(scaled 12)" same_image "$fixture" "$folder/Clipboard.png" && r=0
 fi
 step "the lister popup saves image pixels and alpha from the clipboard" $r
 
 r=1
-if paste_last_item menu && wait_until "$(scaled 12)" same_image "$fixture" "$folder/Clipboard-2.png" &&
+if paste_clipboard_item menu && wait_until "$(scaled 12)" same_image "$fixture" "$folder/Clipboard-2.png" &&
     same_image "$fixture" "$folder/Clipboard.png"; then
     r=0
 fi
@@ -54,7 +54,7 @@ r=1
 mkdir -p "$TEST_WORK/clipboard-source"
 printf 'file clipboard\n' > "$TEST_WORK/clipboard-source/from-clipboard.txt"
 if own write-type x-special/mate-copied-files "$(printf 'copy\nfile://%s/clipboard-source/from-clipboard.txt' "$TEST_WORK")" &&
-    paste_last_item menu && wait_until "$(scaled 12)" cmp -s "$TEST_WORK/clipboard-source/from-clipboard.txt" "$folder/from-clipboard.txt"; then
+    paste_clipboard_item menu && wait_until "$(scaled 12)" cmp -s "$TEST_WORK/clipboard-source/from-clipboard.txt" "$folder/from-clipboard.txt"; then
     r=0
 fi
 step "the editable User Menu still pastes a copied file" $r
@@ -77,7 +77,7 @@ step "Copy Path recovers when the clipboard owner exits during a read" $r
 r=1
 screen_menu 70 80 116
 gone_all() { [[ -z $(lister_window left) && -z $(lister_window right) ]]; }
-if wait_until "$(scaled 15)" gone_all && own write-image "$fixture" && paste_last_item menu; then
+if wait_until "$(scaled 15)" gone_all && own write-image "$fixture" && paste_clipboard_item menu; then
     wait_until "$(scaled 12)" same_image "$fixture" "$desktop/Clipboard.png" && r=0
 fi
 step "the User Menu saves the image to the desktop with all listers closed" $r

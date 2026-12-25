@@ -591,18 +591,20 @@ BOOL function_check_abort(FunctionHandle *handle)
 }
 
 #ifdef DOPUS_AXRT
-// Delete alone, not on icons, in buffer that shows the Trash view: the view
-// deletes its selected items for good (function_delete_view())
+// Delete of the selection, alone and not on icons, in buffer that shows the
+// Trash view: the view deletes its selected items for good
+// (function_delete_view()). Not a Delete that names files, or gets them from
+// outside (files dropped on a button)
 static BOOL function_trash_delete(FunctionHandle *handle, DirBuffer *buffer)
 {
 	InstructionParsed *instruction;
 
 	if (!buffer || !(buffer->more_flags & DWF_TRASH) || (handle->flags & FUNCF_ICONS) ||
-		IsListEmpty((struct List *)&handle->func_instructions))
+		!IsListEmpty((struct List *)&handle->external_list) || IsListEmpty((struct List *)&handle->func_instructions))
 		return FALSE;
 	for (instruction = (InstructionParsed *)handle->func_instructions.mlh_Head; instruction->node.mln_Succ;
 		 instruction = (InstructionParsed *)instruction->node.mln_Succ)
-		if (!instruction->command || instruction->command->function != FUNC_DELETE)
+		if (!instruction->command || instruction->command->function != FUNC_DELETE || function_names_files(instruction))
 			return FALSE;
 	return TRUE;
 }

@@ -8,7 +8,8 @@
 # only record "<working directory>|<arguments>" in $TEST_WORK/<name>.log);
 # Project/Help opens the HTML help with xdg-open. Project/About shows that
 # the port is based on AxRuntime, whose author opens the list of the people
-# thanked.
+# thanked. The menu of an empty part of a lister opens its directory in the
+# terminal and in VSCode.
 # Menu items and separators are about 16 pixels high, from y 52.
 # shellcheck source=lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
@@ -157,6 +158,44 @@ r=1; popup_view_as background 1 && wait_until "$(scaled 18)" view_pixels icon &&
 step "right-clicking an empty part of the name list offers View As/Icon" $r
 r=1; popup_view_as background 0 && wait_until "$(scaled 15)" view_pixels name && r=0
 step "right-clicking an empty part of the icon lister offers View As/Name" $r
+
+# Open this folder in Terminal and Open this folder in VSCode, the last items
+# of that menu, start the terminal in the directory and "code ." there (the
+# programs of run-tests.sh record it). Without code its item is not there: the
+# menu ends one item higher.
+CODE_LOG=$TEST_WORK/code.log
+TERM_LOG=$TEST_WORK/x-terminal-emulator.log
+F="$TEST_WORK/menus project"
+mkdir -p "$F"; rm -f "$CODE_LOG" "$TERM_LOG"
+background_menu() {
+    local before
+    eval "$(window_shell "$left")"
+    before=$(windows_now)
+    xd mousemove $((X + WIDTH / 2)) $((Y + HEIGHT / 2)) click 3
+    wait_until "$(scaled 8)" opened "$before" || return 1
+    popup=$(new_windows "$before" | head -n 1)
+    pause 0.5
+    eval "$(window_shell "$popup")"
+}
+# from_bottom <y>: clicks the item so far above the end of the open menu
+from_bottom() { xd mousemove $((X + WIDTH / 2)) $((Y + HEIGHT - $1)); pause 0.3; xd click 1; }
+started_with() { [[ $(cat "$1" 2>/dev/null) == "$F|$2" ]]; }
+goto_dir left "$F"
+r=1; background_menu && with_code=$HEIGHT && from_bottom 12 && wait_until "$(scaled 10)" started_with "$CODE_LOG" . && r=0
+step "right-clicking an empty part of a lister offers to open its directory in VSCode" $r "($(cat "$CODE_LOG" 2>/dev/null))"
+r=1; background_menu && from_bottom 28 && wait_until "$(scaled 10)" started_with "$TERM_LOG" "" && r=0
+step "right-clicking an empty part of a lister offers to open its directory in a terminal" $r "($(cat "$TERM_LOG" 2>/dev/null))"
+fake_code=$(type -P code)
+mv "$fake_code" "$fake_code.off"
+if ! type -P code > /dev/null; then
+    rm -f "$TERM_LOG"
+    r=1; background_menu && ((HEIGHT < with_code && HEIGHT > with_code - 24)) && from_bottom 12 &&
+        wait_until "$(scaled 10)" started_with "$TERM_LOG" "" && r=0
+    ((r)) && xd key --delay 1 Escape
+    step "without VSCode the menu ends with the terminal" $r
+fi
+mv "$fake_code.off" "$fake_code"
+goto_dir left "$V"
 activate_lister left
 before=$(windows_now)
 xd mousemove "$LIST_X" "$ROW2" mousedown 3 mousemove $((LIST_X + 18)) "$ROW2" mouseup 3

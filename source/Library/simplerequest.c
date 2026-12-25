@@ -24,6 +24,7 @@ For more information on Directory Opus for Windows please see:
 #include <stdlib.h>
 
 #include "simplerequest.h"
+#include "simplerequest_format.h"
 #ifdef DOPUS_AXRT
 	#include "linux_dialog.h"
 #endif
@@ -55,15 +56,17 @@ short LIBFUNC L_DoSimpleRequest(REG(a0, struct Window *parent),
 	}
 #endif
 
-	// Allocate memory handle
+	// A requester that cannot come up answers 0, the last button (Cancel,
+	// Abort), as one whose window does not open: the first button is often
+	// Delete or Proceed
 	if (!(memory = L_NewMemHandle(0, 0, MEMF_CLEAR)))
-		return 1;
+		return 0;
 
 	// Allocate data
 	if (!(data = (simplereq_data *)L_AllocMemH(memory, sizeof(simplereq_data))))
 	{
 		L_FreeMemHandle(memory);
-		return 1;
+		return 0;
 	}
 
 	// Initialise
@@ -94,7 +97,7 @@ short LIBFUNC L_DoSimpleRequest(REG(a0, struct Window *parent),
 	{
 		// Failed
 		L_FreeMemHandle(memory);
-		return 1;
+		return 0;
 	}
 
 	// IPC port supplied?
@@ -469,6 +472,42 @@ void _simplereq_close(simplereq_data *data)
 	}
 }
 
+// The text of message with its arguments in params, in a new AllocVec()
+// block that fits it; 0 without memory
+static char *simple_message(char *message, APTR params)
+{
+	char *format = message, *text;
+#ifdef __AROS__
+	// The arguments are one IPTR each (SimpleRequestTags()), but RawDoFmt()
+	// reads a number at the size its conversion names: on 64-bit AROS every
+	// argument after the first number would come from the wrong place
+	if (!(format = AllocVec(strlen(message) * 2 + 1, 0)))
+		return 0;
+	simple_format_iptr(message, format);
+#endif
+
+	if ((text = AllocVec(simple_format_room(format, params), MEMF_CLEAR)))
+		LSprintf(text, format, params);
+
+#ifdef __AROS__
+	FreeVec(format);
+#endif
+	return text;
+}
+
+// The number of buttons in "One|Two|..."
+static short simple_gadget_count(const char *buttons)
+{
+	short count = 1;
+
+	if (!buttons)
+		return 0;
+	for (; *buttons; buttons++)
+		if (*buttons == '|')
+			++count;
+	return count;
+}
+
 // Simple interface to DoSimpleRequest
 short LIBFUNC L_SimpleRequest(REG(a0, struct Window *parent),
 							  REG(a1, char *title),
@@ -480,7 +519,7 @@ short LIBFUNC L_SimpleRequest(REG(a0, struct Window *parent),
                               REG(d3, ULONG flags),
 							  REG(a6, struct Library *libbase))
 {
-	char *data, *ptr;
+	char *data, *ptr, *text;
 	struct DOpusSimpleRequest *simple;
 	short gadget_count, a;
 
@@ -488,23 +527,21 @@ short LIBFUNC L_SimpleRequest(REG(a0, struct Window *parent),
 	libbase = (struct Library *)dopuslibbase_global;
 #endif
 
-	// Allocate some storage space
-	if (!(data = AllocVec(1200 + strlen(message), MEMF_CLEAR)))
+	gadget_count = simple_gadget_count(buttons);
+
+	// The requester, its button pointers, return values and button texts
+	if (!(text = simple_message(message, params)) ||
+		!(data = AllocVec(sizeof(struct DOpusSimpleRequest) + (sizeof(char *) + sizeof(int)) * (gadget_count + 1) +
+							  (buttons ? strlen(buttons) + 1 : 0),
+						  MEMF_CLEAR)))
+	{
+		FreeVec(text);
 		return 0;
+	}
 
 	// Simple request pointer
 	simple = (struct DOpusSimpleRequest *)data;
 	ptr = data + sizeof(struct DOpusSimpleRequest);
-
-	// Count gadgets
-	if (!buttons)
-		gadget_count = 0;
-	else
-	{
-		for (gadget_count = 1, a = 0; buttons[a]; a++)
-			if (buttons[a] == '|')
-				++gadget_count;
-	}
 
 	// Gadget pointers
 	simple->gadgets = (char **)ptr;
@@ -543,12 +580,9 @@ short LIBFUNC L_SimpleRequest(REG(a0, struct Window *parent),
 		}
 	}
 
-	// Build message
-	LSprintf(data + 1024, message, params);
-
 	// Fill out requester
 	simple->title = (title) ? title : (((parent && !(flags & SRF_SCREEN_PARENT))) ? (char *)parent->Title : 0);
-	simple->message = data + 1024;
+	simple->message = text;
 
 	// Got a buffer?
 	if (buffer)
@@ -565,6 +599,7 @@ short LIBFUNC L_SimpleRequest(REG(a0, struct Window *parent),
 
 	// Free data
 	FreeVec(data);
+	FreeVec(text);
 	return a;
 }
 

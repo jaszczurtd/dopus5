@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Preview a movie with audio and a still image in the same name lister.
+# The same files, and a drawer, in an LHA and a 7z archive.
 # Last, Move takes a drawer whose size Preview is still counting.
 # shellcheck source=lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
@@ -157,6 +158,84 @@ step "an unsupported file shows No preview in its section" $?
 # Keep deselection outside the double-click interval of the filetype sniffer.
 pause 0.6
 click_row "$unknown"
+
+# The same files in archives: the reader of XAD for LHA and libarchive for 7z
+# hand Preview the contents. The lister keeps its window and panel.
+P=$TEST_WORK/preview-packs
+mkdir -p "$P/source/Drawer/Nested" "$P/lha" "$P/7z" "$P/locked"
+printf 'abc' > "$P/source/Drawer/Top"
+head -c 70000 /dev/zero > "$P/source/Drawer/Nested/Inside"
+cp "$W/Coast.mp4" "$W/Lake.ppm" "$P/source/"
+python3 "$(dirname "${BASH_SOURCE[0]}")/lha.py" --root "$P/source" "$P/lha/pack.lha" \
+    "$P/source"/*.* "$P/source/Drawer/Top" "$P/source/Drawer/Nested/Inside"
+bsdtar -a -cf "$P/7z/pack.7z" -C "$P/source" Drawer Coast.mp4 Lake.ppm
+bsdtar --options zip:encryption=aes256 --passphrase 'Sekret 1' -a -cf "$P/locked/pack.zip" -C "$P/source" Lake.ppm
+# The values of Files, Folders and Size
+folder_values() { screen_part $((X + 690)) $((Y + 290)) 200 65 | md5sum; }
+same_values() { [[ $(folder_values) == "$on_disk" ]]; }
+# goto_dir finds the left lister by its narrow size
+wide_goto() {
+    xd windowsize "$w" "$original_width" "$original_height"; pause 1
+    goto_dir left "$1" || return 1
+    xd windowsize "$w" 930 645; pause 1
+}
+open_pack() {
+    wide_goto "$P/$1" || return 1
+    xd mousemove "$LIST_X" "$ROW1" click --repeat 2 --delay 100 1
+    in_pack() { [[ $(xd getwindowname "$w") == "XADopus: $pack_name."* ]]; }
+    wait_until "$(scaled 15)" in_pack && wait_screen "$(scaled 10)" 1
+}
+leave_pack() {
+    out_of_pack() { ! in_pack; }
+    xd mousemove $((X + 18)) $((Y + 62)) click 1    # Parent of the tool bar
+    wait_until "$(scaled 10)" out_of_pack
+}
+wide_goto "$P/source" && click_row "$ROW1"
+expect_pixel "$cx" $((cy + 25)) folder && pause 1
+on_disk=$(folder_values)
+pack_name=pack
+for pack in lha 7z; do
+    r=1
+    if open_pack "$pack"; then
+        click_row "$ROW3"
+        expect_pixel "$cx" "$cy" green && r=0
+        step "$pack: a selected image of the archive appears in Preview" $r
+        pause 0.6    # no double click
+        click_row "$ROW3" "$ROW2"
+        expect_pixel "$cx" "$cy" red && expect_pixel "$cx" "$cy" blue
+        step "$pack: a selected movie of the archive plays" $?
+        pause 0.6
+        click_row "$ROW2" "$ROW1"
+        expect_pixel "$cx" $((cy + 25)) folder && wait_until "$(scaled 5)" same_values
+        step "$pack: a drawer of the archive has the counts and size it has on the disk" $?
+        leave_pack
+    else
+        step "$pack: the archive opens in the lister" 1
+    fi
+done
+blocked_pack() (
+    local pack_name=never
+    mkdir -p "$P/blocked" && cp "$P/7z/pack.7z" "$P/blocked/never.7z" || exit 1
+    slow_helper || exit 1
+    trap restore_helper EXIT
+    open_pack blocked || exit 1
+    trap 'leave_pack; restore_helper' EXIT
+    click_row "$ROW3"
+    wait_until "$(scaled 5)" status_text "$cx" "$cy" || exit 1
+    pause 0.6
+    click_row "$ROW3" "$ROW1"
+    expect_pixel "$cx" $((cy + 25)) folder || exit 1
+    pause 1
+    ! same_values
+)
+blocked_pack
+step "the filesystem of the archive can prohibit both entry previews and drawer counts" $?
+open_pack locked && click_row "$ROW1" && wait_until "$(scaled 5)" status_text "$cx" "$cy" && no_dialog
+step "an encrypted entry shows No preview, without a question about a password" $?
+no_dialog || xd key Escape
+leave_pack
+wide_goto "$W"
+
 click_row "$photo"
 expect_pixel "$cx" "$cy" green && shrink_access "$(title_edge $((X + 565)) 20)" $((X + 460))
 step "the last column shrinks with Preview open" $?

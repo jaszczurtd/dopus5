@@ -14,7 +14,8 @@
 # (the home directory first), each sorted on its own, the rows of the
 # sections never selected; its buttons restore the selected items and empty
 # each trash, and Delete there removes the selected items for good after a
-# question. An open view follows the trashes: Empty Trash of the desktop
+# question; a Delete that names a file takes that file.
+# An open view follows the trashes: Empty Trash of the desktop
 # empties it, an item deleted again after its restore comes back into it
 # and the selected items stay selected.
 # The Trash of the desktop is an icon with the full or empty
@@ -583,6 +584,34 @@ if trash_keeps; then
     close_new_listers "$before"
     wait_screen "$(scaled 10)" 1
     activate_lister left
+
+    # Delete with the name of a file, while the Trash view is the lister
+    # active last: an item of that name lies in the Trash and another one is
+    # selected. It takes the file of the source on the right into the Trash,
+    # asks nothing about the selected item and leaves it there
+    rm -rf "$T/side"; mkdir -p "$T/side"; echo named > "$T/side/twin.txt"
+    plant_in "$TRASH" doomed.txt 1 "$T"
+    plant_in "$TRASH" twin.txt 1 "$T"
+    before=$(lister_ids)
+    r=1
+    if setpath left "Trash:" && wait_until "$(scaled 10)" showing left "Trash" && trash_rows &&
+        [[ -n $(first_row) && $(row_of '^doomed\.txt ') == $(($(first_row) + 1)) && -n $(row_of '^twin\.txt ') ]] &&
+        right_lister && goto_dir right "$T/side"; then
+        activate_lister left
+        click_row $((VIEW_ROW1 + ROW_STEP))
+        dopus_cmd "+Delete twin.txt QUIET"
+        wait_until "$(scaled 10)" trashed "$T/side/twin.txt" && pause 1 && no_dialog && planted doomed.txt &&
+            planted twin.txt && r=0
+    fi
+    step "Delete with the name of a file takes that file, not the item selected in the Trash view" $r \
+        "(twin.txt $([[ -e $T/side/twin.txt ]] && echo there || echo gone), doomed.txt $(planted doomed.txt && echo there || echo gone), $(no_dialog && echo no question || echo a question))"
+    if ! no_dialog; then
+        xd windowfocus "$(dialog_window)"; pause 0.5; xd key Escape; pause 1
+    fi
+    close_new_listers "$before"
+    wait_screen "$(scaled 10)" 1
+    activate_lister left
+    rm -f "$TRASH"/files/{doomed,twin}.* "$TRASH"/info/{doomed,twin}.*
 
     # Empty Trash of the view asks, then empties each trash of the user: the
     # view shows no item

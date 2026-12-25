@@ -165,8 +165,19 @@ char *
 
    *getfiletype_keys[] = {"id", 0},
 
-   *custhandler_keys[] =
-	   {"quotes", "fullpath", "editing", "nopopups", "gauge", "subdrop", "inherit", "leavegauge", "synctraps", 0},
+   *custhandler_keys[] = {"quotes",
+						  "fullpath",
+						  "editing",
+						  "nopopups",
+						  "gauge",
+						  "subdrop",
+						  "inherit",
+						  "leavegauge",
+						  "synctraps",
+#ifdef DOPUS_AXRT
+						  "preview",
+#endif
+						  0},
 
    *port_keys[] = {"port", 0},
 

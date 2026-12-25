@@ -23,6 +23,23 @@ For more information on Directory Opus for Windows please see:
 
 #include "dopuslib.h"
 
+// The name of every notify message. PutMsg() sets ln_Type to NT_MESSAGE, so
+// a queued notify message is known by its name.
+static char notify_msg_name[] = "DOpus notify";
+
+// The mask can change after delivery and two requests may even have the same
+// user data. Keep the request pointer after the variable-length payload. The
+// tail can be unaligned, so copy the pointer in and out.
+static BOOL notify_for_request(struct Message *msg, NotifyNode *node)
+{
+	NotifyNode *owner;
+
+	if (msg->mn_Node.ln_Name != notify_msg_name || msg->mn_Length < sizeof(DOpusNotify) + sizeof(owner))
+		return FALSE;
+	CopyMem((UBYTE *)msg + msg->mn_Length - sizeof(owner), &owner, sizeof(owner));
+	return owner == node;
+}
+
 // Add a notify request
 APTR LIBFUNC L_AddNotifyRequest(REG(d0, ULONG type),
 								REG(d1, ULONG userdata),
@@ -62,7 +79,7 @@ APTR LIBFUNC L_AddNotifyRequest(REG(d0, ULONG type),
 // Remove a notify request
 void LIBFUNC L_RemoveNotifyRequest(REG(a0, NotifyNode *node), REG(a6, struct MyLibrary *libbase))
 {
-	DOpusNotify *msg;
+	struct Message *msg;
 
 #if defined(__amigaos4__) || defined(__AROS__)
 	libbase = dopuslibbase_global;
@@ -82,16 +99,16 @@ void LIBFUNC L_RemoveNotifyRequest(REG(a0, NotifyNode *node), REG(a6, struct MyL
 	Forbid();
 
 	// Go through messages in port
-	for (msg = (DOpusNotify *)node->port->mp_MsgList.lh_Head; msg->dn_Msg.mn_Node.ln_Succ;)
+	for (msg = (struct Message *)node->port->mp_MsgList.lh_Head; msg->mn_Node.ln_Succ;)
 	{
-		DOpusNotify *next = (DOpusNotify *)msg->dn_Msg.mn_Node.ln_Succ;
+		struct Message *next = (struct Message *)msg->mn_Node.ln_Succ;
 
-		// Notify message?
-		if (msg->dn_Msg.mn_Node.ln_Type == NT_DOPUS_NOTIFY && (node->type & msg->dn_Type))
+		// Notify message? One with a reply port goes back to its sender,
+		// which waits for it or counts it and frees it then
+		if (notify_for_request(msg, node))
 		{
-			// Remove and free this message
 			Remove((struct Node *)msg);
-			FreeVec(msg);
+			L_ReplyFreeMsg(msg);
 		}
 
 		// Get next
@@ -120,6 +137,44 @@ void LIBFUNC L_SendNotifyMsg(REG(d0, ULONG type),
 	send_notify_msg(type, data, flags, wait, name, fib, libbase, 0, 0);
 }
 
+static DOpusNotify *new_notify_msg(NotifyNode *node,
+								   ULONG type,
+								   IPTR data,
+								   ULONG flags,
+								   char *name,
+								   struct FileInfoBlock *fib)
+{
+	DOpusNotify *msg;
+	const IPTR fib_mask = __alignof__(struct FileInfoBlock) - 1;
+	size_t name_len = name ? strlen(name) : 0;
+	size_t size = sizeof(DOpusNotify) + name_len + sizeof(node);
+
+	if (fib)
+		size += sizeof(*fib) + fib_mask;
+	// mn_Length is a UWORD and locates the private request pointer.
+	if (size > 0xffff || !(msg = AllocVec(size, MEMF_CLEAR)))
+		return 0;
+
+	msg->dn_Msg.mn_Node.ln_Type = NT_DOPUS_NOTIFY;
+	msg->dn_Msg.mn_Node.ln_Name = notify_msg_name;
+	msg->dn_Msg.mn_Length = size;
+	msg->dn_Type = type;
+	msg->dn_Data = data;
+	msg->dn_Flags = flags;
+	msg->dn_UserData = node->userdata;
+	if (name)
+		CopyMem(name, msg->dn_Name, name_len + 1);
+	if (fib)
+	{
+		IPTR ptr = (IPTR)(msg->dn_Name + name_len + 1);
+
+		msg->dn_Fib = (struct FileInfoBlock *)((ptr + fib_mask) & ~fib_mask);
+		CopyMem(fib, msg->dn_Fib, sizeof(*fib));
+	}
+	CopyMem(&node, (UBYTE *)msg + size - sizeof(node), sizeof(node));
+	return msg;
+}
+
 // Send a notify message; without waiting, a non-NULL ack_port receives the
 // replies and *ack_count counts the messages sent
 void send_notify_msg(ULONG type,
@@ -135,7 +190,7 @@ void send_notify_msg(ULONG type,
 	NotifyNode *node;
 	struct Task *this_task = 0;
 	struct MsgPort *reply_port = 0;
-	short count = 0;
+	ULONG count = 0;
 
 #if defined(__amigaos4__) || defined(__AROS__)
 	libbase = dopuslibbase_global;
@@ -162,74 +217,29 @@ void send_notify_msg(ULONG type,
 	{
 		DOpusNotify *msg;
 
-		// Correct type?
-		if (node->type & type)
+		if (!(DOPUS_ATOMIC_LOAD(node->type) & type))
+			continue;
+		if (!(msg = new_notify_msg(node, type, data, flags, name, fib)))
+			continue;
+
+		if (wait)
 		{
-			short size;
-
-			// Calculate size
-			size = sizeof(DOpusNotify);
-			if (name)
-				size += strlen(name);
-			if (fib)
-				size += sizeof(struct FileInfoBlock) + 1;
-
-			// Allocate message
-			if ((msg = AllocVec(size, MEMF_CLEAR)))
+			// Never wait for our own port.
+			if (node->port->mp_SigTask != this_task)
 			{
-				// Initialise message
-				msg->dn_Msg.mn_Node.ln_Type = NT_DOPUS_NOTIFY;
-				msg->dn_Msg.mn_Length = size;
-				msg->dn_Type = type;
-				msg->dn_Data = data;
-				msg->dn_Flags = flags;
-				msg->dn_UserData = node->userdata;
-				if (name)
-					strcpy(msg->dn_Name, name);
-
-				// Got FileInfoBlock?
-				if (fib)
-				{
-					char *ptr;
-
-					// Get pointer to end of name
-					ptr = msg->dn_Name + strlen(msg->dn_Name) + 1;
-					if (((IPTR)ptr) & 1)
-						++ptr;
-
-					// Set pointer and copy it
-					msg->dn_Fib = (struct FileInfoBlock *)ptr;
-					CopyMem((char *)fib, ptr, sizeof(struct FileInfoBlock));
-				}
-
-				// Wait for reply?
-				if (wait)
-				{
-					// Prevent deadlocks
-					if (node->port->mp_SigTask != this_task)
-					{
-						// Set reply port address
-						msg->dn_Msg.mn_ReplyPort = reply_port;
-
-						// Increment count
-						++count;
-					}
-				}
-
-				// Acknowledged message?
-				else if (ack_port && ack_count)
-				{
-					msg->dn_Msg.mn_ReplyPort = ack_port;
-					DOPUS_ATOMIC_ADD(*ack_count, 1);
-#ifdef DOPUS_AXRT
-					DOPUS_ATOMIC_ADD(((struct LibData *)libbase->ml_UserData)->app_acks_out, 1);
-#endif
-				}
-
-				// Send message
-				DOPUS_PUTMSG(node->port, (struct Message *)msg);
+				msg->dn_Msg.mn_ReplyPort = reply_port;
+				++count;
 			}
 		}
+		else if (ack_port && ack_count)
+		{
+			msg->dn_Msg.mn_ReplyPort = ack_port;
+			DOPUS_ATOMIC_ADD(*ack_count, 1);
+#ifdef DOPUS_AXRT
+			DOPUS_ATOMIC_ADD(((struct LibData *)libbase->ml_UserData)->app_acks_out, 1);
+#endif
+		}
+		DOPUS_PUTMSG(node->port, (struct Message *)msg);
 	}
 
 	// Unlock notify list
@@ -275,5 +285,5 @@ void LIBFUNC L_SetNotifyRequest(REG(a0, NotifyNode *node),
 		return;
 
 	// Set new flag values
-	node->type = (node->type & ~mask) | new_flags;
+	DOPUS_ATOMIC_MERGE(node->type, mask | new_flags, new_flags);
 }

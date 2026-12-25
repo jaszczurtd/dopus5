@@ -865,6 +865,8 @@ LIBPROTO(L_IPC_ProcStartup,
 		 REG(a0, IPTR *data),
 		 REG(a1, ULONG (*ASM code)(REG(a0, IPCData *), REG(a1, APTR))));
 
+IPCData *ipc_proc_startup(IPTR *data, ULONG (*ASM code)(REG(a0, IPCData *), REG(a1, APTR)), struct MsgPort **wb_reply);
+
 LIBPROTO(L_IPC_Quit, void, REG(a0, IPCData *ipc), REG(d0, ULONG quit_flags), REG(d1, BOOL wait));
 
 LIBPROTO(L_IPC_Hello, void, REG(a0, IPCData *ipc), REG(a1, IPCData *owner));

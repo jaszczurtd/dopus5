@@ -70,7 +70,12 @@ failing GUI step leaves a screenshot in `logs/shots`.
   notifications, datatypes, icons with ARGB images saved and read back, the
   clipboard, `RAM:`, `ChangeWindowBox()`, the modules of the run directory,
   the start watchdog, UTF-8 text with bytes outside it (`utf8text.c`),
-  comparisons and AmigaDOS patterns without case (`utf8compare.c`) and more.
+  comparisons and AmigaDOS patterns without case (`utf8compare.c`),
+  dopus5.library after a failed open or launcher setup (`libopen.c`),
+  undelivered IPC commands and replies of zero (`ipc.c`), removal of one
+  of two subscriptions while a sender waits (`notify.c`), copies of path
+  lists (`pathlist.c`), inaccessible and missing directories (`cleanup.c`)
+  and extraction after an interrupted archive read (`xadreader.c`).
   `run-tests.sh` builds every `.c` file there as a probe; shared code lives
   in `probe.h`. It runs `keyboard.c` itself: with the `pl` layout of X,
   keys typed into a string gadget must give `aąĄ`, and the title of its
@@ -89,14 +94,17 @@ failing GUI step leaves a screenshot in `logs/shots`.
   (`icon-info-host.c`), the scroll bar skin (`scrollbar-theme.c`),
   thumbnails (`thumbnail-queue.c`, `thumbnail-content.c`), selection previews
   (`preview-host.c` checks frames, seeking, pausing, cancellation, text,
-  permissions, special entries, folder counts and recursive sizes.
+  permissions, special entries, folder counts, recursive sizes and contents
+  handed over without a name.
   `preview-remote.c` simulates a slow folder scan and the **Never** policy
   on a share), Today and
   Yesterday in the date column (`date-host.c`), the order of names in the
   language of the session (`collate-host.c`), Select by size and kind
   (`select-host.c`), the places of GTK bookmarks, GVfs and Recent
   (`places-desktop-host.c`), the places on network shares and automount
-  points that DOpus does not look into (`places-host.c`), the Trash, the
+  points that DOpus does not look into (`places-host.c`), the text of a
+  simple requester, with whole-IPTR numbers and room for its arguments
+  (`simplerequest-host.c`), the Trash, the
   free space it keeps, the age of the files it keeps, the trashes that hold
   items, the trashes of network shares, which only the thread looks into,
   Empty Trash and Delete in the Trash view, the count of finished changes
@@ -122,7 +130,8 @@ failing GUI step leaves a screenshot in `logs/shots`.
   suppressions for the runtime, each with its reason, and
   `tests/memcheck-report.py` separates errors in DOpus code from errors in
   the runtime. The part passes when Valgrind counts no errors, definite leaks
-  included.
+  included. Running `--only memcheck` builds the same clipboard, drag and
+  drop, and pixel counting tools as a full run.
 - **fonts**: `tests/linuxfonts-test.py` checks `linuxfonts.py` with stand-ins
   for gsettings, fontconfig and xrdb; then DOpus starts through `run-dopus`
   with fixed fonts, and `probes/fonts.c` and screenshots check what the
@@ -142,7 +151,7 @@ and add the test that precedes the one you check.
 | `scrollbars` | scroll bars of a GTK theme in the lister borders (starts through `run-dopus`) |
 | `update` | the check for a new version against a fake GitHub: the request, one bubble per release closed after 30 s, a click opening the release page, the ETag and 304 after a restart, an hour between checks, the Environment option (starts DOpus itself) |
 | `priority` | DOpus, its threads and helpers in a scope of the user's systemd with the highest CPU weight, from a shared cgroup and from a scope of its own; a program of the user in a scope of its own (starts through `run-dopus`; skipped without the user's systemd) |
-| `scenario` | a second lister, copy with dates, delete (also of names with `:`), makedir, tar and LHA extraction, archives with a password, the type-ahead field |
+| `scenario` | a second lister, copy with dates, delete (also of names with `:`), makedir, tar and LHA extraction with dates and permissions, comments longer than a file can have, Skip and Skip All, Replace All over a read-only file, conflicting file and folder names, preservation of existing files after a cancelled ZIP password prompt or an encrypted 7z error, the type-ahead field |
 | `replace` | the replace requester and its keys, Keep Both, Replace If Newer, Pause and Resume in the progress window |
 | `dialog` | requesters as GTK dialogs over their lister |
 | `rename` | renaming with and without the `.info` file |
@@ -156,12 +165,12 @@ and add the test that precedes the one you check.
 | `themeicons` | icon theme images on the desktop for objects without an icon |
 | `media` | a medium mounted under `/mnt`: hidden from the Environment, its Information and GTK icon editor with the image of the desktop, its menu and Eject (needs user and mount namespaces) |
 | `label` | a new name for a medium under `/media/<user>/` through UDisks2, Volume to read for a disk under `/mnt` (needs user and mount namespaces) |
-| `preview` | stable panel geometry, empty and unsupported previews, folder icons and details, X11 DAMAGE checks for redraws of changed folder values only, mixed selections with images and named pipes, resizing and resetting the last column, MP4 playback, pause, seek, a file menu during writes, scrolling, divider, narrow mode, live Environment changes, and Move of a folder Preview is still counting (no requester) |
+| `preview` | stable panel geometry, empty and unsupported previews, folder icons and details, X11 DAMAGE checks for redraws of changed folder values only, mixed selections with images and named pipes, resizing and resetting the last column, MP4 playback, pause, seek, a file menu during writes, scrolling, divider, narrow mode, live Environment changes, Move of a folder Preview is still counting (no requester), and the entries of an LHA and a 7z archive: an image, a movie, a folder with the counts it has on the disk, an encrypted entry without a password prompt, and a file system that blocks archive previews |
 | `images` | PNG and JPEG in the toolbar, in Show and as icons, ILBM decoding (`dialog-ilbm.c`), actual size, zoom, fit and fullscreen in Show |
-| `gone` | directory removal, redundant reads, menu access during continuous writes and the final file size |
+| `gone` | directory removal, redundant reads, unnecessary redraws of the status row and collapsed preview button, menu access during continuous writes and the final file size |
 | `execute` | Execute Command, the Terminal button, the `Linux` command, NewShell |
 | `eliza` | the Eliza console |
-| `menus` | file menus after selection and slight pointer movement, clock, Dual Lister, Print and Format |
+| `menus` | file menus after selection and slight pointer movement, clock, Dual Lister, Print and Format, the directory of a lister in the terminal and in VSCode from its background menu |
 | `resize` | the size gadget and the size in the title |
 | `wrap` | long names broken into rows |
 | `longnames` | Linux names beyond 107 characters; UTF-8 names with the `pl` layout: AltGr+a in an in-place edit and in the path field, sorting without case, Copy Path to a clipboard without `STRING`. An X server that ignores the layout skips the AltGr steps |
@@ -169,7 +178,7 @@ and add the test that precedes the one you check.
 | `hidden` | hidden files and their opacity, Ctrl+H and `Set HIDDEN` |
 | `select` | Select by size and kind, Today, Yesterday and Tomorrow in the date column, Back and Forward of a lister |
 | `checksum` | the Checksums window: the sums, Compare and Copy |
-| `trash` | Delete into the Trash, its `.trashinfo`, `RAM Disk:` and the option for permanent deletes, the Trash in the device list, the Trash icon on the desktop (empty and full image, open, drop, Empty Trash), the Trash view (a list of names, View As Icon kept for the next view, sections per disk sorted on their own, Select All, Restore Selected Items with Keep Both, Delete of the selected items after a question while another lister is the source, and of that lister's file once it is active, the Empty Trash button, an open view emptied by Empty Trash of the desktop and showing a restored item deleted again in another lister, with its selected item still selected) and the age limit of the Environment. The steps with two sections need a Trash of the user at the top of another mount, made by the administrator (such as `/.Trash-<uid>` with mode 0700), and are skipped without it |
+| `trash` | Delete into the Trash, its `.trashinfo`, `RAM Disk:` and the option for permanent deletes, the Trash in the device list, the Trash icon on the desktop (empty and full image, open, drop, Empty Trash), the Trash view (a list of names, View As Icon kept for the next view, sections per disk sorted on their own, Select All, Restore Selected Items with Keep Both, Delete of the selected items after a question while another lister is the source, and of that lister's file once it is active, Delete with the name of a file while an item is selected there, the Empty Trash button, an open view emptied by Empty Trash of the desktop and showing a restored item deleted again in another lister, with its selected item still selected) and the age limit of the Environment. The steps with two sections need a Trash of the user at the top of another mount, made by the administrator (such as `/.Trash-<uid>` with mode 0700), and are skipped without it |
 | `remote` | directories, files and commands from `run-dopus` and `gio launch`, Open directories of other programs, FileManager1 |
 | `sort` | directories kept A to Z while the files sort by date, also after a reread, a new entry and in the List Format editor |
 | `colours` | colours of files: set and cleared on one and several files, after a reread, a restart, Rename, Move and Delete, in a second lister and from the pop-up menu |

@@ -89,6 +89,9 @@ int main(int argc, char **argv)
 	examine(file, fib);
 	snprintf(detail, sizeof(detail), "set %08lx got %08lx", (unsigned long)prot, (unsigned long)fib->fib_Protection);
 	result("Examine protection", fib->fib_Protection == prot, detail);
+	prot = FIBF_WRITE | FIBF_EXECUTE | FIBF_DELETE;
+	result("protect read-only file", SetProtection((CONST_STRPTR)file, prot), NULL);
+	result("read-only with delete protection", examine(file, fib) && fib->fib_Protection == prot, NULL);
 	SetProtection((CONST_STRPTR)file, 0);
 	examine(file, fib);
 	snprintf(detail, sizeof(detail), "got %08lx", (unsigned long)fib->fib_Protection);

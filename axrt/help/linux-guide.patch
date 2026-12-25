@@ -9,12 +9,14 @@
 +
 
  This help system has been designed to allow you to quickly skip to items or
-@@ -74,126 +78,14 @@
+@@ -74,137 +78,14 @@
  Installation
 
 -Unpack the Directory Opus 5 archive anywhere, for example to RAM:, and
 -double-click the "Install DOpus5" icon.
--
++Start Linux Opus with run-dopus from the run directory, a terminal,
++or the desktop menu or autostart.
+
 -New installation:
 -  Choose the drawer to install into.  The installer creates a drawer
 -  called DOpus5 there and copies Directory Opus 5 into it.
@@ -131,11 +133,20 @@
 -  other programs that look for DOpus5:.  Running the installer again
 -  replaces the block; answering No to the assign empties a block written
 -  earlier.
-+Start Linux Opus with run-dopus from the run directory, a terminal,
-+or the desktop menu or autostart.
-
+-
 -The AmigaOS 3 archive for 68020 and newer processors does not install on
 -a 68000 or 68010; use the os3-68000 archive there.
+-
+-System libraries:
+-  Directory Opus needs these libraries from the system: asl, commodities,
+-  datatypes, diskfont, gadtools, graphics, icon, intuition, layers,
+-  locale, rexxsyslib, utility and workbench.  When one of them is missing
+-  from LIBS:, Opus loads it from the Libs drawer in its own directory
+-  (DOpus5:Libs), so a copy placed there lets Opus start on a system that
+-  lacks it, such as a boot disk.  It does not replace an older version
+-  found in LIBS: or already in memory.  If a library is still missing or
+-  too old, or dopus5.library is missing or too old, Opus shows a
+-  requester that names it.
 +The launcher shares the default Environment across builds. It saves the
 +Environment and its layout in dopus5/Environment/default under
 +XDG_CONFIG_HOME, or under ~/.config when XDG_CONFIG_HOME is unset. Back
@@ -145,7 +156,7 @@
 +The RAM Disk lives in /dev/shm until the computer restarts.
 
  @endnode
-@@ -491,4 +383,7 @@
+@@ -502,4 +383,7 @@
  CLI
 
 +On Linux the command line is the terminal of the desktop, in the directory
@@ -153,7 +164,7 @@
 +
  The CLI command opens a new internal Opus 5 Command Line Interface.
 
-@@ -674,4 +569,9 @@
+@@ -685,4 +569,9 @@
  DeviceList            NEW/S, FULL/S, BRIEF/S
 
 +On Linux the device list shows what a file manager of the desktop shows:
@@ -163,7 +174,7 @@
 +
  This command displays a list of all devices, volumes and assigned
  directories present in the system in the current @{" SRCE " link "Source"} lister.  You may
-@@ -696,6 +596,7 @@
+@@ -707,6 +596,7 @@
  Diskcopy
 
 -This command will bring up the Opus @{" Diskcopy Requester " link "Diskcopy Requester"} allowing you to
@@ -173,7 +184,7 @@
 +program opens on its device. Without the program a requester says so.
 
  @endnode
-@@ -704,7 +605,7 @@
+@@ -715,7 +605,7 @@
  DiskInfo
 
 -DiskInfo displays some information about the disk the active directory
@@ -184,7 +195,7 @@
 +(for example ext4 or vfat) and the handler is the device of that mount.
 
  @endnode
-@@ -873,7 +774,8 @@
+@@ -884,7 +774,8 @@
  Format                DRIVE/F
 
 -This allows you to format a new disk.  Without arguments, the command will
@@ -196,7 +207,7 @@
 +Without the program a requester says so.
 
  @endnode
-@@ -1210,7 +1112,5 @@
+@@ -1221,7 +1112,5 @@
  Hide
 
 -This command iconifies Directory Opus and deallocates as much memory as
@@ -205,7 +216,7 @@
 +Not in Linux Opus: Linux has no Workbench to hide to.
 
  @endnode
-@@ -1516,12 +1416,8 @@
+@@ -1527,12 +1416,8 @@
  Print                 NAME/F, WAIT/S
 
 -The Print command prints the selected files from all the current @{" SRCE " link "Source"}
@@ -221,7 +232,7 @@
 -            5.8  106
  @endnode
 
-@@ -1529,11 +1425,6 @@
+@@ -1540,11 +1425,6 @@
  PrintDir
 
 -This command allows you to print the directory shown in the current @{" SRCE " link "Source"}
@@ -235,7 +246,7 @@
 +printing system of the desktop (lp).
 
  @endnode
-@@ -2014,7 +1905,6 @@
+@@ -2025,7 +1905,6 @@
  XADOpen is a command of xadopus.module and needs xadmaster.library.  It
  opens the selected archive or disk image in a new lister and shows its
 -contents like a directory.  The Archive, XAD filetype (7z, LZX, LhA, RAR,
@@ -245,15 +256,23 @@
 +command for View archive.
 
  In the archive lister:
-@@ -2030,6 +1920,5 @@
+@@ -2041,9 +1920,11 @@
      changed, so Move does the same as Copy.
+
+-Extracted files and drawers keep the date, protection bits and comment
+-stored in the archive.
++Extracted files and drawers keep the date, permissions and comment stored
++in the archive. The umask applies to the permissions, as with tar.
++
++Encrypted ZIP archives ask for the password.  Encrypted entries of 7z and
++RAR archives cannot be read.
 
 -Encrypted archives ask for the password.  To open archives in the lister
 -they are in instead of a new one, use @{" XADOpenInLister " link "XADOpenInLister"}.
-+Encrypted archives ask for the password.
++The preview of a lister shows the entries of the archive too.
 
  @endnode
-@@ -2047,9 +1936,12 @@
+@@ -2061,9 +1942,12 @@
  cannot be read, the lister stays as it was.
 
 -The default filetypes do not use XADOpenInLister.  To make double-clicking
@@ -265,13 +284,22 @@
 +double-click a 7z, LZX, LhA, RAR, ZIP, TAR or supported compressed file.
 +A compressed TAR such as .tar.gz shows the TAR directory tree. A
 +standalone compressed stream such as .gz shows one file to extract.
-+Encrypted entries read through libarchive are unavailable.
-+To use the same action
-+with a filetype from an older installation, set its Double-click command
-+to XADOpenInLister in the @{" Filetype Editor " link "File Type Editor"}.
++Encrypted entries of 7z and RAR archives cannot be read.
++
++To use the same action with a filetype from an older installation, set
++its Double-click command to XADOpenInLister in the @{" Filetype Editor " link "File Type Editor"}.
 
  @endnode
-@@ -2071,27 +1963,6 @@
+@@ -2077,6 +1961,6 @@
+ it when you drag an archive to another lister.
+
+-Extracted files and drawers keep the date, protection bits and comment
+-stored in the archive.
++Extracted files and drawers keep the date, permissions and comment stored
++in the archive. The umask applies to the permissions, as with tar.
+
+ For a disk archive, such as a DMS file, XADExtract asks whether to extract
+@@ -2088,27 +1972,6 @@
  Diskcopy Requester
 
 -The Diskcopy Requester allows you to oversee the copying of disks.  The
@@ -301,7 +329,7 @@
 +(gnome-disks), see @{" Diskcopy " link "Diskcopy"}.
 
  @endnode
-@@ -2144,70 +2015,7 @@
+@@ -2161,70 +2024,7 @@
  @node "Format Requester" "Format Requester"
  The Format Requester allows you to control the formatting of devices.  The
 -list on the left side of the requester contains the devices which you can
@@ -374,7 +402,7 @@
 +(gnome-disks), see @{" Format " link "Format"}.
 
  @endnode
-@@ -2216,69 +2024,6 @@
+@@ -2233,69 +2033,6 @@
  Print Requester
 
 -The Print Requester gives you full print formatting control for text files.
@@ -446,7 +474,7 @@
 +desktop (lp), see @{" Print " link "Print"}.
 
  @endnode
-@@ -2404,7 +2149,8 @@
+@@ -2421,7 +2158,8 @@
   Menu Opus - NewShell
 
 -NewShell opens a new AmigaDOS Shell window using the window position, size,
@@ -458,7 +486,7 @@
 +the directory of the source lister.
 
  @endnode
-@@ -2427,7 +2173,5 @@
+@@ -2444,7 +2182,5 @@
   Menu Opus - Hide
 
 -This command iconifies Directory Opus and deallocates as much memory as
@@ -467,7 +495,7 @@
 +Not in Linux Opus: Linux has no Workbench to hide to.
 
  @endnode
-@@ -2512,4 +2256,7 @@
+@@ -2529,4 +2265,7 @@
   Lister - Dual Lister
 
 +From the menu of the screen this item toggles the active lister, else the
@@ -475,7 +503,7 @@
 +
  This toggles Dual Lister mode for the active name-mode lister.  In Dual
  Lister mode, one lister window is split into two independent panels.  Each
-@@ -2856,5 +2603,6 @@
+@@ -2873,5 +2612,6 @@
   Icons - Format
 
 -This brings up the Opus @{" Format Requester " link "Format Requester"} and allows you to @{" Format " link "Format"} disks.
@@ -483,7 +511,7 @@
 +for the medium of the selected icon, see @{" Format " link "Format"}.
 
  @endnode
-@@ -2863,7 +2611,6 @@
+@@ -2880,7 +2620,6 @@
   Icons - Disk Information
 
 -Displays some information about the disk the active directory resides on,
@@ -493,7 +521,7 @@
 +system and the device of its mount, see @{" DiskInfo " link "DiskInfo"}.
 
  @endnode
-@@ -2872,20 +2619,7 @@
+@@ -2889,20 +2628,7 @@
   Icons - Eject
 
 -Ejects the medium from the selected disk icons.  The pop-up menu of a disk
@@ -517,7 +545,7 @@
 +the desktop once the medium is unmounted.
 
  @endnode
-@@ -3062,6 +2796,6 @@
+@@ -3079,6 +2805,6 @@
   Settings - Clock
 
 -This command toggles the display of a clock in the Opus main window title
@@ -526,7 +554,7 @@
 +screen of Linux Opus has no title bar); its close button turns the clock off.
 
  @endnode
-@@ -3070,6 +2804,7 @@
+@@ -3087,6 +2813,7 @@
   Settings - Create Icons
 
 -When Opus creates a new directory, this option toggles whether Opus will
@@ -536,7 +564,7 @@
 +theme of the desktop.
 
  @endnode
-@@ -3078,10 +2813,5 @@
+@@ -3095,10 +2822,5 @@
   Settings - Default PubScreen
 
 -This command toggles whether Opus' screen is set as the system Default
@@ -548,7 +576,7 @@
 +Not in Linux Opus: it has one screen.
 
  @endnode
-@@ -3680,29 +3410,5 @@
+@@ -3697,29 +3419,5 @@
   Hide method
 
 -This allows you to specify and control the method Opus will use to iconify
@@ -579,7 +607,7 @@
 +Not in Linux Opus: Linux has no Workbench to hide to.
 
  @endnode
-@@ -3950,4 +3656,9 @@
+@@ -3967,4 +3665,9 @@
   Lister Display
 
 +On Linux this page has two more options. Fonts of the Linux Desktop: the
@@ -589,14 +617,14 @@
 +
    Field Titles:
      With this turned on, name mode listers have a title at the top of each
-@@ -4775,5 +4486,5 @@
+@@ -4802,5 +4505,5 @@
 
  Here's a rundown of the various incarnations of Directory Opus v5, these
 -values are also of use when using the @{" dopus version " link "DOpus5:Help/DOpusM2_ARexxRexx.guide/dopus_version"} ARexx command to check
 +values are also of use when using the @{" dopus version " link "DOpus5:Help/DOpusM2_ARexx.guide/dopus_version"} ARexx command to check
  for script compatibility.
 
-@@ -4837,7 +4548,7 @@
+@@ -4864,7 +4567,7 @@
  Rather than give the references to the internal commands, ARexx commands or
  other items covered by the help guide, a link is provided that will load the
 -relevant section of this guide or of the DOpusM2_ARexxRexx.guide.
@@ -606,7 +634,7 @@
 +@{b}NOTE:@{ub} The DOpusM2_ARexx.guide must be in the DOpus5:Help directory.
 
        @{" A " link "A"} @{" B " link "B"} @{" C " link "C"} @{" D " link "D"} @{" E " link "E"} @{" F " link "F"} @{" G " link "G"} @{" H " link "H"} @{" I " link "I"} @{" J " link "J"} @{" K " link "K"} @{" L " link "L"}
-@@ -4863,11 +4574,11 @@
+@@ -4890,11 +4593,11 @@
  Archive Bit FTP                                                5.8 - 94
  ARexx                             5.5 - 205
 -  @{" Commands " link "DOpus5:Help/DOpusM2_ARexxRexx.guide/main"}

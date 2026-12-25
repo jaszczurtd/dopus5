@@ -810,10 +810,9 @@ void lister_show_title(Lister *lister, BOOL show)
 		return;
 
 #ifdef DOPUS_AXRT
-	// A collapsed preview shares the last few pixels of this header.
+	// Redrawing the column titles leaves the preview button untouched.
 	if (lister->preview_tab_left && lister->preview_tab_left <= right)
 		right = lister->preview_tab_left - 1;
-	DOPUS_ATOMIC_STORE(lister->preview_redraw, TRUE);
 #endif
 
 	// Cache rastport
@@ -1127,6 +1126,10 @@ void lister_title_highlight_sep(Lister *lister)
 // Clear title area
 void lister_clear_title(Lister *lister)
 {
+#ifdef DOPUS_AXRT
+	// EraseRect includes the button at the end of the header.
+	DOPUS_ATOMIC_STORE(lister->preview_redraw, TRUE);
+#endif
 	EraseRect(&lister->title_area.rast,
 			  lister->title_area.rect.MinX,
 			  lister->title_area.rect.MinY,

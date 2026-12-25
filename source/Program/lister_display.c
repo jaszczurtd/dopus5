@@ -42,6 +42,11 @@ void lister_init_display(Lister *lister)
 	if (lister_dual_init_display(lister))
 		return;
 
+#ifdef DOPUS_AXRT
+	// A new layout can move the preview or change it into a header button.
+	DOPUS_ATOMIC_STORE(lister->preview_redraw, TRUE);
+#endif
+
 	// Want a title?
 	if (environment->env->lister_options & LISTEROPTF_TITLES)
 	{

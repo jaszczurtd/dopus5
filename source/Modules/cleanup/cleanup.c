@@ -22,6 +22,7 @@ For more information on Directory Opus for Windows please see:
 */
 
 #include "cleanup.h"
+#include "cleanup_paths.h"
 #include <dopus/status_window.h>
 
 #include <Program/position.h>
@@ -59,15 +60,10 @@ int LIBFUNC L_Module_Entry(REG(a0, struct List *files),
 		{
 			ULONG id;
 			BOOL ok = 1;
-			char name[40], *ptr;
-			struct DosList *dos;
 			struct List list;
 
 			// Initialise list
 			NewList(&list);
-
-			// Lock dos list
-			dos = LockDosList(LDF_VOLUMES | LDF_DEVICES | LDF_READ);
 
 			// Read file
 			while ((id = IFFNextChunk(iff, 0)))
@@ -106,38 +102,19 @@ int LIBFUNC L_Module_Entry(REG(a0, struct List *files),
 				}
 
 				// Only check if a position or leftout
-				if (id == ID_POSI || id == ID_LOUT)
+				if ((id == ID_POSI || id == ID_LOUT) &&
+					cleanup_stale(entry->ln_Name, (id == ID_POSI) ? LDF_VOLUMES : LDF_DEVICES))
 				{
-					// Get device name
-					stccpy(name, entry->ln_Name, 39);
-					if ((ptr = strchr(name, ':')))
-						*ptr = 0;
-
-					// Find in dos list
-					if (FindDosEntry(dos, name, (id == ID_POSI) ? LDF_VOLUMES : LDF_DEVICES))
-					{
-						BPTR lock;
-
-						// Try to lock thing
-						if (!(lock = Lock(entry->ln_Name, ACCESS_READ)))
-						{
-							// Failed to find, free node
-							FreeMemH(entry);
-							entry = 0;
-							change = 1;
-						}
-						else
-							UnLock(lock);
-					}
+					// Failed to find, free node
+					FreeMemH(entry);
+					entry = 0;
+					change = 1;
 				}
 
 				// Add to list
 				if (entry)
 					AddTail(&list, entry);
 			}
-
-			// Unlock DOS list
-			UnLockDosList(LDF_VOLUMES | LDF_DEVICES | LDF_READ);
 
 			// Close file
 			IFFClose(iff);

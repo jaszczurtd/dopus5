@@ -20,9 +20,14 @@ typedef struct
 
 void previewhost_init(const char *helper);
 void previewhost_cleanup(void);
+/* Check the desktop and filesystem policy without opening the archive. */
+PreviewHost *previewhost_check(const char *path);
 
-/* One caller owns a handle. Only the workers access files and wait for processes. */
-PreviewHost *previewhost_open(const char *path, int width, int height, int play, long long start_ms, int folder);
+/* One caller owns a handle. Only the workers access files and wait for processes.
+   With file, a descriptor which stays with the caller, its contents are shown
+   and path only names them. */
+PreviewHost *
+previewhost_open(const char *path, int file, int width, int height, int play, long long start_ms, int folder);
 /* 1 for a new frame (ARGB valid until the next successful poll or close),
    0 if unchanged, -1 on failure. Metadata may arrive before the first image. */
 int previewhost_poll(PreviewHost *h, PreviewFrame *out);

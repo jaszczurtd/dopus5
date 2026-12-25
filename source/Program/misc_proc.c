@@ -960,6 +960,7 @@ IPC_EntryCode(misc_proc)
 			char *buf, *args;
 			char *req_buffer = 0;
 			short len, maxlen = 0, flags = 0;
+			IPTR text;
 
 			// Get requester data
 			req = (RexxRequester *)startup->data;
@@ -1010,13 +1011,15 @@ IPC_EntryCode(misc_proc)
 				if (!req->window)
 					flags |= SRF_SCREEN_PARENT;
 
-				// Show requester
+				// Show requester; the text goes as an argument, so that a % in
+				// it reads nothing
+				text = (IPTR)buf;
 				len = SimpleRequest((req->window) ? req->window : (struct Window *)GUI->screen_pointer,
 									dopus_name,
 									args,
-									buf,
+									(char *)"%s",
 									req_buffer,
-									0,
+									&text,
 									maxlen,
 									flags);
 
@@ -1310,10 +1313,10 @@ IPC_EntryCode(misc_proc)
 		// Or change command
 		else if (change)
 			send_main_reset_cmd(change, 0, changedata);
-	}
 
-	// Free startup data
-	FreeVec(startup);
+		// Free startup data; after a failed startup misc_startup() frees it
+		FreeVec(startup);
+	}
 
 	// Exit
 	IPC_Free(ipc);

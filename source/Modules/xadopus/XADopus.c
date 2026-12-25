@@ -18,6 +18,14 @@
 */
 
 #include "XADopus.h"
+#ifdef DOPUS_AXRT
+	#include "XADopus_linux.h"
+	#include <dopus/linux_names.h>
+	#include <sys/stat.h>
+	#define HANDLER_KEYS "quotes preview"
+#else
+	#define HANDLER_KEYS "quotes"
+#endif
 
 char *viewcmds = "Read Play Show HexRead AnsiRead IconInfo";
 
@@ -35,10 +43,6 @@ static void xad_init_progress_hook(struct Hook *hook, struct xoData *data)
 #endif
 	hook->h_Data = data;
 }
-
-#ifdef DOPUS_AXRT
-xadERROR xad_linux_open(struct xadArchiveInfo *, const char *);
-#endif
 
 static xadERROR xad_open_file_archive(struct xadArchiveInfo *info, char *path)
 {
@@ -296,6 +300,15 @@ static BOOL XADFileInfoSkipListerEntry(struct xadFileInfo *xfi)
 				  !name || !*name || !strcmp(name, ".") || XADFileInfoLeavesDestination(name));
 }
 
+// The comment of an entry, cut to what a file can have: archives hold longer
+// ones. SetComment() refuses those, a FileInfoBlock has no room for them
+static void XADCopyComment(char *dest, const struct xadFileInfo *xfi)
+{
+	*dest = 0;
+	if (xfi->xfi_Comment)
+		strncat(dest, xfi->xfi_Comment, sizeof(((struct FileInfoBlock *)0)->fib_Comment) - 1);
+}
+
 static void UpdateTreeFromXADFileInfo(struct Tree *tree,
 									  struct xadFileInfo *xfi,
 									  char *name,
@@ -303,10 +316,7 @@ static void UpdateTreeFromXADFileInfo(struct Tree *tree,
 {
 	if (name)
 		strcpy(tree->fib.fib_FileName, name);
-	if (xfi->xfi_Comment)
-		strcpy(tree->fib.fib_Comment, xfi->xfi_Comment);
-	else
-		*tree->fib.fib_Comment = 0;
+	XADCopyComment(tree->fib.fib_Comment, xfi);
 	xadConvertDates(
 		XAD_DATEXADDATE, (IPTR)&xfi->xfi_Date, XAD_GETDATEDATESTAMP, (IPTR)&tree->fib.fib_Date, TAG_DONE);
 	tree->fib.fib_Protection = xfi->xfi_Protection;
@@ -319,6 +329,86 @@ static void UpdateTreeFromXADFileInfo(struct Tree *tree,
 	tree->fib.fib_EntryType = 0;
 #endif
 	tree->xfi = xfi;
+}
+
+// xadFileUnArc() writes only the data. Set the protection last: Linux keeps
+// the comment in an extended attribute, which a read-only file does not take.
+static void XADSetFileAttributes(char *name, struct xadFileInfo *xfi)
+{
+	struct DateStamp ds;
+	char comment[sizeof(((struct FileInfoBlock *)0)->fib_Comment)];
+#ifdef DOPUS_AXRT
+	ULONG prot = xad_linux_protection(xfi, XADFileInfoIsDirectory(xfi));
+#else
+	ULONG prot = xfi->xfi_Protection & ~FIBF_ARCHIVE;
+#endif
+
+	XADCopyComment(comment, xfi);
+	if (*comment)
+		SetComment(name, comment);
+	if (!(xfi->xfi_Flags & XADFIF_NODATE) &&
+		!xadConvertDates(XAD_DATEXADDATE, (IPTR)&xfi->xfi_Date, XAD_GETDATEDATESTAMP, (IPTR)&ds, TAG_DONE))
+		SetFileDate(name, &ds);
+	SetProtection(name, prot);
+}
+
+struct XADDrawer
+{
+	struct XADDrawer *next;
+	struct xadFileInfo *xfi;
+	char name[1];
+};
+
+static BOOL XADIsDrawer(char *name)
+{
+	D_S(struct FileInfoBlock, fib);
+	BPTR lock = Lock(name, ACCESS_READ);
+	BOOL drawer = lock && Examine(lock, fib) && fib->fib_DirEntryType > 0;
+	if (lock)
+		UnLock(lock);
+	return drawer;
+}
+
+static BOOL XADCreateDrawer(struct xoData *data, char *name, struct xadFileInfo *xfi)
+{
+	struct XADDrawer *drawer;
+	BPTR dir;
+	size_t len = strlen(name);
+
+	if (len && name[len - 1] == '/')
+		name[--len] = 0;
+	if (!(dir = CreateDir(name)))
+	{
+		if (XADIsDrawer(name))
+			return TRUE;
+		ErrorReq(data, xadGetErrorText(XADERR_MAKEDIR));
+		return FALSE;
+	}
+	UnLock(dir);
+	if (!(drawer = AllocVec(sizeof(*drawer) + len, 0)))
+	{
+		ErrorReq(data, xadGetErrorText(XADERR_NOMEMORY));
+		return FALSE;
+	}
+	drawer->xfi = xfi;
+	strcpy(drawer->name, name);
+	drawer->next = data->drawers;
+	data->drawers = drawer;
+	return TRUE;
+}
+
+// Only drawers created by this operation get attributes. Reverse creation
+// order keeps a child's date change from disturbing its parent's date.
+static void XADFinishDrawers(struct xoData *data)
+{
+	struct XADDrawer *drawer;
+	while ((drawer = data->drawers))
+	{
+		data->drawers = drawer->next;
+		if (XADIsDrawer(drawer->name))
+			XADSetFileAttributes(drawer->name, drawer->xfi);
+		FreeVec(drawer);
+	}
 }
 
 void BuildTree(struct xoData *data)
@@ -461,14 +551,37 @@ BOOL AllocPort(struct xoData *data)
 	return (FALSE);
 }
 
+// The messages of the lister. On Linux its Preview also asks for entries of
+// the archive, which WaitMessage() unpacks while no other message is there
+static struct RexxMsg *NextMessage(struct xoData *data)
+{
+#ifdef DOPUS_AXRT
+	return (struct RexxMsg *)xad_next_message(data);
+#else
+	return (struct RexxMsg *)GetMsg(data->mp);
+#endif
+}
+
+static void WaitMessage(struct xoData *data)
+{
+#ifdef DOPUS_AXRT
+	xad_wait_message(data);
+#else
+	Wait(1L << data->mp->mp_SigBit);
+#endif
+}
+
 void FreePort(struct xoData *data)
 {
-	struct Message *msg;
+	struct RexxMsg *msg;
 
 	RemPort(data->mp);
 
-	while ((msg = GetMsg(data->mp)))
-		ReplyMsg(msg);
+	while ((msg = NextMessage(data)))
+		ReplyMsg((struct Message *)msg);
+#ifdef DOPUS_AXRT
+	xad_end_previews(data);
+#endif
 
 	DeleteMsgPort(data->mp);
 }
@@ -740,22 +853,314 @@ ULONG countchar(char *buf)
 	return (c);
 }
 
+static xadERROR XADWriteFile(struct xoData *data, struct Hook *hook, char *name, struct xadFileInfo *xfi)
+{
+	struct TagItem tags[] = {{XAD_ENTRYNUMBER, xfi->xfi_EntryNumber},
+							 {XAD_OUTFILENAME, (IPTR)name},
+							 {XAD_MAKEDIRECTORY, TRUE},
+							 {XAD_PROGRESSHOOK, (IPTR)hook},
+							 {XAD_OVERWRITE, FALSE},
+							 {TAG_IGNORE, (IPTR)data->password},
+							 {TAG_DONE, 0}};
+	xadERROR err;
+
+	do
+	{
+		tags[5].ti_Tag = *data->password ? XAD_PASSWORD : TAG_IGNORE;
+#if !defined(__AROS__) && !defined(__MORPHOS__)
+		if (data->ArcMode == XADCF_DISKARCHIVER)
+			err = xadDiskFileUnArcA(data->ArcInf, tags);
+		else
+#endif
+			err = xadFileUnArcA(data->ArcInf, tags);
+		if (CheckProgressAbort(data->ptr))
+			return XADERR_BREAK;
+		if (err != XADERR_PASSWORD)
+			return err;
+	} while (PasswordReq(data));
+	return XADERR_BREAK;
+}
+
+struct XADReplacement
+{
+	char output[XAD_BUFFER_SIZE], backup[XAD_BUFFER_SIZE];
+	size_t drawer_length;
+#ifdef DOPUS_AXRT
+	struct stat before;
+	BOOL root;
+#endif
+};
+
+// The private drawer reserves both names on the destination volume. Never
+// reuse a drawer left by another run, even if it looks empty.
+static BOOL XADReserveDrawer(struct XADReplacement *files, char *name)
+{
+	unsigned int i;
+	BPTR dir;
+	size_t prefix = (const char *)FilePart(name) - name;
+
+	memcpy(files->output, name, prefix);
+	for (i = 0; i < 16; ++i)
+	{
+		sprintf(files->output + prefix, ".xad%lx-%u", (unsigned long)(IPTR)FindTask(NULL), i);
+		if ((dir = CreateDir(files->output)))
+		{
+			UnLock(dir);
+			files->drawer_length = strlen(files->output);
+			strcpy(files->output + files->drawer_length, "/new");
+			return TRUE;
+		}
+		if (IoErr() != ERROR_OBJECT_EXISTS)
+			break;
+	}
+	return FALSE;
+}
+
+static BOOL XADUnchanged(char *name, struct FileInfoBlock *before)
+{
+	D_S(struct FileInfoBlock, now);
+	BPTR lock = Lock(name, ACCESS_READ);
+	BOOL same = lock && Examine(lock, now) && now->fib_DirEntryType < 0 && now->fib_DiskKey == before->fib_DiskKey &&
+				now->fib_Size == before->fib_Size && now->fib_Protection == before->fib_Protection &&
+				!CompareDates(&now->fib_Date, &before->fib_Date) && !strcmp(now->fib_Comment, before->fib_Comment);
+	if (lock)
+		UnLock(lock);
+	return same;
+}
+
+// AmigaDOS Rename cannot replace a file. Keep the original until the new
+// file has its final name, and retain the backup if rollback itself fails.
+static BOOL XADInstallFile(struct xoData *data, struct XADReplacement *files, char *name, ULONG prot)
+{
+	ULONG writable = prot & ~(FIBF_DELETE | FIBF_WRITE);
+	BOOL changed = FALSE;
+
+	memcpy(files->backup, files->output, files->drawer_length);
+	strcpy(files->backup + files->drawer_length, "/old");
+	if (!Rename(name, files->backup))
+	{
+		LONG error = IoErr();
+		if ((error != ERROR_DELETE_PROTECTED && error != ERROR_WRITE_PROTECTED) || writable == prot ||
+			!SetProtection(name, writable))
+			return FALSE;
+		changed = TRUE;
+		if (!Rename(name, files->backup))
+		{
+			SetProtection(name, prot);
+			return FALSE;
+		}
+	}
+	if (!Rename(files->output, name))
+	{
+		if (!Rename(files->backup, name))
+		{
+			if (changed)
+				SetProtection(files->backup, prot);
+			ErrorReq(data, files->backup);
+		}
+		else if (changed)
+			SetProtection(name, prot);
+		return FALSE;
+	}
+	if (!DeleteFile(files->backup) && !(SetProtection(files->backup, writable) && DeleteFile(files->backup)))
+	{
+		SetProtection(files->backup, prot);
+		ErrorReq(data, files->backup);
+	}
+	return TRUE;
+}
+
+static BOOL XADCommitReplacement(struct xoData *data,
+								 struct XADReplacement *files,
+								 char *name,
+								 struct FileInfoBlock *before)
+{
+#ifdef DOPUS_AXRT
+	// AxRT's directory handler gives every file a disk key of zero. Compare
+	// the inode and the full change time across the requester and unpacking.
+	if (files->root)
+	{
+		struct stat now;
+		if (lstat(files->backup, &now) || now.st_dev != files->before.st_dev || now.st_ino != files->before.st_ino ||
+			now.st_ctim.tv_sec != files->before.st_ctim.tv_sec || now.st_ctim.tv_nsec != files->before.st_ctim.tv_nsec)
+			return FALSE;
+		strcpy(data->buf, files->output);
+		return linux_host_of_root(data->buf) && !rename(data->buf, files->backup);
+	}
+#endif
+	return XADUnchanged(name, before) && XADInstallFile(data, files, name, before->fib_Protection);
+}
+
+static xadERROR XADReplaceFile(struct xoData *data,
+							   struct Hook *hook,
+							   char *name,
+							   struct xadFileInfo *xfi,
+							   struct FileInfoBlock *before)
+{
+	struct XADReplacement *files;
+	xadERROR err;
+
+	if (!(files = AllocVec(sizeof(*files), 0)))
+	{
+		ErrorReq(data, xadGetErrorText(XADERR_NOMEMORY));
+		return XADERR_BREAK;
+	}
+
+#ifdef DOPUS_AXRT
+	strcpy(files->backup, name);
+	files->root = linux_host_of_root(files->backup);
+	if (files->root && (lstat(files->backup, &files->before) || !S_ISREG(files->before.st_mode)))
+	{
+		ErrorReq(data, xadGetErrorText(XADERR_OPENFILE));
+		FreeVec(files);
+		return XADERR_BREAK;
+	}
+#endif
+
+	err = XADAskReplace(data, name);
+	if (!err && XADReserveDrawer(files, name))
+	{
+		err = XADWriteFile(data, hook, files->output, xfi);
+		if (!err && !XADCommitReplacement(data, files, name, before))
+		{
+			ErrorReq(data, xadGetErrorText(XADERR_OUTPUT));
+			err = XADERR_BREAK;
+		}
+		if (err)
+			DeleteFile(files->output);
+		files->output[files->drawer_length] = 0;
+		DeleteFile(files->output);
+	}
+	else if (!err)
+	{
+		ErrorReq(data, xadGetErrorText(XADERR_MAKEDIR));
+		err = XADERR_BREAK;
+	}
+	FreeVec(files);
+	return err;
+}
+
+// FALSE stops this extraction. XAD reports its own I/O errors through the
+// progress hook, and Skip applies to this entry only.
+static BOOL XADExtractEntry(struct xoData *data, struct Hook *hook, char *name, struct xadFileInfo *xfi)
+{
+	D_S(struct FileInfoBlock, fib);
+	BPTR lock;
+	BOOL file;
+	xadERROR err;
+
+	if (XADFileInfoIsDirectory(xfi))
+		return XADCreateDrawer(data, name, xfi);
+
+	if ((lock = Lock(name, ACCESS_READ)))
+	{
+		file = Examine(lock, fib) && fib->fib_DirEntryType < 0;
+		UnLock(lock);
+		if (!file)
+		{
+			ErrorReq(data, xadGetErrorText(XADERR_FILEDIR));
+			return FALSE;
+		}
+		err = XADReplaceFile(data, hook, name, xfi, fib);
+	}
+	else
+	{
+		LONG error = IoErr();
+		if (error != ERROR_OBJECT_NOT_FOUND && error != ERROR_DIR_NOT_FOUND)
+		{
+			ErrorReq(data, xadGetErrorText(XADERR_OPENFILE));
+			return FALSE;
+		}
+		err = XADWriteFile(data, hook, name, xfi);
+	}
+	if (!err)
+		XADSetFileAttributes(name, xfi);
+	return err != XADERR_BREAK;
+}
+
+static BOOL XADCopyDrawer(struct xoData *data, struct Hook *hook, char *prefix, char *dest, char *path)
+{
+	struct xadFileInfo *xfi;
+	size_t len = strlen(prefix);
+	BOOL ok = TRUE;
+
+	for (xfi = data->ArcInf->xai_FileInfo; xfi && ok; xfi = xfi->xfi_Next)
+	{
+		char *rest = XADFileInfoName(xfi);
+		if (XADFileInfoSkipListerEntry(xfi) || strncmp(prefix, rest, len))
+			continue;
+		rest += len;
+		if (*rest == '/')
+			rest++;
+		else if (*rest || !XADFileInfoIsDirectory(xfi))
+			continue;
+
+		strcpy(path, dest);
+		if (*rest && !AddPart(path, rest, 1024))
+		{
+			ErrorReq(data, xadGetErrorText(XADERR_SHORTBUFFER));
+			ok = FALSE;
+			break;
+		}
+		SetProgressWindowTags(data->ptr, PW_Info, (IPTR)rest, PW_FileDone, 0, PW_FileSize, xfi->xfi_Size, TAG_DONE);
+		ok = XADExtractEntry(data, hook, path, xfi);
+	}
+	XADFinishDrawers(data);
+	return ok;
+}
+
+struct XADCopyPaths
+{
+	char dest[1024], path[1024], drawer[1024];
+};
+
+static LONG XADCopyAs(struct xoData *data, struct XADCopyPaths *paths, char *name)
+{
+	snprintf(paths->path, sizeof(paths->path), DOpusGetString(locale, MSG_RENAME_FORM), name);
+	strcpy(paths->drawer, name);
+	return AsyncRequestTags(data->ipc,
+							REQTYPE_SIMPLE,
+							NULL,
+							NULL,
+							NULL,
+							AR_Window,
+							(IPTR)data->listw,
+							AR_Message,
+							(IPTR)paths->path,
+							AR_Buffer,
+							(IPTR)paths->drawer,
+							AR_BufLen,
+							200,
+							AR_Button,
+							(IPTR)DOpusGetString(locale, MSG_RENAME),
+							AR_Button,
+							(IPTR)DOpusGetString(locale, MSG_SKIP),
+							AR_Button,
+							(IPTR)DOpusGetString(locale, MSG_ABORT),
+							AR_Flags,
+							SRF_PATH_FILTER,
+							TAG_END);
+}
+
 void _copy(struct xoData *data, char *name, char *Dest, BOOL CopyAs)
 {
-	struct Tree *tmp = data->cur->Child;
-	struct xadFileInfo *xfi;
-	char *FileName, *TreeName, *Drawer;
+	struct Tree *tmp;
+	struct XADCopyPaths *paths;
 	struct Hook prhk;
 	LONG count = 0, total;
-	BOOL over = FALSE, skip;
-	BPTR dir;
+	BOOL over = FALSE;
 	DOpusCallbackInfo *infoptr = &data->hook;
-	xadERROR err;
-	BOOL retry;
 
-	FileName = AllocVec(1024, 0);
-	TreeName = AllocVec(1024, 0);
-	Drawer = AllocVec(1024, 0);
+	if (strlen(Dest) >= sizeof(paths->dest))
+	{
+		ErrorReq(data, xadGetErrorText(XADERR_SHORTBUFFER));
+		return;
+	}
+	if (!(paths = AllocVec(sizeof(*paths), 0)))
+	{
+		ErrorReq(data, xadGetErrorText(XADERR_NOMEMORY));
+		return;
+	}
 
 	xad_init_progress_hook(&prhk, data);
 
@@ -775,226 +1180,51 @@ void _copy(struct xoData *data, char *name, char *Dest, BOOL CopyAs)
 									   PWF_FILENAME | PWF_FILESIZE | PWF_GRAPH | PWF_ABORT | PWF_INFO,
 									   TAG_DONE);
 
-	while (tmp && (!over))
+	for (tmp = data->cur->Child; tmp && !over; tmp = tmp->Next)
 	{
-		while (tmp && (sprintf(data->buf, "\"%s\"", tmp->fib.fib_FileName)) && (!strstr(name, data->buf)))
-			tmp = tmp->Next;
-		if (!tmp)
-			break;
+		char *part = (char *)tmp->fib.fib_FileName;
+		sprintf(data->buf, "\"%s\"", part);
+		if (!strstr(name, data->buf))
+			continue;
+
+		if (CopyAs)
 		{
-			strcpy(FileName, Dest);
-			skip = FALSE;
-			if (CopyAs)
-			{
-				sprintf(TreeName, DOpusGetString(locale, MSG_RENAME_FORM), tmp->fib.fib_FileName);
-				strcpy(Drawer, tmp->fib.fib_FileName);
-				switch (AsyncRequestTags(data->ipc,
-										 REQTYPE_SIMPLE,
-										 NULL,
-										 NULL,
-										 NULL,
-										 AR_Window,
-										 (IPTR)data->listw,
-										 AR_Message,
-										 (IPTR)TreeName,
-										 AR_Buffer,
-										 (IPTR)Drawer,
-										 AR_BufLen,
-										 200,
-										 AR_Button,
-										 (IPTR)DOpusGetString(locale, MSG_RENAME),
-										 AR_Button,
-										 (IPTR)DOpusGetString(locale, MSG_SKIP),
-										 AR_Button,
-										 (IPTR)DOpusGetString(locale, MSG_ABORT),
-										 AR_Flags,
-										 SRF_PATH_FILTER,
-										 TAG_END))
-				{
-				case 0:
-					over = TRUE;
-				case 2:
-					skip = TRUE;
-					break;
-				default:
-					AddPart(FileName, Drawer, 1024);
-					break;
-				}
-			}
-			else
-				AddPart(FileName, tmp->fib.fib_FileName, 1024);
-
-			if (!skip)
-			{
-				if (tmp->fib.fib_DirEntryType < 0)
-				{
-					SetProgressWindowTags(data->ptr,
-										  PW_FileName,
-										  (IPTR)tmp->fib.fib_FileName,
-										  PW_FileNum,
-										  ++count,
-										  PW_FileDone,
-										  0,
-										  PW_FileSize,
-										  tmp->xfi->xfi_Size,
-										  PW_Info,
-										  (IPTR) "",
-										  TAG_DONE);
-					do
-					{
-						retry = FALSE;
-#if !defined(__AROS__) && !defined(__MORPHOS__)
-						if (data->ArcMode == XADCF_DISKARCHIVER)
-						{
-							err = xadDiskFileUnArc(data->ArcInf,
-												   XAD_ENTRYNUMBER,
-												   tmp->xfi->xfi_EntryNumber,
-												   XAD_OUTFILENAME,
-												   (IPTR)FileName,
-												   XAD_MAKEDIRECTORY,
-												   TRUE,
-												   XAD_PROGRESSHOOK,
-												   (IPTR)&prhk,
-												   XAD_OVERWRITE,
-												   FALSE,
-												   (*data->password) ? XAD_PASSWORD : TAG_IGNORE,
-												   (IPTR)data->password,
-												   TAG_DONE);
-						}
-						else
-#endif
-							err = xadFileUnArc(data->ArcInf,
-											   XAD_ENTRYNUMBER,
-											   tmp->xfi->xfi_EntryNumber,
-											   XAD_OUTFILENAME,
-											   (IPTR)FileName,
-											   XAD_MAKEDIRECTORY,
-											   TRUE,
-											   XAD_PROGRESSHOOK,
-											   (IPTR)&prhk,
-											   XAD_OVERWRITE,
-											   FALSE,
-											   (*data->password) ? XAD_PASSWORD : TAG_IGNORE,
-											   (IPTR)data->password,
-											   TAG_DONE);
-
-						if (err == XADERR_BREAK || CheckProgressAbort(data->ptr))
-							over = TRUE;
-						else if (err == XADERR_PASSWORD)
-							retry = PasswordReq(data);
-					} while (retry && !over);
-				}
-				else
-				{
-					xfi = data->ArcInf->xai_FileInfo;
-					strcpy(Drawer, &data->listpath[strlen(data->rootpath)]);
-					AddPart(Drawer, tmp->fib.fib_FileName, 1024);
-					total = strlen(Drawer);
-					SetProgressWindowTags(
-						data->ptr, PW_FileName, (IPTR)tmp->fib.fib_FileName, PW_FileNum, ++count, TAG_DONE);
-					while (xfi && (!over))
-					{
-						/* The tree holds names without a leading ./, so compare those. */
-						char *entry_name = XADFileInfoName(xfi);
-
-						if (!XADFileInfoSkipListerEntry(xfi) && (!strncmp(Drawer, entry_name, total)) &&
-							(entry_name[total] == '/'))
-						{
-							strcpy(TreeName, FileName);
-							AddPart(TreeName, &entry_name[total + 1], 1024);
-							SetProgressWindowTags(data->ptr,
-												  PW_Info,
-												  (IPTR)&entry_name[total],
-												  PW_FileDone,
-												  0,
-												  PW_FileSize,
-												  xfi->xfi_Size,
-												  TAG_DONE);
-							if (xfi->xfi_Flags & (XADFIF_INFOTEXT | XADFIF_NOFILENAME))
-							{
-							}
-							else if (XADFileInfoIsDirectory(xfi))
-							{
-								if ((dir = CreateDir(TreeName)))
-									UnLock(dir);
-							}
-							else
-								do
-								{
-									retry = FALSE;
-#if !defined(__AROS__) && !defined(__MORPHOS__)
-									if (data->ArcMode == XADCF_DISKARCHIVER)
-									{
-										err = xadDiskFileUnArc(data->ArcInf,
-															   XAD_ENTRYNUMBER,
-															   xfi->xfi_EntryNumber,
-															   XAD_OUTFILENAME,
-															   (IPTR)TreeName,
-															   XAD_MAKEDIRECTORY,
-															   TRUE,
-															   XAD_PROGRESSHOOK,
-															   (IPTR)&prhk,
-															   XAD_OVERWRITE,
-															   FALSE,
-															   (*data->password) ? XAD_PASSWORD : TAG_IGNORE,
-															   (IPTR)data->password,
-															   TAG_DONE);
-									}
-									else
-#endif
-										err = xadFileUnArc(data->ArcInf,
-														   XAD_ENTRYNUMBER,
-														   xfi->xfi_EntryNumber,
-														   XAD_OUTFILENAME,
-														   (IPTR)TreeName,
-														   XAD_MAKEDIRECTORY,
-														   TRUE,
-														   XAD_PROGRESSHOOK,
-														   (IPTR)&prhk,
-														   XAD_OVERWRITE,
-														   FALSE,
-														   (*data->password) ? XAD_PASSWORD : TAG_IGNORE,
-														   (IPTR)data->password,
-														   TAG_DONE);
-
-									if (err == XADERR_BREAK || CheckProgressAbort(data->ptr))
-										over = TRUE;
-									else if (err == XADERR_PASSWORD)
-										retry = PasswordReq(data);
-								} while (retry && !over);
-						}
-
-						xfi = xfi->xfi_Next;
-					}
-				}
-				sprintf(data->buf, "lister select %s \"%s\" off", data->lists, FilePart(tmp->fib.fib_FileName));
-				DC_CALL4(infoptr,
-						 dc_SendCommand,
-						 DC_REGA0,
-						 IPCDATA(data->ipc),
-						 DC_REGA1,
-						 data->buf,
-						 DC_REGA2,
-						 NULL,
-						 DC_REGD0,
-						 0);
-				DC_CALL2(infoptr, dc_RefreshLister, DC_REGA0, (APTR)data->listh, DC_REGD0, 0);
-				/*data->hook.dc_SendCommand(IPCDATA(data->ipc),data->buf,NULL,NULL);
-				data->hook.dc_RefreshLister(data->listh, NULL);*/
-			}
-			tmp = tmp->Next;
+			LONG result = XADCopyAs(data, paths, part);
+			if (!result)
+				break;
+			if (result == 2)
+				continue;
+			part = paths->drawer;
 		}
+
+		strcpy(paths->dest, Dest);
+		if (!*part || !AddPart(paths->dest, part, sizeof(paths->dest)))
+		{
+			ErrorReq(data, xadGetErrorText(XADERR_SHORTBUFFER));
+			break;
+		}
+		SetProgressWindowTags(data->ptr, PW_FileName, (IPTR)tmp->fib.fib_FileName, PW_FileNum, ++count, TAG_DONE);
+		if (tmp->fib.fib_DirEntryType < 0)
+		{
+			SetProgressWindowTags(
+				data->ptr, PW_FileDone, 0, PW_FileSize, tmp->xfi->xfi_Size, PW_Info, (IPTR) "", TAG_DONE);
+			over = !XADExtractEntry(data, &prhk, paths->dest, tmp->xfi);
+		}
+		else
+		{
+			strcpy(paths->drawer, &data->listpath[strlen(data->rootpath)]);
+			AddPart(paths->drawer, tmp->fib.fib_FileName, sizeof(paths->drawer));
+			over = !XADCopyDrawer(data, &prhk, paths->drawer, paths->dest, paths->path);
+		}
+		sprintf(data->buf, "lister select %s \"%s\" off", data->lists, FilePart(tmp->fib.fib_FileName));
+		DC_CALL4(
+			infoptr, dc_SendCommand, DC_REGA0, IPCDATA(data->ipc), DC_REGA1, data->buf, DC_REGA2, NULL, DC_REGD0, 0);
+		DC_CALL2(infoptr, dc_RefreshLister, DC_REGA0, (APTR)data->listh, DC_REGD0, 0);
 	}
 
 	if (data->ptr)
 		CloseProgressWindow(data->ptr);
-
-	if (FileName)
-		FreeVec(FileName);
-	if (TreeName)
-		FreeVec(TreeName);
-	if (Drawer)
-		FreeVec(Drawer);
+	FreeVec(paths);
 }
 
 BOOL _path(struct xoData *data, char *path)
@@ -1140,11 +1370,8 @@ BOOL ExtractF(struct xoData *data)
 	struct xadFileInfo *xfi;
 	struct Hook prhk;
 	char FileName[1024];
-	BPTR dir;
 	ULONG total = 0;
 	BOOL over = FALSE;
-	xadERROR err;
-	BOOL retry;
 
 	xad_init_progress_hook(&prhk, data);
 
@@ -1186,60 +1413,17 @@ BOOL ExtractF(struct xoData *data)
 							  TAG_DONE);
 
 		strcpy(FileName, data->listpath);
-		AddPart(FileName, XADFileInfoName(xfi), 1024);
-
-		if (XADFileInfoIsDirectory(xfi))
+		if (!AddPart(FileName, XADFileInfoName(xfi), sizeof(FileName)))
 		{
-			if ((dir = CreateDir(FileName)))
-				UnLock(dir);
+			ErrorReq(data, xadGetErrorText(XADERR_SHORTBUFFER));
+			over = TRUE;
+			break;
 		}
-		else
-			do
-			{
-				retry = FALSE;
-#if !defined(__AROS__) && !defined(__MORPHOS__)
-				if (data->ArcMode == XADCF_DISKARCHIVER)
-				{
-					err = xadDiskFileUnArc(data->ArcInf,
-										   XAD_ENTRYNUMBER,
-										   xfi->xfi_EntryNumber,
-										   XAD_OUTFILENAME,
-										   (IPTR)FileName,
-										   XAD_MAKEDIRECTORY,
-										   TRUE,
-										   XAD_PROGRESSHOOK,
-										   (IPTR)&prhk,
-										   XAD_OVERWRITE,
-										   FALSE,
-										   (*data->password) ? XAD_PASSWORD : TAG_IGNORE,
-										   (IPTR)data->password,
-										   TAG_DONE);
-				}
-				else
-#endif
-					err = xadFileUnArc(data->ArcInf,
-									   XAD_ENTRYNUMBER,
-									   xfi->xfi_EntryNumber,
-									   XAD_OUTFILENAME,
-									   (IPTR)FileName,
-									   XAD_MAKEDIRECTORY,
-									   TRUE,
-									   XAD_PROGRESSHOOK,
-									   (IPTR)&prhk,
-									   XAD_OVERWRITE,
-									   FALSE,
-									   (*data->password) ? XAD_PASSWORD : TAG_IGNORE,
-									   (IPTR)data->password,
-									   TAG_DONE);
-
-				if (err == XADERR_BREAK || CheckProgressAbort(data->ptr))
-					over = TRUE;
-				else if (err == XADERR_PASSWORD)
-					retry = PasswordReq(data);
-			} while (retry && !over);
+		over = !XADExtractEntry(data, &prhk, FileName, xfi);
 		xfi = xfi->xfi_Next;
 	}
 
+	XADFinishDrawers(data);
 	return (over);
 }
 
@@ -1252,7 +1436,7 @@ int LIBFUNC L_Module_Entry(REG(a0, char *args),
 						   REG(d1, EXT_FUNC(func_callback)))
 {
 	char arcname[512];
-	char buf[1088];
+	char buf[XAD_BUFFER_SIZE];
 	STRPTR result;
 	struct xoData data = {0};
 	struct Tree root;
@@ -1629,7 +1813,7 @@ int LIBFUNC L_Module_Entry(REG(a0, char *args),
 		// handler already installed makes RXCMD_EMPTY's cleanup of the
 		// old buffer queue an "inactive" trap, which the event loop
 		// would consume as its first message and end the browse at once
-		sprintf(buf, "lister set %s handler %s quotes", data.lists, data.mp_name);
+		sprintf(buf, "lister set %s handler %s " HANDLER_KEYS, data.lists, data.mp_name);
 		DC_CALL4(infoptr, dc_SendCommand, DC_REGA0, IPCDATA(ipc), DC_REGA1, buf, DC_REGA2, NULL, DC_REGD0, 0);
 
 			strcpy(data.listpath, data.rootpath);
@@ -1678,8 +1862,8 @@ int LIBFUNC L_Module_Entry(REG(a0, char *args),
 
 					while (!over)
 					{
-						Wait(1L << data.mp->mp_SigBit);
-						while ((!over) && (pkt = (struct RexxMsg *)GetMsg(data.mp)))
+						WaitMessage(&data);
+						while ((!over) && (pkt = NextMessage(&data)))
 						{
 							// Opus sends custom handlers ARexx messages; on 64-bit
 							// a DosPacket overlay is shifted by one argument

@@ -368,6 +368,12 @@ void check_app_list(struct LibData *data, BOOL purge)
 	FreeSemaphore(&data->wb_data.patch_lock);
 }
 
+static void launcher_timeout(LaunchProc *proc, struct TimerHandle *timer, short wait)
+{
+	if (timer && wait == LAUNCH_WAIT_TIMEOUT && (proc->timeout = L_AllocTimer(UNIT_VBLANK, timer->port)))
+		L_StartTimer(proc->timeout, LAUNCH_TIMEOUT, 0);
+}
+
 void SAVEDS launcher_proc(void)
 {
 	IPCData *ipc;
@@ -377,12 +383,13 @@ void SAVEDS launcher_proc(void)
 	struct MsgPort *reply_port;
 	IPCMessage *pending_quit = 0;
 	struct TimerHandle *timer, *secondtimer = 0;
+	ULONG low_mem_mask;
 #ifdef DOPUS_AXRT
 	char *mouse_selection = NULL;
 #endif
 
 	// Do startup
-	if (!(ipc = L_IPC_ProcStartup((IPTR *)&data, 0)))
+	if (!(ipc = ipc_proc_startup((IPTR *)&data, 0, &reply_port)))
 		return;
 
 #ifdef FAKEWB
@@ -400,9 +407,6 @@ void SAVEDS launcher_proc(void)
 
 	// Store process pointer
 	data->launch_proc = ipc;
-
-	// Create reply port (better not fail!)
-	reply_port = CreateMsgPort();
 
 #ifdef DOPUS_AXRT
 	// Port for replies to AppIcon removal notifications
@@ -434,6 +438,7 @@ void SAVEDS launcher_proc(void)
 
 	// Allocate a signal bit
 	data->low_mem_signal = AllocSignal(-1);
+	low_mem_mask = data->low_mem_signal >= 0 ? 1UL << data->low_mem_signal : 0;
 
 	// Event loop
 	FOREVER
@@ -777,16 +782,7 @@ void SAVEDS launcher_proc(void)
 							proc->exit_reply = msg;
 							msg = 0;
 
-							// Timeout?
-							if (packet->wait == LAUNCH_WAIT_TIMEOUT)
-							{
-								// Get timeout timer
-								if ((proc->timeout = AllocTimer(UNIT_VBLANK, timer->port)))
-								{
-									// Start timeout timer
-									StartTimer(proc->timeout, LAUNCH_TIMEOUT, 0);
-								}
-							}
+							launcher_timeout(proc, timer, packet->wait);
 						}
 					}
 
@@ -915,13 +911,12 @@ void SAVEDS launcher_proc(void)
 			break;
 
 		// Wait for message
-		if ((waitres =
-				 Wait(1 << ipc->command_port->mp_SigBit | 1 << reply_port->mp_SigBit | data->error_wait |
-					  ((timer) ? 1 << timer->port->mp_SigBit : 0) | 1 << data->low_mem_signal | SIGBREAKF_CTRL_F
+		if ((waitres = Wait(1 << ipc->command_port->mp_SigBit | 1 << reply_port->mp_SigBit | data->error_wait |
+							((timer) ? 1 << timer->port->mp_SigBit : 0) | low_mem_mask | SIGBREAKF_CTRL_F
 #ifdef DOPUS_AXRT
-					  | ((data->app_ack_port) ? 1 << data->app_ack_port->mp_SigBit : 0)
+							| ((data->app_ack_port) ? 1 << data->app_ack_port->mp_SigBit : 0)
 #endif
-						  )) &
+								)) &
 			SIGBREAKF_CTRL_F)
 		{
 			// Update dos list
@@ -933,7 +928,7 @@ void SAVEDS launcher_proc(void)
 		}
 
 		// Low memory handler?
-		else if (waitres & (1 << data->low_mem_signal))
+		else if (waitres & low_mem_mask)
 		{
 			// Broadcast notify message
 			SendNotifyMsg(DN_FLUSH_MEM, 0, 0, 0, 0, 0);

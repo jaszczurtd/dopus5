@@ -84,7 +84,7 @@ esac
 
 sdk=$axrt_work/alt-runtimelinux-x86_64-d/bin/runtimelinux-x86_64/AROS/Development
 tools=(gcc python3 xdotool xwd xwininfo dbus-daemon)
-want memcheck && tools+=(valgrind)
+want memcheck && tools+=(valgrind xprop)
 want probes && tools+=(xlogo xprop)
 want gui && tools+=(xprop xlogo)
 if want gui && [[ -z $gui_tests || ,$gui_tests, == *,preview,* ]]; then
@@ -235,12 +235,12 @@ export AXRT_RAM_DIR=$work/ram
 mkdir -m 700 "$AXRT_RAM_DIR"
 # the XDG desktop directory, which the desktop of DOpus shows (gui-desktop.sh)
 mkdir -p "$HOME/Desktop"
-# xdg-open, gio, the terminal, lp and gnome-disks of the desktop that only
-# record what DOpus hands to the desktop (gui-open.sh, gui-execute.sh,
+# xdg-open, gio, the terminal, lp, gnome-disks and code of the desktop that
+# only record what DOpus hands to the desktop (gui-open.sh, gui-execute.sh,
 # gui-menus.sh, gui-media.sh): "<working directory>|<arguments>" in
 # $TEST_WORK/<name>.log
 mkdir -p "$work/bin"
-for fake in xdg-open gio x-terminal-emulator lp gnome-disks; do
+for fake in xdg-open gio x-terminal-emulator lp gnome-disks code; do
     # shellcheck disable=SC2016 # $PWD and $* belong to the fake script
     printf '#!/bin/sh\nprintf "%%s|%%s\\n" "$PWD" "$*" >> "$TEST_WORK/%s.log"\n' "$fake" > "$work/bin/$fake"
     chmod +x "$work/bin/$fake"
@@ -424,8 +424,13 @@ build_xwdlines() {
 
 # build_probe <name>: tests/probes/<name>.c for AxRT into the work directory
 build_probe() {
+    local -a extra=()
+    if [[ $1 == xadreader ]]; then
+        local xad=$repo/source/Modules/xadopus
+        extra=(-DDOPUS_AXRT -DARCH=x86_64 -I"$xad" -I"$repo/source/Include" -I"$repo/source" "$xad/XADopus_linux.c" -larchive)
+    fi
     gcc -specs="$sdk/lib/axrt.specs" -I"$sdk/include" -idirafter "$repo/source/Include" -fPIC -O2 -g -Wall -Wno-pointer-sign "$tests/probes/$1.c" \
-        "$sdk/lib/axrt.ld" -L"$sdk/lib" -shared -o "$work/probes/$1" > "$logs/probe-$1-build.log" 2>&1
+        "${extra[@]}" "$sdk/lib/axrt.ld" -L"$sdk/lib" -shared -o "$work/probes/$1" > "$logs/probe-$1-build.log" 2>&1
 }
 
 # frames_start <log name> [variable=value...]: starts probes/frames.c,
@@ -642,10 +647,18 @@ if want probes; then
         fi
         [[ $name == windowbox || $name == frames || $name == dialogs || $name == mounts || $name == startwatchdog ||
             $name == keyboard ]] && continue # below
+        probe_prefix=()
+        if [[ $name == cleanup ]]; then
+            probe_prefix=("${respect_modes[@]}")
+        elif [[ $name == xadreader ]]; then
+            head -c 102400 /dev/zero > "$TEST_WORK/large.bin"
+            printf 'expected\n' > "$TEST_WORK/small.txt"
+            bsdtar -cf "$run/sample.tar" -C "$TEST_WORK" large.bin small.txt
+        fi
         (cd "$run" && LD_LIBRARY_PATH=$run/lib META_DIR=ROOT:${TEST_WORK#/}/meta \
             ICON_A=ROOT:${TEST_WORK#/}/icons/a ICON_B=ROOT:${TEST_WORK#/}/icons/b PICTURES_DIR=ROOT:${PICTURES#/} \
             DOPUS_DIR=ROOT:${run#/}/DOpus5 \
-            timeout 180 "$work/probes/$name") > "$logs/probe-$name.log" 2>&1 < /dev/null
+            "${probe_prefix[@]}" timeout 180 "$work/probes/$name") > "$logs/probe-$name.log" 2>&1 < /dev/null
         grep -q "^result: PASS" "$logs/probe-$name.log"
         status=$?
         record "probe $name" $status
@@ -974,6 +987,18 @@ if want probes; then
             fi
         fi
         record "probe dialogs: a window with the empty requester of SetWindowBusy() takes no clicks on its gadgets" $status
+        # numbers of SimpleRequestTags() are IPTRs: the text has 7, not the
+        # upper half of 3, and then the string (the helper gets its request
+        # through tee)
+        status=1
+        helper=$run/DOpus5/dopus-dialog format_request=$logs/probe-dialogs-format.txt
+        if mv "$helper" "$helper.real" 2>/dev/null; then
+            printf '#!/bin/bash\nexec "%s.real" "$@" < <(exec tee "%s")\n' "$helper" "$format_request" > "$helper"
+            chmod +x "$helper"
+            dialogs_ask 7 'dialogs format' Escape 0 && grep -qx 'text dialogs 3 of 7: end' "$format_request" && status=0
+            mv "$helper.real" "$helper"
+        fi
+        record "probe dialogs: SimpleRequestTags() formats its numbers and string ($(grep '^text ' "$format_request" 2>/dev/null))" $status
         # without the helper: the requester of Intuition
         status=1
         if mv "$run/DOpus5/dopus-dialog" "$run/DOpus5/dopus-dialog.off" 2>/dev/null; then
@@ -1155,6 +1180,10 @@ if want probes; then
     # automount points, by the mount table
     host_probe places-host
 
+    # the text of SimpleRequest(): numbers read as whole IPTRs on AROS, and a
+    # buffer that holds what the format and its arguments give
+    host_probe simplerequest-host
+
     # the Trash of the desktop and the free share it keeps
     host_probe trash-host "$repo/source/Program/linux_trash_host.c" -lpthread
 
@@ -1316,20 +1345,21 @@ if want probes; then
     echo "$([[ $status == 0 ]] && echo PASS || echo FAIL) probe icon-info-host"
 fi
 
-# the Linux side of drag and drop (gui-drag.sh), a host program
+# Both runs use the clipboard and drop peers in gui-drag.sh and count
+# pixels with xwdlines in gui-images.sh, including --only memcheck.
 if want gui || want memcheck; then
     export XDND_PEER=$work/xdnd-peer
     gcc -O2 -Wall -o "$XDND_PEER" "$tests/xdnd-peer.c" -lX11 > "$logs/xdnd-peer-build.log" 2>&1 ||
         record "xdnd-peer build" 1
+    build_xwdlines || record "gui: xwdlines build" 1
+    export CLIPBOARD_PEER=$work/clipboard-peer
+    gcc -O2 -Wall -o "$CLIPBOARD_PEER" "$tests/clipboard-peer.c" -lX11 > "$logs/clipboard-peer-build.log" 2>&1 ||
+        record "gui: clipboard peer build" 1
 fi
 
 if want gui; then
     echo "== GUI tests${sanitize:+ ($sanitize sanitizer)}"
     log=$logs/dopus-gui.log
-    build_xwdlines || record "gui: xwdlines build" 1
-    export CLIPBOARD_PEER=$work/clipboard-peer
-    gcc -O2 -Wall -o "$CLIPBOARD_PEER" "$tests/clipboard-peer.c" -lX11 > "$logs/clipboard-peer-build.log" 2>&1 ||
-        record "gui: clipboard peer build" 1
     # the tray of a desktop (gui-tray.sh)
     export TRAY_WATCHER=$work/tray-watcher
     read -r -a gio_flags <<< "$(pkg-config --cflags --libs gio-2.0 gio-unix-2.0)"

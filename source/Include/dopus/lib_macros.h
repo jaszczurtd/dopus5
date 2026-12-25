@@ -62,6 +62,27 @@ For more information on Directory Opus for Windows please see:
 	#define DOPUS_EXPORT_RESIDENT(tag)
 #endif
 
+// The body of LibOpen() in the library frames (Library/libinit.c and
+// Modules/module_libinit.c), which define callLibFunction() and initBase().
+// LibOpen(), LibClose() and LibExpunge() run under Forbid(), but waiting for
+// the semaphore ends it, and a ClassOpen() in initBase() may too: another
+// task could then expunge a library that is not fully initialised. So the
+// open count goes up first, and an open that fails takes it back down, or
+// the library could never be expunged. ret gets base, or NULL on failure.
+#define LIBFRAME_OPEN(base, ret)                                           \
+	do                                                                     \
+	{                                                                      \
+		(base)->libBase.lib_OpenCnt++;                                     \
+		(base)->libBase.lib_Flags &= ~LIBF_DELEXP;                         \
+		ObtainSemaphore(&(base)->libSem);                                  \
+		if ((base)->initialized == 0 && callLibFunction(initBase, (base))) \
+			(base)->initialized = 1;                                       \
+		(ret) = (base)->initialized ? (base) : NULL;                       \
+		ReleaseSemaphore(&(base)->libSem);                                 \
+		if (!(ret))                                                        \
+			(base)->libBase.lib_OpenCnt--;                                 \
+	} while (0)
+
 /****************************************************************************/
 
 #endif /* _MACROS_H */

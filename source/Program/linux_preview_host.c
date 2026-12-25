@@ -1,6 +1,7 @@
 /* Directory Opus 5, AxRT selection previews. AROS Public License 1.1. */
 #define _GNU_SOURCE
 #include <errno.h>
+#include <fcntl.h>
 #include <limits.h>
 #include <pthread.h>
 #include <signal.h>
@@ -22,7 +23,7 @@ struct PreviewHost
 	PreviewWire *wire;
 	size_t length;
 	unsigned reader;
-	int fd, play, seen, active, cancelled, queued, closed, failed, waiting;
+	int fd, file, play, seen, active, cancelled, queued, closed, failed, waiting;
 	long long position;
 	char path[];
 };
@@ -37,8 +38,12 @@ static int threads, playing, scanning, stopping;
 
 static void release(PreviewHost *h)
 {
-	munmap(h->wire, h->length);
-	close(h->fd);
+	if (h->wire)
+		munmap(h->wire, h->length);
+	if (h->fd >= 0)
+		close(h->fd);
+	if (h->file >= 0)
+		close(h->file);
 	free(h);
 }
 
@@ -124,6 +129,16 @@ static void finished(PreviewHost *h, int success)
 		release(h);
 }
 
+/* The channel as stdin, a file of the caller as PREVIEW_FILE, nothing else */
+static int pass_files(posix_spawn_file_actions_t *actions, const PreviewHost *h)
+{
+	if (posix_spawn_file_actions_adddup2(actions, h->fd, STDIN_FILENO))
+		return 0;
+	if (h->file >= 0 && posix_spawn_file_actions_adddup2(actions, h->file, PREVIEW_FILE))
+		return 0;
+	return !posix_spawn_file_actions_addclosefrom_np(actions, h->file >= 0 ? PREVIEW_FILE + 1 : PREVIEW_FILE);
+}
+
 static pid_t start_decoder(PreviewHost *h)
 {
 	char *argv[] = {program, h->path, NULL};
@@ -134,9 +149,7 @@ static pid_t start_decoder(PreviewHost *h)
 	pid_t pid = -1;
 	if (!posix_spawn_file_actions_init(&actions))
 	{
-		if (!posix_spawn_file_actions_adddup2(&actions, h->fd, STDIN_FILENO) &&
-			!posix_spawn_file_actions_addclosefrom_np(&actions, 3) &&
-			posix_spawn(&pid, program, &actions, NULL, argv, env))
+		if (pass_files(&actions, h) && posix_spawn(&pid, program, &actions, NULL, argv, env))
 			pid = -1;
 		posix_spawn_file_actions_destroy(&actions);
 	}
@@ -201,8 +214,11 @@ void previewhost_cleanup(void)
 	program[0] = 0;
 }
 
-static int prepare(PreviewHost *h, int width, int height)
+static int prepare(PreviewHost *h, int file, int width, int height)
 {
+	h->fd = h->file = -1;
+	if (file >= 0 && (h->file = fcntl(file, F_DUPFD_CLOEXEC, PREVIEW_FILE + 1)) < 0)
+		return 0;
 	if (width > PREVIEW_MAX_EDGE)
 		width = PREVIEW_MAX_EDGE;
 	if (height > PREVIEW_MAX_EDGE)
@@ -211,9 +227,11 @@ static int prepare(PreviewHost *h, int width, int height)
 	h->fd = memfd_create("dopus-preview", MFD_CLOEXEC);
 	if (h->fd < 0 || ftruncate(h->fd, h->length))
 		return 0;
-	h->wire = mmap(NULL, h->length, PROT_READ | PROT_WRITE, MAP_SHARED, h->fd, 0);
-	if (h->wire == MAP_FAILED)
+	void *wire = mmap(NULL, h->length, PROT_READ | PROT_WRITE, MAP_SHARED, h->fd, 0);
+	if (wire == MAP_FAILED)
 		return 0;
+	h->wire = wire;
+	h->wire->file = file >= 0;
 	h->wire->width = width;
 	h->wire->height = height;
 	atomic_init(&h->wire->middle, 1);
@@ -221,23 +239,25 @@ static int prepare(PreviewHost *h, int width, int height)
 	return 1;
 }
 
-PreviewHost *previewhost_open(const char *path, int width, int height, int play, long long start_ms, int folder)
+static PreviewHost *
+open_job(const char *path, int file, int width, int height, int play, long long start_ms, int folder, int policy_only)
 {
-	if (!program[0] || !path || path[0] != '/' || width <= 0 || height <= 0)
+	if (!program[0] || !path || (file < 0 && path[0] != '/') || width <= 0 || height <= 0)
 		return NULL;
 	PreviewHost *h = calloc(1, sizeof(*h) + strlen(path) + 1);
 	if (!h)
 		return NULL;
 	/* A folder sends only metadata. It never needs a full image buffer. */
-	if (!prepare(h, folder ? 1 : width, folder ? 1 : height))
+	if (folder)
+		width = height = 1;
+	if (!prepare(h, file, width, height))
 	{
-		if (h->fd >= 0)
-			close(h->fd);
-		free(h);
+		release(h);
 		return NULL;
 	}
 	strcpy(h->path, path);
 	h->wire->folder = folder;
+	h->wire->policy_only = policy_only;
 	h->play = play && !folder;
 	h->position = start_ms > 0 ? start_ms : 0;
 	pthread_mutex_lock(&lock);
@@ -249,6 +269,17 @@ PreviewHost *previewhost_open(const char *path, int width, int height, int play,
 		h->failed = 1;
 	pthread_mutex_unlock(&lock);
 	return h;
+}
+
+PreviewHost *previewhost_check(const char *path)
+{
+	return open_job(path, -1, 1, 1, 0, 0, 0, 1);
+}
+
+PreviewHost *
+previewhost_open(const char *path, int file, int width, int height, int play, long long start_ms, int folder)
+{
+	return open_job(path, file, width, height, play, start_ms, folder, 0);
 }
 
 static void read_frame(PreviewHost *h, PreviewFrame *out)

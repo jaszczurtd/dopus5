@@ -886,42 +886,10 @@ static AROS_LH1(struct MyLibrary *, LibOpen, AROS_LHA(UNUSED ULONG, version, D0)
 static struct MyLibrary *LIBFUNC LibOpen(REG(d0, UNUSED ULONG version), REG(a6, struct MyLibrary *base))
 {
 #endif
-	BOOL success = FALSE;
+	struct MyLibrary *ret;
 
-	// LibOpen(), LibClose() and LibExpunge() are called while the system is in
-	// Forbid() state. That means that these functions should be quick and should
-	// not break this Forbid()!! Therefore the open counter should be increased
-	// as the very first instruction during LibOpen(), because a ClassOpen()
-	// which breaks a Forbid() and another task calling LibExpunge() will cause
-	// to expunge this library while it is not yet fully initialized. A crash
-	// is unavoidable then. Even the semaphore does not guarantee 100% protection
-	// against such a race condition, because waiting for the semaphore to be
-	// obtained will effectively break the Forbid()!
-
-	// increase the open counter ahead of anything else
-	base->libBase.lib_OpenCnt++;
-
-	// delete the late expunge flag
-	base->libBase.lib_Flags &= ~LIBF_DELEXP;
-
-	// protect access to initBase()
-	ObtainSemaphore(&base->libSem);
-
-	if (base->initialized == 0)
-	{
-		// If we are not running on AmigaOS4 (no stackswap required) we go and
-		// do an explicit StackSwap() in case the user wants to make sure we
-		// have enough stack for his user functions
-		success = callLibFunction(initBase, base);
-
-		if (success)
-			base->initialized = 1;
-	}
-
-	// unprotect initBase()
-	ReleaseSemaphore(&base->libSem);
-
-	return base->initialized ? base : NULL;
+	LIBFRAME_OPEN(base, ret);
+	return ret;
 #ifdef __AROS__
 	AROS_LIBFUNC_EXIT
 #endif
@@ -1131,52 +1099,72 @@ ULONG freeBase(struct MyLibrary *lib)
 
 /***********************************************************************/
 
+#ifdef __amigaos4__
+// freeBase() expects each remaining base to have a usable interface.
+static APTR open_system_interface(struct Library **base, const char *name, ULONG version)
+{
+	APTR iface;
+
+	if (!(*base = OpenLibrary(name, version)))
+		return NULL;
+	if (!GETINTERFACE(iface, *base))
+	{
+		CloseLibrary(*base);
+		*base = NULL;
+	}
+	return iface;
+}
+	#define OPEN_REQUIRED(base, iface, name, version) ((iface) = open_system_interface(&(base), name, version))
+#else
+	#define OPEN_REQUIRED(base, iface, name, version) ((base) = (APTR)OpenLibrary(name, version))
+#endif
+
+static BOOL open_system_libraries(void)
+{
+	return OPEN_REQUIRED(DOSBase, IDOS, "dos.library", 37) &&
+		   OPEN_REQUIRED(UtilityBase, IUtility, "utility.library", 37) &&
+		   OPEN_REQUIRED(GfxBase, IGraphics, "graphics.library", 37) &&
+		   OPEN_REQUIRED(IntuitionBase, IIntuition, "intuition.library", 37) &&
+		   OPEN_REQUIRED(GadToolsBase, IGadTools, "gadtools.library", 37) &&
+		   OPEN_REQUIRED(AslBase, IAsl, "asl.library", 37) &&
+		   OPEN_REQUIRED(LayersBase, ILayers, "layers.library", 37) &&
+		   OPEN_REQUIRED(DiskFontBase, IDiskFont, "diskfont.library", 37) &&
+		   OPEN_REQUIRED(IconBase, IIcon, "icon.library", 37) &&
+		   OPEN_REQUIRED(WorkbenchBase, IWorkbench, "workbench.library", 37) &&
+		   OPEN_REQUIRED(DataTypesBase, IDataTypes, "datatypes.library", 37) &&
+		   OPEN_REQUIRED(RexxSysBase, IRexxSys, "rexxsyslib.library", 0) &&
+		   OPEN_REQUIRED(LocaleBase, ILocale, "locale.library", 37);
+}
+
+#undef OPEN_REQUIRED
+
 ULONG initBase(struct MyLibrary *lib)
 {
-	if ((DOSBase = (APTR)OpenLibrary("dos.library", 37)) != NULL && GETINTERFACE(IDOS, DOSBase))
-		if ((UtilityBase = (APTR)OpenLibrary("utility.library", 37)) != NULL && GETINTERFACE(IUtility, UtilityBase))
-			if ((GfxBase = (APTR)OpenLibrary("graphics.library", 37)) != NULL && GETINTERFACE(IGraphics, GfxBase))
-				if ((IntuitionBase = (APTR)OpenLibrary("intuition.library", 37)) != NULL &&
-					GETINTERFACE(IIntuition, IntuitionBase))
-					if ((GadToolsBase = (APTR)OpenLibrary("gadtools.library", 37)) != NULL &&
-						GETINTERFACE(IGadTools, GadToolsBase))
-						if ((AslBase = (APTR)OpenLibrary("asl.library", 37)) != NULL && GETINTERFACE(IAsl, AslBase))
-							if ((LayersBase = (APTR)OpenLibrary("layers.library", 37)) != NULL &&
-								GETINTERFACE(ILayers, LayersBase))
-								if ((DiskFontBase = (APTR)OpenLibrary("diskfont.library", 37)) != NULL &&
-									GETINTERFACE(IDiskFont, DiskFontBase))
-									if ((IconBase = (APTR)OpenLibrary("icon.library", 37)) != NULL &&
-										GETINTERFACE(IIcon, IconBase))
-										if ((WorkbenchBase = (APTR)OpenLibrary("workbench.library", 37)) != NULL &&
-											GETINTERFACE(IWorkbench, WorkbenchBase))
-											if ((DataTypesBase = (APTR)OpenLibrary("datatypes.library", 37)) != NULL &&
-												GETINTERFACE(IDataTypes, DataTypesBase))
-												if ((RexxSysBase = (APTR)OpenLibrary("rexxsyslib.library", 0)) !=
-														NULL &&
-													GETINTERFACE(IRexxSys, RexxSysBase))
-													if ((LocaleBase = (APTR)OpenLibrary("locale.library", 37)) !=
-															NULL &&
-														GETINTERFACE(ILocale, LocaleBase))
-													{
-// we have to please the internal utilitybase
-// pointers of libnix and clib2
+	if (!open_system_libraries())
+	{
+		struct Process *proc = (struct Process *)FindTask(NULL);
+
+		D(bug("dopus5.library failed to open a required system library\n"))
+		// Avoid opening a console on Workbench starts. Plain tasks have no DOS context.
+		if (DOSBase && proc->pr_Task.tc_Node.ln_Type == NT_PROCESS && proc->pr_CLI && proc->pr_COS)
+			Printf("dopus5.library failed to open a required system library\n");
+		freeBase(NULL);
+		return FALSE;
+	}
+
+	// Supply the utility.library pointers used internally by libnix and clib2.
 #if !defined(__libnix__) && !defined(__NEWLIB__) && !defined(__AROS__)
-														__UtilityBase = (APTR)UtilityBase;
+	__UtilityBase = (APTR)UtilityBase;
 	#if defined(__amigaos4__)
-														__IUtility = IUtility;
+	__IUtility = IUtility;
 	#endif
 #endif
 
-														UserLibInit((struct MyLibrary *)lib);
+	if (UserLibInit(lib) == 0)
+		return TRUE;
 
-														return TRUE;
-													}
-
-	D(bug("dopus5.library failed to open a required system library\n"))
-	Printf("dopus5.library failed to open a required system library\n");
-
-	freeBase(NULL);
-
+	// freeBase() runs UserLibCleanup() for the partial init.
+	freeBase(lib);
 	return FALSE;
 }
 
@@ -1196,6 +1184,7 @@ int UserLibInit(REG(a6, struct MyLibrary *libbase))
 	// chip_memory=0;
 	listview_class = 0;
 	image_class = 0;
+	frame_class = 0;
 	button_class = 0;
 	string_class = 0;
 	check_class = 0;
@@ -1439,7 +1428,11 @@ int UserLibInit(REG(a6, struct MyLibrary *libbase))
 					   (struct Library *)DOSBase,
 					   libbase)) ||
 		!launcher_ipc)
+	{
+		// Failed startup disposes of the launcher's IPC before replying.
+		launcher_ipc = 0;
 		return 1;
+	}
 	data->launcher = launcher_ipc;
 
 	// Initialise low-memory handler
@@ -1496,7 +1489,9 @@ void UserLibCleanup(REG(a6, struct MyLibrary *libbase))
 			RemMemHandler(&data->low_mem_handler);
 
 #ifdef DOPUS_AXRT
-		RemSemaphore(&data->live_lock);
+		// Not there yet when the setup failed before it was added
+		if (data->live_lock.ss_Link.ln_Name)
+			RemSemaphore(&data->live_lock);
 #endif
 
 		// Remove patch information
@@ -1526,6 +1521,7 @@ void UserLibCleanup(REG(a6, struct MyLibrary *libbase))
 
 		// Free library data
 		FreeVec(data);
+		libbase->ml_UserData = NULL;
 	}
 
 	// L_FreeMemHandle(chip_memory);

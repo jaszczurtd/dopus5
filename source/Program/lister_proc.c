@@ -1268,10 +1268,13 @@ IPC_EntryCode(lister_code)
 				// Wait for busy status to change
 				case LISTER_WAIT_BUSY:
 
-					// Add message to waiting list
-					if (lister_new_waiter(
+					// On allocation failure lister_new_waiter already replied
+					// to ARexx. Keep the busy change, but never abort the IPC
+					// afterwards or the sender would answer the script twice.
+					if (!lister_new_waiter(
 							lister, lmsg, (struct Message *)flags, (data) ? LISTERWAIT_BUSY : LISTERWAIT_UNBUSY))
-						lmsg = 0;
+						IPC_Reply(lmsg);
+					lmsg = 0;
 					flags = 0;
 
 				// Change busy status

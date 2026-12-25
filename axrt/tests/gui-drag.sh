@@ -119,8 +119,8 @@ if [[ -n ${CLIPBOARD_PEER:-} ]]; then
         cmp -s "$P/in-one/spaced name.txt" "$P/context/spaced name.txt" &&
         cmp -s "$P/in-two/subfolder/nested.txt" "$P/context/subfolder/nested.txt"
     }
-    r=1; paste_last_item popup && wait_until "$(scaled 15)" copied && r=0
-    step "the last lister popup item copies clipboard files into the current drawer" $r
+    r=1; paste_clipboard_item popup && wait_until "$(scaled 15)" copied && r=0
+    step "Paste from Clipboard in the lister popup copies clipboard files into the current drawer" $r
     kill "$owner" 2>/dev/null || true
     wait "$owner" 2>/dev/null || true
 
@@ -133,7 +133,7 @@ if [[ -n ${CLIPBOARD_PEER:-} ]]; then
     owner=$!
     wait_until 10 grep -q ready "$P/clipboard-owner"
     moved() { [[ $(cat "$P/menu/to move.txt" 2>/dev/null) == third && ! -e "$P/in-two/to move.txt" ]]; }
-    r=1; paste_last_item menu && wait_until "$(scaled 15)" moved && r=0
+    r=1; paste_clipboard_item menu && wait_until "$(scaled 15)" moved && r=0
     step "the last User Menu item moves a cut clipboard file into the active lister" $r
     kill "$owner" 2>/dev/null || true
     wait "$owner" 2>/dev/null || true

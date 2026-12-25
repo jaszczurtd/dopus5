@@ -1,6 +1,7 @@
 /* Run the panel's real host and decoder on ordinary files. The YUV4MPEG2
    stream has a red first second and a blue second, without a test encoder. */
 #include <errno.h>
+#include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -44,7 +45,7 @@ static PreviewHost *open_job(const char *file, int play, int folder)
 	char *path = malloc(strlen(dir) + strlen(file) + 2);
 	CHECK(path);
 	sprintf(path, "%s/%s", dir, file);
-	PreviewHost *job = previewhost_open(path, 48, 48, play, 0, folder);
+	PreviewHost *job = previewhost_open(path, -1, 48, 48, play, 0, folder);
 	free(path);
 	free(dir);
 	CHECK(job);
@@ -126,6 +127,19 @@ static PreviewFrame still(const char *name)
 	CHECK(frame.complete && !frame.pixels);
 	previewhost_close(job);
 	return frame;
+}
+
+/* The contents of an entry of an archive: a file that has no name any more */
+static void handed_over(void)
+{
+	make_file("unpacked", "From an archive");
+	int fd = open("unpacked", O_RDWR | O_CLOEXEC);
+	CHECK(fd >= 0 && !unlink("unpacked"));
+	PreviewHost *job = previewhost_open("pack.lha:drawer/notes.txt", fd, 48, 48, 0, 0, 0);
+	CHECK(job && !close(fd));
+	PreviewFrame frame = receive(job);
+	CHECK(frame.complete && !strcmp(frame.text, "From an archive") && !frame.access[0]);
+	previewhost_close(job);
 }
 
 static void files(void)
@@ -255,6 +269,7 @@ int main(int argc, char **argv)
 	{
 		movie();
 		files();
+		handed_over();
 		folders();
 		cancel_jobs();
 	}

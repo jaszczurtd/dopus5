@@ -44,6 +44,8 @@ int LIBFUNC L_IPC_Launch(REG(a0, struct ListLock *list),
 	IPCData *ipc;
 	BOOL path = 0;
 	struct TagItem *tags;
+	struct MsgPort *reply;
+	int success;
 	BPTR pathlist = 0;
 
 #if defined(__amigaos4__) || defined(__AROS__)
@@ -123,9 +125,12 @@ int LIBFUNC L_IPC_Launch(REG(a0, struct ListLock *list),
 	else
 		tags[5].ti_Tag = TAG_END;
 
+	// Once the child starts it waits for IPC_STARTUP, even if the parent
+	// runs out of signal bits for the reply.
+	reply = CreateMsgPort();
 #define DOSBase (dos_base)
-	// Launch process
-	ipc->proc = CreateNewProc(tags);
+	if (reply)
+		ipc->proc = CreateNewProc(tags);
 #undef DOSBase
 
 	// Free tags now
@@ -134,18 +139,22 @@ int LIBFUNC L_IPC_Launch(REG(a0, struct ListLock *list),
 	// Failed to launch?
 	if (!ipc->proc)
 	{
+		if (reply)
+			DeleteMsgPort(reply);
 		if (path)
 			L_FreeDosPathList(pathlist);
 		FreeVec(ipc);
 		return 0;
 	}
 
-	// Store pointer
+	// Some callers use non-NULL storage on failure to tell that the
+	// child already took ownership of its startup data.
 	if (storage)
 		*storage = ipc;
 
-	// Send startup message
-	return L_IPC_Startup(ipc, (APTR)data, 0);
+	success = L_IPC_Startup(ipc, (APTR)data, reply);
+	DeleteMsgPort(reply);
+	return success;
 }
 
 // Send an IPC startup
@@ -155,8 +164,8 @@ int LIBFUNC L_IPC_Startup(REG(a0, IPCData *ipc), REG(a1, APTR data), REG(a2, str
 	IPCMessage startup;
 
 	// If no message port supplied, create one
-	if (!reply)
-		port = reply = CreateMsgPort();
+	if (!reply && !(port = reply = CreateMsgPort()))
+		return 0;
 
 	// Fill out startup message
 	startup.msg.mn_ReplyPort = reply;
@@ -201,11 +210,17 @@ STATIC ULONG CallStartupCode(ULONG (*ASM code)(REG(a0, IPCData *), REG(a1, APTR)
 // Generic IPC startup code
 IPCData *LIBFUNC L_IPC_ProcStartup(REG(a0, IPTR *data), REG(a1, ULONG (*ASM code)(REG(a0, IPCData *), REG(a1, APTR))))
 {
+	return ipc_proc_startup(data, code, NULL);
+}
+
+// The launcher must also be ready to receive Workbench replies before
+// reporting a successful startup to LibOpen().
+IPCData *ipc_proc_startup(IPTR *data, ULONG (*ASM code)(REG(a0, IPCData *), REG(a1, APTR)), struct MsgPort **wb_reply)
+{
 	IPCData *ipc;
 	IPCMessage *msg;
 	struct Task *task;
 	struct MsgPort *port;
-	BOOL success = 1;
 
 	// Get our task
 	task = FindTask(0);
@@ -239,43 +254,37 @@ IPCData *LIBFUNC L_IPC_ProcStartup(REG(a0, IPTR *data), REG(a1, ULONG (*ASM code
 
 	// Run startup code, create command and reply ports
 	if (!CallStartupCode(code, ipc, msg->data) || !(ipc->command_port = CreateMsgPort()) ||
-		!(ipc->reply_port = CreateMsgPort()))
+		!(ipc->reply_port = CreateMsgPort()) || (wb_reply && !(*wb_reply = CreateMsgPort())))
 	{
 		msg->command = 0;
-		success = 0;
+		// The launcher has no caller-side cleanup in its task. Release its
+		// ports here, before the parent can tear down the library. Other
+		// startup callbacks may still need the IPC in their own cleanup.
+		if (wb_reply)
+		{
+			task->tc_UserData = NULL;
+			L_IPC_Free(ipc);
+		}
 #ifdef DOPUS_AXRT
-		if (ipc->flags & IPCF_LIVE)
+		else if (ipc->flags & IPCF_LIVE)
 		{
 			ipc->flags &= ~IPCF_LIVE;
 			ReleaseSemaphore(&((struct LibData *)((struct MyLibrary *)dopuslibbase_global)->ml_UserData)->live_lock);
 		}
 #endif
+		ipc = NULL;
 	}
-
-	// Were we successful?
-	if (success)
+	else if (ipc->list)
 	{
-		// Want to go into a list?
-		if (ipc->list)
-		{
-			// Lock and add to list
-			L_GetSemaphore(&ipc->list->lock, SEMF_EXCLUSIVE, 0);
-			AddTail(&ipc->list->list, (struct Node *)ipc);
-			L_FreeSemaphore(&ipc->list->lock);
-
-			// Set flag to say we're listed
-			ipc->flags |= IPCF_LISTED;
-		}
+		L_GetSemaphore(&ipc->list->lock, SEMF_EXCLUSIVE, 0);
+		AddTail(&ipc->list->list, (struct Node *)ipc);
+		L_FreeSemaphore(&ipc->list->lock);
+		ipc->flags |= IPCF_LISTED;
 	}
 
 	// Reply to startup message
 	ReplyMsg((struct Message *)msg);
-
-	// Were we successful?
-	if (success)
-		return ipc;
-
-	return 0;
+	return ipc;
 }
 
 // Free an IPC
@@ -658,7 +667,13 @@ IPTR LIBFUNC L_IPC_SafeCommand(REG(a0, IPCData *ipc),
 
 	// Send command if the process is still valid
 	if (ipc_listed(list, ipc))
+	{
 		res = L_IPC_Command(ipc, command, flags, data, data_free, (port) ? port : reply);
+		// A queued command returns 1 here. A zero before waiting means the
+		// caller still owns data_free. A zero in the reply is a valid result.
+		if (!res && reply != REPLY_NO_PORT_IPC)
+			res = (IPTR)-1;
+	}
 
 	// Unlock list
 	L_FreeSemaphore(&list->lock);

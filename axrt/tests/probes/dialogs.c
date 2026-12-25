@@ -14,6 +14,9 @@
 	 3  an empty requester in the window, "blocked"; 4 ends it, "unblocked"
 	 5  DoSimpleRequest() with SRF_SIGNAL: a process of the probe sends the
 		signal when the file <prefix>6 appears; "result <n>"
+	 7  SimpleRequestTags(window, "dialogs format", "One|Two",
+		"dialogs %ld of %ld: %s", 3, 7, "end"), which passes IPTRs, and
+		"result <n>"
 	 9  end
    Meanwhile the probe prints "event gadgetup" for the button. Without
    DIALOGS_STEP it ends after 10 s. */
@@ -53,6 +56,14 @@ static void events(void)
 static void simple(void)
 {
 	long r = SimpleRequest(win, "dialogs title", "One|Two|Three", "dialogs text", 0, 0, 0, 0);
+
+	printf("result %ld\n", r);
+	fflush(stdout);
+}
+
+static void formatted(void)
+{
+	long r = SimpleRequestTags(win, "dialogs format", "One|Two", "dialogs %ld of %ld: %s", 3, 7, "end");
 
 	printf("result %ld\n", r);
 	fflush(stdout);
@@ -196,6 +207,8 @@ int main(void)
 		}
 		if (probe_step(prefix, 5))
 			with_signal();
+		if (probe_step(prefix, 7))
+			formatted();
 		if (probe_step(prefix, 9) || (!prefix && ++ticks > 100))
 			break;
 		Delay(5);

@@ -21,8 +21,12 @@
 #include "XADopus.strings"
 #include "module_deps.h"
 #include <dopus/path_node.h>
+#ifdef DOPUS_AXRT
+	#include <dopus/linux_handler_preview.h>
+#endif
 
 #define DOpusGetString GetString
+#define XAD_BUFFER_SIZE 1088
 
 #define ADDNODEF_SORT 1	 // Sort names
 
@@ -80,10 +84,15 @@ struct xoData
 	DOpusCallbackInfo hook;
 	struct MinList Temp;
 	BOOL All;
+	struct XADDrawer *drawers;
 	char password[512];
 	BOOL same_lister;
 	char origpath[512];
 	BOOL disk_unarc;  // xadDiskUnArc() runs: no password requester follows
+#ifdef DOPUS_AXRT
+	LinuxPreviewRequest *previews;	// the entries that Preview of the lister waits for
+	struct Message *message;		// taken from the port while a preview was unpacked
+#endif
 };
 
 struct TempFile
@@ -95,3 +104,5 @@ struct TempFile
 #ifndef __amigaos3__
 	#pragma pack()
 #endif
+
+xadERROR XADAskReplace(struct xoData *data, char *name);

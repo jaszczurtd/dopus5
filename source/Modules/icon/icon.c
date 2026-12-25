@@ -1324,54 +1324,73 @@ BOOL icon_send_appmsg(icon_data *data, struct Window *window, char *name)
 	DOpusAppMessage *msg;
 	BOOL ok = FALSE;
 
-	// FindAppWindow() returns in Forbid() so the window can't go
-	if ((appwin = WB_FindAppWindow(window)))
+	if (!(replyport = CreateMsgPort()))
+		return FALSE;
+	if ((msg = AllocAppMessage(0, replyport, 1)))
 	{
-		BOOL forbidden = TRUE;
-
-		if ((replyport = CreateMsgPort()))
+		// Set up the lock before WB_FindAppWindow returns with Forbid held.
+		if (icon_set_wbarg(msg, name) && (appwin = WB_FindAppWindow(window)))
 		{
-			if ((msg = AllocAppMessage(0, replyport, 1)))
-			{
-				if (icon_set_wbarg(msg, name))
-				{
-					ok = TRUE;
-
-					port = WB_AppWindowData(appwin, &msg->da_Msg.am_ID, &msg->da_Msg.am_UserData);
-
-					// Fill out AppMessage info
-					msg->da_Msg.am_Type = MTYPE_APPWINDOW;
-					msg->da_Msg.am_MouseX = 30;
-					msg->da_Msg.am_MouseY = 30;
-
-					PutMsg(port, (struct Message *)msg);
-
-					// The message is sent; stop holding the window
-					Permit();
-					forbidden = FALSE;
-
-					while (1)
-					{
-						WaitPort(replyport);
-
-						while (1)
-						{
-							if (GetMsg(replyport))
-								goto breakout;
-						}
-					}
-				breakout:;
-				}
-				FreeAppMessage(msg);
-			}
-			DeleteMsgPort(replyport);
-		}
-
-		if (forbidden)
+			port = WB_AppWindowData(appwin, &msg->da_Msg.am_ID, &msg->da_Msg.am_UserData);
+			msg->da_Msg.am_Type = MTYPE_APPWINDOW;
+			msg->da_Msg.am_MouseX = 30;
+			msg->da_Msg.am_MouseY = 30;
+			PutMsg(port, (struct Message *)msg);
 			Permit();
+
+			WaitPort(replyport);
+			GetMsg(replyport);
+			ok = TRUE;
+		}
+		FreeAppMessage(msg);
+	}
+	DeleteMsgPort(replyport);
+	return ok;
+}
+
+// The icon dropped on a window of another program: asks to save a modified
+// icon (over the editor, as the other window may close meanwhile), then sends
+// the window an AppMessage; 0 when that fails
+static int drag_to_foreign_window(icon_data *data, struct Window *win)
+{
+	short res = 2;
+
+	if (data->modified)
+	{
+		data->busy = TRUE;
+		SetWindowBusy(data->window);
+
+		res = AsyncRequestTags(data->ipc,
+							   REQTYPE_SIMPLE,
+							   data->window,
+							   0,
+							   0,
+							   AR_Window,
+							   (IPTR)data->window,
+							   AR_Message,
+							   (IPTR)GetString(locale, MSG_ICON_MODIFIED),
+							   AR_Button,
+							   (IPTR)GetString(locale, MSG_ICON_SAVE),
+							   AR_Button,
+							   (IPTR)GetString(locale, MSG_ICON_DONT_SAVE),
+							   AR_Button,
+							   (IPTR)GetString(locale, MSG_ICON_CANCEL),
+							   TAG_DONE);
+
+		ClearWindowBusy(data->window);
+		data->busy = FALSE;
 	}
 
-	return ok;
+	switch (res)
+	{
+	case 1:
+		if (!icon_save(data, data->icon_name, TRUE))
+			return 0;
+	case 2:
+		return icon_send_appmsg(data, win, data->name);
+	default:
+		return 1;
+	}
 }
 
 static void drag_end(icon_data *data, int option)
@@ -1428,60 +1447,23 @@ static void drag_end(icon_data *data, int option)
 
 				Forbid();
 
-				// Got IPC?
+				// Got IPC? The command goes without waiting
 				if ((win_ipc = (IPCData *)GetWindowAppPort(win)))
 				{
 					if (win_id == WINDOW_ICONINFO)
 						ok = drag_to_iconinfo(data, win_ipc, x, y);
+					Permit();
 				}
 
-				// Icon dropped on non-Opus window?
-				else if (data->drag_item == -1)
+				// Icon dropped on non-Opus window? The requester and the save
+				// wait, which would end a Forbid(), and icon_send_appmsg()
+				// finds the window again under Forbid()
+				else
 				{
-					short res = 2;
-
-					if (data->modified)
-					{
-						data->busy = TRUE;
-						SetWindowBusy(data->window);
-
-						res = AsyncRequestTags(data->ipc,
-											   REQTYPE_SIMPLE,
-											   win,
-											   0,
-											   0,
-											   AR_Window,
-											   (IPTR)win,
-											   AR_Message,
-											   (IPTR)GetString(locale, MSG_ICON_MODIFIED),
-											   AR_Button,
-											   (IPTR)GetString(locale, MSG_ICON_SAVE),
-											   AR_Button,
-											   (IPTR)GetString(locale, MSG_ICON_DONT_SAVE),
-											   AR_Button,
-											   (IPTR)GetString(locale, MSG_ICON_CANCEL),
-											   TAG_DONE);
-
-						ClearWindowBusy(data->window);
-						data->busy = FALSE;
-					}
-
-					switch (res)
-					{
-					case 1:
-						if (!icon_save(data, data->icon_name, TRUE))
-							break;
-					case 2:
-						ok = icon_send_appmsg(data, win, data->name);
-						break;
-					case 0:
-					default:
-						ok = 1;
-						break;
-					}
+					Permit();
+					if (data->drag_item == -1)
+						ok = drag_to_foreign_window(data, win);
 				}
-
-				Permit();
 			}
 		}
 	}

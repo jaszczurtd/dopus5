@@ -6,8 +6,19 @@
 enum { DRAG_NONE, DRAG_DIVIDER, DRAG_SCROLL, DRAG_SEEK };
 enum { MODE_AUTO, MODE_OPEN, MODE_COLLAPSED };
 
+static void drop_request(PreviewSection *s)
+{
+	if (s->request)
+	{
+		DOPUS_ATOMIC_STORE(s->request->cancelled, TRUE);
+		linux_preview_release(s->request);
+		s->request = NULL;
+	}
+}
+
 static void free_section(PreviewSection *s)
 {
+	drop_request(s);
 	previewhost_close(s->host);
 	FreeVec(s);
 }
@@ -151,8 +162,49 @@ static PreviewSection *take_section(PreviewSection **list, const PreviewEntry *e
 	return NULL;
 }
 
+// Runs in the handler task. Leave the lister free to cancel or change drawers.
+static BOOL archive_allowed(const char *path, BOOL (*stop)(void *), void *arg)
+{
+	PreviewHost *check = previewhost_check(path);
+	PreviewFrame frame;
+	int result = 0;
+
+	while (!stop(arg) && !(result = previewhost_poll(check, &frame)))
+		Delay(1);
+	previewhost_close(check);
+	return result > 0 && !frame.blocked;
+}
+
+// Ask the handler of an archive for the entry
+static LinuxPreviewRequest *new_request(const char *handler, const PreviewSection *s)
+{
+	LinuxPreviewRequest *request = calloc(1, sizeof(*request) + strlen(s->path) + 1);
+	struct MsgPort *port;
+
+	if (!request)
+		return NULL;
+	strcpy(request->path, s->path);
+	request->msg.mn_Node.ln_Name = LINUX_PREVIEW_NAME;
+	request->msg.mn_Length = sizeof(*request);
+	request->folder = s->folder;
+	request->allowed = archive_allowed;
+	request->fd = -1;
+	request->users = 2;
+	Forbid();
+	if ((port = FindPort(handler)))
+		PutMsg(port, &request->msg);
+	Permit();
+	if (!port)
+	{
+		free(request);
+		request = NULL;
+	}
+	return request;
+}
+
 static PreviewSection *new_section(ListerPreview *p, PreviewEntry *e)
 {
+	const char *handler = preview_selection_handler(p->selection);
 	PreviewSection *s = AllocVec(sizeof(*s) + strlen(e->path) + 1, MEMF_CLEAR);
 	if (!s)
 		return NULL;
@@ -163,8 +215,11 @@ static PreviewSection *new_section(ListerPreview *p, PreviewEntry *e)
 	s->width = p->image_width;
 	s->folder = e->folder;
 	s->requested = !s->folder && p->count == 1 && !e->paused;
-	s->host = previewhost_open(s->path, s->width, p->picture, s->requested, e->resume_ms, s->folder);
-	if (!s->host)
+	if (*handler)
+		s->request = new_request(handler, s);
+	else
+		s->host = previewhost_open(s->path, -1, s->width, p->picture, s->requested, e->resume_ms, s->folder);
+	if (!s->host && !s->request)
 		s->frame.complete = TRUE;
 	return s;
 }
@@ -196,11 +251,40 @@ static void update_sections(ListerPreview *p)
 	}
 }
 
+// The handler counted the drawer, or has the contents of the file, which the
+// helper then shows as those of any other
+static void poll_request(ListerPreview *p, PreviewSection *s, const PreviewEntry *e)
+{
+	const LinuxPreviewRequest *request = s->request;
+	PreviewFrame *frame = &s->frame;
+	int state = DOPUS_ATOMIC_LOAD(request->state);
+
+	if (state == LINUX_PREVIEW_WAITING)
+		return;
+	if (state == LINUX_PREVIEW_READY && s->folder)
+	{
+		frame->files = request->files;
+		frame->folders = request->folders;
+		frame->bytes = request->bytes;
+		frame->partial = request->partial;
+		frame->counted = TRUE;
+	}
+	else if (state == LINUX_PREVIEW_READY)
+		s->host = previewhost_open(s->path, request->fd, s->width, p->picture, s->requested, e->resume_ms, FALSE);
+	frame->complete = !s->host;
+	frame->blocked = !s->host && !frame->counted;
+	s->changed = TRUE;
+	p->dirty |= frame->blocked;
+	drop_request(s);
+}
+
 static void poll_section(ListerPreview *p, PreviewSection *s)
 {
 	PreviewEntry *e = preview_selection_entry(p->selection, s->index);
 	PreviewFrame *frame = &s->frame;
 	int result;
+	if (s->request)
+		poll_request(p, s, e);
 	if (!s->host || (frame->complete && !frame->waiting))
 		return;
 	int known = frame->pixels != NULL;

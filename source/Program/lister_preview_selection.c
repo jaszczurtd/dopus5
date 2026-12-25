@@ -3,7 +3,7 @@
 #include <stdlib.h>
 #include "dopus.h"
 #include "lister_preview_selection.h"
-#include <dopus/linux_mounts.h>
+#include "linux_launch.h"
 
 // A snapshot owns one allocation. No pointer into a buffer survives the
 // lister's call, even if a reread replaces every entry in the same directory.
@@ -12,12 +12,18 @@ struct PreviewSelection
 	UQUAD version, selected_bytes;
 	short side;
 	unsigned int count;
+	char handler[32];  // buf_CustomHandler of an archive
 	PreviewEntry entries[];
 };
 
 unsigned int preview_selection_count(const PreviewSelection *state)
 {
 	return state ? state->count : 0;
+}
+
+const char *preview_selection_handler(const PreviewSelection *state)
+{
+	return state ? state->handler : "";
 }
 
 PreviewEntry *preview_selection_entry(PreviewSelection *state, unsigned int index)
@@ -40,22 +46,10 @@ void preview_selection_free(PreviewSelection *state)
 	FreeVec(state);
 }
 
-// A directory rename updates the expanded path. A cache hit can leave
-// a component cut to the size of a FileInfoBlock, so also keep the full
-// Linux path saved by read_dir. Neither case needs a file system lock.
-static const char *preview_directory(DirBuffer *buffer, char *root)
+// A handler that has files for Preview itself
+static BOOL preview_by_handler(const DirBuffer *buffer)
 {
-	BOOL expanded;
-
-	if (buffer->buf_CustomHandler[0] || (buffer->more_flags & DWF_TRASH))
-		return "";
-	strcpy(root, buffer->buf_ExpandedPath);
-	expanded = linux_host_of_root(root);
-	if (expanded && !linux_mount_cut_component(root))
-		return root;
-	if (buffer->buf_HostDir && buffer->buf_HostDir[0] == '/')
-		return buffer->buf_HostDir;
-	return expanded ? root : "";
+	return buffer->buf_CustomHandler[0] && (buffer->cust_flags & CUSTF_PREVIEW);
 }
 
 // In the Trash the name in files/ may differ from the displayed name.
@@ -92,7 +86,7 @@ static BOOL preview_empty(DirBuffer *buffer)
 	if (buffer->more_flags & (DWF_DEVICE_LIST | DWF_CACHE_LIST))
 		return TRUE;
 	if (buffer->buf_CustomHandler[0])
-		return !(buffer->more_flags & DWF_TRASH);
+		return !(buffer->more_flags & DWF_TRASH) && !preview_by_handler(buffer);
 	return !buffer->buf_SelectedFiles[0] && !buffer->buf_SelectedDirs[0];
 }
 
@@ -127,7 +121,22 @@ static PreviewSelection *preview_allocate(DirBuffer *buffer, size_t dir_len)
 	return copy;
 }
 
-static char *preview_copy_entry(PreviewEntry *row, DirEntry *entry, char *text, const char *dir, const char *trash)
+// The directory with what joins a name to it: an archive has a ':' at its root
+static char *preview_copy_directory(char *text, const char *dir, BOOL by_handler)
+{
+	strcpy(text, dir);
+	text += strlen(dir);
+	if (text[-1] != '/' && !(by_handler && text[-1] == ':'))
+		*text++ = '/';
+	return text;
+}
+
+static char *preview_copy_entry(PreviewEntry *row,
+								DirEntry *entry,
+								char *text,
+								const char *dir,
+								const char *trash,
+								BOOL by_handler)
 {
 	const struct DateStamp *date = &entry->de_Date;
 	const char *name = entry->de_Node.dn_Name;
@@ -144,12 +153,7 @@ static char *preview_copy_entry(PreviewEntry *row, DirEntry *entry, char *text, 
 		text += strlen(text) + 1;
 	}
 	else
-	{
-		strcpy(text, dir);
-		text += strlen(dir);
-		if (text[-1] != '/')
-			*text++ = '/';
-	}
+		text = preview_copy_directory(text, dir, by_handler);
 	// In an ordinary directory name points at the last component of path.
 	row->name = text;
 	strcpy(text, name);
@@ -160,7 +164,7 @@ static PreviewSelection *preview_copy(DirBuffer *buffer, short side)
 {
 	static UQUAD version;
 	char root[sizeof(buffer->buf_ExpandedPath)];
-	const char *dir = preview_directory(buffer, root);
+	const char *dir = preview_by_handler(buffer) ? buffer->buf_Path : linux_buffer_dir(buffer, root);
 	size_t dir_len = strlen(dir);
 	PreviewSelection *copy = preview_allocate(buffer, dir_len);
 	unsigned int index = 0;
@@ -169,11 +173,15 @@ static PreviewSelection *preview_copy(DirBuffer *buffer, short side)
 
 	if (!copy)
 		return NULL;
+	copy->handler[0] = 0;
+	if (preview_by_handler(buffer))
+		strcpy(copy->handler, buffer->buf_CustomHandler);
 	text = (char *)(copy->entries + copy->count);
 	for (entry = (DirEntry *)buffer->entry_list.mlh_Head; index < copy->count && entry->de_Node.dn_Succ;
 		 entry = (DirEntry *)entry->de_Node.dn_Succ)
 		if (preview_selected(buffer, entry, dir_len))
-			text = preview_copy_entry(&copy->entries[index++], entry, text, dir, preview_trash_path(buffer, entry));
+			text = preview_copy_entry(
+				&copy->entries[index++], entry, text, dir, preview_trash_path(buffer, entry), copy->handler[0]);
 
 	// Use a unique number even when the lister switches between cached
 	// buffers with the same path or the allocator reuses a buffer address.

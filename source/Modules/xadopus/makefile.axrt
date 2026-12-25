@@ -1,6 +1,6 @@
 # AxRT build of this component; shared rules and variables in axrt.mk.
 include makefile.objs
-COMMON_OBJS   += XADopus_linux.o
+COMMON_OBJS   += XADopus_linux.o XADopus_preview.o
 AXRT_LIBS     += -larchive
 
 AXRT_TOP      := ../..

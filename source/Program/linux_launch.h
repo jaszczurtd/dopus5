@@ -31,6 +31,10 @@ int linux_full_name(BPTR dir, const char *dir_name, const char *name, IPTR posit
 int linux_whole_path(char *path, LONG size);
 BOOL linux_existing_directory(const char *name);
 
+// The Linux directory that a buffer shows, "" when it shows something else.
+// root is of the size of buf_ExpandedPath. Neither needs a file system lock
+const char *linux_buffer_dir(const DirBuffer *buffer, char *root);
+
 // Host path of a DOpus name: the host path of its drawer and the name, so a
 // soft link stays the link and a name that does not exist (yet) has one; a
 // trailing "/" stays. FALSE for "" or a drawer without a host path
@@ -102,6 +106,14 @@ BOOL linux_execute(const char *command, BOOL terminal);
 // linux_execute() (the CLI of listers and buttons starts in the directory of
 // the source lister). FALSE (and a beep) when it could not start
 BOOL linux_new_shell(void);
+
+// The directory of a lister in the same terminal, or in Visual Studio Code
+// ("code ." in it). Only for a lister that shows a directory of Linux, and
+// the second when the command is installed
+BOOL linux_terminal_available(Lister *lister);
+void linux_open_terminal(Lister *lister);
+BOOL linux_vscode_available(Lister *lister);
+void linux_open_vscode(Lister *lister);
 
 // A page of the help (an HTML file, AmigaDOS name) in the browser of the
 // desktop (xdg-open); FALSE when it did not start

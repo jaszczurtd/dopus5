@@ -1893,3 +1893,9 @@ Folders
 MSG_LINUX_PREVIEW_PARTIAL (13646//)
 Partial
 ;
+MSG_LINUX_OPEN_VSCODE (13647//)
+Open this folder in VSCode
+;
+MSG_LINUX_OPEN_TERMINAL (13648//)
+Open this folder in Terminal
+;

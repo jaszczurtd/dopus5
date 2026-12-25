@@ -37,6 +37,81 @@ enum {
 	NL_MODE,
 };
 
+// A command that waits for the reply of a lister, from code that holds
+// lister_list shared. A lister that quits, or starts another lister, needs
+// that list exclusively before it can answer, so the list is unlocked while
+// the reply is awaited (IPC_SafeCommand()) and locked again after: the
+// caller checks the lister with rexx_lister_valid() before it uses it
+// again. LISTER_WAIT QUICK can legitimately reply with zero. Only a
+// failed send or an aborted command sets the script's error code.
+static IPTR rexx_lister_ask(Lister *lister, ULONG command, IPTR flags, APTR data, APTR data_free, long *rc)
+{
+	IPCData *ipc = lister->ipc;
+	IPTR res;
+
+	unlock_listlock(&GUI->lister_list);
+	res = IPC_SafeCommand(ipc, command, flags, data, data_free, REPLY_NO_PORT, &GUI->lister_list);
+	lock_listlock(&GUI->lister_list, FALSE);
+
+	if (res != (IPTR)-1 && res != IPC_ABORT)
+		return res;
+	if (res == (IPTR)-1)
+		FreeVec(data_free);
+	if (rc)
+		*rc = RXERR_INVALID_HANDLE;
+	return 0;
+}
+
+// Busy on or off for the script of msg, which the lister answers; the
+// command is awaited only with wait. Off also ends the progress bar. FALSE
+// when the lister was gone
+static BOOL rexx_lister_busy(Lister *lister, struct RexxMsg *msg, BOOL busy, BOOL wait)
+{
+	IPTR sent;
+
+	if (wait)
+		sent = rexx_lister_ask(lister, LISTER_WAIT_BUSY, (IPTR)msg, (APTR)(IPTR)busy, 0, 0);
+	else
+		sent = IPC_Command(lister->ipc, LISTER_WAIT_BUSY, (IPTR)msg, (APTR)(IPTR)busy, 0, 0);
+	if (!sent)
+		return FALSE;
+	if (!busy && rexx_lister_valid(lister))
+		IPC_Command(lister->ipc, LISTER_PROGRESS_OFF, 0, 0, 0, 0);
+	return TRUE;
+}
+
+// An empty buffer for the lister, with the custom handler and flags of the
+// current one. The two sides of a dual lister may need a new buffer.
+static long rexx_lister_empty(Lister *lister)
+{
+	char handler[32];
+	long flags, rc = 0;
+
+	strcpy(handler, lister->cur_buffer->buf_CustomHandler);
+	flags = lister->cur_buffer->cust_flags;
+	if (!rexx_lister_ask(lister, LISTER_BUFFER_FIND_EMPTY, 0, 0, 0, &rc))
+		return rc ? rc : RXERR_NO_MEMORY;
+	if (!rexx_lister_valid(lister))
+		return RXERR_INVALID_HANDLE;
+	strcpy(lister->cur_buffer->buf_CustomHandler, handler);
+	lister->cur_buffer->cust_flags = flags;
+	lister->cur_buffer->buf_OwnerLister = lister;
+	return 0;
+}
+
+static long rexx_progress_name(Lister *lister, const char *name)
+{
+	char *copy;
+
+	if (!(copy = AllocMemH(0, strlen(name) + 1)))
+		return RXERR_NO_MEMORY;
+	strcpy(copy, name);
+	if (IPC_Command(lister->ipc, LISTER_PROGRESS_UPDATE, 0, copy, 0, 0))
+		return 0;
+	FreeMemH(copy);
+	return RXERR_INVALID_HANDLE;
+}
+
 // Create a new lister
 void rexx_lister_new(struct RexxMsg *msg, char *args)
 {
@@ -416,11 +491,7 @@ BOOL rexx_lister_cmd(struct RexxMsg *msg, short command, char *args)
 			if ((rexx_match_keyword(&args, quick_string, 0)) == 0)
 				flags = 1;
 
-			// Send to lister
-			flags = IPC_Command(lister->ipc, LISTER_WAIT, flags, msg, 0, REPLY_NO_PORT);
-
-			// Not returned immediately?
-			if (flags)
+			if (rexx_lister_ask(lister, LISTER_WAIT, flags, msg, 0, &rc))
 			{
 				// Script will wait for reply
 				msg = 0;
@@ -975,6 +1046,11 @@ BOOL rexx_lister_cmd(struct RexxMsg *msg, short command, char *args)
 					// Sync trap messages
 					else if (val == SETHF_SYNCTRAPS)
 						lister->cur_buffer->cust_flags |= CUSTF_SYNCTRAPS;
+#ifdef DOPUS_AXRT
+					// Shows Preview its entries
+					else if (val == SETHF_PREVIEW)
+						lister->cur_buffer->cust_flags |= CUSTF_PREVIEW;
+#endif
 				}
 
 				// Unlock buffer
@@ -996,20 +1072,14 @@ BOOL rexx_lister_cmd(struct RexxMsg *msg, short command, char *args)
 				// Wait?
 				wait = (rexx_match_keyword(&args, command_keys, 0) == 0);
 
-				// Set lister busy state
+				// Set lister busy state; the lister answers the script
 				if (val != -1)
 				{
-					// Turn busy on or off
-					IPC_Command(lister->ipc,
-								LISTER_WAIT_BUSY,
-								(IPTR)msg,
-								(APTR)(IPTR)((val & 1) ? 1 : 0),
-								0,
-								(wait) ? REPLY_NO_PORT : 0);
-
-					// If turning it off, turn progress bar off too
-					if (!(val & 1))
-						IPC_Command(lister->ipc, LISTER_PROGRESS_OFF, 0, 0, 0, 0);
+					if (!rexx_lister_busy(lister, msg, val & 1, wait))
+					{
+						rc = RXERR_INVALID_HANDLE;
+						break;
+					}
 
 					msg = 0;
 					ret = 1;
@@ -1119,7 +1189,6 @@ BOOL rexx_lister_cmd(struct RexxMsg *msg, short command, char *args)
 			// Progress indicator
 			case RXCMD_PROGRESS: {
 				long value;
-				char *copy;
 
 				// Get progress item
 				id = rexx_get_command(&args);
@@ -1165,9 +1234,10 @@ BOOL rexx_lister_cmd(struct RexxMsg *msg, short command, char *args)
 						if (!lister->window)
 							packet->flags |= PWF_INVISIBLE;
 
-						// Display progress indicator
-						IPC_Command(lister->ipc, LISTER_PROGRESS_ON, 0, 0, packet, REPLY_NO_PORT);
+						rexx_lister_ask(lister, LISTER_PROGRESS_ON, 0, 0, packet, &rc);
 					}
+					else
+						rc = RXERR_NO_MEMORY;
 				}
 				break;
 
@@ -1183,16 +1253,7 @@ BOOL rexx_lister_cmd(struct RexxMsg *msg, short command, char *args)
 
 				// Set progress filename
 				case RXCMD_NAME:
-
-					// Allocate copy of name
-					if ((copy = AllocMemH(0, strlen(args) + 1)))
-					{
-						// Copy name
-						strcpy(copy, args);
-
-						// Send update message
-						IPC_Command(lister->ipc, LISTER_PROGRESS_UPDATE, 0, copy, 0, 0);
-					}
+					rc = rexx_progress_name(lister, args);
 					break;
 				}
 			}
@@ -1272,7 +1333,7 @@ BOOL rexx_lister_cmd(struct RexxMsg *msg, short command, char *args)
 				rexx_skip_space(&args);
 
 				// Tell lister to get toolbar
-				IPC_Command(lister->ipc, LISTER_TOOLBAR, (IPTR)args, 0, 0, REPLY_NO_PORT);
+				rexx_lister_ask(lister, LISTER_TOOLBAR, (IPTR)args, 0, 0, &rc);
 				break;
 
 			// Mode
@@ -1430,40 +1491,21 @@ BOOL rexx_lister_cmd(struct RexxMsg *msg, short command, char *args)
 			break;
 
 		// Empty lister
-		case RXCMD_EMPTY: {
-			char handler[32];
-			long flags;
-
-			// Save handler and flags
-			strcpy(handler, lister->cur_buffer->buf_CustomHandler);
-			flags = lister->cur_buffer->cust_flags;
-
-			// Find an empty buffer for this lister
-			IPC_Command(lister->ipc, LISTER_BUFFER_FIND_EMPTY, 0, 0, 0, REPLY_NO_PORT);
-
-			// Set handler and flags
-			strcpy(lister->cur_buffer->buf_CustomHandler, handler);
-			lister->cur_buffer->cust_flags = flags;
-
-			// Set lister pointer
-			lister->cur_buffer->buf_OwnerLister = lister;
-		}
-		break;
+		case RXCMD_EMPTY:
+			rc = rexx_lister_empty(lister);
+			break;
 
 		// Find a cached buffer
 		case RXCMD_FINDCACHE: {
+			IPTR found;
+
 			// Find path
 			rexx_skip_space(&args);
 
 			// Find the cached path
-			lsprintf(result,
-					 "%ld",
-					 IPC_Command(lister->ipc,
-								 LISTER_FIND_CACHED_BUFFER,
-								 (IPTR)lister->cur_buffer->buf_CustomHandler,
-								 args,
-								 0,
-								 REPLY_NO_PORT));
+			found = rexx_lister_ask(
+				lister, LISTER_FIND_CACHED_BUFFER, (IPTR)lister->cur_buffer->buf_CustomHandler, args, 0, &rc);
+			lsprintf(result, "%ld", found);
 		}
 		break;
 
@@ -2329,15 +2371,10 @@ long rexx_lister_newprogress(Lister *lister, char *args, IPTR *retval)
 		// Got a lister?
 		if (lister)
 		{
-			// Allocate progress packet
-			if ((prog = AllocVec(sizeof(ProgressPacket), MEMF_CLEAR)))
-			{
-				// Set flags
-				prog->flags = flags;
-
-				// Display progress indicator
-				IPC_Command(lister->ipc, LISTER_PROGRESS_ON, 0, 0, prog, REPLY_NO_PORT);
-			}
+			if (!(prog = AllocVec(sizeof(ProgressPacket), MEMF_CLEAR)))
+				return 0;
+			prog->flags = flags;
+			return rexx_lister_ask(lister, LISTER_PROGRESS_ON, 0, 0, prog, 0) != 0;
 		}
 
 		// Global bar
@@ -2376,8 +2413,6 @@ long rexx_lister_newprogress(Lister *lister, char *args, IPTR *retval)
 
 			return 0;
 		}
-
-		return 1;
 	}
 
 	// Match key
@@ -2396,21 +2431,8 @@ long rexx_lister_newprogress(Lister *lister, char *args, IPTR *retval)
 			SetProgressWindowTags(handle, PW_FileName, args, TAG_END);
 		}
 
-		// Got a lister
 		else
-		{
-			char *name;
-
-			// Allocate copy of name
-			if ((name = AllocMemH(0, strlen(args) + 1)))
-			{
-				// Copy name
-				strcpy(name, args);
-
-				// Send update message
-				IPC_Command(lister->ipc, LISTER_PROGRESS_UPDATE, 0, name, 0, 0);
-			}
-		}
+			return rexx_progress_name(lister, args) == 0;
 		break;
 
 	// Info/title
@@ -2434,13 +2456,12 @@ long rexx_lister_newprogress(Lister *lister, char *args, IPTR *retval)
 		// Got a lister
 		else
 		{
-			// Send update command
-			IPC_Command(lister->ipc,
-						(key == RXPROG_TITLE) ? LISTER_PROGRESS_TITLE : LISTER_FILE_PROGRESS_INFO,
-						(key == RXPROG_TITLE) ? 0 : key,
-						args,
-						0,
-						REPLY_NO_PORT);
+			return rexx_lister_ask(lister,
+								   (key == RXPROG_TITLE) ? LISTER_PROGRESS_TITLE : LISTER_FILE_PROGRESS_INFO,
+								   (key == RXPROG_TITLE) ? 0 : key,
+								   args,
+								   0,
+								   0) != 0;
 		}
 		break;
 

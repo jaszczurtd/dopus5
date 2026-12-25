@@ -4,7 +4,7 @@
 
 typedef struct
 {
-	char *name, *path;	// Display name and absolute Linux path
+	char *name, *path;	// Display name and absolute Linux path; of a handler (an archive) the path it shows
 	unsigned long long size;
 	char access[16];
 	unsigned long long revision;  // Modification time as known to the lister
@@ -18,6 +18,8 @@ typedef struct PreviewSelection PreviewSelection;
 // -1 keeps the previous selection until the caller can try again.
 int preview_selection_update(Lister *lister, PreviewSelection **state);
 unsigned int preview_selection_count(const PreviewSelection *state);
+// The port of the handler that has the entries, "" for files of Linux.
+const char *preview_selection_handler(const PreviewSelection *state);
 // The copy belongs to the selection, until its next change or release.
 PreviewEntry *preview_selection_entry(PreviewSelection *state, unsigned int index);
 void preview_selection_remove(PreviewSelection *state, unsigned int index);

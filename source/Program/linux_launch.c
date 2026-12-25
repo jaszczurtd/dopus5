@@ -515,6 +515,24 @@ BOOL linux_run_native(const char *name)
 	return linux_launch(name, LINUX_LAUNCH_RUN) == LINUX_OPEN_STARTED;
 }
 
+// A directory rename updates the expanded path. A cache hit can leave
+// a component cut to the size of a FileInfoBlock, so also use the full
+// Linux path saved by read_dir.
+const char *linux_buffer_dir(const DirBuffer *buffer, char *root)
+{
+	BOOL expanded;
+
+	if (buffer->buf_CustomHandler[0] || (buffer->more_flags & DWF_TRASH))
+		return "";
+	strcpy(root, buffer->buf_ExpandedPath);
+	expanded = linux_host_of_root(root);
+	if (expanded && !linux_mount_cut_component(root))
+		return root;
+	if (buffer->buf_HostDir && buffer->buf_HostDir[0] == '/')
+		return buffer->buf_HostDir;
+	return expanded ? root : "";
+}
+
 // Results of linux_lister_dir()
 #define LISTER_DIR_NONE 0	  // no such lister: the home directory serves
 #define LISTER_DIR_HOST 1	  // dir is its directory on the host
@@ -648,6 +666,30 @@ static void linux_program_failed(const char *what, const char *program, int err)
 	super_request_args(GUI->window, msg, SRF_MOUSE_POS, (IPTR)GetString(&locale, MSG_OKAY), 0);
 }
 
+BOOL linux_terminal_available(Lister *lister)
+{
+	DirBuffer *buffer = lister->cur_buffer;
+	char root[sizeof(buffer->buf_ExpandedPath)];
+
+	return (buffer->flags & DWF_VALID) && !(buffer->more_flags & (DWF_DEVICE_LIST | DWF_CACHE_LIST)) &&
+		   *linux_buffer_dir(buffer, root);
+}
+
+BOOL linux_vscode_available(Lister *lister)
+{
+	return linux_terminal_available(lister) && launchhost_has_program("code");
+}
+
+void linux_open_vscode(Lister *lister)
+{
+	char root[sizeof(lister->cur_buffer->buf_ExpandedPath)], *argv[] = {"code", ".", 0};
+	const char *dir = linux_buffer_dir(lister->cur_buffer, root);
+	int err;
+
+	if (*dir && (err = launchhost_spawn(dir, argv)))
+		linux_program_failed("Visual Studio Code", argv[0], err);
+}
+
 BOOL linux_open_page(const char *name)
 {
 	char *path;
@@ -731,7 +773,8 @@ short linux_disks(BOOL format, const char *device_name)
 	return (short)(err == 0);
 }
 
-BOOL linux_new_shell(void)
+// The terminal in the directory dir, 0 for that of the source lister
+static BOOL start_terminal(const char *dir)
 {
 	char *source, *dest, *buf, *vars[3], program[80];
 	BOOL keep_open;
@@ -751,11 +794,27 @@ BOOL linux_new_shell(void)
 	if (linux_lister_dir(LISTERF_DEST, dest, LAUNCH_PATH_LEN) != LISTER_DIR_HOST)
 		dest[0] = 0;
 	linux_command_vars(vars, buf, source, dest);
-	err = launchhost_terminal(program, source[0] ? source : 0, 0, 0, vars, keep_open);
+	if (!dir)
+		dir = source[0] ? source : 0;
+	err = launchhost_terminal(program, dir, 0, 0, vars, keep_open);
 	FreeVec(source);
 	if (err)
 		DisplayBeep(GUI->screen_pointer);
 	return (BOOL)(err == 0);
+}
+
+BOOL linux_new_shell(void)
+{
+	return start_terminal(0);
+}
+
+void linux_open_terminal(Lister *lister)
+{
+	char root[sizeof(lister->cur_buffer->buf_ExpandedPath)];
+	const char *dir = linux_buffer_dir(lister->cur_buffer, root);
+
+	if (*dir)
+		start_terminal(dir);
 }
 
 // Frees a list of arguments of linux_entry_args()

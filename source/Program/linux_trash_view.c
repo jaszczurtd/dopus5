@@ -781,10 +781,10 @@ DOPUS_FUNC(function_trashrestore)
 }
 
 // Delete: in the Trash view its selected items for good, after a question,
-// else as anywhere else (function_delete())
+// else, and for files it names, as anywhere else (function_delete())
 DOPUS_FUNC(function_delete_view)
 {
-	int view = view_items(handle, view_delete, MSG_LINUX_TRASH_DELETE);
+	int view = function_names_files(instruction) ? -1 : view_items(handle, view_delete, MSG_LINUX_TRASH_DELETE);
 
 	return view >= 0 ? view : function_delete(command, handle, args, instruction);
 }

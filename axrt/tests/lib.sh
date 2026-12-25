@@ -270,14 +270,16 @@ screen_menu_on_selection() {
     [[ -n ${2:-} ]] || return 0
     xd mousemove "$2" "$3"; sleep 0.3; xd mouseup 3
 }
-# paste_last_item <popup|menu>: the last item of a menu, where Paste from
-# Clipboard is: of the background menu of the left lister (popup) or of the
-# User Menu of the screen (menu). The right button goes down, the pointer
-# moves to the item and the button goes up on it.
-paste_last_item() (
-    local kind=$1 before menu lister WINDOW X Y WIDTH HEIGHT bottom=9
+# paste_clipboard_item <popup|menu>: choose Paste from Clipboard from the
+# background menu of the left lister or the User Menu of the screen.
+paste_clipboard_item() (
+    local kind=$1 before menu lister WINDOW X Y WIDTH HEIGHT bottom
     before=$(windows_now)
     if [[ $kind == popup ]]; then
+        # These tests use a Linux directory. Terminal follows Paste, then
+        # VSCode if code is in PATH (see gui-menus.sh).
+        bottom=28
+        if type -P code > /dev/null; then bottom=44; fi
         read -r -a lister <<< "$(lister_window left)"
         xd mousemove $((lister[1] + lister[3] / 2)) $((lister[2] + lister[4] / 2)); pause 0.3; xd mousedown 3
     else

@@ -41,18 +41,133 @@ typedef struct
 	#pragma pack()
 #endif
 
+// A new entry with lock at the end of the path list *head, whose last entry
+// is *last; without memory the lock is unlocked
+static void pathlist_add(BPTR *head, PathListEntry **last, BPTR lock)
+{
+	PathListEntry *entry;
+
+	if (!lock)
+		return;
+	if (!(entry = AllocVec(sizeof(PathListEntry), 0)))
+	{
+		UnLock(lock);
+		return;
+	}
+	entry->next = 0;
+	entry->lock = lock;
+	if (*last)
+		(*last)->next = MKBADDR(entry);
+	else
+		*head = MKBADDR(entry);
+	*last = entry;
+}
+
+static BPTR pathlist_cli(struct Task *task)
+{
+	struct CommandLineInterface *cli;
+
+	if (!task || task->tc_Node.ln_Type != NT_PROCESS)
+		return 0;
+	cli = (struct CommandLineInterface *)BADDR(((struct Process *)task)->pr_CLI);
+	return cli ? cli->cli_CommandDir : 0;
+}
+
+// Only borrow another CLI where Forbid() stops its owner. AxRuntime opens
+// a Workbench screen without a Workbench CLI and runs tasks in parallel.
+#if !defined(DOPUS_AXRT) && !defined(__AROSEXEC_SMP__)
+// Queue DupLock's packet before the owner can queue UnLock on the same
+// handler. Both the list entries and the original locks are borrowed.
+static ULONG pathlist_send_copies(BPTR list, struct StandardPacket *packets, struct MsgPort *reply)
+{
+	PathListEntry *path;
+	ULONG count = 0;
+
+	for (path = (PathListEntry *)BADDR(list); path; path = (PathListEntry *)BADDR(path->next))
+	{
+		struct FileLock *lock = (struct FileLock *)BADDR(path->lock);
+		struct StandardPacket *packet;
+
+		if (!lock || !lock->fl_Task)
+			continue;
+		packet = &packets[count++];
+		packet->sp_Msg.mn_Node.ln_Name = (char *)&packet->sp_Pkt;
+		packet->sp_Msg.mn_Length = sizeof(*packet);
+		packet->sp_Pkt.dp_Link = &packet->sp_Msg;
+		packet->sp_Pkt.dp_Type = ACTION_COPY_DIR;
+		packet->sp_Pkt.dp_Arg1 = (IPTR)path->lock;
+		SendPkt(&packet->sp_Pkt, lock->fl_Task, reply);
+	}
+	return count;
+}
+
+static struct StandardPacket *pathlist_request_copies(struct MsgPort *reply, ULONG *count)
+{
+	struct StandardPacket *packets = 0;
+	ULONG capacity = 0;
+
+	*count = 0;
+	FOREVER
+	{
+		BPTR list = 0;
+		PathListEntry *path;
+		ULONG num = 0;
+		short place;
+
+		Forbid();
+		for (place = 0; !list && path_places[place]; place++)
+			list = pathlist_cli(FindTask(path_places[place]));
+		for (path = (PathListEntry *)BADDR(list); path; path = (PathListEntry *)BADDR(path->next))
+			num++;
+		if (num <= capacity)
+		{
+			*count = pathlist_send_copies(list, packets, reply);
+			Permit();
+			return packets;
+		}
+		Permit();
+
+		// Allocation can wait. Look up and measure the current list again
+		// before using any of its entries.
+		FreeVec(packets);
+		if (num > ~(ULONG)0 / sizeof(*packets) ||
+			!(packets = AllocVec(num * sizeof(*packets), MEMF_PUBLIC | MEMF_CLEAR)))
+			return 0;
+		capacity = num;
+	}
+}
+
+static BPTR pathlist_from_other_cli(void)
+{
+	struct MsgPort *reply;
+	struct StandardPacket *packets;
+	PathListEntry *last = 0;
+	BPTR list = 0;
+	ULONG num, count;
+
+	if (!(reply = CreateMsgPort()))
+		return 0;
+	packets = pathlist_request_copies(reply, &count);
+
+	// Each handler may finish independently. Drain replies before using the
+	// results in the original search order.
+	for (num = 0; num < count; num++)
+		while (!GetMsg(reply))
+			WaitPort(reply);
+	DeleteMsgPort(reply);
+	for (num = 0; num < count; num++)
+		pathlist_add(&list, &last, (BPTR)packets[num].sp_Pkt.dp_Res1);
+	FreeVec(packets);
+	return list;
+}
+#endif
+
 // Get a usable path list
 BPTR LIBFUNC L_GetDosPathList(REG(a0, BPTR copy_list))
 {
-	short num;
-	struct Process *proc;
-	struct CommandLineInterface *cli;
-	PathListEntry *path, *new_entry, *last_entry = 0;
+	PathListEntry *last_entry = 0, *path;
 	BPTR new_path = 0;
 	APTR file;
-
-	// Start with current process
-	proc = (struct Process *)FindTask(0);
 
 	// See if path environment variable exists
 	if ((file = L_OpenBuf("env:dopus/paths", MODE_OLDFILE, 4096)))
@@ -61,22 +176,7 @@ BPTR LIBFUNC L_GetDosPathList(REG(a0, BPTR copy_list))
 
 		// Read paths from file
 		while (L_ReadBufLine(file, buf, sizeof(buf) - 1) > 0)
-		{
-			// Allocate a new path entry
-			if ((new_entry = AllocVec(sizeof(PathListEntry), 0)))
-			{
-				// Link to previous
-				if (!new_path)
-					new_path = MKBADDR(new_entry);
-				else
-					last_entry->next = MKBADDR(new_entry);
-				last_entry = new_entry;
-				new_entry->next = 0;
-
-				// Get lock on path
-				new_entry->lock = Lock(buf, ACCESS_READ);
-			}
-		}
+			pathlist_add(&new_path, &last_entry, Lock(buf, ACCESS_READ));
 
 		// Close file, if we got a path then return it
 		L_CloseBuf(file);
@@ -84,48 +184,17 @@ BPTR LIBFUNC L_GetDosPathList(REG(a0, BPTR copy_list))
 			return new_path;
 	}
 
-	// Go through all possible places
-	for (num = 0;; num++)
-	{
-		// Get CLI structure, see if it has a path
-		if (copy_list ||
-			(proc && (cli = (struct CommandLineInterface *)BADDR(proc->pr_CLI)) && (copy_list = cli->cli_CommandDir)))
-		{
-			// Better forbid for this
-			Forbid();
-
-			// Go through path list
-			for (path = (PathListEntry *)BADDR(copy_list); path; path = BADDR(path->next))
-			{
-				// Allocate a new entry
-				if ((new_entry = AllocVec(sizeof(PathListEntry), 0)))
-				{
-					// Link to previous
-					if (!new_path)
-						new_path = MKBADDR(new_entry);
-					else
-						last_entry->next = MKBADDR(new_entry);
-					last_entry = new_entry;
-					new_entry->next = 0;
-
-					// Duplicate lock
-					new_entry->lock = DupLock(path->lock);
-				}
-			}
-
-			// Enable multitasking
-			Permit();
-			break;
-		}
-
-		// Nowhere else to look?
-		if (!path_places[num])
-			break;
-
-		// Find next process
-		else
-			proc = (struct Process *)FindTask(path_places[num]);
-	}
+	// The caller owns copy_list or holds path_lock for it. Our own CLI
+	// also stays valid while DupLock waits for the file system.
+	if (!copy_list)
+		copy_list = pathlist_cli(FindTask(0));
+#if !defined(DOPUS_AXRT) && !defined(__AROSEXEC_SMP__)
+	if (!copy_list)
+		return pathlist_from_other_cli();
+#endif
+	for (path = (PathListEntry *)BADDR(copy_list); path; path = (PathListEntry *)BADDR(path->next))
+		if (path->lock)
+			pathlist_add(&new_path, &last_entry, DupLock(path->lock));
 
 	// Return new path (if we got one)
 	return new_path;
@@ -193,12 +262,10 @@ void LIBFUNC L_UpdateMyPaths(REG(a6, struct MyLibrary *libbase))
 	// Got valid path list?
 	if (pathlist)
 	{
-		// Free existing process path list
-		if (cli->cli_CommandDir)
-			L_FreeDosPathList(cli->cli_CommandDir);
-
-		// Store new path list
+		// Publish the replacement before UnLock can let another task read our CLI.
+		BPTR old_path = cli->cli_CommandDir;
 		cli->cli_CommandDir = pathlist;
+		L_FreeDosPathList(old_path);
 	}
 }
 

@@ -78,16 +78,39 @@ step "a change of a mode reads the drawer without a flicker" $r "($changes chang
 # is not drawn again at all, not even with the same pixels, which the
 # pictures above catch only by chance. Before, each reread drew it anew
 damage='?'
+tab_damage='?'
+tab_left=
 if [[ -x ${DAMAGE_WATCH:-} ]]; then
+    # The scrollbar theme moves the button. Find the first pixel of its
+    # fill below the top edge, then include its one-pixel left border.
+    # The preceding column's right border is drawn on every reread.
+    for ((x = gw[3] - 50; x <= gw[3] - 36; ++x)); do
+        if [[ $(pixel $((gw[1] + x)) $((ROW1 - 20))) == b7bcc0 ]]; then
+            tab_left=$((x - 1))
+            break
+        fi
+    done
+    if [[ -n $tab_left ]]; then
+        "$DAMAGE_WATCH" "${gw[0]}" "$(scaled 3)" "$tab_left" $((ROW1 - gw[2] - 25)) 22 20 > "$TEST_WORK/gone-tab.txt" &
+        tab_watcher=$!
+    fi
     "$DAMAGE_WATCH" "${gw[0]}" "$(scaled 3)" $((gw[3] - 110)) 28 90 24 > "$TEST_WORK/gone-damage.txt" &
     watcher=$!
     wait_until 5 grep -q '^ready' "$TEST_WORK/gone-damage.txt"
+    [[ -z $tab_left ]] || wait_until 5 grep -q '^ready' "$TEST_WORK/gone-tab.txt"
     chmod "$mode" "$N/n300.txt"
     wait "$watcher"
     damage=$(sed -n 's/^damage //p' "$TEST_WORK/gone-damage.txt")
+    if [[ -n $tab_left ]]; then
+        wait "$tab_watcher"
+        tab_damage=$(sed -n 's/^damage //p' "$TEST_WORK/gone-tab.txt")
+        echo "left $tab_left" >> "$TEST_WORK/gone-tab.txt"
+    fi
 fi
 r=1; [[ $damage == 0 ]] && r=0
 step "a reread for a change of a mode leaves the status of the lister undrawn" $r "($damage drawings: $(grep -c '^rect' "$TEST_WORK/gone-damage.txt" 2>/dev/null) rectangles)"
+r=1; [[ $tab_damage == 0 ]] && r=0
+step "a reread leaves the collapsed preview button undrawn" $r "(left edge ${tab_left:-not found}, $tab_damage drawings)"
 # Group changes in a visible row must update the Linux permission column.
 first=$(lister_sum)
 changed() { [[ $(lister_sum) != "$first" ]]; }
@@ -131,9 +154,16 @@ first=$(lister_sum)
 rm -f "$TEST_WORK/writing"
 wait "$writer"
 size=$(stat -c %s "$N/a-new.txt")
-wait_screen "$(scaled 15)" 2
-r=1; changed && listing | grep -Eq "^a-new\\.txt +$size " && r=0
-step "the lister shows the final size after the writer stops" $r "($size bytes)"
+# The old picture can be stable while the last notification is still
+# pending. Require a change and a stable result within the same deadline.
+deadline=$((SECONDS + $(scaled 15)))
+r=1
+observed=
+if wait_until "$(scaled 15)" changed && wait_screen "$((deadline - SECONDS))" 2 && changed; then
+    observed=$(listing | awk '$1 == "a-new.txt" {print $2}')
+    [[ $observed == "$size" ]] && r=0
+fi
+step "the lister shows the final size after the writer stops" $r "(expected $size bytes, saw ${observed:-no result})"
 close_new_listers "$listers_before"
 wait_screen "$(scaled 20)" 2
 setpath left "$(aros_path "$G/sub/deeper")"
