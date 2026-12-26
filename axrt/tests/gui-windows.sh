@@ -9,6 +9,8 @@
 # button bank is an ordinary window (below an active xlogo) that stays off
 # the panel and the pager, like a tool palette, and its drag bar moves it
 # with the window manager, while an Intuition menu stays a dock.
+# A tooltip, a menu or a lister that closes leaves the other window in front
+# when the user went to it, and the input with the lister otherwise.
 # shellcheck source=lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 M=$TEST_WORK/windows
@@ -43,7 +45,7 @@ lister_sum() { xwd_sum -id "$lw"; }
 rm -rf "$M"; mkdir -p "$M/win_one" "$M/win_two"
 touch "$M/win_one/a.txt" "$M/win_two/b.txt"
 
-read -r lw lx ly lww _ <<< "$(lister_window left)" || true
+read -r lw lx ly lww lwh <<< "$(lister_window left)" || true
 step "left lister found" "$([[ -n ${lw:-} ]] && echo 0 || echo 1)"
 [[ -n ${lw:-} ]] || { finish gui-windows; exit; }
 
@@ -184,6 +186,100 @@ during=$(docks)
 xd mouseup 3; pause 1
 [[ $during -gt $before ]]
 step "Intuition menu is a dock" $? "(docks $before, with the menu $during)"
+
+# The user goes to a window of another program while a tooltip or a menu of
+# the lister is open. DOpus closes it then, and that must not bring the
+# lister back in front (CloseWindow() of AxRT, popup_cleanup())
+# focus_lister: xlogo above the other listers, the left one active on top
+focus_lister() {
+    xd windowactivate "$xl" 2>/dev/null
+    wait_until "$(scaled 5)" active_is "$xl"
+    xd mousemove $((lx + lww / 2)) $((ly + 8)) click 1
+    wait_until "$(scaled 5)" active_is "$lw" && pause 0.5
+}
+pop_up_shown() { [[ $(docks) -gt $idle ]]; }
+pop_up_gone() { [[ $(docks) -le $idle ]]; }
+toolbar_tooltip() {
+    focus_lister && xd mousemove $((lx + 20)) $((ly + 50)) && wait_until "$(scaled 8)" pop_up_shown
+}
+lister_menu() {
+    focus_lister && xd mousemove $((lx + lww / 2)) $((ly + lwh / 2)) click 3 && wait_until "$(scaled 8)" pop_up_shown
+}
+# stays_in_front <window>: the lister came back after some 0.1 s
+stays_in_front() {
+    local i
+    for i in 1 2 3 4 5 6; do
+        pause 0.25
+        [[ $i == 1 ]] || { active_is "$1" && above "$1" "$lw"; } || return 1
+    done
+}
+idle=$(docks)
+
+toolbar_tooltip
+step "tooltip of the lister toolbar" $?
+xd mousemove 1050 590 click 1
+wait_until "$(scaled 5)" pop_up_gone && stays_in_front "$xl"
+step "a click on xlogo closes the tooltip, xlogo stays in front" $?
+
+toolbar_tooltip
+before=$(xd search --onlyvisible --class '^XLogo$' 2>/dev/null)
+xlogo -geometry 200x150+900+260 > /dev/null 2>&1 & newpid=$!
+new_logo() { new=$(xd search --onlyvisible --class '^XLogo$' 2>/dev/null | grep -vxF "$before"); }
+wait_until "$(scaled 10)" new_logo; new_logo || new=none
+wait_until "$(scaled 5)" pop_up_gone && stays_in_front "$new"
+step "a program started meanwhile closes the tooltip, its window stays in front" $?
+kill "$newpid"; wait "$newpid" 2>/dev/null
+
+lister_menu
+step "menu of the lister" $?
+xd mousemove 1050 590 click 1
+wait_until "$(scaled 5)" pop_up_gone && stays_in_front "$xl"
+step "a click on xlogo closes the menu, xlogo stays in front" $?
+pop_up_gone || xd key Escape
+
+# an item chosen with a click leaves the input with the lister: Select All
+# of the path field, then another path
+focus_lister
+xd mousemove $((lx + 196)) $((ly + lwh - 35)) click 1; pause 0.5
+before=$(windows_now)
+xd click 3
+wait_until "$(scaled 8)" pop_up_shown
+eval "$(window_shell "$(new_windows "$before" | head -n 1)")"
+xd mousemove $((X + WIDTH / 2)) $((Y + 10)); pause 0.4; xd click 1
+wait_until "$(scaled 5)" pop_up_gone; pause 0.5
+xd type --delay 40 "$(aros_path "$M/win_two")/"; xd key Return
+wait_until "$(scaled 10)" title_has win_two
+step "after a click on a menu item the lister takes the keys" $? "($(prop "$lw" _NET_WM_NAME))"
+
+# another lister closes: the window manager goes back to the last window
+# extra_lister: opens one from the left lister, sets extra; close_extra:
+# active again, then its close gadget
+extra_opened() { extra=$(comm -13 <(echo "$before") <(lister_ids)); [[ -n $extra ]]; }
+extra_lister() {
+    focus_lister
+    before=$(lister_ids)
+    remote_cmd "ScanDir $(aros_path "$M/win_one") NEW"
+    wait_until "$(scaled 10)" extra_opened; pause 2
+    extra_opened
+}
+close_extra() {
+    xd windowactivate "$extra" 2>/dev/null
+    wait_until "$(scaled 5)" active_is "$extra" || return 1
+    pause 0.5
+    close_new_listers "$before"
+    wait_until "$(scaled 8)" window_closed "$extra"
+}
+for n in 1 2 3; do
+    extra_lister && xd windowactivate "$xl" && wait_until "$(scaled 5)" active_is "$xl" &&
+        close_extra && stays_in_front "$xl"
+    step "after another lister closes, xlogo used before is in front again ($n)" $?
+done
+
+extra_lister && close_extra && wait_until "$(scaled 5)" active_is "$lw"
+step "after another lister closes, the lister used before is active" $?
+setpath left "$(aros_path "$M/win_one")/"
+wait_until "$(scaled 10)" title_has win_one
+step "and takes the keys" $? "($(prop "$lw" _NET_WM_NAME))"
 
 kill "$xpid" 2>/dev/null; wait "$xpid" 2>/dev/null
 pause 1

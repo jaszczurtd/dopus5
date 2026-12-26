@@ -17,7 +17,7 @@ Program and library change; version bump deferred.
   Libs drawer fallback.
 
 [dopus5 next] Pens 4-7 on Opus's own screen hold the top four colours
-Program, configopus and xadopus change; version bump deferred.
+Program, library, configopus and xadopus change; version bump deferred.
 
 - On its own screen with more than eight colours, Opus now also locks
   pens 4-7 to the last four system colours, as Workbench does with
@@ -52,6 +52,10 @@ Program, configopus and xadopus change; version bump deferred.
 
 - xadopus replaces a file protected against writing or deleting when
   Replace is chosen.  The extraction ended with an error instead.
+
+- A click on another window while a pop-up menu is open leaves that
+  window active.  Closing the menu gave the activation back to the
+  window the menu belongs to.
 
 [dopus5 5.105] Release summary
 Program bumps to 5.105, library and modules to v73r9; the commands

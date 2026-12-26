@@ -190,7 +190,7 @@ and add the test that precedes the one you check.
 | `drag` | drag and drop with Linux programs (`tests/xdnd-peer.c`), directories of another lister opened by a resting drag |
 | `hotkey` | a global hotkey while another program has the focus |
 | `dialog-input` | keys and text in the GTK helper, values shown as text, the disk pie, the name of a disk through UDisks2 |
-| `windows` | listers among other X11 windows (only with `--wm`) |
+| `windows` | listers among other X11 windows, which stay in front when a tooltip, a menu or another lister closes behind them (only with `--wm`) |
 | `frames` | window frames of the desktop (only with `--wm`) |
 | `places` | the Device List editor, directories with `:` in their names, GTK bookmarks and updating Recent on entry |
 | `environment` | the GTK Environment editor, saving and reloading the preview setting, Terminal page, colours and fonts switch, Set... of Default Format, the codes of Status Text, Test of a sound |
