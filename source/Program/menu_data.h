@@ -278,6 +278,7 @@ enum {
 	MENU_LINUX_TRASH_DROP,	 // Linux: icons of the desktop dropped on its Trash (misc_proc)
 	MENU_LINUX_TERMINAL,	 // Linux: the directory of a lister in the terminal
 	MENU_LINUX_VSCODE,		 // Linux: the same in Visual Studio Code
+	MAINCMD_TRASH_EMPTYING,	 // Linux: the bar over the Trash of the desktop (linux_trash.h)
 #endif
 
 	MENU_OPEN_WITH_BASE = 7900,

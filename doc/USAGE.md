@@ -312,10 +312,12 @@ hides it.
   **Never** preview setting turns this off. **View As > Name** returns to
   the list.
 - A lister follows changes that Linux programs make in its directory.
-  While a program writes continuously to a file, you can still select
-  files and use the menus. The lister updates file sizes when writing
-  pauses. It still shows new files during the write. If the directory
-  disappears, the lister shows the nearest parent that still exists.
+  While a program writes to a file, for example a video encoder, the
+  lister updates the size and date of the files in view about once
+  a second, and you can still select files and use the menus. New files
+  show up during the write too. A list sorted by size or date gets its new
+  order about a second after the last write. If the directory disappears,
+  the lister shows the nearest parent that still exists.
 - Files dragged over a directory of another lister open it there when
   they rest on it for about 0.8 seconds, so one drag reaches a directory a
   few levels down. Dragging past the top or bottom row of a list scrolls it.
@@ -512,7 +514,10 @@ wakes her again and `quit` closes the console.
   Shift it opens another one. Files dropped on the icon go into the Trash
   without a question, as `Delete QUIET TRASH` does, and **Empty Trash** in
   its pop-up menu deletes the items of every Trash of the user for good,
-  after a question.
+  after a question. While Linux Opus empties the Trash, from this menu or
+  from the Trash view, a small bar over the icon shows how far it is. The
+  bar counts the files inside the deleted directories too, and does not
+  appear when the Trash is empty at once.
 - The Trash view shows the items of every Trash of the user in one lister.
   The Trash icon of the desktop, the **Trash** place of the device list and
   a path into the `files` directory of a Trash (such as `Trash:`) open it.

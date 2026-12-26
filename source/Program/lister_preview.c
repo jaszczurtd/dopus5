@@ -435,6 +435,12 @@ static void hide_preview(Lister *lister)
 		restore_title(lister);
 }
 
+void lister_preview_resized(Lister *lister, UQUAD before)
+{
+	if (lister->preview)
+		preview_selection_resized(lister->preview->selection, before, lister->cur_buffer->buf_SelectedBytes[0]);
+}
+
 void lister_preview_idle(Lister *lister)
 {
 	ListerPreview *p = lister->preview;

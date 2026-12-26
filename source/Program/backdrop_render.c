@@ -1285,6 +1285,113 @@ static BOOL backdrop_object_area(BackdropInfo *info,
 	return TRUE;
 }
 
+// The bar of Empty Trash (linux_trash_bar) of an object: over its image, as
+// wide as that; lower, on the image, at the top of the window
+static void backdrop_trash_bar_rect(BackdropInfo *info, BackdropObject *object, struct Rectangle *rect)
+{
+	short height = RECTHEIGHT(&object->image_rect) / 8;
+
+	if (height < 6)
+		height = 6;
+	*rect = object->image_rect;
+	rect->MinY -= height + 2;
+	if (rect->MinY < info->size.MinY)
+		rect->MinY = info->size.MinY;
+	rect->MaxY = rect->MinY + height - 1;
+}
+
+// Draw the bar with the icon in the window (flags and rp as for
+// backdrop_draw_object()), or clear it with the icon. It belongs to what is
+// erased with the icon (show_rect). Called with the window locked
+static void backdrop_draw_trash_bar(BackdropInfo *info, BackdropObject *object, UWORD flags, struct RastPort *rp)
+{
+	UWORD *pens = GUI->draw_info->dri_Pens;
+	struct Rectangle rect;
+	short split;
+
+	if (!(flags & BRENDERF_REAL) || rp != &info->rp || !object->icon ||
+		!geo_box_intersect(&object->image_rect, &info->size))
+		return;
+	backdrop_trash_bar_rect(info, object, &rect);
+	if (flags & BRENDERF_CLEAR)
+	{
+		EraseRect(rp, rect.MinX, rect.MinY, rect.MaxX, rect.MaxY);
+		return;
+	}
+	if (object->show_rect.MinY > rect.MinY)
+		object->show_rect.MinY = rect.MinY;
+
+	SetDrMd(rp, JAM1);
+	SetAPen(rp, pens[SHADOWPEN]);
+	Move(rp, rect.MinX, rect.MinY);
+	Draw(rp, rect.MaxX, rect.MinY);
+	Draw(rp, rect.MaxX, rect.MaxY);
+	Draw(rp, rect.MinX, rect.MaxY);
+	Draw(rp, rect.MinX, rect.MinY);
+
+	// What is done, then the rest
+	split = rect.MinX + 1 + (long)(RECTWIDTH(&rect) - 2) * (object->linux_trash_bar - 1) / 1000;
+	if (split > rect.MinX + 1)
+	{
+		SetAPen(rp, pens[FILLPEN]);
+		RectFill(rp, rect.MinX + 1, rect.MinY + 1, split - 1, rect.MaxY - 1);
+	}
+	if (split < rect.MaxX)
+	{
+		SetAPen(rp, pens[BACKGROUNDPEN]);
+		RectFill(rp, split, rect.MinY + 1, rect.MaxX - 1, rect.MaxY - 1);
+	}
+}
+
+// The bar goes: what was under it again. Called with the window locked
+static void backdrop_erase_trash_bar(BackdropInfo *info, BackdropObject *object)
+{
+	struct Rectangle rect;
+	struct Region *region;
+
+	backdrop_trash_bar_rect(info, object, &rect);
+	object->show_rect.MinY = object->image_rect.MinY;
+	region = backdrop_rect_region(info, &rect);
+	EraseRect(&info->rp, rect.MinX, rect.MinY, rect.MaxX, rect.MaxY);
+	backdrop_draw_in_rect(
+		info, &rect, region ? region : (struct Region *)info->window->WLayer->ClipRegion, NULL, DRAWIN_ALL);
+	if (region)
+		DisposeRegion(region);
+}
+
+// The Trash of the desktop shows how far Empty Trash is: progress per mille,
+// -1 when it is done. Only the bar is drawn, so the icon does not flicker
+void backdrop_trash_progress(BackdropInfo *info, short progress)
+{
+	BackdropObject *object;
+
+	lock_listlock(&info->objects, 0);
+	GetSemaphore(&info->window_lock, SEMF_EXCLUSIVE, 0);
+	for (object = (BackdropObject *)info->objects.list.lh_Head; object->node.ln_Succ;
+		 object = (BackdropObject *)object->node.ln_Succ)
+		if (object->linux_trash)
+			break;
+	if (object->node.ln_Succ && object->linux_trash_bar != progress + 1)
+	{
+		object->linux_trash_bar = progress + 1;
+
+		// An icon not drawn yet gets its bar with its first drawing
+		if (info->window && object->icon && !(object->flags & (BDOF_NO_POSITION | BDOF_SHOW_PENDING)))
+		{
+			if (info->clip_region)
+				InstallClipRegion(info->window->WLayer, info->clip_region);
+			if (object->linux_trash_bar)
+				backdrop_draw_trash_bar(info, object, BRENDERF_REAL, &info->rp);
+			else
+				backdrop_erase_trash_bar(info, object);
+			if (info->clip_region)
+				InstallClipRegion(info->window->WLayer, 0);
+		}
+	}
+	FreeSemaphore(&info->window_lock);
+	unlock_listlock(&info->objects);
+}
+
 // Draw an object; the icon of a hidden file in a lister, not selected, at
 // environment_hidden_opacity() percent over what is under it (read before
 // and after it is drawn, as DrawIconState() has no transparency of its own)
@@ -1312,6 +1419,8 @@ void backdrop_draw_object(BackdropInfo *info,
 	}
 
 	backdrop_draw_plain(info, object, flags, rp, left, top);
+	if (object->linux_trash_bar)
+		backdrop_draw_trash_bar(info, object, flags, rp);
 	if (!under)
 		return;
 

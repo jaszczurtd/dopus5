@@ -77,6 +77,24 @@ menu_during_write() (
     done
     return 1
 )
+# Bytes added to the paused movie leave its frame alone while the lister
+# follows the size: a new start would play red, then blue
+movie_grows() (
+    local frame i writer size
+    size=$(stat -c %s "$W/Coast.mp4")
+    xd mousemove "$cx" "$cy" click 1
+    pause 0.6
+    frame=$(pixel "$cx" "$cy")
+    movie_pixel "$cx" "$cy" video || exit 1
+    (for ((i = 0; i < 100; ++i)); do printf '\0'; sleep 0.05; done) >> "$W/Coast.mp4" &
+    writer=$!
+    trap 'wait "$writer"; truncate -s "$size" "$W/Coast.mp4"' EXIT
+    for ((i = 0; i < 16; ++i)); do
+        sleep 0.2
+        [[ $(pixel "$cx" "$cy") == "$frame" ]] || exit 1
+    done
+    kill -0 "$writer"
+)
 xd windowraise "$w" windowsize "$w" 930 645
 pause 1
 eval "$(window_shell "$w")"
@@ -270,6 +288,11 @@ if ((r == 0)); then
     step "resuming reaches the blue frame again" $?
     menu_during_write
     step "a file menu opens during playback and continuous writes" $?
+    movie_grows
+    step "a paused movie keeps its frame while a program adds to its file" $?
+    # The read after the last write starts the preview of the changed file
+    # again, from the top
+    pause 2
     click_row "$photo"
     expect_pixel "$cx" $((Y + 575)) green && expect_pixel "$cx" "$cy" video
     step "the second selection has its own image below the video" $?

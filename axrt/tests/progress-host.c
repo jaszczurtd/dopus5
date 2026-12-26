@@ -6,9 +6,11 @@
    total; fewer bytes than before start the count again.
    Program/linux_size_host.c counts the bytes before Copy starts: regular
    files below a path, symbolic links as links; a path it cannot read, or
-   more entries than the limit, leave the size unknown. Prints
+   more entries than the limit, leave the size unknown. It also gives the
+   lister the size and the time of a file that is being written. Prints
    "result: PASS" when every check passes. */
 #define _GNU_SOURCE
+#include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -132,6 +134,27 @@ static void size(void)
 	chmod(at("tree/sub"), 0700);
 }
 
+/* What the lister shows of a file while a program writes it */
+static void file(void)
+{
+	unsigned long long size = 0;
+	long long modified = 0;
+	struct timespec times[2] = {{1700000000, 0}, {1700000001, 500000000}};
+
+	write_file("written", "0123456789");
+	check(!utimensat(AT_FDCWD, at("written"), times, 0), "the time of a file");
+	check(sizehost_file(at("written"), &size, &modified) == 1 && size == 10 && modified == 1700000001,
+		  "the size and the time of a file");
+	check(!truncate(at("written"), 5000000000LL) && sizehost_file(at("written"), &size, &modified) == 1 &&
+			  size == 5000000000ULL,
+		  "a size beyond 32 bits");
+	check(!symlink("written", at("written-link")) && !sizehost_file(at("written-link"), &size, &modified),
+		  "a link is no regular file");
+	check(!mkdir(at("written-dir"), 0700) && !sizehost_file(at("written-dir"), &size, &modified),
+		  "neither is a directory");
+	check(!sizehost_file(at("nothing"), &size, &modified) && size == 5000000000ULL, "a missing file changes nothing");
+}
+
 int main(void)
 {
 	const char *tmp = getenv("TMPDIR");
@@ -146,6 +169,7 @@ int main(void)
 	setenv("LC_ALL", "C", 1);
 	rate();
 	size();
+	file();
 	fits(snprintf(command, sizeof(command), "rm -rf '%s'", work), sizeof(command));
 	if (system(command))
 		failed = 1;

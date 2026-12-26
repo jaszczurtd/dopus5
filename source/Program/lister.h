@@ -584,15 +584,21 @@ typedef struct ListerWindow
 	struct ListerPreview *preview;
 	short preview_width, preview_tab_left;
 	BOOL preview_redraw;
+	// While a program writes to a file of the directory shown
+	short host_quiet;		// Intervals of host_notify_timer without a notification
+	short host_sizes_wait;	// Intervals until the next look at the sizes in view
+	short host_sizes_row;	// Row of the view where that look starts
 #endif
 } Lister;
 
 #ifdef DOPUS_AXRT
 void lister_preview_idle(Lister *);
 void lister_preview_close(Lister *);
+void lister_preview_resized(Lister *, UQUAD);
 BOOL lister_preview_input(Lister *, struct IntuiMessage *);
 void lister_clip_text(char *, long);
 void lister_size_units(UQUAD, char *, size_t);
+void lister_sizes_update(Lister *);	 // linux_lister_sizes.c
 #endif
 
 static inline short lister_visible_rows(const Lister *lister)

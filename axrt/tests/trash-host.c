@@ -915,6 +915,80 @@ static void empty(void)
 			  got);
 }
 
+/* count files into data/Trash/files/<name>, a directory with a .trashinfo */
+static void hand_tree(const char *name, int count)
+{
+	char path[PATH_MAX];
+	int i;
+
+	fits(snprintf(path, sizeof(path), "data/Trash/files/%s", name), sizeof(path));
+	mkdir(at(path), 0700);
+	for (i = 0; i < count; i++)
+	{
+		fits(snprintf(path, sizeof(path), "data/Trash/files/%s/%d", name, i), sizeof(path));
+		write_path(at(path), "");
+	}
+	fits(snprintf(path, sizeof(path), "data/Trash/info/%s.trashinfo", name), sizeof(path));
+	write_path(at(path), "[Trash Info]\nPath=/planted/tree\nDeletionDate=2026-12-01T10:00:00\n");
+}
+
+static int no_progress(void)
+{
+	return trashhost_empty_progress() == -1;
+}
+
+/* How far Empty Trash is: in entries, so that a directory counts with what
+   is in it; of the thread, from the call on */
+static void progress(void)
+{
+	char first[PATH_MAX], got[80];
+	int start, half, end, last, now, back = 0, steps = 0;
+
+	// A directory with 3 files and a file; then a file
+	check(no_progress(), "no progress while nothing empties a trash");
+	fits(snprintf(first, sizeof(first), "%s", at("emptied")), sizeof(first));
+	chmod(at("emptied/files"), 0700);
+	trashhost_empty(first);
+	mkdir(at("emptied/files/tree"), 0700);
+	write_path(at("emptied/files/tree/a"), "a");
+	write_path(at("emptied/files/tree/b"), "b");
+	write_path(at("emptied/files/tree/c"), "c");
+	trashhost_empty(at("data/Trash"));
+	hand_tree("few", 11);
+	trashhost_empty_begin();
+	trashhost_empty_count(first);
+	trashhost_empty_count(at("data/Trash"));
+	start = trashhost_empty_progress();
+	trashhost_empty(first);
+	half = trashhost_empty_progress();
+	trashhost_empty(at("data/Trash"));
+	end = trashhost_empty_progress();
+	trashhost_empty_end();
+	fits(snprintf(got, sizeof(got), "%d, %d, %d", start, half, end), sizeof(got));
+	check_got(start == 0 && half == 250 && end == 1000 && no_progress(),
+			  "the progress of Empty Trash counts what is in the directories too",
+			  got);
+
+	// The thread: from the call to its end, never back
+	hand_tree("many", 20000);
+	check(!trashhost_watch_start(0.0, 3600, 0, at("no-mounts")) && wait_for(local_full, 10), "the thread starts");
+	check(no_progress(), "its other passes have no progress");
+	trashhost_watch_empty();
+	for (last = 0; (now = trashhost_empty_progress()) >= 0; last = now)
+	{
+		back |= now < last;
+		steps += now > last;
+		usleep(200);
+	}
+	fits(snprintf(got, sizeof(got), "%d steps to %d", steps, last), sizeof(got));
+	check_got(steps > 2 && !back && home_files_empty(),
+			  "the progress of the thread grows and ends when the trash is empty",
+			  got);
+	trashhost_watch_empty();
+	check(wait_for(no_progress, 10), "a trash without items ends without a progress");
+	trashhost_watch_stop();
+}
+
 /* The icon of the desktop: full while a trash has an entry; Empty Trash
    through the thread; the trash in the home directory made for the icon */
 static void desktop_icon(void)
@@ -1378,6 +1452,7 @@ int main(void)
 	changes(place);
 	empty();
 	desktop_icon();
+	progress();
 	is_files();
 	items_restore(place);
 

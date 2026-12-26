@@ -4,6 +4,7 @@
 # before, it kept showing the files of the deleted directory, and functions on
 # them did nothing; an empty directory too. The lister title ends with the
 # name of the directory shown.
+# A file being written shows its size while the other rows stay undrawn.
 # A notification for no change the lister shows does not read the directory;
 # a move into a drawer and back draws the list once each way.
 # shellcheck source=lib.sh
@@ -122,48 +123,86 @@ echo new > "$N/a-new.txt"
 r=1; wait_until "$(scaled 10)" changed && r=0
 step "a new file in the drawer still shows" $r
 
-# A writer keeps the same file open. The list must accept a right click
-# during the write and show the new size after the last notification.
-wait_screen "$(scaled 10)" 1
-first=$(lister_sum)
+# A writer keeps the same file open. The list shows its size meanwhile,
+# draws no other row for it, and accepts a right click. 1000 bytes first: the
+# size keeps its four digits and so its column. A drawer of its own, shown
+# from the top: only the files in view are followed
+W=$TEST_WORK/written
+rm -rf "$W"; mkdir -p "$W"
+for i in $(seq -w 1 30); do echo "$i" > "$W/n$i.txt"; done
+head -c 1000 /dev/zero > "$W/a-new.txt"
+size_of() { listing | awk -v n="$1" '$1 == n { gsub(/[.,]/, "", $2); print $2 }'; }
+shows_size() { [[ $(size_of "$1") == "$2" ]]; }
+larger_than() { local n; n=$(size_of a-new.txt); [[ $n =~ ^[0-9]+$ ]] && ((n > $1)); }
+r=1; goto_dir left "$W" && wait_until "$(scaled 10)" shows_size a-new.txt 1000 && r=0
+step "the lister shows a file of 1000 bytes" $r
+wait_screen "$(scaled 20)" 1
 grow_file() {
     while [[ -e $TEST_WORK/writing ]] && ((SECONDS < end)); do
         printf x
         sleep 0.04
-    done >> "$N/a-new.txt"
+    done >> "$W/a-new.txt"
 }
 touch "$TEST_WORK/writing"
-end=$((SECONDS + $(scaled 45)))
+end=$((SECONDS + $(scaled 120)))
 grow_file & writer=$!
-pause 2
-r=1; [[ $(lister_sum) == "$first" && $(stat -c %s "$N/a-new.txt") -gt 10 ]] && r=0
-step "continuous writes to a file do not keep redrawing the list" $r
+pause 1
+# row_drawings <name> <seconds> <first row> <rows>: starts to count the
+# drawings of whole rows of the list; row_count <name> prints them
+row_height=$((ROW2 - ROW1))
+row_drawings() {
+    local top=$((ROW1 - gw[2] - row_height / 2 + $3 * row_height))
+    "$DAMAGE_WATCH" "${gw[0]}" "$(scaled "$2")" 0 $((top - 2)) "${gw[3]}" $(($4 * row_height + 4)) \
+        > "$TEST_WORK/gone-$1.txt"
+}
+row_count() { sed -n 's/^damage //p' "$TEST_WORK/gone-$1.txt"; }
+row_damage='?'
+rest_damage='?'
+if [[ -x ${DAMAGE_WATCH:-} ]]; then
+    row_drawings row 4 0 1 & row_watcher=$!
+    row_drawings rest 4 1 10 & rest_watcher=$!
+    wait "$row_watcher" "$rest_watcher"
+    row_damage=$(row_count row)
+    rest_damage=$(row_count rest)
+fi
+r=1; [[ $row_damage =~ ^[0-9]+$ ]] && ((row_damage > 0)) && r=0
+step "the row of a file being written is drawn during the write" $r "($row_damage drawings)"
+r=1; [[ $rest_damage == 0 ]] && r=0
+step "continuous writes to a file leave the other rows undrawn" $r "($rest_damage drawings)"
+earlier=$(size_of a-new.txt)
+r=1; [[ $earlier =~ ^[0-9]+$ ]] && wait_until "$(scaled 10)" larger_than "$earlier" &&
+    kill -0 "$writer" 2>/dev/null && r=0
+step "the size of a file grows in the lister during the write" $r "(from ${earlier:-no result})"
 before=$(windows_now)
 xd mousemove "$LIST_X" "$ROW2" click 3
 file_menu() { [[ -n $(new_windows "$before") ]]; }
 r=1; wait_until "$(scaled 3)" file_menu && r=0
 step "a file menu opens while another file is growing" $r
 [[ $r == 0 ]] && xd key Escape
-wait_screen "$(scaled 10)" 1
-first=$(lister_sum)
-echo more > "$N/a-other.txt"
-r=1; wait_until "$(scaled 10)" changed && listing | grep -q '^a-other\.txt ' && r=0
+pause 1
+# A size of more digits than the column has room for: the columns after it
+# move in every row
+wide_damage='?'
+if [[ -x ${DAMAGE_WATCH:-} ]]; then
+    row_drawings wide 4 1 10 & wide_watcher=$!
+    wait_until 5 grep -q '^ready' "$TEST_WORK/gone-wide.txt"
+fi
+head -c 5000000 /dev/zero >> "$W/a-new.txt"
+if [[ -n ${wide_watcher:-} ]]; then
+    wait "$wide_watcher"
+    wide_damage=$(row_count wide)
+fi
+r=1; [[ $wide_damage =~ ^[0-9]+$ ]] && ((wide_damage >= 10)) && wait_until "$(scaled 10)" larger_than 5000000 &&
+    kill -0 "$writer" 2>/dev/null && r=0
+step "a larger size gets room in all rows during the write" $r "($(size_of a-new.txt) bytes, $wide_damage drawings)"
+echo more > "$W/z-other.txt"
+r=1; wait_until "$(scaled 10)" shows_size z-other.txt 5 && kill -0 "$writer" 2>/dev/null && r=0
 step "a new file shows even while another file is growing" $r
-wait_screen "$(scaled 10)" 1
-first=$(lister_sum)
 rm -f "$TEST_WORK/writing"
 wait "$writer"
-size=$(stat -c %s "$N/a-new.txt")
-# The old picture can be stable while the last notification is still
-# pending. Require a change and a stable result within the same deadline.
-deadline=$((SECONDS + $(scaled 15)))
-r=1
-observed=
-if wait_until "$(scaled 15)" changed && wait_screen "$((deadline - SECONDS))" 2 && changed; then
-    observed=$(listing | awk '$1 == "a-new.txt" {print $2}')
-    [[ $observed == "$size" ]] && r=0
-fi
-step "the lister shows the final size after the writer stops" $r "(expected $size bytes, saw ${observed:-no result})"
+size=$(stat -c %s "$W/a-new.txt")
+r=1; wait_until "$(scaled 15)" shows_size a-new.txt "$size" && r=0
+step "the lister shows the final size after the writer stops" $r "(expected $size bytes, saw $(size_of a-new.txt))"
 close_new_listers "$listers_before"
 wait_screen "$(scaled 20)" 2
 setpath left "$(aros_path "$G/sub/deeper")"
@@ -256,7 +295,8 @@ if goto_dir left "$R"; then
     wait_screen "$(scaled 30)" 2
     listers_before=$(lister_ids)
     touch -m -d '2001-01-01 00:00' "$R/r0001.txt"
-    pause 0.8
+    # the read starts 0.9 s after the last change of a file
+    pause 1.1
     if lister_window right > /dev/null; then
         xd mousemove 1100 600 click --repeat 2 --delay 200 1
     else

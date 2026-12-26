@@ -24,5 +24,8 @@ const char *preview_selection_handler(const PreviewSelection *state);
 PreviewEntry *preview_selection_entry(PreviewSelection *state, unsigned int index);
 void preview_selection_remove(PreviewSelection *state, unsigned int index);
 void preview_selection_free(PreviewSelection *state);
+// The selected files of a buffer grew from before to now bytes: the same
+// selection, so its preview goes on.
+void preview_selection_resized(PreviewSelection *state, UQUAD before, UQUAD now);
 
 #endif

@@ -25,7 +25,6 @@ modify it under the terms of the AROS Public License version 1.1.
 #include "linux_trash.h"
 #include "linux_trash_view.h"
 #include "linux_launch.h"
-#include "linux_date_host.h"
 #include <dopus/linux_names.h>
 
 // The most trashes of a kind the view shows
@@ -94,18 +93,6 @@ static ULONG view_protection(unsigned int mode)
 	return prot;
 }
 
-// A time of the host as the DateStamp of its local time
-static void view_date(long long seconds, struct DateStamp *date)
-{
-	int64_t stamp = linux_date_stamp_host(seconds);
-
-	if (stamp < 0)
-		stamp = 0;
-	date->ds_Days = (LONG)(stamp / 86400);
-	date->ds_Minute = (LONG)(stamp % 86400 / 60);
-	date->ds_Tick = (LONG)(stamp % 60 * TICKS_PER_SECOND);
-}
-
 // An item of a trash (trashhost_items()) as an entry of the view
 static void view_item(const TrashEntry *item, void *data)
 {
@@ -128,7 +115,7 @@ static void view_item(const TrashEntry *item, void *data)
 	len = (name - item->path > 1) ? (size_t)(name - item->path - 1) : 1;
 	stccpy(fill->text, item->path, (len < DOPUS_PATH_SIZE) ? len + 1 : DOPUS_PATH_SIZE);
 
-	view_date(item->deleted >= 0 ? item->deleted : item->modified, &date);
+	date_from_host(item->deleted >= 0 ? item->deleted : item->modified, &date);
 	if (!(entry = create_file_entry(fill->buffer,
 									0,
 									(char *)name,
@@ -789,13 +776,30 @@ DOPUS_FUNC(function_delete_view)
 	return view >= 0 ? view : function_delete(command, handle, args, instruction);
 }
 
+// fn() for each trash the view shows
+static void view_each_trash(TrashUsed *used, char *trash, void (*fn)(const char *))
+{
+	int count, num, kind;
+
+	for (kind = TRASH_LOCAL; kind <= TRASH_REMOTE; kind <<= 1)
+		for (num = 0, count = view_used(kind, used); num < count; num++)
+		{
+			view_trash_dir(used + num, trash);
+			fn(trash);
+		}
+}
+
+static void view_empty_trash(const char *trash)
+{
+	trashhost_empty(trash);
+}
+
 DOPUS_FUNC(function_trashempty)
 {
 	TrashUsed *used;
 	Lister *lister;
 	ULONG side = 0;
 	char *trash;
-	int count, num, kind;
 
 	(void)command;
 	(void)args;
@@ -815,12 +819,11 @@ DOPUS_FUNC(function_trashempty)
 	trash = (char *)(used + VIEW_TRASHES);
 
 	// Each trash the view shows, here: the view then shows them empty
-	for (kind = TRASH_LOCAL; kind <= TRASH_REMOTE; kind <<= 1)
-		for (num = 0, count = view_used(kind, used); num < count; num++)
-		{
-			view_trash_dir(used + num, trash);
-			trashhost_empty(trash);
-		}
+	trashhost_empty_begin();
+	linux_trash_emptying();
+	view_each_trash(used, trash, trashhost_empty_count);
+	view_each_trash(used, trash, view_empty_trash);
+	trashhost_empty_end();
 	FreeVec(used);
 	trashhost_watch_kick();
 	if ((lister = view_source(handle, &side)))

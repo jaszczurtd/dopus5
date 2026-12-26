@@ -182,6 +182,19 @@ int trashhost_remove(const char *trash, const char *name);
    .trashinfo. Returns the number of items removed. */
 int trashhost_empty(const char *trash);
 
+/* How far Empty Trash is, of the threads (trashhost_watch_empty()) and of
+   others (between trashhost_empty_begin() and trashhost_empty_end()): the
+   entries dealt with, directories with all that is in them, per mille of
+   those trashhost_empty_count() found before; 0 while they are counted, -1
+   when no trash with items is being emptied. It never goes back. */
+int trashhost_empty_progress(void);
+
+/* For trashhost_empty() outside the threads: begin, trashhost_empty_count()
+   for each trash, trashhost_empty() for each, end */
+void trashhost_empty_begin(void);
+void trashhost_empty_count(const char *trash);
+void trashhost_empty_end(void);
+
 /* Two threads, one for the local trashes (TRASH_LOCAL) and one for those
    of network shares (TRASH_REMOTE), so that a share that does not answer
    holds neither the local trashes nor DOpus. They remove the items of each

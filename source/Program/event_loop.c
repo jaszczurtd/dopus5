@@ -35,6 +35,9 @@ For more information on Directory Opus for Windows please see:
 #define MENU_TIMER 5
 #define FILETYPE_TIMER 5
 #define DESKTOP_TIMER 5
+#ifdef DOPUS_AXRT
+	#define TRASH_BAR_INTERVAL 200000  // in microseconds
+#endif
 #define SEED_TIMER 60
 
 void handle_icon_notify(DOpusNotify *);
@@ -53,6 +56,9 @@ void event_loop()
 	TimerHandle *open_timer;
 	TimerHandle *desktop_timer = 0;
 	TimerHandle *seed_timer;
+#ifdef DOPUS_AXRT
+	TimerHandle *trash_timer;
+#endif
 	struct DateStamp last_janitor;
 	struct MinList notify_list;
 	ULONG seed = 1;
@@ -65,6 +71,11 @@ void event_loop()
 		FreeTimer(menu_timer);
 		quit(0);
 	}
+
+#ifdef DOPUS_AXRT
+	// The bar of Empty Trash over the Trash of the desktop
+	trash_timer = AllocTimer(UNIT_VBLANK, drag_timer->port);
+#endif
 
 	// Open timer for t: deleting
 	if ((delete_timer = AllocTimer(UNIT_VBLANK, drag_timer->port)))
@@ -526,6 +537,12 @@ void event_loop()
 					IPC_ListCommand(&GUI->lister_list, LISTER_THUMBNAILS, 0, 0, FALSE);
 				if ((ipc_msg->flags & THUMB_REDRAW_DESKTOP) && GUI->window)
 					StartTimer(desktop_timer, 0, 100000);
+				break;
+
+			// The first look a moment later: no bar for what is done by then
+			case MAINCMD_TRASH_EMPTYING:
+				if (trash_timer)
+					StartTimer(trash_timer, 0, TRASH_BAR_INTERVAL);
 				break;
 #endif
 			case MAINCMD_REFRESH_DRIVES:
@@ -1040,6 +1057,21 @@ void event_loop()
 				// Update the desktop folder
 				misc_startup("dopus_desktop_update", MENU_UPDATE_DESKTOP, GUI->window, 0, TRUE);
 			}
+
+#ifdef DOPUS_AXRT
+			// Empty Trash: how far it is, until it is done; then the image of
+			// the empty Trash at once
+			if (trash_timer && CheckTimer(trash_timer))
+			{
+				short progress = linux_trash_progress();
+
+				backdrop_trash_progress(GUI->backdrop, progress);
+				if (progress >= 0)
+					StartTimer(trash_timer, 0, TRASH_BAR_INTERVAL);
+				else
+					misc_startup("dopus_refresh_drives", REFRESH_MAIN_DRIVES, 0, 0, 0);
+			}
+#endif
 		}
 	}
 
@@ -1068,6 +1100,9 @@ void event_loop()
 	FreeTimer(seed_timer);
 	FreeTimer(drag_timer);
 	FreeTimer(desktop_timer);
+#ifdef DOPUS_AXRT
+	FreeTimer(trash_timer);
+#endif
 
 	// Stop drag
 	backdrop_stop_drag(GUI->backdrop);

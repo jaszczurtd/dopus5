@@ -107,8 +107,8 @@ failing GUI step leaves a screenshot in `logs/shots`.
   (`simplerequest-host.c`), the Trash, the
   free space it keeps, the age of the files it keeps, the trashes that hold
   items, the trashes of network shares, which only the thread looks into,
-  Empty Trash and Delete in the Trash view, the count of finished changes
-  that an open view follows
+  Empty Trash with its progress and Delete in the Trash view, the count of
+  finished changes that an open view follows
   (`trash-host.c`), the icons of network shares, copied by a
   thread (`share-host.c`),
   directories and commands from other programs and FileManager1
@@ -165,9 +165,9 @@ and add the test that precedes the one you check.
 | `themeicons` | icon theme images on the desktop for objects without an icon |
 | `media` | a medium mounted under `/mnt`: hidden from the Environment, its Information and GTK icon editor with the image of the desktop, its menu and Eject (needs user and mount namespaces) |
 | `label` | a new name for a medium under `/media/<user>/` through UDisks2, Volume to read for a disk under `/mnt` (needs user and mount namespaces) |
-| `preview` | stable panel geometry, empty and unsupported previews, folder icons and details, X11 DAMAGE checks for redraws of changed folder values only, mixed selections with images and named pipes, resizing and resetting the last column, MP4 playback, pause, seek, a file menu during writes, scrolling, divider, narrow mode, live Environment changes, Move of a folder Preview is still counting (no requester), and the entries of an LHA and a 7z archive: an image, a movie, a folder with the counts it has on the disk, an encrypted entry without a password prompt, and a file system that blocks archive previews |
+| `preview` | stable panel geometry, empty and unsupported previews, folder icons and details, X11 DAMAGE checks for redraws of changed folder values only, mixed selections with images and named pipes, resizing and resetting the last column, MP4 playback, pause, seek, a file menu during writes, a paused movie whose file grows, scrolling, divider, narrow mode, live Environment changes, Move of a folder Preview is still counting (no requester), and the entries of an LHA and a 7z archive: an image, a movie, a folder with the counts it has on the disk, an encrypted entry without a password prompt, and a file system that blocks archive previews |
 | `images` | PNG and JPEG in the toolbar, in Show and as icons, ILBM decoding (`dialog-ilbm.c`), actual size, zoom, fit and fullscreen in Show |
-| `gone` | directory removal, redundant reads, unnecessary redraws of the status row and collapsed preview button, menu access during continuous writes and the final file size |
+| `gone` | directory removal, redundant reads, unnecessary redraws of the status row and collapsed preview button, a growing file size without redrawing the other rows, menu access during continuous writes and the final file size |
 | `execute` | Execute Command, the Terminal button, the `Linux` command, NewShell |
 | `eliza` | the Eliza console |
 | `menus` | file menus after selection and slight pointer movement, clock, Dual Lister, Print and Format, the directory of a lister in the terminal and in VSCode from its background menu |
@@ -178,7 +178,7 @@ and add the test that precedes the one you check.
 | `hidden` | hidden files and their opacity, Ctrl+H and `Set HIDDEN` |
 | `select` | Select by size and kind, Today, Yesterday and Tomorrow in the date column, Back and Forward of a lister |
 | `checksum` | the Checksums window: the sums, Compare and Copy |
-| `trash` | Delete into the Trash, its `.trashinfo`, `RAM Disk:` and the option for permanent deletes, the Trash in the device list, the Trash icon on the desktop (empty and full image, open, drop, Empty Trash), the Trash view (a list of names, View As Icon kept for the next view, sections per disk sorted on their own, Select All, Restore Selected Items with Keep Both, Delete of the selected items after a question while another lister is the source, and of that lister's file once it is active, Delete with the name of a file while an item is selected there, the Empty Trash button, an open view emptied by Empty Trash of the desktop and showing a restored item deleted again in another lister, with its selected item still selected) and the age limit of the Environment. The steps with two sections need a Trash of the user at the top of another mount, made by the administrator (such as `/.Trash-<uid>` with mode 0700), and are skipped without it |
+| `trash` | Delete into the Trash, its `.trashinfo`, `RAM Disk:` and the option for permanent deletes, the Trash in the device list, the Trash icon on the desktop (empty and full image, open, drop, Empty Trash with its progress bar over the icon), the Trash view (a list of names, View As Icon kept for the next view, sections per disk sorted on their own, Select All, Restore Selected Items with Keep Both, Delete of the selected items after a question while another lister is the source, and of that lister's file once it is active, Delete with the name of a file while an item is selected there, the Empty Trash button, an open view emptied by Empty Trash of the desktop and showing a restored item deleted again in another lister, with its selected item still selected) and the age limit of the Environment. The steps with two sections need a Trash of the user at the top of another mount, made by the administrator (such as `/.Trash-<uid>` with mode 0700), and are skipped without it |
 | `remote` | directories, files and commands from `run-dopus` and `gio launch`, Open directories of other programs, FileManager1 |
 | `sort` | directories kept A to Z while the files sort by date, also after a reread, a new entry and in the List Format editor |
 | `colours` | colours of files: set and cleared on one and several files, after a reread, a restart, Rename, Move and Delete, in a second lister and from the pop-up menu |

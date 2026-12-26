@@ -20,7 +20,8 @@
 # and the selected items stay selected.
 # The Trash of the desktop is an icon with the full or empty
 # image of the icon theme; it takes dropped files and empties each trash;
-# items older than the age of the Environment go. While the file
+# items older than the age of the Environment go. A bar over the icon shows
+# how far Empty Trash is. While the file
 # system has less than 20% free, the thread of the Trash may empty it at
 # once: the checks of the Trash then only see the files go. After
 # gui-checksum.sh.
@@ -214,6 +215,44 @@ other_trash() {
             return
         fi
     done < /proc/self/mounts
+}
+# plant_many: an item with 100,000 files, for an Empty Trash that takes a
+# few seconds
+plant_many() {
+    local d
+    mkdir -p "$TRASH/files/many"
+    for ((d = 0; d < 100; d++)); do
+        mkdir "$TRASH/files/many/$d" && (cd "$TRASH/files/many/$d" && seq 1000 | xargs touch)
+    done
+    printf '[Trash Info]\nPath=/planted/many\nDeletionDate=%s\n' "$(date +%Y-%m-%dT%H:%M:%S)" \
+        > "$TRASH/info/many.trashinfo"
+}
+# The bar of Empty Trash, as wide as the icon of 48 pixels at tx ty: 6 pixels
+# high, 2 over the image, or at the top of the screen when that is nearer.
+# over_icon: what the screen shows over the image
+bar_top() { echo $((ty - 24 > 8 ? ty - 24 - 8 : 0)); }
+over_icon() { screen_part $((tx - 24)) "$(bar_top)" 48 $((ty - 24 - $(bar_top))) | md5sum; }
+# bar_part: how many of 40 pixels in the middle of the bar are filled;
+# nothing when they are all alike: without a bar, near its start and end
+bar_part() {
+    screen_part $((tx - 20)) $(($(bar_top) + 3)) 40 1 | pamdepth 255 2>/dev/null | tail -c 120 |
+        od -An -v -tx1 -w3 | awk 'NR == 1 { first = $0 } $0 != first { print NR - 1; exit }'
+}
+# bar_watch: bar_part again and again into trash-bar.txt until bar_seen, the
+# parts seen; bar_grew: they grew at least three times, never back
+bar_watch() {
+    : > "$TEST_WORK/trash-bar.txt"
+    touch "$TEST_WORK/trash-bar.on"
+    while [[ -e $TEST_WORK/trash-bar.on ]]; do bar_part; sleep 0.05; done >> "$TEST_WORK/trash-bar.txt" &
+    bar_watcher=$!
+}
+bar_seen() {
+    rm -f "$TEST_WORK/trash-bar.on"
+    wait "$bar_watcher"
+    uniq "$TEST_WORK/trash-bar.txt" | tr '\n' ' '
+}
+bar_grew() {
+    awk '$1 < last { back = 1 } $1 > last { n++ } { last = $1 } END { exit back || n < 3 }' "$TEST_WORK/trash-bar.txt"
 }
 empty_trash() { [[ -z $(ls -A "$TRASH/files" 2>/dev/null) && -z $(ls -A "$TRASH/info" 2>/dev/null) ]]; }
 # The buttons of the Trash view, Restore Selected Items and Empty Trash, are
@@ -443,6 +482,7 @@ if trash_keeps; then
     # lister shows the Trash view meanwhile, with items, and is active: a
     # click on the icon makes the desktop the window of the right button
     empty_view() { trash_rows && [[ -z $(first_row) ]]; }
+    plant_many
     full_view=1
     setpath left "Trash:" && wait_until "$(scaled 10)" showing left "Trash" && trash_rows &&
         [[ -n $(first_row) ]] && full_view=0
@@ -467,14 +507,21 @@ if trash_keeps; then
             fi
         fi
         xd mouseup 3
+        before_bar=$(over_icon)
+        bar_watch
         # a click on the free desktop below the listers takes the selection
         # off the icon, which a selected icon draws in lighter colours
-        answer_dialog e && wait_until "$(scaled 30)" empty_trash &&
+        answer_dialog e && wait_until "$(scaled 60)" empty_trash &&
             xd mousemove 640 760 click 1 && pause 1 &&
             wait_until "$(scaled 10)" trash_image user-trash && r=0
+        bar=$(bar_seen)
     fi
     step "Empty Trash of its menu asks, empties the Trash and the icon shows the empty image" $r \
         "($lines lines of text in the menu, $(ls -A "$TRASH/files" 2>/dev/null | wc -l) items left)"
+    r=1; [[ -n $tx ]] && bar_grew && r=0
+    step "meanwhile a bar over the icon grows" $r "(filled: ${bar:-})"
+    r=1; [[ -n $tx && $(over_icon) == "$before_bar" ]] && r=0
+    step "and is gone afterwards" $r
     r=1; ((full_view == 0)) && wait_until "$(scaled 10)" empty_view && r=0
     step "the Trash view open meanwhile then shows no item" $r \
         "($( ((full_view == 0)) || echo 'no items before; ')$(tr '\n' '|' < "$TEST_WORK/lp.out" 2>/dev/null | head -c 300))"
@@ -616,16 +663,21 @@ if trash_keeps; then
     # Empty Trash of the view asks, then empties each trash of the user: the
     # view shows no item
     plant young 1
+    plant_many
     [[ -z ${other:-} ]] || plant_in "$other" aa-other 3
     other_empty() { [[ -z ${other:-} || -z $(ls -A "$other/files" 2>/dev/null) ]]; }
     r=1
     if setpath left "Trash:" && wait_until "$(scaled 10)" showing left "Trash"; then
         bar_button 1
-        answer_dialog e && wait_until "$(scaled 30)" empty_trash && other_empty &&
+        [[ -z $tx ]] || bar_watch
+        answer_dialog e && wait_until "$(scaled 60)" empty_trash && other_empty &&
             wait_until "$(scaled 10)" empty_view && r=0
+        [[ -z $tx ]] || bar=$(bar_seen)
     fi
     step "Empty Trash of the view asks and empties each trash, the view shows no item" $r \
         "($(tr '\n' '|' < "$TEST_WORK/lp.out" 2>/dev/null | head -c 300))"
+    r=1; [[ -n $tx ]] && bar_grew && r=0
+    step "its bar over the icon of the desktop grows too" $r "(filled: ${bar:-})"
     rm -rf "$T/back.txt" "$T/taken.txt" "$T/taken.2.txt" "$T/side"
 else
     echo "SKIP the Trash of the desktop: less than 21% free on $HOME"

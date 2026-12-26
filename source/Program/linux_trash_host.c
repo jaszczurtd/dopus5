@@ -546,7 +546,29 @@ static int remove_entry(const char *path, const struct stat *st, int type, struc
 	return 0;
 }
 
-static int remove_tree(const char *path)
+/* Empty Trash: the entries of the trashes, counted before the first one
+   goes, and those it is done with; __atomic, for more than one thread */
+static long empty_total, empty_done;
+
+static int count_entry(const char *path, const struct stat *st, int type, struct FTW *ftw)
+{
+	(void)path;
+	(void)st;
+	(void)type;
+	if (ftw->level)
+		__atomic_add_fetch(&empty_total, 1, __ATOMIC_RELAXED);
+	return 0;
+}
+
+static int remove_counted(const char *path, const struct stat *st, int type, struct FTW *ftw)
+{
+	remove_entry(path, st, type, ftw);
+	__atomic_add_fetch(&empty_done, 1, __ATOMIC_RELAXED);
+	return 0;
+}
+
+/* counted: for the progress of Empty Trash */
+static int remove_tree(const char *path, int counted)
 {
 	struct stat st;
 
@@ -555,10 +577,14 @@ static int remove_tree(const char *path)
 	if (S_ISDIR(st.st_mode))
 	{
 		nftw(path, open_up, 16, FTW_PHYS | FTW_MOUNT);
-		nftw(path, remove_entry, 16, FTW_PHYS | FTW_MOUNT | FTW_DEPTH);
+		nftw(path, counted ? remove_counted : remove_entry, 16, FTW_PHYS | FTW_MOUNT | FTW_DEPTH);
 	}
 	else
+	{
 		unlink(path);
+		if (counted)
+			__atomic_add_fetch(&empty_done, 1, __ATOMIC_RELAXED);
+	}
 	return lstat(path, &st) && errno == ENOENT;
 }
 
@@ -657,7 +683,7 @@ static void free_items(TrashItem *items, int count)
 	free(items);
 }
 
-int trashhost_remove(const char *trash, const char *name)
+static int remove_item(const char *trash, const char *name, int counted)
 {
 	// On the heap: the tasks of DOpus have small stacks
 	char *path = malloc(PATH_MAX), *info = malloc(PATH_MAX);
@@ -670,7 +696,7 @@ int trashhost_remove(const char *trash, const char *name)
 			   !fit(info, PATH_MAX, "%s/info/%s" INFO_SUFFIX, trash, name))
 				  ? ENAMETOOLONG
 				  : 0;
-	if (!err && !remove_tree(path))
+	if (!err && !remove_tree(path, counted))
 	{
 		// Left: the error of its own removal, after its tree
 		if (lstat(path, &st))
@@ -683,6 +709,11 @@ int trashhost_remove(const char *trash, const char *name)
 	free(path);
 	free(info);
 	return err;
+}
+
+int trashhost_remove(const char *trash, const char *name)
+{
+	return remove_item(trash, name, 0);
 }
 
 int trashhost_purge(const char *trash, double min_free, TrashFreeShare free_share, void *data)
@@ -706,6 +737,16 @@ int trashhost_purge(const char *trash, double min_free, TrashFreeShare free_shar
 	return removed;
 }
 
+void trashhost_empty_count(const char *trash)
+{
+	// On the heap: the tasks of DOpus have small stacks
+	char *path = malloc(PATH_MAX);
+
+	if (path && fit(path, PATH_MAX, "%s/files", trash))
+		nftw(path, count_entry, 16, FTW_PHYS | FTW_MOUNT);
+	free(path);
+}
+
 int trashhost_empty(const char *trash)
 {
 	// On the heap: the tasks of DOpus have small stacks
@@ -720,7 +761,7 @@ int trashhost_empty(const char *trash)
 	{
 		while ((entry = readdir(d)))
 			if (strcmp(entry->d_name, ".") && strcmp(entry->d_name, ".."))
-				removed += !trashhost_remove(trash, entry->d_name);
+				removed += !remove_item(trash, entry->d_name, 1);
 		closedir(d);
 	}
 
@@ -1264,6 +1305,8 @@ typedef struct
 	unsigned interval, first;
 	char *mounts;
 	int kicked, empty, stopping, done, left;  // under watch_lock
+	int emptying;							  // under watch_lock: in a pass of Empty Trash
+	int expects;							  // under watch_lock: that pass found items
 } WatchThread;
 
 // The trashes with items in the list of a thread
@@ -1276,6 +1319,8 @@ static TrashUsed *watch_used[2];							  // under watch_lock: what each one saw
 static int watch_used_count[2];								  // under watch_lock
 static long watch_max_age;									  // __atomic: set from the tasks of DOpus
 static unsigned watch_changes;								  // __atomic: read by the tasks of DOpus
+static int empty_others;									  // under watch_lock: trashhost_empty_begin()
+static int empty_shown;										  // under watch_lock: the last progress
 
 typedef struct
 {
@@ -1298,6 +1343,75 @@ static void keep_free(const char *trash, void *data)
 	pass->removed += removed;
 	if (pass->kicked || removed)
 		trashhost_update_sizes(trash);
+}
+
+/* Before a pass of Empty Trash: the entries of each trash */
+static void expect_trash(const char *trash, void *data)
+{
+	WatchThread *thread = data;
+
+	if (!trash_items(trash))
+		return;
+	pthread_mutex_lock(&watch_lock);
+	thread->expects = 1;
+	pthread_mutex_unlock(&watch_lock);
+	trashhost_empty_count(trash);
+}
+
+/* A thread has a pass of Empty Trash to do, or is in it, with items: found
+   by the pass, or by its last look. A share that does not answer and held
+   nothing is no reason for a progress. Under watch_lock */
+static int thread_empties(int slot)
+{
+	const WatchThread *thread = watch_threads[slot];
+
+	return thread && (thread->empty || thread->emptying) && (thread->expects || watch_used_count[slot]);
+}
+
+/* Something starts to empty trashes: a new progress, unless another one
+   runs. Under watch_lock */
+static void empty_starts(void)
+{
+	if (empty_others || thread_empties(0) || thread_empties(1))
+		return;
+	__atomic_store_n(&empty_total, 0, __ATOMIC_RELAXED);
+	__atomic_store_n(&empty_done, 0, __ATOMIC_RELAXED);
+	empty_shown = 0;
+}
+
+void trashhost_empty_begin(void)
+{
+	pthread_mutex_lock(&watch_lock);
+	empty_starts();
+	empty_others++;
+	pthread_mutex_unlock(&watch_lock);
+}
+
+void trashhost_empty_end(void)
+{
+	pthread_mutex_lock(&watch_lock);
+	empty_others--;
+	pthread_mutex_unlock(&watch_lock);
+}
+
+int trashhost_empty_progress(void)
+{
+	int progress = -1;
+
+	pthread_mutex_lock(&watch_lock);
+	if (empty_others || thread_empties(0) || thread_empties(1))
+	{
+		long done = __atomic_load_n(&empty_done, __ATOMIC_RELAXED);
+		long total = __atomic_load_n(&empty_total, __ATOMIC_RELAXED);
+
+		// Never back: the other thread may still count its trashes
+		progress = total <= 0 ? 0 : done >= total ? 1000 : (int)(done * 1000.0 / total);
+		if (progress < empty_shown)
+			progress = empty_shown;
+		empty_shown = progress;
+	}
+	pthread_mutex_unlock(&watch_lock);
+	return progress;
 }
 
 /* Two lists of trashes with items differ: other trashes, other numbers of
@@ -1398,6 +1512,8 @@ static void *watch_main(void *arg)
 
 		pthread_mutex_unlock(&watch_lock);
 		pass.removed = 0;
+		if (pass.empty)
+			trashhost_each(thread->mounts, thread->kinds, expect_trash, thread);
 		if (!delay)
 			trashhost_each(thread->mounts, thread->kinds, keep_free, &pass);
 		changed = watch_publish(thread);
@@ -1408,6 +1524,7 @@ static void *watch_main(void *arg)
 		if (changed || (!delay && (pass.kicked || pass.removed)))
 			__atomic_add_fetch(&watch_changes, 1, __ATOMIC_RELEASE);
 		pthread_mutex_lock(&watch_lock);
+		thread->emptying = 0;
 
 		clock_gettime(CLOCK_MONOTONIC, &until);
 		until.tv_sec += delay ? delay : thread->interval;
@@ -1416,8 +1533,8 @@ static void *watch_main(void *arg)
 				break;
 		// The first pass brings directorysizes up to date
 		pass.kicked = thread->kicked || delay;
-		pass.empty = thread->empty;
-		thread->kicked = thread->empty = 0;
+		pass.empty = thread->emptying = thread->empty;
+		thread->kicked = thread->empty = thread->expects = 0;
 		delay = 0;
 	}
 	thread->done = 1;
@@ -1489,6 +1606,8 @@ static void watch_wake(int empty)
 	int i;
 
 	pthread_mutex_lock(&watch_lock);
+	if (empty)
+		empty_starts();
 	for (i = 0; i < 2; i++)
 		if (watch_threads[i])
 		{

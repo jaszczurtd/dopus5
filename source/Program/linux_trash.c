@@ -180,4 +180,15 @@ BOOL linux_trash_changed(void)
 void linux_trash_empty(void)
 {
 	trashhost_watch_empty();
+	linux_trash_emptying();
+}
+
+void linux_trash_emptying(void)
+{
+	IPC_Command(&main_ipc, MAINCMD_TRASH_EMPTYING, 0, 0, 0, 0);
+}
+
+short linux_trash_progress(void)
+{
+	return trashhost_empty_progress();
 }

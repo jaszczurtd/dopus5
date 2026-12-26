@@ -46,6 +46,12 @@ void preview_selection_free(PreviewSelection *state)
 	FreeVec(state);
 }
 
+void preview_selection_resized(PreviewSelection *state, UQUAD before, UQUAD now)
+{
+	if (state && state->selected_bytes == before)
+		state->selected_bytes = now;
+}
+
 // A handler that has files for Preview itself
 static BOOL preview_by_handler(const DirBuffer *buffer)
 {

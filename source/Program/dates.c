@@ -45,6 +45,17 @@ char *lister_display_date(DirEntry *entry, char buffer[LISTER_DATE_SIZE])
 		return buffer;
 	return entry->de_DateBuf;
 }
+
+void date_from_host(long long seconds, struct DateStamp *date)
+{
+	int64_t stamp = linux_date_stamp_host(seconds);
+
+	if (stamp < 0)
+		stamp = 0;
+	date->ds_Days = (LONG)(stamp / 86400);
+	date->ds_Minute = (LONG)(stamp % 86400 / 60);
+	date->ds_Tick = (LONG)(stamp % 60 * TICKS_PER_SECOND);
+}
 #endif
 
 // Turn a DateStamp into a string

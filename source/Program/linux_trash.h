@@ -55,6 +55,13 @@ BOOL linux_trash_changed(void);
 
 // Empty Trash of the icon: the thread of the Trash empties each trash
 void linux_trash_empty(void);
+
+// Trashes are being emptied: the desktop shows on its Trash how far that is
+// (MAINCMD_TRASH_EMPTYING, linux_trash_progress())
+void linux_trash_emptying(void);
+
+// How far, per mille; -1 when none is being emptied
+short linux_trash_progress(void);
 #endif
 
 #endif

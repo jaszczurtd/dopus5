@@ -1,7 +1,8 @@
 /*
 
 Directory Opus 5
-AxRT (Linux) port: the size of what Copy will read, counted before it starts
+AxRT (Linux) port: the size of what Copy will read, counted before it starts,
+and of a file that another program writes
 
 This program is free software; you can redistribute it and/or
 modify it under the terms of the AROS Public License version 1.1.
@@ -12,6 +13,7 @@ modify it under the terms of the AROS Public License version 1.1.
 #include <ftw.h>
 #include <sys/stat.h>
 #include <sys/vfs.h>
+#include <time.h>
 #include "linux_size_host.h"
 
 /* The file systems whose directories cost a round trip each: Copy shows
@@ -68,4 +70,23 @@ int sizehost_add(const char *path, unsigned long long *total, unsigned long *ent
 	if (ok)
 		*total += count_bytes;
 	return ok;
+}
+
+int sizehost_file(const char *path, unsigned long long *size, long long *modified)
+{
+	struct stat st;
+
+	if (lstat(path, &st) || !S_ISREG(st.st_mode))
+		return 0;
+	*size = (unsigned long long)st.st_size;
+	*modified = st.st_mtime;
+	return 1;
+}
+
+long long sizehost_clock(void)
+{
+	struct timespec now;
+
+	clock_gettime(CLOCK_MONOTONIC, &now);
+	return now.tv_sec * 1000LL + now.tv_nsec / 1000000;
 }

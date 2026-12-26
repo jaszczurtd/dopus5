@@ -318,9 +318,8 @@ static void lister_host_notify_reread(Lister *lister)
 	}
 }
 
-// Writes to an existing file leave the directory date alone. During a
-// stream of writes, only a change to the directory itself needs a read
-// before the stream stops (new, removed or renamed entries).
+// New, removed and renamed entries change the date of the directory, writes
+// to a file in it do not
 static BOOL lister_host_directory_changed(Lister *lister)
 {
 	DirBuffer *buffer = lister->cur_buffer;
@@ -346,20 +345,37 @@ static BOOL lister_host_directory_changed(Lister *lister)
 	return changed;
 }
 
-// Keep one timer running through a burst. After the last write a quiet
-// interval always triggers the final read, including the final file size.
+	// Notifications are looked at once per interval (in microseconds). A
+	// file being written shows its size every few intervals
+	#define HOST_NOTIFY_INTERVAL 300000
+	#define HOST_NOTIFY_QUIET 3
+	#define HOST_NOTIFY_SIZES 3
+
+// The end of an interval: again when a notification came in it. A changed
+// directory is read now. Writes to its files only update the sizes in view
+// (lister_sizes_update()), as a read makes the lister busy and draws the
+// whole list; one read follows after HOST_NOTIFY_QUIET intervals without a
+// write, for the order of the list and what else changed
 static void lister_host_notify_tick(Lister *lister, BOOL again)
 {
+	BOOL idle;
+
 	// A function that failed to start never reports busy/idle.
 	if (lister->host_notify_reading && !(lister->flags & LISTERF_LOCK) && ++lister->host_notify_reading > 10)
 		lister->host_notify_reading = 0;
 
-	if (again || lister->host_notify_reading)
+	idle = !lister->host_notify_reading && !(lister->flags & (LISTERF_BUSY | LISTERF_LOCK));
+	lister->host_quiet = again ? 0 : lister->host_quiet + 1;
+	if ((lister->host_notify_reading || lister->host_quiet < HOST_NOTIFY_QUIET) &&
+		!(idle && lister_host_directory_changed(lister)))
 	{
-		StartTimer(lister->host_notify_timer, 0, 300000);
-		if (lister->host_notify_reading || (lister->flags & (LISTERF_BUSY | LISTERF_LOCK)) ||
-			!lister_host_directory_changed(lister))
-			return;
+		StartTimer(lister->host_notify_timer, 0, HOST_NOTIFY_INTERVAL);
+		if (idle && --lister->host_sizes_wait < 0)
+		{
+			lister->host_sizes_wait = HOST_NOTIFY_SIZES - 1;
+			lister_sizes_update(lister);
+		}
+		return;
 	}
 	lister->host_notify_due = TRUE;
 }
@@ -384,7 +400,10 @@ static void lister_host_notify_check(Lister *lister)
 		if (elapsed && lister->host_notify)
 			lister_host_notify_tick(lister, changed);
 		else if (changed && lister->host_notify_timer)
-			StartTimer(lister->host_notify_timer, 0, 300000);
+		{
+			lister->host_quiet = lister->host_sizes_wait = 0;
+			StartTimer(lister->host_notify_timer, 0, HOST_NOTIFY_INTERVAL);
+		}
 	}
 	lister_host_notify_reread(lister);
 }

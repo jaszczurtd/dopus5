@@ -70,6 +70,7 @@ typedef struct _BackdropObject
 	struct DiskObject *thumbnail_source;
 	struct DesktopSidecar *sidecar;
 	UBYTE linux_trash;	// The Trash of the desktop: LINUX_TRASH_EMPTY or _FULL
+	short linux_trash_bar;	// Its bar of Empty Trash: 1 (nothing done yet) to 1001, 0 for none
 	ULONG linux_share;	// The icon of a network share: places_medium_icon()
 #endif
 } BackdropObject;
@@ -478,6 +479,10 @@ short backdrop_check_icons_ok(BackdropInfo *info);
 BOOL backdrop_handle_button(BackdropInfo *info, struct IntuiMessage *msg, unsigned short flags);
 
 void backdrop_erase_icon(BackdropInfo *info, BackdropObject *object, UWORD flags);
+
+#ifdef DOPUS_AXRT
+void backdrop_trash_progress(BackdropInfo *info, short progress);
+#endif
 
 void backdrop_run_build_args(Att_List *list, BackdropInfo *info, BackdropObject *exclude);
 
