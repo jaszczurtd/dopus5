@@ -9,7 +9,7 @@
 # Project/Help opens the HTML help with xdg-open. Project/About shows that
 # the port is based on AxRuntime, whose author opens the list of the people
 # thanked. The menu of an empty part of a lister opens its directory in the
-# terminal and in VSCode.
+# terminal and in VSCode, after a separator below Paste from Clipboard.
 # Menu items and separators are about 16 pixels high, from y 52.
 # shellcheck source=lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
@@ -180,7 +180,25 @@ background_menu() {
 # from_bottom <y>: clicks the item so far above the end of the open menu
 from_bottom() { xd mousemove $((X + WIDTH / 2)) $((Y + HEIGHT - $1)); pause 0.3; xd click 1; }
 started_with() { [[ $(cat "$1" 2>/dev/null) == "$F|$2" ]]; }
+# menu_end: the last four lines of the open menu, t for a line of text (at
+# least 4 rows high) and s for a separator (a row or two)
+menu_end() {
+    local top bottom kinds=
+    xwd -silent -id "$popup" > "$TEST_WORK/menus-popup.xwd" 2>/dev/null || return 1
+    while read -r top bottom; do
+        if ((bottom - top >= 4)); then kinds+=t; else kinds+=s; fi
+    done < <("$XWDLINES" "$TEST_WORK/menus-popup.xwd" 8 4 $((WIDTH / 2 - 8)) $((HEIGHT - 10)) pos)
+    echo "${kinds: -4}"
+}
 goto_dir left "$F"
+# New File, Paste from Clipboard, a separator, then the two programs
+r=1; ending=
+if background_menu; then
+    ending=$(menu_end)
+    xd key --delay 1 Escape
+    wait_until "$(scaled 5)" gone "$popup" && [[ $ending == tstt ]] && r=0
+fi
+step "a separator parts Paste from Clipboard from the programs that open the directory" $r "(end of the menu: ${ending:-none})"
 r=1; background_menu && with_code=$HEIGHT && from_bottom 12 && wait_until "$(scaled 10)" started_with "$CODE_LOG" . && r=0
 step "right-clicking an empty part of a lister offers to open its directory in VSCode" $r "($(cat "$CODE_LOG" 2>/dev/null))"
 r=1; background_menu && from_bottom 28 && wait_until "$(scaled 10)" started_with "$TERM_LOG" "" && r=0

@@ -10,7 +10,11 @@
 # Directories First. Flag off: the folders go by date again. Always sort
 # folders by name in the GTK List Format editor (Configure), saved for the
 # drawer: a new lister on the drawer opens with it while the first lister
-# has the flag off.
+# has the flag off. Hidden files and folders (names with a dot) go where
+# Place of hidden entries on the Lister Display page of the Environment
+# says: above the others of their kind (as before), below them, also in a
+# reversed list and for a new hidden file, or mixed in by name without
+# their dots.
 # The order is the one {O} of a button passes, with every entry selected.
 # shellcheck source=lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
@@ -51,7 +55,10 @@ buttons=("Date|0|0|Set sort date"
          "Folder|0|0|MakeDir bbdir NOICON"
          "File|0|0|MakeFile dfile NOICON"
          "Order|32|1|../record {O} END"
-         "Name|0|0|Set sort name")
+         "Name|0|0|Set sort name"
+         "Hidden file|0|0|MakeFile .bbfile NOICON"
+         "Show hidden|0|0|Set hidden on"
+         "No hidden|0|0|Set hidden off")
 r=1
 goto_dir left "$S" && load_bank "$BANK" "Sorting" "${buttons[@]}" && r=0
 step "the sorting bank opens over the drawer" $r
@@ -153,6 +160,38 @@ step "a new lister on the drawer opens with the saved format" $r "(order: $got)"
 close_new_listers "$before"
 wait_screen "$(scaled 10)" 1
 
+# Hidden entries: place <key...> chooses in Place of hidden entries (Alt+L)
+# of the GTK Environment editor (Home the first choice, End the last), Use
+H=$W/hidden
+mkdir -p "$H/adir" "$H/.bdir" "$H/cdir"
+for f in afile .bfile cfile; do echo x > "$H/$f"; done
+place() { gtk_env_keys alt+l "$@" alt+u && wait_screen "$(scaled 20)" 2; }
+goto_dir left "$H"
+make_source "$left"
+press Name "By key" Forward "Dirs first" "Show hidden"
+expect "hidden entries above the others of their kind" ".bdir adir cdir .bfile afile cfile"
+place End
+expect "Place of hidden entries, Below the others: after the folders and after the files" \
+    "adir cdir .bdir afile cfile .bfile"
+press Reverse
+expect "a reversed list keeps them below the others" "cdir adir .bdir cfile afile .bfile"
+press "Hidden file"
+pause 1
+expect "a new hidden file goes below the others too" "cdir adir .bdir cfile afile .bfile .bbfile"
+press Forward Mix
+expect "Mix: below the folders and files together" "adir afile cdir cfile .bbfile .bdir .bfile"
+press "Dirs first"
+place Home
+expect "Mixed with the others: by name without their dots" "adir .bdir cdir afile .bbfile .bfile cfile"
+place Home Down
+expect "Above the others again" ".bdir adir cdir .bbfile .bfile afile cfile"
+press Reverse
+expect "and above them in a reversed list too" ".bdir cdir adir .bfile .bbfile cfile afile"
+press Forward
+press "No hidden"
+expect "Set hidden off leaves them out" "adir cdir afile cfile"
+
+goto_dir left "$S"
 make_source "$left"
 press Name "By key" Forward "Dirs first"
 r=1; close_bank "$BANK" "Sorting" && r=0

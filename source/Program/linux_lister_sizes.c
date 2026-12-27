@@ -74,6 +74,10 @@ static BOOL sizes_widen_columns(Lister *lister, DirEntry *entry)
 // wider column (wider) the caller draws the list. TRUE when any changed
 static BOOL sizes_update_view(Lister *lister, DirBuffer *buffer, BOOL *wider)
 {
+	if (lister == NULL || buffer == NULL)
+	{
+		return FALSE;
+	}
 	char path[sizeof(buffer->buf_ExpandedPath) + MAX_FILENAME_LEN + 1];
 	const char *dir = linux_buffer_dir(buffer, path);
 	size_t len = strlen(dir);
@@ -106,10 +110,17 @@ static BOOL sizes_update_view(Lister *lister, DirBuffer *buffer, BOOL *wider)
 		if (!sizes_update_entry(buffer, entry, path))
 			continue;
 		changed = TRUE;
-		if (sizes_widen_columns(lister, entry))
-			*wider = TRUE;
-		if (!*wider)
-			display_entry(entry, lister, row);
+		if (wider != NULL)
+		{
+			if (sizes_widen_columns(lister, entry))
+				*wider = TRUE;
+			if (!*wider)
+				display_entry(entry, lister, row);
+		}
+		else
+		{
+			changed = FALSE;
+		}
 	}
 	return changed;
 }
@@ -117,6 +128,10 @@ static BOOL sizes_update_view(Lister *lister, DirBuffer *buffer, BOOL *wider)
 // Called from the LISTER PROCESS
 void lister_sizes_update(Lister *lister)
 {
+	if (lister == NULL)
+	{
+		return;
+	}
 	DirBuffer *buffer = lister->cur_buffer;
 	UQUAD selected;
 	BOOL changed = FALSE, wider = FALSE;

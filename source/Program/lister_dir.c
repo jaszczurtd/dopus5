@@ -146,6 +146,22 @@ void lister_set_sort(Lister *lister, short item, UWORD qual)
 		lister_unbusy(lister, 1);
 }
 
+#ifdef DOPUS_AXRT
+// Does the place of the hidden entries call for a new sort of a buffer? Not
+// of a list of devices or of buffers, which has no files and is not sorted
+// as a directory
+static BOOL buffer_hidden_resort(DirBuffer *buffer, short type)
+{
+	unsigned int place = environment_hidden_sort();
+
+	if (buffer->more_flags & (DWF_DEVICE_LIST | DWF_CACHE_LIST))
+		return FALSE;
+	if (buffer->buf_HiddenSort != place + 1)
+		return TRUE;
+	return (BOOL)((type & RESORT_REVERSE) && place != LISTER_HIDDEN_MIXED && environment_show_hidden());
+}
+#endif
+
 // Resort a lister
 BOOL lister_resort(Lister *lister, short type)
 {
@@ -166,6 +182,10 @@ BOOL lister_resort(Lister *lister, short type)
 	// Hidden files and folders shown or hidden since the last rejects
 	if (buffer->buf_ShowHidden != environment_show_hidden())
 		type |= RESORT_REJECTS;
+	// or given another place in the list since it was sorted. Kept apart
+	// from the others, they stay on their side when the list turns round
+	if (buffer_hidden_resort(buffer, type))
+		type |= RESORT_SORT;
 #endif
 	if (!type)
 	{
@@ -178,6 +198,7 @@ BOOL lister_resort(Lister *lister, short type)
 
 	// Lock buffer
 	buffer_lock(lister->cur_buffer, TRUE);
+	BUFFER_HIDDEN_SORT_SET(buffer);
 
 #ifdef DOPUS_AXRT
 	// The Trash view sorts within each section

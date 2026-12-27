@@ -21,6 +21,7 @@ enum {
 	VALUE_ICON_SPACING,
 	VALUE_NAME_ROWS,
 	VALUE_HIDDEN_OPACITY,
+	VALUE_HIDDEN_SORT,
 	VALUE_INVERTED,
 	VALUE_EDIT_BUTTONS,
 	VALUE_TERMINAL,
@@ -143,6 +144,16 @@ static const UWORD hide_methods[] = {
 	MSG_SETTINGS_SUB_HIDE_ICON,
 	MSG_SETTINGS_SUB_HIDE_MENU,
 };
+static const UWORD hidden_places[] = {
+	MSG_LINUX_HIDDEN_SORT_MIXED,
+	MSG_LINUX_HIDDEN_SORT_FIRST,
+	MSG_LINUX_HIDDEN_SORT_LAST,
+};
+static const UWORD desktop_views[] = {
+	MSG_LINUX_DESKTOP_VIEW_NAME,
+	MSG_LINUX_DESKTOP_VIEW_ICON,
+	MSG_LINUX_DESKTOP_VIEW_ACTION,
+};
 static const UWORD icon_font_styles[] = {MSG_FONT_TEXT, MSG_FONT_FIELD_TEXT, MSG_FONT_SHADOW, MSG_FONT_OUTLINE};
 static const UWORD picture_layouts[] = {
 	MSG_ENVIRONMENT_PICTURE_TILED,
@@ -221,6 +232,16 @@ static const struct EnvField env_fields[] = {
 	 VALUE_HIDDEN_OPACITY,
 	 0,
 	 NULL},
+	// Below it, available while the option is on
+	{MSG_ENVIRONMENT_SUB_LISTER_DISPLAY,
+	 MSG_LINUX_HIDDEN_SORT,
+	 MEMBER(env_hidden_sort),
+	 DIALOG_FIELD_COMBO,
+	 LISTER_HIDDEN_MIXED,
+	 LISTER_HIDDEN_LAST,
+	 VALUE_HIDDEN_SORT,
+	 0,
+	 hidden_places},
 	INVERTED(MSG_ENVIRONMENT_SUB_LISTER_DISPLAY, MSG_LINUX_PREVIEW, env_lister_flags, ENVLF_NO_PREVIEW),
 
 	INVERTED(MSG_ENVIRONMENT_SUB_PICTURES,
@@ -256,6 +277,15 @@ static const struct EnvField env_fields[] = {
 		  DISPOPTF_SHOW_DATATYPES_FIRST),
 	CHECK(MSG_ENVIRONMENT_SUB_DESKTOP, MSG_ENVIRONMENT_OPTIONS_ENABLE_SHORTCUTS, env_flags, ENVF_ENABLE_SHORTCUTS),
 	ENV_TEXT_FIELD(MSG_ENVIRONMENT_SUB_DESKTOP, MSG_LINUX_DESKTOP_DIRECTORY, desktop_location, DIALOG_FIELD_DIRECTORY),
+	{MSG_ENVIRONMENT_SUB_DESKTOP,
+	 MSG_LINUX_DESKTOP_VIEW,
+	 MEMBER(env_desktop_view),
+	 DIALOG_FIELD_COMBO,
+	 ENV_DESKTOP_VIEW_NAME,
+	 ENV_DESKTOP_VIEW_ACTION,
+	 VALUE_DIRECT,
+	 0,
+	 desktop_views},
 	CHECK(MSG_ENVIRONMENT_SUB_DESKTOP, MSG_ENVIRONMENT_DESKTOP_ENABLE, env_flags, ENVF_DESKTOP_FOLDER),
 	{MSG_ENVIRONMENT_SUB_DESKTOP,
 	 MSG_ENVIRONMENT_DESKTOP_DEFAULT,
@@ -737,6 +767,28 @@ static BOOL read_font(CFG_ENVR *config, int which, char *value)
 	return TRUE;
 }
 
+// The numbers the environment stores as their value + 1, zero for the default
+static BOOL value_plus_one(int encoding)
+{
+	return encoding == VALUE_ROW_SPACING || encoding == VALUE_ICON_SPACING || encoding == VALUE_HIDDEN_OPACITY ||
+		   encoding == VALUE_HIDDEN_SORT;
+}
+
+// The value of such a stored number
+static ULONG value_of_stored(int encoding, ULONG stored)
+{
+	switch (encoding)
+	{
+	case VALUE_ROW_SPACING:
+		return lister_spacing_pixels(stored);
+	case VALUE_ICON_SPACING:
+		return lister_icon_spacing_pixels(stored);
+	case VALUE_HIDDEN_OPACITY:
+		return lister_hidden_opacity(stored);
+	}
+	return lister_hidden_sort(stored);
+}
+
 static BOOL read_field(CFG_ENVR *config, const struct EnvField *field, char *value)
 {
 	char *dest = (char *)config + field->offset;
@@ -783,8 +835,7 @@ static BOOL read_field(CFG_ENVR *config, const struct EnvField *field, char *val
 		if ((number != 0) != (field->encoding == VALUE_INVERTED))
 			encoded |= field->bit;
 	}
-	else if (field->encoding == VALUE_ROW_SPACING || field->encoding == VALUE_ICON_SPACING ||
-			 field->encoding == VALUE_HIDDEN_OPACITY)
+	else if (value_plus_one(field->encoding))
 		++encoded;
 	else if ((field->encoding == VALUE_COLOUR_PEN || field->encoding == VALUE_ICON_PEN) && number >= 4)
 		encoded = number < 8 ? number + 248 : number - 4;
@@ -1003,6 +1054,8 @@ static DialogHost *open_form(const char *program,
 			out->require_toggle = show_hidden;
 			out->text_options = DIALOG_TEXT_BESIDE;
 		}
+		else if (field->label == MSG_LINUX_HIDDEN_SORT)
+			out->require_toggle = show_hidden;
 		else if (field->label == MSG_LINUX_TRASH_EXPIRE)
 			trash_expire = i + 1;
 		else if (field->label == MSG_LINUX_TRASH_DAYS)
@@ -1108,12 +1161,8 @@ static DialogHost *open_form(const char *program,
 				number = ((number & field->bit) != 0) != (field->encoding == VALUE_INVERTED);
 			else if (field->encoding == VALUE_EDIT_BUTTONS)
 				number = (number & field->bit) / LISTEROPTF_EDIT_LEFT;
-			else if (field->encoding == VALUE_ROW_SPACING)
-				number = lister_spacing_pixels(number);
-			else if (field->encoding == VALUE_ICON_SPACING)
-				number = lister_icon_spacing_pixels(number);
-			else if (field->encoding == VALUE_HIDDEN_OPACITY)
-				number = lister_hidden_opacity(number);
+			else if (value_plus_one(field->encoding))
+				number = value_of_stored(field->encoding, number);
 			else if ((field->encoding == VALUE_COLOUR_PEN || field->encoding == VALUE_ICON_PEN) && number >= 4)
 				number = number >= 252 ? number - 248 : number <= LAST_PEN - 4 ? number + 4 : 0;
 			else if (field->encoding == VALUE_NAME_ROWS && !number)

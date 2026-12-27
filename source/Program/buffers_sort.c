@@ -49,6 +49,55 @@ BOOL buffer_dirs_by_name(const ListFormat *format)
 				  (format->sort.separation == SEPARATE_DIRSFIRST || format->sort.separation == SEPARATE_FILESFIRST));
 }
 
+// Is an entry a hidden file or folder?
+static BOOL entry_hidden(const DirEntry *entry)
+{
+	return (BOOL)(entry->de_Node.dn_Type != ENTRY_DEVICE && (entry->de_Protection & FIBF_HIDDEN) != 0);
+}
+
+// Which of two entries a list shows first when it keeps the hidden ones above
+// or below the others (Environment, Lister Display): negative for the first,
+// positive for the second, 0 when the sort method of the list decides
+static int buffer_hidden_order(const DirEntry *first, const DirEntry *second)
+{
+	unsigned int place = environment_hidden_sort();
+	BOOL hidden = entry_hidden(first);
+
+	if (place == LISTER_HIDDEN_MIXED || hidden == entry_hidden(second))
+		return 0;
+	return (hidden == (place == LISTER_HIDDEN_FIRST)) ? -1 : 1;
+}
+
+// Sort an array, with the hidden entries above or below the others if the
+// environment keeps them apart. A reversed list gets the array back to
+// front (buffer_sort_list() adds each entry to the head of the list)
+static void buffer_sort_parts(DirEntry **array, long count, short sort_method, BOOL reverse)
+{
+	unsigned int place = environment_hidden_sort();
+	BOOL hidden_first = (place == LISTER_HIDDEN_FIRST) != (reverse != 0);
+	long first = 0, last = count - 1;
+
+	if (place == LISTER_HIDDEN_MIXED)
+	{
+		buffer_sort_array(array, count, sort_method);
+		return;
+	}
+	while (first <= last)
+	{
+		DirEntry *entry = array[first];
+
+		if (entry_hidden(entry) == hidden_first)
+			++first;
+		else
+		{
+			array[first] = array[last];
+			array[last--] = entry;
+		}
+	}
+	buffer_sort_array(array, first, sort_method);
+	buffer_sort_array(array + first, count - first, sort_method);
+}
+
 // Sort the directories of a list that keeps them apart from the files. In
 // name order the array is reversed for a reversed list: buffer_sort_list()
 // then adds each entry to the head of the list
@@ -58,10 +107,10 @@ static void buffer_sort_dirs(ListFormat *format, DirEntry **array, long count, s
 
 	if (!buffer_dirs_by_name(format))
 	{
-		buffer_sort_array(array, count, sort_method);
+		buffer_sort_parts(array, count, sort_method, reverse);
 		return;
 	}
-	buffer_sort_array(array, count, DISPLAY_NAME);
+	buffer_sort_parts(array, count, DISPLAY_NAME, FALSE);
 	for (first = 0, last = count - 1; reverse && first < last; first++, last--)
 	{
 		DirEntry *entry = array[first];
@@ -70,7 +119,27 @@ static void buffer_sort_dirs(ListFormat *format, DirEntry **array, long count, s
 		array[last] = entry;
 	}
 }
+#else
+	#define buffer_sort_parts(array, count, sort_method, reverse) buffer_sort_array(array, count, sort_method)
 #endif
+
+// The order of a new entry and an entry of a list sorted by a method of its
+// format (DISPLAY_*): negative when the new entry goes first, for a reversed
+// list positive
+long buffer_entry_order(DirEntry *newentry, DirEntry *entry, short sort_method, BOOL reverse)
+{
+	int (*ASM cmp)(REG(a0, DirEntry *), REG(a1, DirEntry *));
+#ifdef DOPUS_AXRT
+	// Hidden entries kept apart stay on their side of the others in a
+	// reversed list too
+	int hidden = buffer_hidden_order(newentry, entry);
+
+	if (hidden)
+		return reverse ? -hidden : hidden;
+#endif
+	cmp = (int (*ASM)(REG(a0, DirEntry *), REG(a1, DirEntry *)))sort_functions[sort_method];
+	return (*cmp)(newentry, entry);
+}
 
 // Sort a list of files
 void buffer_sort_list(DirBuffer *buffer, struct MinList *file_list, long file_count, long dir_count)
@@ -81,6 +150,7 @@ void buffer_sort_list(DirBuffer *buffer, struct MinList *file_list, long file_co
 	short sort_method;
 
 	LISTER_PREVIEW_CHANGED(buffer);
+	BUFFER_HIDDEN_SORT_SET(buffer);
 
 	// Get sort format
 	format = &buffer->buf_ListFormat;
@@ -174,7 +244,7 @@ void buffer_sort_list(DirBuffer *buffer, struct MinList *file_list, long file_co
 			buffer_sort_array(dir_array, dir_num, sort_method);
 #endif
 		if (file_num > 0)
-			buffer_sort_array(file_array, file_num, sort_method);
+			buffer_sort_parts(file_array, file_num, sort_method, sort_reverse);
 
 		// Files first?
 		if ((format->sort.separation == SEPARATE_FILESFIRST && !sort_reverse) ||
@@ -330,7 +400,7 @@ void buffer_sort_list(DirBuffer *buffer, struct MinList *file_list, long file_co
 
 		// Sort the array
 		if (total_num > 0)
-			buffer_sort_array(array, total_num, sort_method);
+			buffer_sort_parts(array, total_num, sort_method, sort_reverse);
 
 		// Go through array
 		for (num = 0; num < total_num; num++)
@@ -651,8 +721,35 @@ int ASM buffer_sort_entries_netprot(REG(a0, DirEntry *entry1), REG(a1, DirEntry 
 	return (prot - sort_prot);
 }
 
+#ifdef DOPUS_AXRT
+// A name without its leading dots
+static char *name_after_dots(char *name)
+{
+	while (*name == '.' && name[1])
+		++name;
+	return name;
+}
+
+static int namesort_plain(char *str1, char *str2);
+
+// Hidden names mixed in with the others (Environment, Lister Display) sort
+// without their dots; names that differ only in them, as they are
+int ASM namesort(REG(a0, char *str1), REG(a1, char *str2))
+{
+	int order;
+
+	if (environment_hidden_sort() == LISTER_HIDDEN_MIXED &&
+		(order = namesort_plain(name_after_dots(str1), name_after_dots(str2))))
+		return order;
+	return namesort_plain(str1, str2);
+}
+
+// Sort two strings taking leading numbers into account
+static int namesort_plain(char *str1, char *str2)
+#else
 // Sort two strings taking leading numbers into account
 int ASM namesort(REG(a0, char *str1), REG(a1, char *str2))
+#endif
 {
 	// Do both names begin with numbers?
 	if (*str1 <= '9' && *str1 >= '0' && *str2 <= '9' && *str2 >= '0')

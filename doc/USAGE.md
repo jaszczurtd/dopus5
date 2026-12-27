@@ -144,6 +144,14 @@ Linux. Snapshot positions of volume icons go to
 desktop shortcut stores the host path of its target, so Linux programs can
 follow it too. Double-click the backdrop to open a lister.
 
+A double-click on a folder or disk of the desktop opens a lister with a list
+of names. **Open folders and disks as** on the Desktop page of the
+Environment changes that to **Icon** or **Icon Action**. To keep another view
+for one directory, choose it in the lister and use **Settings > Save
+Layout**, or **Snapshot > Lister** in its background menu. Save Layout
+stores the view and window position of every open lister for its directory,
+in `DOpus5:System/position-info`.
+
 Desktop files show the previews of the Linux file manager: Linux Opus reads
 valid freedesktop thumbnails, asks the system thumbnailer for missing ones in
 the background and follows the file manager's preview preferences. A
@@ -263,7 +271,12 @@ hides it.
   **Sizes in units** shows sizes in KB, MB, GB and TB of 1024 bytes, and
   **Show hidden files and directories** (off by default) shows dot files at the
   **Opacity (%)** beside it, 30 by default. This option replaces the Hidden
-  filter of a lister format.
+  filter of a lister format. **Place of hidden entries** below it puts them
+  above the other files and above the other directories (the default),
+  below them, or mixes them in. Mixed in, a name sorts without its leading
+  dot, so `.bashrc` stands among the names with `b`. Above or below, they
+  keep that place when the list is reversed. The split into directories and
+  files of the list format stays as it is.
 - **Ctrl+H** in a lister shows or hides hidden files in every lister, as
   that option does, unless a function of a button bank, the Lister Menu or
   the User Menu has that key. The stock HexRead button no longer has it;
@@ -591,10 +604,10 @@ wakes her again and `quit` closes the console.
   into the desktop directory. The entry is an ordinary User Menu entry after a
   separator, so **Settings > User Menus** can remove it.
 - **Open this folder in Terminal** and **Open this folder in VSCode**, in the
-  same background menu, start the desktop's terminal in the directory of that
-  lister and run `code .` there. The second item appears when the `code`
-  command is in `PATH`. A lister that shows no Linux directory, such as the
-  Trash, an archive or an FTP site, has neither.
+  same background menu after a separator, start the desktop's terminal in
+  the directory of that lister and run `code .` there. The second item
+  appears when the `code` command is in `PATH`. A lister that shows no Linux
+  directory, such as the Trash, an archive or an FTP site, has neither.
 - **Global hotkeys** of the hotkey bank work while another program has the
   focus if they use Control, Alt or Amiga (Super). A combination that
   another program has taken, such as a window manager shortcut, stays with

@@ -335,6 +335,57 @@ BOOL PositionDiskStore(const char *name, short x, short y)
 }
 #endif
 
+#ifdef DOPUS_AXRT
+// The view the environment gives a lister opened from an icon of the desktop
+static short environment_desktop_mode(void)
+{
+	switch (environment->env->env_desktop_view)
+	{
+	case ENV_DESKTOP_VIEW_ICON:
+		return LISTERMODE_ICON | LISTERMODE_SHOW_ALL;
+	case ENV_DESKTOP_VIEW_ACTION:
+		return LISTERMODE_ICON | LISTERMODE_ICON_ACTION | LISTERMODE_SHOW_ALL;
+	}
+	return 0;
+}
+
+// The view a Snapshot or Save Layout saved in the .info of an icon
+static BOOL icon_saved_view(const BackdropObject *object)
+{
+	return (BOOL)((environment->env->display_options & DISPOPTF_ICON_POS) && !(object->flags & BDOF_FAKE_ICON) &&
+				  object->icon && object->icon->do_DrawerData &&
+				  object->icon->do_DrawerData->dd_ViewModes != WBVIEWMODE_DEFAULT);
+}
+
+// A position of a session alone (POSITIONF_TEMP, the last place of a
+// closed lister) keeps the place of the window, not its view
+short PositionDesktopMode(BackdropObject *object, position_rec *pos, short mode, struct IBox *position)
+{
+	if (icon_saved_view(object))
+		return mode;
+	mode = environment_desktop_mode();
+
+	lock_listlock(&GUI->positions, FALSE);
+	if (pos && (pos->flags & POSITIONF_POSITION))
+	{
+		if (!(pos->flags & POSITIONF_TEMP))
+		{
+			mode = (pos->flags & POSITIONF_SHOW_ALL) ? LISTERMODE_SHOW_ALL : 0;
+			if (pos->flags & POSITIONF_ICON)
+				mode |= LISTERMODE_ICON | ((pos->flags & POSITIONF_ICON_ACTION) ? LISTERMODE_ICON_ACTION : 0);
+		}
+		*position = (mode & LISTERMODE_ICON) ? pos->icon_dims : pos->text_dims;
+	}
+	unlock_listlock(&GUI->positions);
+	return mode;
+}
+
+void PositionSaveListers(void)
+{
+	IPC_ListCommand(&GUI->lister_list, LISTER_DO_FUNCTION, 0, MENU_LISTER_SNAPSHOT, FALSE);
+}
+#endif
+
 // Get the position for a lister
 position_rec *GetListerPosition(char *path,
 								char *device,

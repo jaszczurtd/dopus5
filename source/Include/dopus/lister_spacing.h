@@ -31,4 +31,15 @@ static inline unsigned int lister_hidden_opacity(unsigned int stored)
 	return stored && stored <= 101 ? stored - 1 : LISTER_HIDDEN_OPACITY_DEFAULT;
 }
 
+/* Linux: where a lister puts hidden files and folders among the others of
+   their kind (files, directories), stored + 1. Mixed in, they sort without
+   their leading dots. */
+enum { LISTER_HIDDEN_MIXED, LISTER_HIDDEN_FIRST, LISTER_HIDDEN_LAST };
+#define LISTER_HIDDEN_SORT_DEFAULT LISTER_HIDDEN_FIRST
+
+static inline unsigned int lister_hidden_sort(unsigned int stored)
+{
+	return stored && stored <= LISTER_HIDDEN_LAST + 1 ? stored - 1 : LISTER_HIDDEN_SORT_DEFAULT;
+}
+
 #endif

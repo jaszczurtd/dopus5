@@ -109,9 +109,13 @@ static ULONG env_lister_refresh_flags(const CFG_ENVR *old, const CFG_ENVR *confi
 		flags |= CONFIG_CHANGE_LINUX_PREVIEW;
 	if (changed & ENVLF_SHOW_HIDDEN)
 		flags |= CONFIG_CHANGE_LINUX_HIDDEN;
-	else if ((config->env_lister_flags & ENVLF_SHOW_HIDDEN) &&
-			 lister_hidden_opacity(config->env_hidden_opacity) != lister_hidden_opacity(old->env_hidden_opacity))
-		flags |= CONFIG_CHANGE_LINUX_HIDDEN_OPACITY;
+	else if (config->env_lister_flags & ENVLF_SHOW_HIDDEN)
+	{
+		if (lister_hidden_opacity(config->env_hidden_opacity) != lister_hidden_opacity(old->env_hidden_opacity))
+			flags |= CONFIG_CHANGE_LINUX_HIDDEN_OPACITY;
+		if (lister_hidden_sort(config->env_hidden_sort) != lister_hidden_sort(old->env_hidden_sort))
+			flags |= CONFIG_CHANGE_LINUX_HIDDEN_SORT;
+	}
 	return flags;
 }
 #endif

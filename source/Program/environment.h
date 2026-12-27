@@ -32,6 +32,7 @@ Cfg_Environment *environment_new(void);
 char *environment_output_device(void);
 void environment_font(short which, char *name, short len, UBYTE *size);
 #ifdef DOPUS_AXRT
+	#include <dopus/lister_spacing.h>
 BOOL environment_desktop_font(char *name, short len, UWORD *size);
 void environment_linux_vars(Cfg_Environment *env);
 	// Do listers show hidden files and folders (Environment, Lister Display)?
@@ -43,6 +44,9 @@ void environment_set_show_hidden(short mode);
 	// Opacity of hidden files and folders in listers, 0-100 percent
 	// (Environment, Lister Display)
 	#define environment_hidden_opacity() lister_hidden_opacity(environment->env->env_hidden_opacity)
+	// Where listers put hidden files and folders, LISTER_HIDDEN_*
+	// (Environment, Lister Display)
+	#define environment_hidden_sort() lister_hidden_sort(DOPUS_ATOMIC_LOAD(environment->env->env_hidden_sort))
 #endif
 void environment_free(Cfg_Environment *env);
 BOOL environment_open(Cfg_Environment *env, char *name, BOOL, APTR);

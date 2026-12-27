@@ -2431,7 +2431,16 @@ typedef struct
 	// Linux port: opacity of hidden files and folders in percent + 1, zero
 	// for the default (Program/environment.h)
 	UBYTE env_hidden_opacity;
-	UBYTE env_lister_pad[2];
+	// Linux port: where a lister puts hidden files and folders, the choice
+	// + 1, zero for the default (lister_hidden_sort() in dopus/lister_spacing.h)
+	UBYTE env_hidden_sort;
+	// Linux port: the view of a lister opened from a desktop icon, ENV_DESKTOP_VIEW_*
+	UBYTE env_desktop_view;
+#ifndef ENV_DESKTOP_VIEW_NAME
+	#define ENV_DESKTOP_VIEW_NAME 0	 // A list of names, also in an older environment
+	#define ENV_DESKTOP_VIEW_ICON 1
+	#define ENV_DESKTOP_VIEW_ACTION 2  // Icon Action
+#endif
 	ULONG pad[11];	// Save recompilation
 
 	char env_BackgroundPic[4][256];	 // Background pictures

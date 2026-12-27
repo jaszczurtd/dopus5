@@ -161,7 +161,7 @@ and add the test that precedes the one you check.
 | `devlist` | the device list shows the places of a Linux file manager and the capacity of volumes |
 | `open` | double-click, Open With, Copy Path, the path field with Linux paths (`/`, `~`, `..`, history), Wine, pop-up menus above a panel |
 | `ramdisk` | `RAM Disk:` as a host directory shared with Linux programs |
-| `desktop` | the XDG desktop directory on the DOpus desktop |
+| `desktop` | the XDG desktop directory on the DOpus desktop; the view of a lister opened from a desktop folder: names, the choice of the Environment, and the view Save Layout stored for the directory |
 | `themeicons` | icon theme images on the desktop for objects without an icon |
 | `media` | a medium mounted under `/mnt`: hidden from the Environment, its Information and GTK icon editor with the image of the desktop, its menu and Eject (needs user and mount namespaces) |
 | `label` | a new name for a medium under `/media/<user>/` through UDisks2, Volume to read for a disk under `/mnt` (needs user and mount namespaces) |
@@ -170,7 +170,7 @@ and add the test that precedes the one you check.
 | `gone` | directory removal, redundant reads, unnecessary redraws of the status row and collapsed preview button, a growing file size without redrawing the other rows, menu access during continuous writes and the final file size |
 | `execute` | Execute Command, the Terminal button, the `Linux` command, NewShell |
 | `eliza` | the Eliza console |
-| `menus` | file menus after selection and slight pointer movement, clock, Dual Lister, Print and Format, the directory of a lister in the terminal and in VSCode from its background menu |
+| `menus` | file menus after selection and slight pointer movement, clock, Dual Lister, Print and Format, the directory of a lister in the terminal and in VSCode from its background menu, after a separator below Paste from Clipboard |
 | `resize` | the size gadget and the size in the title |
 | `wrap` | long names broken into rows |
 | `longnames` | Linux names beyond 107 characters; UTF-8 names with the `pl` layout: AltGr+a in an in-place edit and in the path field, sorting without case, Copy Path to a clipboard without `STRING`. An X server that ignores the layout skips the AltGr steps |
@@ -180,7 +180,7 @@ and add the test that precedes the one you check.
 | `checksum` | the Checksums window: the sums, Compare and Copy |
 | `trash` | Delete into the Trash, its `.trashinfo`, `RAM Disk:` and the option for permanent deletes, the Trash in the device list, the Trash icon on the desktop (empty and full image, open, drop, Empty Trash with its progress bar over the icon), the Trash view (a list of names, View As Icon kept for the next view, sections per disk sorted on their own, Select All, Restore Selected Items with Keep Both, Delete of the selected items after a question while another lister is the source, and of that lister's file once it is active, Delete with the name of a file while an item is selected there, the Empty Trash button, an open view emptied by Empty Trash of the desktop and showing a restored item deleted again in another lister, with its selected item still selected) and the age limit of the Environment. The steps with two sections need a Trash of the user at the top of another mount, made by the administrator (such as `/.Trash-<uid>` with mode 0700), and are skipped without it |
 | `remote` | directories, files and commands from `run-dopus` and `gio launch`, Open directories of other programs, FileManager1 |
-| `sort` | directories kept A to Z while the files sort by date, also after a reread, a new entry and in the List Format editor |
+| `sort` | directories kept A to Z while the files sort by date, also after a reread, a new entry and in the List Format editor; hidden entries above, below or mixed with the others, also in a reversed list and for a new file |
 | `colours` | colours of files: set and cleared on one and several files, after a reread, a restart, Rename, Move and Delete, in a second lister and from the pop-up menu |
 | `info` | Get sizes and the Information dialog, the space of a disk as a pie, Cancel, Save and reopen in the GTK editor for Amiga icons |
 | `access` | Linux permissions in the Access column: in-place edits with digits, `s`, `t`, Escape and Backspace, and the Protect window (Special, All users) |

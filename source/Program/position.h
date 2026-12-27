@@ -125,6 +125,13 @@ void PositionRemove(struct ListerWindow *, BOOL);
 #ifdef DOPUS_AXRT
 BOOL PositionDiskFind(const char *name, short *x, short *y);
 BOOL PositionDiskStore(const char *name, short x, short y);
+struct _BackdropObject;
+// The view (LISTERMODE_*) of a lister opened from an icon of the desktop:
+// the one saved for its directory, else the one of the environment
+short PositionDesktopMode(struct _BackdropObject *object, position_rec *pos, short mode, struct IBox *position);
+// Save Layout: every open lister saves its view and its place for its
+// directory, as Snapshot of the lister does
+void PositionSaveListers(void);
 #endif
 
 #define GLPF_USE_MODE (1 << 0)	// Mode supplied

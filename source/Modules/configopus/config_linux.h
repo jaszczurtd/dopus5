@@ -70,6 +70,16 @@ modify it under the terms of the AROS Public License version 1.1.
 	#define MSG_LINUX_TRASH_DAYS 29047		   // beside it: the age in days
 	#define MSG_LINUX_DESKTOP_DIRECTORY 29048  // Environment, the Desktop page: Desktop Folder of the Amiga
 	#define MSG_LINUX_PREVIEW 29049
+	// Environment, Lister Display: the place of hidden files and folders in a list
+	#define MSG_LINUX_HIDDEN_SORT 29050
+	#define MSG_LINUX_HIDDEN_SORT_MIXED 29051
+	#define MSG_LINUX_HIDDEN_SORT_FIRST 29052
+	#define MSG_LINUX_HIDDEN_SORT_LAST 29053
+	// Environment, the Desktop page: the view of a lister opened from a desktop icon
+	#define MSG_LINUX_DESKTOP_VIEW 29054
+	#define MSG_LINUX_DESKTOP_VIEW_NAME 29055
+	#define MSG_LINUX_DESKTOP_VIEW_ICON 29056
+	#define MSG_LINUX_DESKTOP_VIEW_ACTION 29057
 #endif
 
 #endif

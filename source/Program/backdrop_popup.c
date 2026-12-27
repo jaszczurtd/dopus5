@@ -1486,8 +1486,11 @@ static void popup_linux_items(Lister *lister, PopUpHandle *menu)
 {
 	PopUpNewItem(
 		menu, MSG_PASTE_CLIPBOARD, MENU_PASTE_CLIPBOARD, linux_paste_destination(lister) ? 0 : POPUPF_DISABLED);
-	if (linux_terminal_available(lister))
-		PopUpNewItem(menu, MSG_LINUX_OPEN_TERMINAL, MENU_LINUX_TERMINAL, 0);
+	// The programs that open the directory, apart from the clipboard
+	if (!linux_terminal_available(lister))
+		return;
+	PopUpSeparator(menu);
+	PopUpNewItem(menu, MSG_LINUX_OPEN_TERMINAL, MENU_LINUX_TERMINAL, 0);
 	if (linux_vscode_available(lister))
 		PopUpNewItem(menu, MSG_LINUX_OPEN_VSCODE, MENU_LINUX_VSCODE, 0);
 }

@@ -50,6 +50,7 @@ DirBuffer *buffer_new(void)
 	buffer->name_field_size = GUI->def_filename_length;
 	buffer->comment_field_size = 80;
 	buffer->buf_ListFormat = environment->env->list_format;
+	BUFFER_HIDDEN_SORT_SET(buffer);
 	if (!(buffer->buf_ObjectName = AllocVec(256, MEMF_CLEAR)))
 	{
 		buffer_free(buffer);
@@ -106,6 +107,7 @@ BOOL buffer_freedir(DirBuffer *buffer, BOOL clear_handler)
 	buffer->buf_HostSigned = FALSE;
 	buffer->buf_HostDir = 0;
 	LISTER_PREVIEW_CHANGED(buffer);
+	BUFFER_HIDDEN_SORT_SET(buffer);
 #endif
 
 	// Reset buffer
@@ -760,53 +762,9 @@ DirEntry *add_file_entry(DirBuffer *buffer, DirEntry *newentry, DirEntry *add_po
 			}
 			break;
 
-			// Sort by name
-			case DISPLAY_NAME:
-				cmp_val = namesort(newentry->de_Node.dn_Name, entry->de_Node.dn_Name);
-				break;
-
-			// Sort by size
-			case DISPLAY_SIZE:
-				cmp_val = buffer_sort_entries_size(newentry, entry);
-				break;
-
-			// Sort by protection
-			case DISPLAY_PROTECT:
-				cmp_val = buffer_sort_entries_protection(newentry, entry);
-				break;
-
-			// Sort by date
-			case DISPLAY_DATE:
-				cmp_val = buffer_sort_entries_date(newentry, entry);
-				break;
-
-			// Comment
-			case DISPLAY_COMMENT:
-				cmp_val = buffer_sort_entries_comment(newentry, entry);
-				break;
-
-			// Filetype
-			case DISPLAY_FILETYPE:
-				cmp_val = buffer_sort_entries_description(newentry, entry);
-				break;
-
-			// Version
-			case DISPLAY_VERSION:
-				cmp_val = buffer_sort_entries_version(newentry, entry);
-				break;
-
-			// Owner
-			case DISPLAY_OWNER:
-				cmp_val = buffer_sort_entries_owner(newentry, entry);
-				break;
-
-			// Group
-			case DISPLAY_GROUP:
-				cmp_val = buffer_sort_entries_group(newentry, entry);
-				break;
-
-			case DISPLAY_NETPROT:
-				cmp_val = buffer_sort_entries_netprot(newentry, entry);
+			// Sort by a method of the format
+			default:
+				cmp_val = buffer_entry_order(newentry, entry, sort_method, sort_reverse);
 				break;
 			}
 

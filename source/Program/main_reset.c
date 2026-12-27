@@ -39,8 +39,15 @@ static void refresh_linux_listers(ULONG changes)
 
 	if (changes & CONFIG_CHANGE_LINUX_HIDDEN)
 		refresh = REFRESHF_HIDDEN | REFRESHF_RESORT | REFRESHF_SLIDERS | REFRESHF_STATUS;
-	else if (changes & CONFIG_CHANGE_LINUX_HIDDEN_OPACITY)
-		refresh = REFRESHF_ICONS;
+	else
+	{
+		if (changes & CONFIG_CHANGE_LINUX_HIDDEN_OPACITY)
+			refresh = REFRESHF_ICONS;
+
+		// Only their place in the list: lister_resort() sorts it again
+		if (changes & CONFIG_CHANGE_LINUX_HIDDEN_SORT)
+			refresh |= REFRESHF_RESORT | REFRESHF_SLIDERS;
+	}
 
 	// Splitting the list or giving it its full width changes the columns.
 	if (changes & CONFIG_CHANGE_LINUX_PREVIEW)

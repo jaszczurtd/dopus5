@@ -1792,7 +1792,13 @@ IPC_EntryCode(environment_proc)
 
 		// Save layout?
 		if (packet->type == MENU_SAVE_LAYOUT)
+		{
 			save_layout = ENVSAVE_LAYOUT | ENVSAVE_WINDOW;
+#ifdef DOPUS_AXRT
+			// The view of each open lister, for its directory too
+			PositionSaveListers();
+#endif
+		}
 
 		// What operation?
 		switch (packet->type)

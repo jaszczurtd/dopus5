@@ -818,6 +818,11 @@ Lister *lister_open_new(char *path, BackdropObject *object, struct Window *paren
 							parent,
 							lister,
 							0);
+#ifdef DOPUS_AXRT
+	// From an icon of the desktop
+	if (object && !lister)
+		mode = PositionDesktopMode(object, pos, mode, &cfg->lister.pos[0]);
+#endif
 
 	// Free buffer
 	FreeVec(full_path);

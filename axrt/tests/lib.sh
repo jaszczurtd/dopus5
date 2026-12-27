@@ -276,10 +276,11 @@ paste_clipboard_item() (
     local kind=$1 before menu lister WINDOW X Y WIDTH HEIGHT bottom
     before=$(windows_now)
     if [[ $kind == popup ]]; then
-        # These tests use a Linux directory. Terminal follows Paste, then
-        # VSCode if code is in PATH (see gui-menus.sh).
-        bottom=28
-        if type -P code > /dev/null; then bottom=44; fi
+        # These tests use a Linux directory. A separator of 6 pixels and
+        # Terminal follow Paste, then VSCode if code is in PATH (see
+        # gui-menus.sh).
+        bottom=34
+        if type -P code > /dev/null; then bottom=50; fi
         read -r -a lister <<< "$(lister_window left)"
         xd mousemove $((lister[1] + lister[3] / 2)) $((lister[2] + lister[4] / 2)); pause 0.3; xd mousedown 3
     else
