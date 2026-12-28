@@ -98,7 +98,7 @@ struct DialogViewer
 
 DialogHost *dialoghost_viewer(const char *program, const struct DialogViewer *viewer);
 
-enum DialogPanelKind { DIALOG_PANEL_BANK = 1, DIALOG_PANEL_GROUP };
+enum DialogPanelKind { DIALOG_PANEL_BANK = 1, DIALOG_PANEL_GROUP, DIALOG_PANEL_LISTER };
 enum DialogPanelAction {
 	DIALOG_PANEL_CLOSE = 1,
 	DIALOG_PANEL_EDIT,
@@ -137,6 +137,93 @@ DialogHost *dialoghost_panel(const char *program, const struct DialogPanel *pane
 int dialoghost_panel_items(DialogHost *dialog, const struct DialogPanelItem *items, int count, unsigned int revision);
 int dialoghost_panel_title(DialogHost *dialog, const char *title);
 int dialoghost_read(DialogHost *d, int timeout_ms, int *value, char *path, unsigned long capacity);
+
+/* A lister of GTK widgets (linux_dialog_lister.c), a panel of the kind
+   DIALOG_PANEL_LISTER, for the Intuition window parent, which stays
+   unmapped: the helper keeps that window where its own window is and takes
+   its place for the dialogs of that parent. What the lister shows comes in
+   "panel-" lines of dialoghost_lines(); what the user does
+   comes as DIALOGHOST_LINE, a toolbar button as DIALOGHOST_BUTTON (its
+   position * 4 + DialogPanelButton), a key as DIALOGHOST_RAWKEY, a path
+   entered as DIALOGHOST_PATH, a dropped file as DIALOGHOST_FIELD (the row
+   it went on + 1, 0 for none, * DIALOG_DROP_STRIDE + DIALOG_DROP_*) and
+   the rest as DIALOGHOST_CODE with a DialogListerCode. */
+struct DialogLister
+{
+	const char *title;
+	unsigned long parent;
+	int left, top, width, height;
+};
+
+enum DialogListerCode {
+	DIALOG_LISTER_CLOSE = 1,
+	DIALOG_LISTER_ACTIVE,
+	DIALOG_LISTER_INACTIVE,
+	DIALOG_LISTER_DROP,
+	DIALOG_LISTER_MENU_NONE, /* a menu went away without a choice */
+};
+
+/* The flags of a row of a lister */
+enum {
+	DIALOG_ROW_DIR = 1,
+	DIALOG_ROW_SELECTED = 2,
+	DIALOG_ROW_DIM = 4,
+	DIALOG_ROW_PLAIN = 8,	/* no icon: a heading among the rows */
+	DIALOG_ROW_DEVICE = 16, /* a disk of the device list */
+	DIALOG_ROW_ASSIGN = 32, /* an assign of the device list */
+};
+
+/* The flags of the rows of a lister as a whole */
+enum {
+	DIALOG_LIST_STRIPED = 1,	  /* every second row has another background */
+	DIALOG_LIST_SINGLE_CLICK = 2, /* one click opens a row (the device list) */
+	DIALOG_LIST_PREVIEW = 4,	  /* the selected files show in a preview beside the list */
+	DIALOG_LIST_EDIT_HOLD = 8,	  /* the left button held on a name edits it */
+	DIALOG_LIST_EDIT_MIDDLE = 16, /* the middle button on a name edits it */
+};
+
+/* The words of the preview of a lister, in the order DOpus sends them */
+enum DialogPreviewWord {
+	DIALOG_PREVIEW_TITLE,
+	DIALOG_PREVIEW_NONE,
+	DIALOG_PREVIEW_TYPE,
+	DIALOG_PREVIEW_SIZE,
+	DIALOG_PREVIEW_DURATION,
+	DIALOG_PREVIEW_RESOLUTION,
+	DIALOG_PREVIEW_CODEC,
+	DIALOG_PREVIEW_BITRATE,
+	DIALOG_PREVIEW_TOTAL_RATE,
+	DIALOG_PREVIEW_ACCESS,
+	DIALOG_PREVIEW_PATH,
+	DIALOG_PREVIEW_FILES,
+	DIALOG_PREVIEW_FOLDERS,
+	DIALOG_PREVIEW_PARTIAL,
+	DIALOG_PREVIEW_WORDS
+};
+
+/* The buttons of the status bar of a lister */
+enum {
+	DIALOG_STATUS_LOCK = 1,		/* the padlock of the format is closed */
+	DIALOG_STATUS_COMMANDS = 2, /* the Lister menu has commands */
+};
+
+/* What the status of a lister stands for */
+enum DialogListerState { DIALOG_LISTER_OFF, DIALOG_LISTER_SOURCE, DIALOG_LISTER_DEST, DIALOG_LISTER_BUSY };
+
+/* The flags of an entry of a menu of a lister */
+enum {
+	DIALOG_MENU_BAR = 1,
+	DIALOG_MENU_CHECK = 2,
+	DIALOG_MENU_CHECKED = 4,
+	DIALOG_MENU_DISABLED = 8,
+	DIALOG_MENU_SUB = 16,
+};
+
+DialogHost *dialoghost_lister(const char *program, const struct DialogLister *lister);
+/* Lines for a lister while it is up. The bytes the helper took, which are
+   fewer than length when it takes no more within wait_ms (0: at once); the
+   caller sends the rest later. -1 when the helper is gone. */
+long dialoghost_lines(DialogHost *dialog, const char *text, unsigned long length, int wait_ms);
 void dialoghost_filter_reply(DialogHost *d, int success);
 
 enum DialogFieldKind {

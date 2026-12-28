@@ -26,6 +26,11 @@ static int rawcode(GdkKeymap *map, guint keycode)
 	return -1;
 }
 
+int dialog_key_rawcode(GdkEventKey *event)
+{
+	return rawcode(gdk_keymap_get_for_display(gdk_window_get_display(event->window)), event->hardware_keycode);
+}
+
 /* A modifier may already be held when the GTK entry gets focus. */
 void finder_key_focus(GtkWidget *entry)
 {

@@ -268,9 +268,30 @@ void lister_show_name(Lister *lister)
 
 // Show lister status
 // Called from the LISTER PROCESS
+// The word of the status of a lister, with "!" for a locked source or
+// destination; text has room for LISTER_STATUS_WORD bytes
+void lister_status_word(Lister *lister, char *text)
+{
+	LONG id = MSG_LISTER_STATUS_OFF;
+
+	// Busy? (not for a reread the lister started itself, which functions do
+	// not count either)
+	if (lister_busy_for_function(lister, LISTERF_BUSY))
+		id = MSG_LISTER_STATUS_BUSY;
+	else if (lister->flags & LISTERF_SOURCE)
+		id = MSG_LISTER_STATUS_SOURCE;
+	else if (lister->flags & LISTERF_DEST)
+		id = MSG_LISTER_STATUS_DEST;
+	stccpy(text, lister_get_string(id), LISTER_STATUS_WORD - 1);
+
+	// Locked?
+	if (lister->flags & LISTERF_SOURCEDEST_LOCK && (lister->flags & LISTERF_SOURCE || lister->flags & LISTERF_DEST))
+		strcat(text, "!");
+}
+
 void lister_show_status(Lister *lister)
 {
-	char text[12];
+	char text[LISTER_STATUS_WORD];
 	struct TextExtent extent;
 	int len, lock = 0;
 
@@ -346,26 +367,7 @@ void lister_show_status(Lister *lister)
 		lister_clear_title_area(&lister->status_area);
 	}
 
-	// Get text for status.. busy? (not for a reread the lister started itself,
-	// which functions do not count either)
-	if (lister_busy_for_function(lister, LISTERF_BUSY))
-		stccpy(text, lister_get_string(MSG_LISTER_STATUS_BUSY), sizeof(text));
-
-	// Source
-	else if (lister->flags & LISTERF_SOURCE)
-		stccpy(text, lister_get_string(MSG_LISTER_STATUS_SOURCE), sizeof(text));
-
-	// Destination
-	else if (lister->flags & LISTERF_DEST)
-		stccpy(text, lister_get_string(MSG_LISTER_STATUS_DEST), sizeof(text));
-
-	// Other
-	else
-		stccpy(text, lister_get_string(MSG_LISTER_STATUS_OFF), sizeof(text));
-
-	// Locked?
-	if (lock)
-		strcat(text, "!");
+	lister_status_word(lister, text);
 
 	// Set pens
 	lister_title_pens(&lister->status_area.rast, lister, lock);
@@ -665,6 +667,10 @@ void select_show_info(Lister *lister, BOOL dodef)
 		buffer_unlock(buffer);
 
 		// Get amount of text that will fit
+#ifdef DOPUS_AXRT
+		// The lister of GTK widgets shows the same text (linux_lister_view.c)
+		stccpy(lister->view_info, title_buffer, sizeof(lister->view_info));
+#endif
 		title_len = TextFit(&lister->name_area.rast,
 							title_buffer,
 							strlen(title_buffer),

@@ -300,6 +300,84 @@ static void lister_resize_column(Lister *lister)
 }
 
 // Process lister IDCMP messages
+// A click on the name of a lister, in its status bar: source, destination
+// (Shift), locked (Control) or off (Alt)
+void lister_name_click(Lister *lister, UWORD qual)
+{
+	// Alt turns lister off
+	if (qual & (IEQUALIFIER_LALT | IEQUALIFIER_RALT))
+	{
+		lister_do_function(lister, MENU_LISTER_OFF);
+	}
+
+	// Control does locking
+	else if (qual & IEQUALIFIER_CONTROL)
+	{
+		// Is lister already locked?
+		if (lister->flags & LISTERF_SOURCEDEST_LOCK)
+			lister_do_function(lister, MENU_LISTER_UNLOCK);
+
+		// Otherwise, lock lister
+		else
+		{
+			// Lock as destination
+			if (lister->flags & LISTERF_DEST || (qual & (IEQUALIFIER_LSHIFT | IEQUALIFIER_RSHIFT)))
+				lister_do_function(lister, MENU_LISTER_LOCK_DEST);
+
+			// Lock as source
+			else
+				lister_do_function(lister, MENU_LISTER_LOCK_SOURCE);
+		}
+	}
+
+	// Otherwise, lister must be unlocked to do anything
+	else if (!(lister->flags & LISTERF_SOURCEDEST_LOCK))
+	{
+		// Normal selection - destination if shift is down
+		if (qual & (IEQUALIFIER_LSHIFT | IEQUALIFIER_RSHIFT))
+			lister_do_function(lister, MENU_LISTER_DEST);
+
+		// Otherwise, select as source
+		else
+			lister_do_function(lister, MENU_LISTER_SOURCE);
+	}
+
+	// Update window free space
+	lister_refresh_name(lister);
+}
+
+// The menu of the command button of a lister (the Lister menu): the
+// function chosen runs on the lister
+void lister_command_popup(Lister *lister, UWORD code, UWORD qualifier)
+{
+	PopUpItem *item;
+	UWORD res;
+
+	if (!lister->lister_tool_menu)
+		return;
+
+	// Get menu lock
+	GetSemaphore(&GUI->lister_menu_lock, SEMF_SHARED, 0);
+
+	// Do pop-up menu; the item chosen must not be a sub-item header
+	res = lister_popup_menu(lister, lister->window, &lister->lister_tool_menu->ph_Menu, &item, code);
+	if (res != (UWORD)-1 && item && !(item->flags & POPUPF_SUB))
+	{
+		Cfg_Function *function = (Cfg_Function *)item->data;
+
+		// Help?
+		if (res & POPUP_HELPFLAG)
+			help_button_help(0, function, qualifier, 0, 0);
+
+		// Otherwise launch function
+		else
+			function_launch_quick(FUNCTION_RUN_FUNCTION, function, lister_dual_active_side(lister));
+	}
+
+	// Release menu lock
+	FreeSemaphore(&GUI->lister_menu_lock);
+}
+
 void lister_process_msg(Lister *lister, struct IntuiMessage *msg)
 {
 	struct Gadget *gadget;
@@ -976,7 +1054,7 @@ void lister_process_msg(Lister *lister, struct IntuiMessage *msg)
 		// Set pointer to current lister only if not minimized to titlebar
 		if (!(lister->more_flags & LISTERF_TITLEBARRED))
 		{
-			GUI->current_lister = lister;
+			DOPUS_ATOMIC_STORE(GUI->current_lister, lister);
 #ifdef DOPUS_AXRT
 			linux_trash_view_lister_active(lister);
 #endif
@@ -1584,47 +1662,7 @@ void lister_process_msg(Lister *lister, struct IntuiMessage *msg)
 			// Click on title bar?
 			else if (msg->Code == SELECTDOWN && point_in_element(&lister->name_area, msg->MouseX, msg->MouseY))
 			{
-				// Alt turns lister off
-				if (msg->Qualifier & (IEQUALIFIER_LALT | IEQUALIFIER_RALT))
-				{
-					lister_do_function(lister, MENU_LISTER_OFF);
-				}
-
-				// Control does locking
-				else if (msg->Qualifier & IEQUALIFIER_CONTROL)
-				{
-					// Is lister already locked?
-					if (lister->flags & LISTERF_SOURCEDEST_LOCK)
-						lister_do_function(lister, MENU_LISTER_UNLOCK);
-
-					// Otherwise, lock lister
-					else
-					{
-						// Lock as destination
-						if (lister->flags & LISTERF_DEST ||
-							(msg->Qualifier & (IEQUALIFIER_LSHIFT | IEQUALIFIER_RSHIFT)))
-							lister_do_function(lister, MENU_LISTER_LOCK_DEST);
-
-						// Lock as source
-						else
-							lister_do_function(lister, MENU_LISTER_LOCK_SOURCE);
-					}
-				}
-
-				// Otherwise, lister must be unlocked to do anything
-				else if (!(lister->flags & LISTERF_SOURCEDEST_LOCK))
-				{
-					// Normal selection - destination if shift is down
-					if (msg->Qualifier & (IEQUALIFIER_LSHIFT | IEQUALIFIER_RSHIFT))
-						lister_do_function(lister, MENU_LISTER_DEST);
-
-					// Otherwise, select as source
-					else
-						lister_do_function(lister, MENU_LISTER_SOURCE);
-				}
-
-				// Update window free space
-				lister_refresh_name(lister);
+				lister_name_click(lister, msg->Qualifier);
 			}
 
 			// Or click on status display?
@@ -1661,44 +1699,7 @@ void lister_process_msg(Lister *lister, struct IntuiMessage *msg)
 			else if (msg->Code == SELECTDOWN && point_in_element(&lister->command_area, msg->MouseX, msg->MouseY) &&
 					 lister->lister_tool_menu)
 			{
-				UWORD res;
-				PopUpItem *item;
-				BOOL help = 0;
-
-				// Get menu lock
-				GetSemaphore(&GUI->lister_menu_lock, SEMF_SHARED, 0);
-
-				// Do pop-up menu
-				if ((res = DoPopUpMenu(lister->window, &lister->lister_tool_menu->ph_Menu, &item, msg->Code)) !=
-					(UWORD)-1)
-				{
-					// Help?
-					if (res & POPUP_HELPFLAG)
-						help = 1;
-
-					// Get item; check it's not a sub-item header
-					if (item && !(item->flags & POPUPF_SUB))
-					{
-						Cfg_Function *function;
-
-						// Get function
-						function = (Cfg_Function *)item->data;
-
-						// Help?
-						if (help)
-							help_button_help(0, function, msg->Qualifier, 0, 0);
-
-						// Otherwise
-						else
-						{
-							// Launch function
-							function_launch_quick(FUNCTION_RUN_FUNCTION, function, lister_dual_active_side(lister));
-						}
-					}
-				}
-
-				// Release menu lock
-				FreeSemaphore(&GUI->lister_menu_lock);
+				lister_command_popup(lister, msg->Code, msg->Qualifier);
 			}
 
 			// Or click in lister?

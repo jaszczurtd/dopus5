@@ -1837,6 +1837,85 @@ static void lister_draw_name_icon(Lister *lister,
 #endif
 
 // Build a row using a proportional font. Attributes may share two rows.
+// The size of an entry as the Size column shows it; empty when it is not known
+void lister_entry_size(DirEntry *entry, char *buf, size_t size)
+{
+	if (entry->de_Node.dn_Type <= ENTRY_FILE || (entry->de_Node.dn_Type >= ENTRY_DIRECTORY && entry->de_Size > 0))
+		lister_size_string(
+			entry, buf, size, (environment->env->settings.date_flags & DATE_1000SEP) ? GUI->decimal_sep : 0);
+	else
+		buf[0] = 0;
+}
+
+// The owner, group or network protection of an entry, as its column shows it
+static char *lister_network_field(DirEntry *entry, short num)
+{
+	NetworkInfo *network =
+		(entry->de_Flags & ENTF_NETWORK) ? (NetworkInfo *)GetTagData(DE_NetworkInfo, 0, entry->de_Tags) : 0;
+
+	if (num == DISPLAY_OWNER)
+		return (network && network->owner[0]) ? network->owner : string_no_owner;
+	if (num == DISPLAY_GROUP)
+		return (network && network->group[0]) ? network->group : string_no_group;
+	return (network) ? network->net_protbuf : "--------";
+}
+
+// The version of an entry in version_buf, 0 without one
+static char *lister_version_field(DirEntry *entry, char *version_buf)
+{
+	VersionInfo *info =
+		(entry->de_Flags & ENTF_VERSION) ? (VersionInfo *)GetTagData(DE_VersionInfo, 0, entry->de_Tags) : 0;
+
+	if (!info)
+		return 0;
+	build_version_string(version_buf, info->vi_Version, info->vi_Revision, info->vi_Days, -1);
+	return version_buf;
+}
+
+// The text of a column of an entry other than its name, 0 for none. size_buf
+// is its size (lister_entry_size()), version_buf room for its version (40
+// bytes); *right is set for a text that is right justified
+char *lister_entry_field(DirEntry *entry, short num, char *display_date, char *size_buf, char *version_buf, BOOL *right)
+{
+	char *text = 0;
+
+	switch (num)
+	{
+	case DISPLAY_SIZE:
+		text = size_buf;
+		break;
+
+	case DISPLAY_PROTECT:
+		text = ENTRY_ACCESS(entry);
+		break;
+
+	case DISPLAY_DATE:
+		text = display_date;
+		break;
+
+	case DISPLAY_COMMENT:
+		text = (char *)GetTagData(DE_Comment, 0, entry->de_Tags);
+		break;
+
+	case DISPLAY_VERSION:
+		text = lister_version_field(entry, version_buf);
+		break;
+
+	case DISPLAY_FILETYPE:
+		text = (char *)GetTagData(DE_Filetype, 0, entry->de_Tags);
+		break;
+
+	case DISPLAY_OWNER:
+	case DISPLAY_GROUP:
+	case DISPLAY_NETPROT:
+		text = lister_network_field(entry, num);
+		break;
+	}
+	*right =
+		(num == DISPLAY_SIZE || num == DISPLAY_PROTECT || num == DISPLAY_NETPROT || (num == DISPLAY_VERSION && text));
+	return text;
+}
+
 static BOOL builddisplaystring_prop(DirEntry *entry,
 									Lister *lister,
 									short line,
@@ -1845,8 +1924,6 @@ static BOOL builddisplaystring_prop(DirEntry *entry,
 									short shift,
 									char *display_date)
 {
-	NetworkInfo *network = 0;
-	VersionInfo *info;
 	char size_buf[20], version_buf[40], *src_ptr;
 	register short pos;
 	register short item;
@@ -1890,20 +1967,7 @@ static BOOL builddisplaystring_prop(DirEntry *entry,
 		return TRUE;
 	}
 
-	// See if file has network information
-	if (entry->de_Flags & ENTF_NETWORK)
-		network = (NetworkInfo *)GetTagData(DE_NetworkInfo, 0, entry->de_Tags);
-
-	// If entry has a known size
-	if (entry->de_Node.dn_Type <= ENTRY_FILE || (entry->de_Node.dn_Type >= ENTRY_DIRECTORY && entry->de_Size > 0))
-		lister_size_string(entry,
-						   size_buf,
-						   sizeof(size_buf),
-						   (environment->env->settings.date_flags & DATE_1000SEP) ? GUI->decimal_sep : 0);
-
-	// Otherwise, clear size string
-	else
-		size_buf[0] = 0;
+	lister_entry_size(entry, size_buf, sizeof(size_buf));
 
 	// Get pointer to start position
 	pos = PEXTRA;
@@ -1911,7 +1975,8 @@ static BOOL builddisplaystring_prop(DirEntry *entry,
 	// Go through display items
 	for (item = 0; item < DISPLAY_LAST; item++)
 	{
-		short right = 0, split = 0, num, baseline;
+		BOOL right = 0;
+		short split = 0, num, baseline;
 		short field_width, text_x = pos;
 
 		// Clear pointer
@@ -1946,59 +2011,9 @@ static BOOL builddisplaystring_prop(DirEntry *entry,
 #endif
 			break;
 
-		// Size
-		case DISPLAY_SIZE:
-			src_ptr = size_buf;
-			right = 1;
-			break;
-
-		// Protection
-		case DISPLAY_PROTECT:
-			src_ptr = ENTRY_ACCESS(entry);
-			right = 1;
-			break;
-
-		// Date
-		case DISPLAY_DATE:
-			src_ptr = display_date;
-			split = (display_date == entry->de_DateBuf);
-			break;
-
-		// Comment
-		case DISPLAY_COMMENT:
-			src_ptr = (char *)GetTagData(DE_Comment, 0, entry->de_Tags);
-			break;
-
-		// Version
-		case DISPLAY_VERSION:
-			if (entry->de_Flags & ENTF_VERSION && (info = (VersionInfo *)GetTagData(DE_VersionInfo, 0, entry->de_Tags)))
-			{
-				// Build string
-				build_version_string(version_buf, info->vi_Version, info->vi_Revision, info->vi_Days, -1);
-				src_ptr = version_buf;
-				right = 1;
-			}
-			break;
-
-		// Filetype
-		case DISPLAY_FILETYPE:
-			src_ptr = (char *)GetTagData(DE_Filetype, 0, entry->de_Tags);
-			break;
-
-		// Owner
-		case DISPLAY_OWNER:
-			src_ptr = (network && network->owner[0]) ? network->owner : string_no_owner;
-			break;
-
-		// Group
-		case DISPLAY_GROUP:
-			src_ptr = (network && network->group[0]) ? network->group : string_no_group;
-			break;
-
-		// Network protection bits
-		case DISPLAY_NETPROT:
-			src_ptr = (network) ? network->net_protbuf : "--------";
-			right = 1;
+		default:
+			src_ptr = lister_entry_field(entry, num, display_date, size_buf, version_buf, &right);
+			split = (num == DISPLAY_DATE && display_date == entry->de_DateBuf);
 			break;
 		}
 

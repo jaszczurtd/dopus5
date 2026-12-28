@@ -609,8 +609,8 @@ void lister_get_icons(FunctionHandle *handle, Lister *lister, char *add_name, sh
 	else
 		backdrop_fix_count(info, 0);
 
-	// Clear position flag
-	info->flags &= ~BDIF_LAST_POS_OK;
+	// Clear position flag (the lister reads the flags meanwhile)
+	DOPUS_ATOMIC_AND(info->flags, ~BDIF_LAST_POS_OK);
 
 #ifdef DOPUS_AXRT
 	// A file added to an open directory can belong between two old icons.

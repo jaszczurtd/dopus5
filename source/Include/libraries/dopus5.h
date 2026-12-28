@@ -371,6 +371,8 @@ typedef struct
 	#define ENVF_LINUX_NO_MEDIA (1 << 25)	// Linux: the device list leaves out the mounted media
 	#define ENVF_LINUX_NO_UPDATE_CHECK (1 << 24)  // Linux: no check for a new version (Program/linux_tray.c)
 	#define ENVF_LINUX_TRASH_KEEP (1 << 23)		  // Linux: files stay in the Trash until it is emptied
+	// Linux: listers in Name mode are windows of GTK widgets; with ENVF_LINUX_FRAMES (Program/linux_lister_view.c)
+	#define ENVF_LINUX_GTK (1 << 22)
 	#define ENV_TRASH_DAYS 30					  // Linux: the age of env_trash_days 0
 #endif
 

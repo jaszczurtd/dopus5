@@ -588,6 +588,12 @@ typedef struct ListerWindow
 	short host_quiet;		// Intervals of host_notify_timer without a notification
 	short host_sizes_wait;	// Intervals until the next look at the sizes in view
 	short host_sizes_row;	// Row of the view where that look starts
+	// The lister of GTK widgets that shows this one while its window stays
+	// hidden (Program/linux_lister_view.c)
+	struct ListerView *view;
+	char view_info[100];  // The text select_show_info() built last
+	BOOL view_failed;	  // No such lister for this window: it opens in the frame of the desktop
+	BOOL view_hidden;	  // The window opened hidden, for its view
 #endif
 } Lister;
 
@@ -670,6 +676,17 @@ _Static_assert(offsetof(Lister, flags2) % 2 == 0, "Lister.flags2 not aligned");
 	(((lister)->flags & (bits)) && !(lister)->host_notify_reading)
 #else
 #define lister_busy_for_function(lister, bits) ((lister)->flags & (bits))
+#endif
+
+#ifdef DOPUS_AXRT
+	#include "linux_lister_view.h"
+	// A lister shown by GTK widgets has its own window and menus there
+	#define lister_activate_window(lister) linux_lister_view_activate(lister)
+	#define lister_popup_menu(lister, window, menu, item, code) \
+		linux_lister_view_popup(lister, window, menu, item, code)
+#else
+	#define lister_activate_window(lister) ActivateWindow((lister)->window)
+	#define lister_popup_menu(lister, window, menu, item, code) DoPopUpMenu(window, menu, item, code)
 #endif
 
 #define LISTERF2_UNAVAILABLE (1 << 0)  // Lister is unavailable for functions
@@ -797,6 +814,10 @@ void lister_clear_title(Lister *);
 void lister_show_status(Lister *);
 void lister_title_pens(struct RastPort *, Lister *, int);
 void lister_status(Lister *, char *);
+#define LISTER_STATUS_WORD 12
+void lister_status_word(Lister *, char *);
+void lister_name_click(Lister *, UWORD);
+void lister_command_popup(Lister *lister, UWORD code, UWORD qualifier);
 void lister_clear_title_area(GUI_Element *area);
 
 Lister *lister_source(void);
@@ -885,6 +906,13 @@ void display_entry(struct DirectoryEntry *, Lister *, int);
 void getdispcol(struct DirectoryEntry *, Lister *, long, short *, short *);
 void builddisplaystring(struct DirectoryEntry *, char *, size_t, Lister *, struct DirectoryBuffer *, short sub);
 void lister_size_string(struct DirectoryEntry *entry, char *buf, size_t size, char sep);
+void lister_entry_size(struct DirectoryEntry *entry, char *buf, size_t size);
+char *lister_entry_field(struct DirectoryEntry *entry,
+						 short num,
+						 char *display_date,
+						 char *size_buf,
+						 char *version_buf,
+						 BOOL *right);
 #ifdef DOPUS_AXRT
 	// Most rows of one name in the text view of a lister
 	#define LISTER_NAME_ROWS_MAX 9

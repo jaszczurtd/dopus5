@@ -1264,6 +1264,243 @@ static BOOL select_popup_near(short x, short y, short mouse_x, short mouse_y)
 
 // Scroll with the right mouse button
 // Called from the LISTER PROCESS
+// The function a choice of the pop-up menu of an entry runs on that entry,
+// 0 for a choice that does something else
+static Cfg_Function *select_menu_function(UWORD id)
+{
+	switch (id)
+	{
+	case MENU_ICON_INFO:
+		return def_function_iconinfo;
+
+	case MENU_ICON_RENAME:
+		return def_function_rename;
+
+	case MENU_ICON_DELETE:
+		return def_function_delete;
+
+	case MENU_ICON_LEAVE_OUT:
+		return def_function_leaveout;
+	}
+	return 0;
+}
+
+// Copy from the pop-up menu of an entry, to the destination the menu left
+// in the work buffer of the lister
+static void select_entry_copy(Lister *lister, DirEntry *entry, UWORD id)
+{
+	// Copy dest to other part of buffer
+	strcpy(lister->work_buffer + 512, lister->work_buffer + 4);
+
+	// Do copy
+	file_run_function(lister,
+					  entry,
+					  def_function_copy,
+					  lister->work_buffer + 512,
+					  (id == MENU_ICON_COPY_DESKTOP) ? FUNCF_RESCAN_DESKTOP : 0);
+}
+
+// What a choice of the pop-up menu of an entry does
+// Called from the LISTER PROCESS
+static void select_entry_menu(Lister *lister, DirEntry *entry, UWORD id)
+{
+	Cfg_Function *function = select_menu_function(id);
+
+	// A choice that runs one function on the entry
+	if (function)
+	{
+		file_run_function(lister, entry, function, 0, 0);
+		return;
+	}
+
+	switch (id)
+	{
+	// Open
+	case MENU_ICON_OPEN:
+	case MENU_OPEN_NEW_WINDOW:
+
+		// Do double-click on this entry
+		file_doubleclick(
+			lister,
+			entry,
+			(entry->de_Node.dn_Type == ENTRY_DEVICE || id == MENU_OPEN_NEW_WINDOW) ? IEQUALIFIER_LSHIFT : 0);
+		break;
+
+	// Open with
+	case MENU_OPEN_WITH: {
+		char *name;
+
+		// Allocate name
+		if ((name = AllocVec(512, 0)))
+		{
+			// Build name
+			strcpy(name, lister->cur_buffer->buf_Path);
+			AddPart(name, entry->de_Node.dn_Name, 512);
+
+			// Do 'open with' on this entry
+			if (!(misc_startup("dopus_open_with", MENU_FILE_OPEN_WITH, lister->window, name, 0)))
+				FreeVec(name);
+		}
+	}
+	break;
+
+#ifdef DOPUS_AXRT
+	// Colour of the entry, or of the selected entries
+	case MENU_FILE_SET_COLOUR:
+	case MENU_FILE_CLEAR_COLOUR:
+		file_colours_menu_run(lister, entry, id == MENU_FILE_CLEAR_COLOUR);
+		break;
+#endif
+
+	// Copy
+	case MENU_ICON_COPY_TO:
+	case MENU_ICON_COPY_DESKTOP:
+	case MENU_ICON_COPY_OTHER:
+		select_entry_copy(lister, entry, id);
+		break;
+
+	// Copy to script
+	case MENU_ICON_COPY_TO_SCRIPT:
+
+		// Get rexx function to run
+		lsprintf(lister->work_buffer + 512, "%s \"%s", lister->work_buffer + 4, lister->cur_buffer->buf_Path);
+		AddPart(lister->work_buffer + 512, entry->de_Node.dn_Name, 512);
+		lsprintf(
+			lister->work_buffer + 512 + strlen(lister->work_buffer + 512), "\" %s %ld", GUI->rexx_port_name, lister);
+
+		// Run rexx thing
+		rexx_send_command(lister->work_buffer + 512, FALSE);
+		break;
+
+	// Disk copy
+	case MENU_ICON_COPY:
+
+		// Launch diskcopy
+		function_launch(FUNCTION_RUN_FUNCTION,
+						def_function_diskcopy,
+						0,
+						0,
+						0,
+						0,
+						0,
+						0,
+						BuildArgArray(entry->de_Node.dn_Name, 0),
+						0,
+						0);
+		break;
+	}
+}
+
+// The pop-up menu of an entry and what its choice does
+// Called from the LISTER PROCESS
+void select_entry_popup(Lister *lister, DirEntry *entry, short mouse_x, short mouse_y, long popup_flags)
+{
+	DirEntry *pass_entry = 0;
+
+	// Initialise buffer for popup kludge
+	lister->work_buffer[0] = 0;
+	lister->work_buffer[1] = 0;
+
+	// Does entry have its own menus?
+	if (entry->de_Flags & ENTF_USER_MENU)
+	{
+		// Get entry to pass
+		pass_entry = entry;
+	}
+
+	// Otherwise
+	else
+	{
+		// Device?
+		if (entry->de_Node.dn_Type == ENTRY_DEVICE)
+		{
+			// Get pathname
+			strcpy(lister->work_buffer, entry->de_Node.dn_Name);
+		}
+
+		// File
+		else
+		{
+			// Build full filename
+			strcpy(lister->work_buffer, lister->cur_buffer->buf_Path);
+			AddPart(lister->work_buffer, entry->de_Node.dn_Name, sizeof(lister->work_buffer));
+		}
+	}
+
+	// Do the popup
+	if (backdrop_popup(lister->backdrop_info, mouse_x, mouse_y, 0, popup_flags, lister->work_buffer, pass_entry))
+	{
+		UWORD id = 0;
+
+		// Got a code?
+		if (!lister->work_buffer[0])
+		{
+			// Get code
+			id = *((UWORD *)(lister->work_buffer + 2));
+
+			// Custom function?
+			if (lister->work_buffer[1])
+			{
+				// Custom handler assigned?
+				if (lister->cur_buffer->buf_CustomHandler[0])
+				{
+					// Send message
+					rexx_handler_msg(0,
+									 lister->cur_buffer,
+									 RXMF_WARN,
+									 HA_String,
+									 0,
+									 app_commands[REXXAPPCMD_MENU],
+									 HA_Value,
+									 1,
+									 lister,
+									 HA_String,
+									 2,
+									 entry->de_Node.dn_Name,
+									 HA_Value,
+									 3,
+									 id,
+									 HA_String,
+									 4,
+									 "file",
+									 HA_Value,
+									 5,
+									 GetTagData(DE_UserData, 0, entry->de_Tags),
+									 TAG_END);
+				}
+				return;
+			}
+		}
+
+		// Open with existing item?
+		if (id >= MENU_OPEN_WITH_BASE && id <= MENU_OPEN_WITH_MAX)
+		{
+			char *name;
+
+			// Allocate name
+			if ((name = AllocVec(512, 0)))
+			{
+				char task_name[30];
+
+				// Build name
+				strcpy(name, lister->cur_buffer->buf_Path);
+				AddPart(name, entry->de_Node.dn_Name, 512);
+
+				// Build task name (kludgy!)
+				lsprintf(task_name, "dopus_%ld_open_with", id - MENU_OPEN_WITH_BASE);
+
+				// Do 'open with' on this entry
+				if (!(misc_startup(task_name, MENU_FILE_OPEN_WITH, lister->window, name, 0)))
+					FreeVec(name);
+			}
+		}
+
+		// Look at ID
+		else
+			select_entry_menu(lister, entry, id);
+	}
+}
+
 void select_rmb_scroll(Lister *lister, short x, short y)
 {
 	struct IntuiMessage *msg;
@@ -1406,230 +1643,7 @@ void select_rmb_scroll(Lister *lister, short x, short y)
 				// Have we waited long enough?
 				else if (total_timer > POPUP_DELAY)
 				{
-					DirEntry *pass_entry = 0;
-
-					// Initialise buffer for popup kludge
-					lister->work_buffer[0] = 0;
-					lister->work_buffer[1] = 0;
-
-					// Does entry have its own menus?
-					if (entry->de_Flags & ENTF_USER_MENU)
-					{
-						// Get entry to pass
-						pass_entry = entry;
-					}
-
-					// Otherwise
-					else
-					{
-						// Device?
-						if (entry->de_Node.dn_Type == ENTRY_DEVICE)
-						{
-							// Get pathname
-							strcpy(lister->work_buffer, entry->de_Node.dn_Name);
-						}
-
-						// File
-						else
-						{
-							// Build full filename
-							strcpy(lister->work_buffer, lister->cur_buffer->buf_Path);
-							AddPart(lister->work_buffer, entry->de_Node.dn_Name, sizeof(lister->work_buffer));
-						}
-					}
-
-					// Do the popup
-					if (backdrop_popup(
-							lister->backdrop_info, mouse_x, mouse_y, 0, popup_flags, lister->work_buffer, pass_entry))
-					{
-						UWORD id = 0;
-
-						// Got a code?
-						if (!lister->work_buffer[0])
-						{
-							// Get code
-							id = *((UWORD *)(lister->work_buffer + 2));
-
-							// Custom function?
-							if (lister->work_buffer[1])
-							{
-								// Custom handler assigned?
-								if (lister->cur_buffer->buf_CustomHandler[0])
-								{
-									// Send message
-									rexx_handler_msg(0,
-													 lister->cur_buffer,
-													 RXMF_WARN,
-													 HA_String,
-													 0,
-													 app_commands[REXXAPPCMD_MENU],
-													 HA_Value,
-													 1,
-													 lister,
-													 HA_String,
-													 2,
-													 entry->de_Node.dn_Name,
-													 HA_Value,
-													 3,
-													 id,
-													 HA_String,
-													 4,
-													 "file",
-													 HA_Value,
-													 5,
-													 GetTagData(DE_UserData, 0, entry->de_Tags),
-													 TAG_END);
-								}
-								break;
-							}
-						}
-
-						// Open with existing item?
-						if (id >= MENU_OPEN_WITH_BASE && id <= MENU_OPEN_WITH_MAX)
-						{
-							char *name;
-
-							// Allocate name
-							if ((name = AllocVec(512, 0)))
-							{
-								char task_name[30];
-
-								// Build name
-								strcpy(name, lister->cur_buffer->buf_Path);
-								AddPart(name, entry->de_Node.dn_Name, 512);
-
-								// Build task name (kludgy!)
-								lsprintf(task_name, "dopus_%ld_open_with", id - MENU_OPEN_WITH_BASE);
-
-								// Do 'open with' on this entry
-								if (!(misc_startup(task_name, MENU_FILE_OPEN_WITH, lister->window, name, 0)))
-									FreeVec(name);
-							}
-						}
-
-						// Look at ID
-						else
-							switch (id)
-							{
-							// Open
-							case MENU_ICON_OPEN:
-							case MENU_OPEN_NEW_WINDOW:
-
-								// Do double-click on this entry
-								file_doubleclick(lister,
-												 entry,
-												 (entry->de_Node.dn_Type == ENTRY_DEVICE || id == MENU_OPEN_NEW_WINDOW)
-													 ? IEQUALIFIER_LSHIFT
-													 : 0);
-								break;
-
-							// Open with
-							case MENU_OPEN_WITH: {
-								char *name;
-
-								// Allocate name
-								if ((name = AllocVec(512, 0)))
-								{
-									// Build name
-									strcpy(name, lister->cur_buffer->buf_Path);
-									AddPart(name, entry->de_Node.dn_Name, 512);
-
-									// Do 'open with' on this entry
-									if (!(misc_startup(
-											"dopus_open_with", MENU_FILE_OPEN_WITH, lister->window, name, 0)))
-										FreeVec(name);
-								}
-							}
-							break;
-
-							// Info
-							case MENU_ICON_INFO:
-
-								// Do information
-								file_run_function(lister, entry, def_function_iconinfo, 0, 0);
-								break;
-
-							// Rename
-							case MENU_ICON_RENAME:
-
-								// Do rename
-								file_run_function(lister, entry, def_function_rename, 0, 0);
-								break;
-
-							// Delete
-							case MENU_ICON_DELETE:
-
-								// Do delete
-								file_run_function(lister, entry, def_function_delete, 0, 0);
-								break;
-
-#ifdef DOPUS_AXRT
-							// Colour of the entry, or of the selected entries
-							case MENU_FILE_SET_COLOUR:
-							case MENU_FILE_CLEAR_COLOUR:
-								file_colours_menu_run(lister, entry, id == MENU_FILE_CLEAR_COLOUR);
-								break;
-#endif
-
-							// Leave Out
-							case MENU_ICON_LEAVE_OUT:
-
-								// Do leave out
-								file_run_function(lister, entry, def_function_leaveout, 0, 0);
-								break;
-
-							// Copy
-							case MENU_ICON_COPY_TO:
-							case MENU_ICON_COPY_DESKTOP:
-							case MENU_ICON_COPY_OTHER:
-
-								// Copy dest to other part of buffer
-								strcpy(lister->work_buffer + 512, lister->work_buffer + 4);
-
-								// Do copy
-								file_run_function(lister,
-												  entry,
-												  def_function_copy,
-												  lister->work_buffer + 512,
-												  (id == MENU_ICON_COPY_DESKTOP) ? FUNCF_RESCAN_DESKTOP : 0);
-								break;
-
-							// Copy to script
-							case MENU_ICON_COPY_TO_SCRIPT:
-
-								// Get rexx function to run
-								lsprintf(lister->work_buffer + 512,
-										 "%s \"%s",
-										 lister->work_buffer + 4,
-										 lister->cur_buffer->buf_Path);
-								AddPart(lister->work_buffer + 512, entry->de_Node.dn_Name, 512);
-								lsprintf(lister->work_buffer + 512 + strlen(lister->work_buffer + 512),
-										 "\" %s %ld",
-										 GUI->rexx_port_name,
-										 lister);
-
-								// Run rexx thing
-								rexx_send_command(lister->work_buffer + 512, FALSE);
-								break;
-
-							// Disk copy
-							case MENU_ICON_COPY:
-
-								// Launch diskcopy
-								function_launch(FUNCTION_RUN_FUNCTION,
-												def_function_diskcopy,
-												0,
-												0,
-												0,
-												0,
-												0,
-												0,
-												BuildArgArray(entry->de_Node.dn_Name, 0),
-												0,
-												0);
-								break;
-							}
-					}
+					select_entry_popup(lister, entry, mouse_x, mouse_y, popup_flags);
 
 					// Break out
 					break;

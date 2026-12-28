@@ -61,6 +61,12 @@ BOOL linux_trash_view_bar_stale(Lister *lister);
 void linux_trash_view_bar_show(Lister *lister);
 BOOL linux_trash_view_bar_click(Lister *lister, UWORD code, WORD x, WORD y, BOOL run);
 
+	// The buttons of that row for a lister that shows them some other way (the
+	// lister of GTK widgets): the text of button num and its command
+	#define LINUX_TRASH_BAR_BUTTONS 2
+const char *linux_trash_view_bar_label(short num);
+void linux_trash_view_bar_run(Lister *lister, short num);
+
 // The commands of the buttons and of the read of the view, made once at the
 // start (main.c)
 void linux_trash_view_init(void);

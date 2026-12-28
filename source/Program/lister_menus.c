@@ -376,7 +376,8 @@ UWORD lister_listerpopup(Lister *lister, UWORD code)
 
 	// Do popup menu
 	item = 0;
-	if ((res = DoPopUpMenu(lister->window, &menu->ph_Menu, &item, code)) != (UWORD)-1 && res >= MENU_EXTENSION)
+	if ((res = lister_popup_menu(lister, lister->window, &menu->ph_Menu, &item, code)) != (UWORD)-1 &&
+		res >= MENU_EXTENSION)
 	{
 		// Got valid pointer?
 		if (item && item->data)
@@ -515,7 +516,7 @@ BOOL lister_path_popup(Lister *lister, struct IntuiMessage *msg)
 	if (!(DOPUS_ATOMIC_LOAD(lister->window->Flags) & WFLG_WINDOWACTIVE))
 		ActivateWindow(lister->window);
 	item = 0;
-	res = DoPopUpMenu(lister->window, &menu->ph_Menu, &item, MENUDOWN);
+	res = lister_popup_menu(lister, lister->window, &menu->ph_Menu, &item, MENUDOWN);
 	PopUpFreeHandle(menu);
 
 	if (res == PATH_MENU_SELECT_ALL)

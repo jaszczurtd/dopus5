@@ -209,15 +209,16 @@ field_of '_Main priority' | grep -q '^field 2 -128 18 ' &&
 step "Environment in GTK: no priority of the listers, the main priority at most 18" $r \
     "($(field_of '_Main priority' | tr '\n' ' '))"
 # Hide Padlock and Window Zooms to Title Bar, which only the frames of DOpus
-# have: off while Frames of the Linux Desktop is on, and the label says why
-frames=$(awk '/^field / { n++ } $0 == "label F_rames of the Linux Desktop" { print n + 1; exit }' "$REQUEST")
+# have: off unless Look of listers is Amiga, its first choice, and the label
+# says why
+frames=$(awk '/^field / { n++ } $0 == "label Loo_k of listers" { print n + 1; exit }' "$REQUEST")
 r=1
 if [[ -n $frames ]] &&
     field_of '_Hide Padlock In Lister Title (DOpus frames only)' | grep -qx "require-toggle -$frames" &&
     field_of 'Window _Zooms to Title Bar (DOpus frames only)' | grep -qx "require-toggle -$frames"; then
     r=0
 fi
-step "Environment in GTK: Hide Padlock and Window Zooms to Title Bar off with the frames of the desktop" $r \
+step "Environment in GTK: Hide Padlock and Window Zooms to Title Bar only with the look Amiga" $r \
     "(frames field ${frames:-?}: $(grep -A1 -E '^label .*(Padlock|Zooms)' "$REQUEST" | tr '\n' ' '))"
 # The list of pages: groups in this order with the pages as tabs (Locale
 # and Miscellaneous in none, after them), and the fonts and frames of the
@@ -232,9 +233,14 @@ groups_sent=$(awk '/^group / { printf "%s%s:", n++ ? "; " : "", substr($0, 7); t
 fonts_frames=$(awk '/^page / { on = $0 == "page Fonts and Frames" } on && /^label / { printf "%s|", substr($0, 7) }' \
     "$REQUEST")
 r=1
-[[ $groups_sent == "$PAGE_GROUPS" && $fonts_frames == 'Fonts of the _Linux Desktop|F_rames of the Linux Desktop|' ]] && r=0
-step "Environment in GTK: the pages in groups, the fonts and frames of the desktop on a page of their own" $r \
+[[ $groups_sent == "$PAGE_GROUPS" && $fonts_frames == 'Fonts of the _Linux Desktop|Loo_k of listers|' ]] && r=0
+step "Environment in GTK: the pages in groups, the fonts and the look of the listers on a page of their own" $r \
     "(${groups_sent:-no groups}; Fonts and Frames: ${fonts_frames:-none})"
+# Look of listers has its three looks to choose from
+looks=$(field_of 'Loo_k of listers' | sed -n 's/^choice //p' | tr '\n' '|')
+r=1
+[[ $looks == 'Amiga (Intuition)|Mixed (frames of the Linux Desktop)|GTK (widgets of the Linux Desktop)|' ]] && r=0
+step "Environment in GTK: Look of listers offers Amiga, Mixed and GTK" $r "(${looks:-none})"
 # The colours of the package (axrt/envcolours.py) in the editor, where they
 # differ from the colours DOpus gave the environment of basedata.lha: the
 # pens of Files Background (2, white), Directories Foreground (1), Devices

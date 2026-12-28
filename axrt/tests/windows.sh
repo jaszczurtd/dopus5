@@ -132,7 +132,8 @@ dialog_window() {
     local id
     for id in $(xd search --onlyvisible --classname '^dopus-dialog$' 2>/dev/null); do
         case $(xprop -id "$id" -notype WM_WINDOW_ROLE 2>/dev/null) in
-            *'"dopus-progress"' | *'"dopus-button-bank"' | *'"dopus-icon-group"' | *'"dopus-checksum"') ;;
+            *'"dopus-progress"' | *'"dopus-button-bank"' | *'"dopus-icon-group"' | *'"dopus-checksum"' | \
+                *'"dopus-lister"') ;;
             *) echo "$id"; return 0 ;;
         esac
     done

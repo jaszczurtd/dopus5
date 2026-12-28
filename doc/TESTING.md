@@ -191,9 +191,10 @@ and add the test that precedes the one you check.
 | `hotkey` | a global hotkey while another program has the focus |
 | `dialog-input` | keys and text in the GTK helper, values shown as text, the disk pie, the name of a disk through UDisks2 |
 | `windows` | listers among other X11 windows, which stay in front when a tooltip, a menu or another lister closes behind them (only with `--wm`) |
-| `frames` | window frames of the desktop (only with `--wm`) |
+| `frames` | the look Mixed: window frames of the desktop (only with `--wm`) |
+| `gtk` | the look GTK: a lister as a list of GTK widgets (rows, selection both ways, selecting by click, by moving over rows and by a frame, sorting, path field, keys, menus of rows and of the status bar, requesters, file colours, names in rows, a name edited in place, the preview, the buttons of the Trash view, drag between lists), its return to a DOpus window for icons and without the helper, then the looks Mixed and Amiga |
 | `places` | the Device List editor, directories with `:` in their names, GTK bookmarks and updating Recent on entry |
-| `environment` | the GTK Environment editor, saving and reloading the preview setting, Terminal page, colours and fonts switch, Set... of Default Format, the codes of Status Text, Test of a sound |
+| `environment` | the GTK Environment editor, saving and reloading the preview setting, Terminal page, colours and fonts switch, the three looks of listers, Set... of Default Format, the codes of Status Text, Test of a sound |
 | `banks` | the GTK editors of banks and file types |
 | `ftp` | the FTP bank and its GTK windows |
 | `scripts` | the GTK Scripts editor |

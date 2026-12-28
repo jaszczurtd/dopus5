@@ -259,6 +259,9 @@ struct Window *lister_open_window(Lister *lister, struct Screen *screen)
 							 TRUE,
 							 WA_HostDecoration,
 							 lister_host_frame(lister) ? TRUE : FALSE,
+							 // Hidden under a lister of GTK widgets
+							 linux_lister_view_tag(lister),
+							 TRUE,
 #endif
 							 TAG_END)))
 		return 0;
@@ -511,6 +514,7 @@ struct Window *lister_open_window(Lister *lister, struct Screen *screen)
 	// Return window pointer
 #ifdef DOPUS_AXRT
 	lister->flags2 |= LISTERF2_WINDOW_OPEN;
+	linux_lister_view_open(lister);
 #endif
 	return lister->window;
 }
@@ -536,6 +540,7 @@ void lister_close_window(Lister *lister, BOOL run_script)
 
 #ifdef DOPUS_AXRT
 	lister->flags2 &= ~LISTERF2_WINDOW_OPEN;
+	linux_lister_view_close(lister);
 	lister_preview_close(lister);
 	DOPUS_ATOMIC_CLEAR_IF(last_view_lister, lister);
 	StopTimer(lister->host_resize_timer);

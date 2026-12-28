@@ -120,6 +120,46 @@ status 1.
   and the next start uses AxRT fonts for title bars, menus and requesters as
   well. A change applies after Use or Save, to the Start menus when they open
   again.
+- **Look of listers** (same tab) offers three looks. **Amiga (Intuition)**
+  draws every window of Linux Opus with its own title bar and gadgets.
+  **Mixed (frames of the Linux Desktop)** puts the windows in the frames of
+  the window manager and opens button banks and icon groups in GTK. **GTK
+  (widgets of the Linux Desktop)** adds listers built from GTK widgets. A
+  change applies after Use or Save.
+- **A GTK lister** shows a lister in Name mode as a list with sortable
+  columns, the lister toolbar with its own button images, the status bar and
+  the path field, and its menus are menus of the desktop. Files, disks and
+  assigns keep the colours Linux Opus gives them, and long names break into
+  rows as **Name rows** sets. Typing searches by name and the other keys work
+  as in any lister; in the device list one click opens a disk or an assign.
+  The path field lists the directories that match what you type, and its
+  arrow the directories shown before. **Striped Rows** of the Environment
+  applies in the colours of the desktop theme.
+- **Selecting in a GTK lister** works as in any lister. A click selects a
+  row, a second click deselects it and a double click opens it. The left
+  button moved over rows gives each row the state of the first, and a frame
+  drawn from the free room below the rows selects the rows it covers. The
+  selected files leave as a drag once the pointer leaves the list to the
+  side, or when the right button goes down while the left one is held.
+- **The status bar of a GTK lister.** The status button (SRCE, DEST, OFF)
+  opens the lister menu, the down arrow the Lister menu of the
+  configuration, and the up arrow the menu with Parent, Root and the
+  directories shown before. A click on the status text makes the lister the
+  source, with Shift the destination. The padlock locks the format.
+- **The preview of a GTK lister** shows the selected files beside the list:
+  pictures, films with pause and a position slider, a sample of a text, the
+  counts of a folder, and the details of each. Its button in the status bar
+  shows and hides it; a window at least 620 pixels wide opens with it. It
+  has a section for each of the first 20 selected files, and **Preview
+  selected files** of the Environment turns it off.
+- **Editing a name in a GTK lister.** F2 opens the name of the row with the
+  cursor. The middle button, and the left button held still on a row, open
+  it too when the Environment allows them. Return renames the file, Escape
+  leaves the name as it was.
+- **The Trash view in a GTK lister** has its buttons **Restore Selected
+  Items** and **Empty Trash** above the list.
+- **Outside the GTK lister.** Icon and Icon Action views and the Dual Lister
+  open in the Mixed look, as does a lister when the GTK helper is missing.
 - **Scroll bars** in the window borders look like those of the desktop's GTK
   theme. `run-dopus` has `dopus-dialog --scrollbar-theme` draw them into a
   copy of the AxRT skin in `~/.cache/dopus5/skins`, 20 pixels thick, with
@@ -656,8 +696,8 @@ editor has none of its own and does not open.
   to restore the previous zoom and window. In a narrow window, the arrow
   on the toolbar opens the remaining controls. ANIM animations still open
   in the original viewer.
-- **Button banks and icon groups** open in GTK with **Linux desktop frames**
-  on. Drag the grip at the top to move a bank, click the pencil to edit it
+- **Button banks and icon groups** open in GTK with the **Mixed** or **GTK**
+  look of listers. Drag the grip at the top to move a bank, click the pencil to edit it
   in the classic layout, and right-click the grip (or Shift+F10) for the
   Actions menu. **Borderless buttons** removes the raised edges. A button
   runs its function on dropped files from one directory. An icon group takes

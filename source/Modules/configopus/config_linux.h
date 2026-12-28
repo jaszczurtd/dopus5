@@ -80,6 +80,11 @@ modify it under the terms of the AROS Public License version 1.1.
 	#define MSG_LINUX_DESKTOP_VIEW_NAME 29055
 	#define MSG_LINUX_DESKTOP_VIEW_ICON 29056
 	#define MSG_LINUX_DESKTOP_VIEW_ACTION 29057
+	// Environment, Fonts and Frames: the look of the listers and the frames of the other windows
+	#define MSG_LINUX_LOOK 29058
+	#define MSG_LINUX_LOOK_AMIGA 29059
+	#define MSG_LINUX_LOOK_MIXED 29060
+	#define MSG_LINUX_LOOK_GTK 29061
 #endif
 
 #endif

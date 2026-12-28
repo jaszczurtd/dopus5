@@ -418,7 +418,8 @@ static void update_selection(ListerPreview *p)
 
 static BOOL panel_allowed(Lister *lister)
 {
-	return lister_valid_window(lister) && !(lister->flags & LISTERF_VIEW_ICONS) &&
+	// A lister of GTK widgets shows the preview in its own window
+	return lister_valid_window(lister) && !(lister->flags & LISTERF_VIEW_ICONS) && !lister->view_hidden &&
 		   !(DOPUS_ATOMIC_LOAD(environment->env->env_lister_flags) & ENVLF_NO_PREVIEW);
 }
 

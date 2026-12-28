@@ -2,14 +2,14 @@
 # gui-frames.sh: the window frames of the Linux desktop, under the window
 # manager (run-tests.sh --wm). A requester of DOpus closed from the window
 # manager (as the panel closes it) is cancelled: the file of a Delete stays.
-# Frames of the Linux Desktop (Environment, Fonts and Frames; AxRT
-# WA_HostDecoration) turned on: the listers open again in the frame of the
+# The look Mixed (Environment, Fonts and Frames, Look of listers; AxRT
+# WA_HostDecoration) chosen: the listers open again in the frame of the
 # window manager (_NET_FRAME_EXTENTS with a top), and so does the
 # Environment editor; maximised from the window manager and back, the left
 # lister grows and returns to its place; a lister closes from the window
 # manager; a requester is a dialog of the desktop over its lister, cancelled
-# when closed from the window manager. Turned off, the listers are in the
-# frames of Intuition again.
+# when closed from the window manager. With the look Amiga the listers are
+# in the frames of Intuition again.
 # dopus/LinuxFrames follows the option.
 # shellcheck source=lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
@@ -67,12 +67,13 @@ if ! no_dialog; then
     wait_until "$(scaled 5)" no_dialog
 fi
 
-# The option on (Alt+R on Fonts and Frames, the first tab of Appearance, and
-# Use): the listers in the frame of the window manager
-frames_option() { gtk_env_page_keys 1 0 alt+r alt+u; }
+# The look Mixed (Alt+K on Fonts and Frames, the first tab of Appearance,
+# Home and Down in its choices, and Use): the listers in the frame of the
+# window manager
+look_option() { gtk_env_page_keys 1 0 alt+k "$@" alt+u; }
 r=1
-frames_option && wait_until "$(scaled 30)" left_framed && wait_until "$(scaled 5)" var_is 1 && r=0
-step "Frames of the Linux Desktop on: the listers open in the frame of the window manager, dopus/LinuxFrames 1" \
+look_option Home Down && wait_until "$(scaled 30)" left_framed && wait_until "$(scaled 5)" var_is 1 && r=0
+step "Look of listers Mixed: the listers open in the frame of the window manager, dopus/LinuxFrames 1" \
     $r "(title bar $(top_extent "$(left_lister)"), variable $(cat "$FRAMES_VAR" 2>/dev/null))"
 pause 2
 
@@ -238,8 +239,8 @@ step "a lister in the frame of the window manager closes from it" $r
 
 # The option off again, from the editor in the frame of the window manager
 r=1
-frames_option && wait_until "$(scaled 30)" left_plain && wait_until "$(scaled 5)" var_is 0 && r=0
-step "Frames of the Linux Desktop off: the listers in the frames of Intuition, dopus/LinuxFrames 0" $r \
+look_option Home && wait_until "$(scaled 30)" left_plain && wait_until "$(scaled 5)" var_is 0 && r=0
+step "Look of listers Amiga: the listers in the frames of Intuition, dopus/LinuxFrames 0" $r \
     "(title bar $(top_extent "$(left_lister)"), variable $(cat "$FRAMES_VAR" 2>/dev/null))"
 pause 2
 

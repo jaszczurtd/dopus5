@@ -912,7 +912,7 @@ void lister_zoom_window(Lister *lister)
 		WindowLimits(lister->window, lister->win_limits.Left, lister->win_limits.Top, (UWORD)~0, (UWORD)~0);
 
 		// Restore pointer to current lister
-		GUI->current_lister = lister;
+		DOPUS_ATOMIC_STORE(GUI->current_lister, lister);
 #ifdef DOPUS_AXRT
 		linux_trash_view_lister_active(lister);
 #endif

@@ -416,11 +416,12 @@ BOOL backdrop_popup(BackdropInfo *info, short x, short y, UWORD qual, long bpfla
 	// A right click on an inactive lister arrives through commodities.
 	// Its popup needs the parent to receive motion and keys after release.
 	if (info->lister && !(DOPUS_ATOMIC_LOAD(info->window->Flags) & WFLG_WINDOWACTIVE))
-		ActivateWindow(info->window);
+		lister_activate_window(info->lister);
 #endif
 	if (bpflags & BPOPF_STICKY)
 		menu->ph_Menu.flags |= POPUPMF_STICKY;
-	if ((res = DoPopUpMenu(info->window, &menu->ph_Menu, &item, (bpflags & BPOPF_STICKY) ? SELECTDOWN : MENUDOWN)) !=
+	if ((res = lister_popup_menu(
+			 info->lister, info->window, &menu->ph_Menu, &item, (bpflags & BPOPF_STICKY) ? SELECTDOWN : MENUDOWN)) !=
 		(UWORD)-1)
 	{
 		// Set busy pointer

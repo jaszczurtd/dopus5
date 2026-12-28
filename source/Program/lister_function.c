@@ -352,7 +352,7 @@ int lister_do_function(Lister *lister, IPTR func)
 		lister_open(lister, GUI->screen_pointer);
 
 		// Activate the window
-		ActivateWindow(lister->window);
+		lister_activate_window(lister);
 		break;
 
 	// View by icon

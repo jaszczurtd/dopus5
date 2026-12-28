@@ -1,5 +1,6 @@
 /* Directory Opus 5, AxRT (Linux) port. */
 #include "linux_dialog_panel.h"
+#include "linux_dialog_lister.h"
 #include "linux_filechooser_protocol.h"
 #include <gdk/gdkx.h>
 #include <X11/extensions/shape.h>
@@ -511,6 +512,9 @@ static void bank_fit(Panel *p)
 
 GtkWidget *dialog_panel_build(const struct DialogPanel *request)
 {
+	if (request->kind == DIALOG_PANEL_LISTER)
+		return dialog_lister_build(request);
+
 	Panel *p = g_new0(Panel, 1);
 	GtkWidget *root = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
 	GtkWidget *scroll = gtk_scrolled_window_new(NULL, NULL);
@@ -599,10 +603,8 @@ GtkWidget *dialog_panel_build(const struct DialogPanel *request)
 	return p->window;
 }
 
-void dialog_panel_update(GtkWidget *window, const char *line, char *(*utf8)(const char *))
+static void panel_update(Panel *p, GtkWidget *window, const char *line, char *(*utf8)(const char *))
 {
-	Panel *p = g_object_get_data(G_OBJECT(window), "panel");
-
 	if (g_str_has_prefix(line, "panel-clear "))
 	{
 		p->revision = g_ascii_strtoull(line + strlen("panel-clear "), NULL, 10);
@@ -682,4 +684,14 @@ void dialog_panel_update(GtkWidget *window, const char *line, char *(*utf8)(cons
 		g_clear_pointer(&p->file, g_free);
 		g_clear_object(&pixbuf);
 	}
+}
+
+void dialog_panel_update(GtkWidget *window, const char *line, char *(*utf8)(const char *))
+{
+	Panel *p = g_object_get_data(G_OBJECT(window), "panel");
+
+	if (p)
+		panel_update(p, window, line, utf8);
+	else
+		dialog_lister_update(window, line);
 }

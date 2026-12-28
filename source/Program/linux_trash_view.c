@@ -412,7 +412,7 @@ void linux_trash_view_open(Lister *lister, DirEntry *entry, UWORD qual)
 /****************************** The buttons of the view ******************************/
 
 // Restore Selected Items, Empty Trash
-#define BAR_BUTTONS 2
+#define BAR_BUTTONS LINUX_TRASH_BAR_BUTTONS
 
 // The lister active last (linux_trash_view_lister_active())
 static Lister *view_last_lister;
@@ -543,7 +543,7 @@ void linux_trash_view_bar_show(Lister *lister)
 		}
 
 		// The label in the middle, cut to the button
-		text = GetString(&locale, num ? MSG_EMPTY_TRASH : MSG_LINUX_TRASH_RESTORE);
+		text = linux_trash_view_bar_label(num);
 		len = TextFit(rp, (STRPTR)text, strlen(text), &extent, 0, 1, rect.MaxX - rect.MinX - 7, rp->TxHeight);
 		SetAPen(rp, GUI->draw_info->dri_Pens[(lister->trash_press == num + 1) ? FILLTEXTPEN : TEXTPEN]);
 		Move(rp,
@@ -577,6 +577,17 @@ BOOL linux_trash_view_bar_click(Lister *lister, UWORD code, WORD x, WORD y, BOOL
 	if (run && bar_at(lister, x, y) == num && bar_functions[num])
 		function_launch_quick(FUNCTION_RUN_FUNCTION, bar_functions[num], lister_dual_active_side(lister));
 	return TRUE;
+}
+
+const char *linux_trash_view_bar_label(short num)
+{
+	return GetString(&locale, num ? MSG_EMPTY_TRASH : MSG_LINUX_TRASH_RESTORE);
+}
+
+void linux_trash_view_bar_run(Lister *lister, short num)
+{
+	if (num >= 0 && num < BAR_BUTTONS && bar_functions[num])
+		function_launch_quick(FUNCTION_RUN_FUNCTION, bar_functions[num], lister_dual_active_side(lister));
 }
 
 /****************************** The commands of the buttons ******************************/

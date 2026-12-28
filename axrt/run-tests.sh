@@ -1500,6 +1500,8 @@ if want gui; then
         [[ -n $wm ]] && gui_test "$log" gui-windows.sh
         # the window frames of the Linux desktop: needs the window manager
         [[ -n $wm ]] && gui_test "$log" gui-frames.sh
+        # the look GTK of the listers, then Mixed and Amiga again
+        gui_test "$log" gui-gtk.sh
         # the places of the device list: back on the system afterwards
         gui_test "$log" gui-places.sh
         # saves the environment

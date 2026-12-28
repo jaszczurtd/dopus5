@@ -450,7 +450,7 @@ void lister_parent_popup(Lister *lister, unsigned short code)
 	}
 
 	// Do pop-up menu
-	if ((res = DoPopUpMenu(lister->window, parent_menu, &item, code)) != (UWORD)-1)
+	if ((res = lister_popup_menu(lister, lister->window, parent_menu, &item, code)) != (UWORD)-1)
 	{
 		// Help?
 		if (res & POPUP_HELPFLAG)

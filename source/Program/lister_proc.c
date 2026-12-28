@@ -737,7 +737,8 @@ IPC_EntryCode(lister_code)
 #endif
 
 				// Are we dragging an icon?
-				if ((lister->flags & LISTERF_VIEW_ICONS) && (lister->backdrop_info->flags & BDIF_DRAGGING))
+				if ((lister->flags & LISTERF_VIEW_ICONS) &&
+					(DOPUS_ATOMIC_LOAD(lister->backdrop_info->flags) & BDIF_DRAGGING))
 					drag_flag = 1;
 
 				// Clear 'no active' flag on button click, a bit kludgy
@@ -771,7 +772,8 @@ IPC_EntryCode(lister_code)
 					ReplyMsg((struct Message *)imsg);
 
 				// Dragging something now?
-				if ((lister->flags & LISTERF_VIEW_ICONS) && (lister->backdrop_info->flags & BDIF_DRAGGING))
+				if ((lister->flags & LISTERF_VIEW_ICONS) &&
+					(DOPUS_ATOMIC_LOAD(lister->backdrop_info->flags) & BDIF_DRAGGING))
 				{
 					// If we weren't before, start timer
 					if (!drag_flag)
@@ -821,6 +823,9 @@ IPC_EntryCode(lister_code)
 		// Changes from outside DOpus
 		lister_host_notify_check(lister);
 		lister_host_notify_update(lister);
+
+		// The lister of GTK widgets: what the user did there, what it shows
+		linux_lister_view_poll(lister);
 #endif
 
 		// Application messages
@@ -1031,7 +1036,7 @@ IPC_EntryCode(lister_code)
 								// Activate if first open
 								if (lister->flags & LISTERF_FIRST_TIME && lister->window &&
 									!(lister->more_flags & LISTERF_NO_ACTIVE))
-									ActivateWindow(lister->window);
+									lister_activate_window(lister);
 							}
 
 							// Make source?
@@ -1058,7 +1063,7 @@ IPC_EntryCode(lister_code)
 
 							// Activate?
 							if (flags & LISTERF_ACTIVATE && lister->window && !(lister->more_flags & LISTERF_NO_ACTIVE))
-								ActivateWindow(lister->window);
+								lister_activate_window(lister);
 
 							// Do we need to read a path?
 							if (cfg->path && !(initial_view & (DLSTF_DEVICE_LIST | DLSTF_CACHE_LIST)))
@@ -1136,7 +1141,7 @@ IPC_EntryCode(lister_code)
 					if (lister->flags & LISTERF_FIRST_TIME)
 					{
 						if (lister->window && !(lister->more_flags & LISTERF_NO_ACTIVE))
-							ActivateWindow(lister->window);
+							lister_activate_window(lister);
 						DOPUS_ATOMIC_AND(lister->flags, ~LISTERF_FIRST_TIME);
 						lister->flags2 &= ~LISTERF2_UNAVAILABLE;
 
@@ -1246,7 +1251,7 @@ IPC_EntryCode(lister_code)
 						}
 
 						// Activate window
-						ActivateWindow(lister->window);
+						lister_activate_window(lister);
 						WindowToFront(lister->window);
 					}
 
@@ -1265,7 +1270,7 @@ IPC_EntryCode(lister_code)
 				case LISTER_MAKE_SOURCE:
 					lister_do_function(lister, (flags) ? MENU_LISTER_LOCK_SOURCE : MENU_LISTER_SOURCE);
 					if (lister->window && !(lister->more_flags & LISTERF_NO_ACTIVE))
-						ActivateWindow(lister->window);
+						lister_activate_window(lister);
 					break;
 
 				// Make a lister the destination

@@ -1087,12 +1087,12 @@ static void select_list_row(const char *text)
 }
 
 /* Later lines from DOpus: activate, hide, quit (also the end of the input) */
-static gboolean on_input(GIOChannel *ch, GIOCondition cond, gpointer data)
+/* One line of DOpus; FALSE when its lines ended */
+static gboolean input_line(GIOChannel *ch, GIOCondition cond)
 {
 	char *line = 0;
 	gsize len;
 
-	(void)data;
 	if (cond & G_IO_IN && g_io_channel_read_line(ch, &line, &len, 0, 0) == G_IO_STATUS_NORMAL && line)
 	{
 		while (len && (line[len - 1] == '\n' || line[len - 1] == '\r'))
@@ -1141,6 +1141,22 @@ static gboolean on_input(GIOChannel *ch, GIOCondition cond, gpointer data)
 	return FALSE;
 }
 
+/* The lines that are here already go in one turn, for a short while at
+   most: a lister gets thousands of rows at once, and its window still has
+   to draw and to answer the user between them */
+static gboolean on_input(GIOChannel *ch, GIOCondition cond, gpointer data)
+{
+	gint64 end = g_get_monotonic_time() + 8000;
+
+	(void)data;
+	do
+	{
+		if (!input_line(ch, cond))
+			return FALSE;
+	} while ((g_io_channel_get_buffer_condition(ch) & G_IO_IN) && g_get_monotonic_time() < end);
+	return TRUE;
+}
+
 /************************************ Parent ************************************/
 
 /* The X window with _AXRT_WINDOW for this process and Intuition window,
@@ -1174,6 +1190,17 @@ static Window find_parent(Display *dpy, Window w, Atom prop, int depth)
 	if (children)
 		XFree(children);
 	return found;
+}
+
+/* The X window of the Intuition window this dialog belongs to, 0 for none */
+unsigned long dialog_parent_window(GdkDisplay *display)
+{
+	if (!req.parent || !req.pid || !GDK_IS_X11_DISPLAY(display))
+		return 0;
+	Display *dpy = GDK_DISPLAY_XDISPLAY(display);
+	Atom prop = XInternAtom(dpy, "_AXRT_WINDOW", True);
+
+	return prop != None ? find_parent(dpy, DefaultRootWindow(dpy), prop, 0) : 0;
 }
 
 static void wrap_message(GtkWidget *label, GdkMonitor *monitor)
@@ -1243,65 +1270,59 @@ static void place(GtkWidget *label)
 	}
 
 	gtk_widget_realize(dialog);
-	if (req.parent && req.pid && GDK_IS_X11_DISPLAY(gd))
+	xid = dialog_parent_window(gd);
+	if (xid)
 	{
 		Display *dpy = GDK_DISPLAY_XDISPLAY(gd);
-		Atom prop = XInternAtom(dpy, "_AXRT_WINDOW", True);
+		GdkWindow *foreign = gdk_x11_window_foreign_new_for_display(gd, xid);
+		XWindowAttributes a;
+		GtkRequisition size;
+		Window child;
+		int x, y;
 
-		if (prop != None)
-			xid = find_parent(dpy, DefaultRootWindow(dpy), prop, 0);
-		if (xid)
+		if (foreign)
+			gdk_window_set_transient_for(gtk_widget_get_window(dialog), foreign);
+		if (XGetWindowAttributes(dpy, xid, &a) &&
+			XTranslateCoordinates(dpy, xid, DefaultRootWindow(dpy), 0, 0, &x, &y, &child))
 		{
-			GdkWindow *foreign = gdk_x11_window_foreign_new_for_display(gd, xid);
-			XWindowAttributes a;
-			GtkRequisition size;
-			Window child;
-			int x, y;
+			GdkMonitor *monitor = gdk_display_get_monitor_at_point(gd, x + a.width / 2, y + a.height / 2);
+			int width, height;
 
-			if (foreign)
-				gdk_window_set_transient_for(gtk_widget_get_window(dialog), foreign);
-			if (XGetWindowAttributes(dpy, xid, &a) &&
-				XTranslateCoordinates(dpy, xid, DefaultRootWindow(dpy), 0, 0, &x, &y, &child))
+			if (label)
+				wrap_message(label, monitor);
+			gtk_widget_get_preferred_size(dialog, 0, &size);
+			if (req.chooser)
+				gtk_window_get_default_size(GTK_WINDOW(dialog), &width, &height);
+			else
 			{
-				GdkMonitor *monitor = gdk_display_get_monitor_at_point(gd, x + a.width / 2, y + a.height / 2);
-				int width, height;
-
-				if (label)
-					wrap_message(label, monitor);
-				gtk_widget_get_preferred_size(dialog, 0, &size);
-				if (req.chooser)
-					gtk_window_get_default_size(GTK_WINDOW(dialog), &width, &height);
-				else
-				{
-					width = size.width;
-					height = size.height;
-				}
-				if (req.progress)
-				{
-					int default_width;
-					gtk_window_get_default_size(GTK_WINDOW(dialog), &default_width, NULL);
-					width = MAX(width, default_width);
-					// Reserve room for the progress details, which arrive after mapping.
-					y += MAX(0, (a.height - 210) / 2);
-				}
-				if (monitor)
-				{
-					GdkRectangle area;
-
-					gdk_monitor_get_workarea(monitor, &area);
-					width = MIN(MAX(width, size.width), area.width);
-					height = MIN(MAX(height, size.height), area.height);
-					x = CLAMP(x + (a.width - width) / 2, area.x, area.x + area.width - width);
-					y = CLAMP(y + (a.height - height) / 2, area.y, area.y + area.height - height);
-				}
-				else
-				{
-					x += (a.width - width) / 2;
-					y += (a.height - height) / 2;
-				}
-				gtk_window_move(GTK_WINDOW(dialog), x, y);
-				return;
+				width = size.width;
+				height = size.height;
 			}
+			if (req.progress)
+			{
+				int default_width;
+				gtk_window_get_default_size(GTK_WINDOW(dialog), &default_width, NULL);
+				width = MAX(width, default_width);
+				// Reserve room for the progress details, which arrive after mapping.
+				y += MAX(0, (a.height - 210) / 2);
+			}
+			if (monitor)
+			{
+				GdkRectangle area;
+
+				gdk_monitor_get_workarea(monitor, &area);
+				width = MIN(MAX(width, size.width), area.width);
+				height = MIN(MAX(height, size.height), area.height);
+				x = CLAMP(x + (a.width - width) / 2, area.x, area.x + area.width - width);
+				y = CLAMP(y + (a.height - height) / 2, area.y, area.y + area.height - height);
+			}
+			else
+			{
+				x += (a.width - width) / 2;
+				y += (a.height - height) / 2;
+			}
+			gtk_window_move(GTK_WINDOW(dialog), x, y);
+			return;
 		}
 	}
 	if (label)
@@ -3463,6 +3484,44 @@ static void prepare_disk_labels(void)
 	}
 }
 
+/* A list of choices as a condition: on with any choice but its first */
+static gboolean choice_is_on(GBinding *binding, const GValue *from, GValue *to, gpointer invert)
+{
+	(void)binding;
+	g_value_set_boolean(to, (g_value_get_int(from) > 0) != (invert != NULL));
+	return TRUE;
+}
+
+/* A field with a condition (require_toggle) is available while the check
+   box or the list of choices it names is on, or off for a negative one */
+static void bind_required(struct FormField *field)
+{
+	int condition = field->require_toggle;
+
+	if (!condition || condition < -(int)req.field_count || condition > (int)req.field_count)
+		return;
+	GtkWidget *toggle = req.fields[abs(condition) - 1].input;
+	// beside a check box its label goes grey with it
+	GtkWidget *target = field->beside ? field->beside : field->input;
+	if (GTK_IS_TOGGLE_BUTTON(toggle))
+	{
+		GBindingFlags flags = G_BINDING_SYNC_CREATE | (condition < 0 ? G_BINDING_INVERT_BOOLEAN : 0);
+		g_object_bind_property(toggle, "active", target, "sensitive", flags);
+		if (field->browse)
+			g_object_bind_property(toggle, "active", field->browse, "sensitive", flags);
+	}
+	else if (GTK_IS_COMBO_BOX(toggle))
+		g_object_bind_property_full(toggle,
+									"active",
+									target,
+									"sensitive",
+									G_BINDING_SYNC_CREATE,
+									choice_is_on,
+									NULL,
+									GINT_TO_POINTER(condition < 0),
+									NULL);
+}
+
 static GtkWidget *build_form(const char *title)
 {
 	GtkWidget *root = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
@@ -3752,21 +3811,7 @@ static GtkWidget *build_form(const char *title)
 	}
 	drop_empty_slots(GTK_STACK(stack));
 	for (unsigned int i = 0; i < req.field_count; ++i)
-	{
-		struct FormField *field = req.fields + i;
-		int condition = field->require_toggle;
-		if (!condition || condition < -(int)req.field_count || condition > (int)req.field_count)
-			continue;
-		GtkWidget *toggle = req.fields[abs(condition) - 1].input;
-		if (GTK_IS_TOGGLE_BUTTON(toggle))
-		{
-			GBindingFlags flags = G_BINDING_SYNC_CREATE | (condition < 0 ? G_BINDING_INVERT_BOOLEAN : 0);
-			// beside a check box its label goes grey with it
-			g_object_bind_property(toggle, "active", field->beside ? field->beside : field->input, "sensitive", flags);
-			if (field->browse)
-				g_object_bind_property(toggle, "active", field->browse, "sensitive", flags);
-		}
-	}
+		bind_required(req.fields + i);
 	link_pens();
 
 	GtkWidget *tools = NULL;

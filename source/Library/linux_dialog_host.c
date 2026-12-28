@@ -300,6 +300,59 @@ DialogHost *dialoghost_panel(const char *program, const struct DialogPanel *pane
 	return dialog;
 }
 
+DialogHost *dialoghost_lister(const char *program, const struct DialogLister *lister)
+{
+	char options[96];
+	Text req = {0};
+	DialogHost *dialog;
+
+	if (!dialoghost_usable(program))
+		return NULL;
+	common_request(&req, lister->title, lister->parent, 0);
+	snprintf(options,
+			 sizeof(options),
+			 "%d 0 %d %d %d %d 0 0",
+			 DIALOG_PANEL_LISTER,
+			 lister->left,
+			 lister->top,
+			 lister->width,
+			 lister->height);
+	text_item(&req, "panel", options);
+	text_add(&req, "show\n", 5);
+	dialog = start(program, &req);
+	free(req.data);
+	return dialog;
+}
+
+long dialoghost_lines(DialogHost *dialog, const char *text, unsigned long length, int wait_ms)
+{
+	unsigned long done = 0;
+
+	if (!dialog || dialog->fd < 0)
+		return -1;
+	while (done < length)
+	{
+		struct pollfd p = {dialog->fd, POLLOUT, 0};
+		ssize_t sent;
+		int ready = poll(&p, 1, wait_ms);
+
+		if (ready < 0 && errno == EINTR)
+			continue;
+		if (ready < 0)
+			return -1;
+		// The helper takes no more for now
+		if (ready == 0)
+			break;
+		sent = send(dialog->fd, text + done, length - done, MSG_NOSIGNAL | MSG_DONTWAIT);
+		if (sent < 0 && (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK))
+			continue;
+		if (sent <= 0)
+			return -1;
+		done += sent;
+	}
+	return (long)done;
+}
+
 int dialoghost_panel_items(DialogHost *dialog, const struct DialogPanelItem *items, int count, unsigned int revision)
 {
 	char encoded[CHOOSER_PATH_HEX];

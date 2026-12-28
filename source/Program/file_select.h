@@ -40,6 +40,7 @@ For more information on Directory Opus for Windows please see:
 // Prototypes
 short select_select_files(Lister *, UWORD, short, short);
 void select_rmb_scroll(Lister *, short, short);
+void select_entry_popup(Lister *, DirEntry *, short, short, long);
 int select_toggle_entry(Lister *, int, UWORD, BOOL);
 int select_off_entry(Lister *, DirEntry *);
 void deselect_entry(DirBuffer *, DirEntry *);

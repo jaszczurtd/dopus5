@@ -27,6 +27,7 @@ enum {
 	VALUE_TERMINAL,
 	VALUE_PRIORITY,
 	VALUE_PICTURE_LAYOUT,
+	VALUE_LINUX_LOOK,
 	VALUE_PICTURE_BORDER,
 	VALUE_PICTURE_REMAP,
 	VALUE_PALETTE_RGB,
@@ -175,9 +176,19 @@ static const UWORD picture_precision[] = {
 #define PICTURE_REMAP_BITS \
 	(ENVBF_PRECISION_NONE | ENVBF_PRECISION_GUI | ENVBF_PRECISION_ICON | ENVBF_PRECISION_IMAGE | ENVBF_PRECISION_EXACT)
 
+static const UWORD linux_looks[] = {MSG_LINUX_LOOK_AMIGA, MSG_LINUX_LOOK_MIXED, MSG_LINUX_LOOK_GTK};
+
 static const struct EnvField env_fields[] = {
 	CHECK(MSG_LINUX_FONTS_FRAMES, MSG_LINUX_DESKTOP_FONTS, env_flags, ENVF_LINUX_FONTS),
-	CHECK(MSG_LINUX_FONTS_FRAMES, MSG_LINUX_DESKTOP_FRAMES, env_flags, ENVF_LINUX_FRAMES),
+	{MSG_LINUX_FONTS_FRAMES,
+	 MSG_LINUX_LOOK,
+	 MEMBER(env_flags),
+	 DIALOG_FIELD_COMBO,
+	 0,
+	 2,
+	 VALUE_LINUX_LOOK,
+	 0,
+	 linux_looks},
 	{MSG_ENVIRONMENT_SUB_LISTER_DISPLAY,
 	 MSG_ENVIRONMENT_SCREENMODE_FONT,
 	 MEMBER(font_name[FONT_DIRS]),
@@ -768,6 +779,37 @@ static BOOL read_font(CFG_ENVR *config, int which, char *value)
 }
 
 // The numbers the environment stores as their value + 1, zero for the default
+/* An encoding whose choices are groups of bits of its field */
+struct ChoiceBits
+{
+	int encoding;
+	ULONG mask, bits[3];
+};
+
+static const struct ChoiceBits *value_choice_bits(int encoding)
+{
+	static const struct ChoiceBits choices[] = {
+		{VALUE_PICTURE_LAYOUT, ENVBF_CENTER_PIC | ENVBF_STRETCH_PIC, {0, ENVBF_CENTER_PIC, ENVBF_STRETCH_PIC}},
+		{VALUE_LINUX_LOOK,
+		 ENVF_LINUX_FRAMES | ENVF_LINUX_GTK,
+		 {0, ENVF_LINUX_FRAMES, ENVF_LINUX_FRAMES | ENVF_LINUX_GTK}},
+	};
+
+	for (unsigned int i = 0; i < sizeof(choices) / sizeof(choices[0]); ++i)
+		if (choices[i].encoding == encoding)
+			return &choices[i];
+	return NULL;
+}
+
+/* The choice (up to max) the bits of the field stand for, the first without one */
+static ULONG value_choice_number(const struct ChoiceBits *choice, ULONG stored, int max)
+{
+	for (int number = 1; number <= max; ++number)
+		if ((stored & choice->mask) == choice->bits[number])
+			return number;
+	return 0;
+}
+
 static BOOL value_plus_one(int encoding)
 {
 	return encoding == VALUE_ROW_SPACING || encoding == VALUE_ICON_SPACING || encoding == VALUE_HIDDEN_OPACITY ||
@@ -795,6 +837,7 @@ static BOOL read_field(CFG_ENVR *config, const struct EnvField *field, char *val
 	char *end;
 	long number;
 	ULONG encoded;
+	const struct ChoiceBits *choice;
 
 	if (field->encoding == VALUE_POPKEY)
 	{
@@ -841,11 +884,8 @@ static BOOL read_field(CFG_ENVR *config, const struct EnvField *field, char *val
 		encoded = number < 8 ? number + 248 : number - 4;
 	else if (field->encoding == VALUE_EDIT_BUTTONS)
 		encoded = (get_number(config, field) & ~field->bit) | (number * LISTEROPTF_EDIT_LEFT);
-	else if (field->encoding == VALUE_PICTURE_LAYOUT)
-	{
-		const ULONG layouts[] = {0, ENVBF_CENTER_PIC, ENVBF_STRETCH_PIC};
-		encoded = (get_number(config, field) & ~(ENVBF_CENTER_PIC | ENVBF_STRETCH_PIC)) | layouts[number];
-	}
+	else if ((choice = value_choice_bits(field->encoding)))
+		encoded = (get_number(config, field) & ~choice->mask) | choice->bits[number];
 	else if (field->encoding == VALUE_PICTURE_BORDER)
 	{
 		encoded = get_number(config, field) & ~ENVBF_USE_COLOUR;
@@ -1035,7 +1075,7 @@ static DialogHost *open_form(const char *program,
 		}
 		if (field->label == MSG_LINUX_DESKTOP_FONTS)
 			linux_fonts = i + 1;
-		else if (field->label == MSG_LINUX_DESKTOP_FRAMES)
+		else if (field->label == MSG_LINUX_LOOK)
 			frames = i + 1;
 		else if (field->label == MSG_ENVIRONMENT_SCREENMODE_FONT)
 			out->require_toggle = -linux_fonts;
@@ -1157,6 +1197,7 @@ static DialogHost *open_form(const char *program,
 		else
 		{
 			ULONG number = get_number(config, field);
+			const struct ChoiceBits *choice;
 			if (field->kind == DIALOG_FIELD_CHECK)
 				number = ((number & field->bit) != 0) != (field->encoding == VALUE_INVERTED);
 			else if (field->encoding == VALUE_EDIT_BUTTONS)
@@ -1173,8 +1214,8 @@ static DialogHost *open_form(const char *program,
 				number = 320;
 			else if (field->encoding == VALUE_LISTER_HEIGHT && number < 32)
 				number = 200;
-			else if (field->encoding == VALUE_PICTURE_LAYOUT)
-				number = (number & ENVBF_CENTER_PIC) ? 1 : (number & ENVBF_STRETCH_PIC) && field->max == 2 ? 2 : 0;
+			else if ((choice = value_choice_bits(field->encoding)))
+				number = value_choice_number(choice, number, field->max);
 			else if (field->encoding == VALUE_PICTURE_BORDER)
 				number = !(number & ENVBF_USE_COLOUR)								? 0
 						 : config->env_BackgroundBorderColour[picture_index(field)] ? 2

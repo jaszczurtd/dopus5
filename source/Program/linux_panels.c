@@ -48,15 +48,19 @@ static Cfg_Button *bank_item(Buttons *buttons, int at)
 	return NULL;
 }
 
-static unsigned int bank_pen_rgb(struct ColorMap *map, UBYTE pen, unsigned int fallback)
+unsigned int linux_pen_rgb(struct ColorMap *map, UWORD screen_pen, unsigned int fallback)
 {
 	ULONG rgb[3];
-	UWORD screen_pen = buttons_screen_pen(pen);
 
 	if (!map || screen_pen >= map->Count)
 		return fallback;
 	GetRGB32(map, screen_pen, 1, rgb);
 	return ((rgb[0] >> 24) << 16) | ((rgb[1] >> 24) << 8) | (rgb[2] >> 24);
+}
+
+static unsigned int bank_pen_rgb(struct ColorMap *map, UBYTE pen, unsigned int fallback)
+{
+	return linux_pen_rgb(map, buttons_screen_pen(pen), fallback);
 }
 
 static BOOL send_bank(Buttons *buttons, struct Screen *screen)
@@ -186,7 +190,7 @@ void linux_bank_restore(Buttons *buttons, BOOL visible)
 	}
 }
 
-static BOOL panel_dos_path(const char *host, char path[256])
+BOOL linux_panel_dos_path(const char *host, char path[256])
 {
 	return chooser_path_fits(host, DIALOG_PANEL_PATH_BYTES, FALSE) && linux_root_path(path, 256, host);
 }
@@ -196,7 +200,7 @@ static void bank_drop_add(Buttons *buttons, int field, const char *host)
 	char path[DIALOG_PANEL_PATH_BYTES];
 	int at = field / DIALOG_DROP_STRIDE;
 
-	if (field < 0 || !panel_dos_path(host, path))
+	if (field < 0 || !linux_panel_dos_path(host, path))
 		return;
 	if (!buttons->native_drop)
 	{
@@ -453,7 +457,7 @@ BOOL linux_group_poll(GroupData *group)
 			return !backdrop_show_group(group);
 		case DIALOGHOST_PATH: {
 			char path[256];
-			if (panel_dos_path(line, path))
+			if (linux_panel_dos_path(line, path))
 			{
 				lock_listlock(&group->info->objects, TRUE);
 				backdrop_group_add_object(group->name, group->info, path, -1, -1);

@@ -1439,7 +1439,7 @@ unsigned long LIBFUNC L_Config_Environment(REG(a0, Cfg_Environment *env),
 							   CONFIG_CHANGE_ICON_FONT_WINDOWS;
 
 		// Reopen desktop windows with the newly selected frames.
-		if ((data->config->env_flags ^ env->env->env_flags) & ENVF_LINUX_FRAMES)
+		if ((data->config->env_flags ^ env->env->env_flags) & (ENVF_LINUX_FRAMES | ENVF_LINUX_GTK))
 			change_flags[1] |= CONFIG_CHANGE_LINUX_FRAMES;
 
 		// Name rows, icons and spacing affect the layout of the Name column.
