@@ -25,6 +25,7 @@ int session_host_init(void);
    its time */
 #define SESSION_HOST_MOUNTS 256
 #define SESSION_HOST_TIMEOUT 257
+#define SESSION_HOST_CLIPBOARD 258
 
 /* Waits for a signal or a change of the mount table, at most timeout_ms
    milliseconds (-1 for no limit); returns the signal number,

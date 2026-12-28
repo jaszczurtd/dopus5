@@ -270,7 +270,43 @@ screen_menu_on_selection() {
     [[ -n ${2:-} ]] || return 0
     xd mousemove "$2" "$3"; sleep 0.3; xd mouseup 3
 }
-# paste_clipboard_item <popup|menu>: choose Paste from Clipboard from the
+# Is the rendered colour halfway between foreground and background?
+half_ink() {
+    local i d
+    [[ $1$2$3 =~ ^[0-9a-f]{18}$ ]] || return 1
+    for i in 0 2 4; do
+        d=$((2 * 16#${3:i:2} - 16#${1:i:2} - 16#${2:i:2}))
+        ((d >= -4 && d <= 4)) || return 1
+    done
+    [[ $1 != "$3" ]]
+}
+
+row_popup_shown_after() { [[ -n $(new_windows "$1") ]]; }
+# popup_item <row y> <item y>: hold the right button on a row of the left
+# lister, release it on the item in the mapped pop-up window. A lister
+# that reads its drawer again (after a change on the disk) opens no menu:
+# then once the screen is still, up to two more tries
+popup_item() {
+    local before try menu
+    for try in 1 2 3; do
+        before=$(windows_now)
+        xd mousemove "$LIST_X" "$1"; pause 0.3; xd mousedown 3
+        if wait_until "$(scaled 5)" row_popup_shown_after "$before"; then
+            menu=$(new_windows "$before" | head -n 1)
+            if [[ -n $menu ]] && wait_stable "$(scaled 5)" 1 xwd_sum -id "$menu" &&
+                xd mousemove --window "$menu" 48 "$2"; then
+                pause 0.6; xd mouseup 3
+                return 0
+            fi
+        fi
+        xd mouseup 3
+        echo "no pop-up menu on row $1 (try $try)"
+        wait_screen "$(scaled 10)" 1
+    done
+    return 1
+}
+
+# paste_clipboard_item <popup|menu>: choose Paste (from clipboard) from the
 # background menu of the left lister or the User Menu of the screen.
 paste_clipboard_item() (
     local kind=$1 before menu lister WINDOW X Y WIDTH HEIGHT bottom

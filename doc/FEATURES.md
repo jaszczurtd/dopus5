@@ -63,11 +63,10 @@ The port is a work in progress. The lists below describe its current state.
   tar.xz, zip, 7z or lha.
 - Files move by drag and drop between listers and Linux programs in both
   directions (XDND).
-- Files copied or cut in a Linux file manager land in the current lister
-  through **Paste from Clipboard**, at the bottom of the User Menu or in the
-  lister's background menu. An image on the clipboard, such as a
-  screenshot, becomes a PNG file there; with no lister open, both go to the
-  desktop folder.
+- **Cut**, **Copy > to paste** and **Paste (from clipboard)** work across
+  Intuition and GTK file lists and with Linux file managers. Cut entries
+  appear at half opacity. Paste also saves a clipboard image as PNG.
+  With no lister open, the User Menu pastes into the desktop folder.
 - Global hotkeys that use Control, Alt or Amiga (the Super key) work while
   another program has the focus.
 - `RAM Disk:` is a directory in `/dev/shm`. All AxRT programs of the user

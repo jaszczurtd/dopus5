@@ -38,32 +38,8 @@ big_bytes=$(find "$I/a2-big" -type f -printf "%s\n" | awk '{ s += $1 } END { pri
 
 goto_dir left "$I"
 wait_screen "$(scaled 20)" 1
-popup_shown_after() { [[ -n $(new_windows "$1") ]]; }
-# popup_item <row y> <item y>: hold the right button on a row of the left
-# lister, release it on the item in the mapped pop-up window. A lister
-# that reads its drawer again (after a change on the disk) opens no menu:
-# then once the screen is still, up to two more tries
-popup_item() {
-    local before try menu
-    for try in 1 2 3; do
-        before=$(windows_now)
-        xd mousemove "$LIST_X" "$1"; pause 0.3; xd mousedown 3
-        if wait_until "$(scaled 5)" popup_shown_after "$before"; then
-            menu=$(new_windows "$before" | head -n 1)
-            if [[ -n $menu ]] && wait_stable "$(scaled 5)" 1 xwd_sum -id "$menu" &&
-                xd mousemove --window "$menu" 48 "$2"; then
-                pause 0.6; xd mouseup 3
-                return 0
-            fi
-        fi
-        xd mouseup 3
-        echo "no pop-up menu on row $1 (try $try)"
-        wait_screen "$(scaled 10)" 1
-    done
-    return 1
-}
 # Item centres from the top of a drawer's pop-up menu.
-ITEM_INFO=42 ITEM_GETSIZES=172
+ITEM_INFO=42 ITEM_GETSIZES=188
 # listing: the entries of the left lister as PrintDir prints them
 listing() {
     : > "$TEST_WORK/lp.out"

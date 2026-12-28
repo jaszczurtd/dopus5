@@ -279,6 +279,8 @@ enum {
 	MENU_LINUX_TERMINAL,	 // Linux: the directory of a lister in the terminal
 	MENU_LINUX_VSCODE,		 // Linux: the same in Visual Studio Code
 	MAINCMD_TRASH_EMPTYING,	 // Linux: the bar over the Trash of the desktop (linux_trash.h)
+	MENU_LISTER_CUT,
+	MENU_LISTER_COPY_FILES,
 #endif
 
 	MENU_OPEN_WITH_BASE = 7900,

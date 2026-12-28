@@ -1789,7 +1789,7 @@ MSG_LISTER_COPY_PATH (13609//)
 Copy Path
 ;
 MSG_PASTE_CLIPBOARD (13610//)
-Paste from Clipboard
+Paste (from clipboard)
 ;
 MSG_LISTER_SET_COLOUR (13611//)
 Set Colour...
@@ -1898,4 +1898,10 @@ Open this folder in VSCode
 ;
 MSG_LINUX_OPEN_TERMINAL (13648//)
 Open this folder in Terminal
+;
+MSG_LISTER_CUT (13649//)
+Cut
+;
+MSG_LISTER_COPY_FILES (13650//)
+to paste
 ;

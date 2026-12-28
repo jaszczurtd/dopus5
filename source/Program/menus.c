@@ -37,6 +37,39 @@ static Cfg_Button *new_user_menu_button(Cfg_ButtonBank *bank, const char *label)
 	return button;
 }
 
+// Update only the old default label. Keep the shortcuts, the position
+// and any name the user chose in the editor.
+static void paste_label(Cfg_ButtonBank *bank, char **label)
+{
+	if (*label && !strcmp(*label, "Paste from Clipboard"))
+	{
+		const char *name = GetString(&locale, MSG_PASTE_CLIPBOARD);
+		char *copy = AllocMemH(bank->memory, strlen(name) + 1);
+		if (copy)
+		{
+			FreeMemH(*label);
+			*label = strcpy(copy, name);
+		}
+	}
+}
+
+static BOOL user_paste_button(Cfg_ButtonBank *bank, Cfg_Button *button)
+{
+	for (Cfg_ButtonFunction *func = (Cfg_ButtonFunction *)button->function_list.mlh_Head; func->node.ln_Succ;
+		 func = (Cfg_ButtonFunction *)func->node.ln_Succ)
+	{
+		for (Cfg_Instruction *ins = (Cfg_Instruction *)func->instructions.mlh_Head; ins->node.mln_Succ;
+			 ins = (Cfg_Instruction *)ins->node.mln_Succ)
+			if (ins->type == INST_COMMAND && ins->string && !stricmp(ins->string, DOPUS_PASTE_COMMAND))
+			{
+				paste_label(bank, &func->label);
+				paste_label(bank, &func->node.ln_Name);
+				return TRUE;
+			}
+	}
+	return FALSE;
+}
+
 // Loads the User Menu bank. On Linux a bank without the PasteClipboard
 // command gets it as the last entry of the User Menu, after a separator, as
 // an ordinary entry that User Menus shows and can remove. The bank keeps
@@ -50,8 +83,6 @@ Cfg_ButtonBank *display_open_user_menu(const char *path)
 
 	if (!bank && !(bank = NewButtonBank(1, 0)))
 		return NULL;
-	if (bank->window.flags & BTNWF_AXRT_PASTE_MENU)
-		return bank;
 
 	for (button = (Cfg_Button *)bank->buttons.lh_Head; button->node.ln_Succ;
 		 button = (Cfg_Button *)button->node.ln_Succ)
@@ -67,18 +98,15 @@ Cfg_ButtonBank *display_open_user_menu(const char *path)
 		if (user_section && (!after || after->node.ln_Succ == &button->node))
 			after = button;
 
-		for (Cfg_ButtonFunction *func = (Cfg_ButtonFunction *)button->function_list.mlh_Head; func->node.ln_Succ;
-			 func = (Cfg_ButtonFunction *)func->node.ln_Succ)
+		if (user_paste_button(bank, button))
 		{
-			for (Cfg_Instruction *ins = (Cfg_Instruction *)func->instructions.mlh_Head; ins->node.mln_Succ;
-				 ins = (Cfg_Instruction *)ins->node.mln_Succ)
-				if (ins->type == INST_COMMAND && ins->string && !stricmp(ins->string, DOPUS_PASTE_COMMAND))
-				{
-					bank->window.flags |= BTNWF_AXRT_PASTE_MENU;
-					return bank;
-				}
+			bank->window.flags |= BTNWF_AXRT_PASTE_MENU;
+			return bank;
 		}
 	}
+
+	if (bank->window.flags & BTNWF_AXRT_PASTE_MENU)
+		return bank;
 
 	Cfg_Button *title = NULL, *separator = NULL;
 	Cfg_Button *paste = new_user_menu_button(bank, GetString(&locale, MSG_PASTE_CLIPBOARD));

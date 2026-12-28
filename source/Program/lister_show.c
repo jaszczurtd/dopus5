@@ -28,6 +28,7 @@ For more information on Directory Opus for Windows please see:
 	#include "linux_mime.h"
 	#include "linux_file_colours.h"
 	#include "linux_trash_view.h"
+	#include "linux_xdnd.h"
 #endif
 
 #define PEXTRA 8
@@ -59,7 +60,7 @@ static void lister_draw_entry(Lister *lister,
 							  long index);
 static void setdispcol(DirEntry *entry, Lister *lister, long index);
 #ifdef DOPUS_AXRT
-static BOOL lister_entry_dimmed(const DirEntry *entry);
+static UBYTE lister_entry_opacity(DirBuffer *buffer, DirEntry *entry);
 static void lister_dim_text(Lister *lister, struct RastPort *rp);
 #endif
 static void builddisplayrow(DirEntry *, char *, size_t, Lister *, DirBuffer *, short, BOOL, short *, char *);
@@ -702,16 +703,14 @@ static void setdispcol(DirEntry *entry, Lister *lister, long index)
 	}
 
 #ifdef DOPUS_AXRT
-	// A file or folder not selected with a colour of its own (Set Colour)
-	// has its text in that colour, and a hidden one its text at the opacity
-	// of the environment over the background, in direct colours (the 256
-	// pens of a screen seldom have one free)
+	// Mix the text colour (including Set Colour) with the actual background
+	// of this row. The 256 pens of a screen seldom have one free.
 	long custom = file_colours_entry(lister->cur_buffer, entry);
-	BOOL dimmed = lister_entry_dimmed(entry);
+	lister->row_opacity = lister_entry_opacity(lister->cur_buffer, entry);
 
-	if ((lister->dim_row = (custom >= 0 || dimmed) && GUI->screen_pointer))
+	if ((lister->dim_row = (custom >= 0 || lister->row_opacity < 100) && GUI->screen_pointer))
 	{
-		ULONG fg[3], bg[3], opacity = dimmed ? environment_hidden_opacity() : 100;
+		ULONG fg[3], bg[3];
 		short a;
 
 		GetRGB32(GUI->screen_pointer->ViewPort.ColorMap, fpen, 1, fg);
@@ -721,7 +720,7 @@ static void setdispcol(DirEntry *entry, Lister *lister, long index)
 		lister->dim_text[0] = lister->dim_text[1] = 0xff000000;
 		for (a = 0; a < 3; a++)
 		{
-			lister->dim_text[0] |= hidden_mix(fg[a] >> 24, bg[a] >> 24, opacity) << (16 - a * 8);
+			lister->dim_text[0] |= hidden_mix(fg[a] >> 24, bg[a] >> 24, lister->row_opacity) << (16 - a * 8);
 			lister->dim_text[1] |= (bg[a] >> 24) << (16 - a * 8);
 		}
 	}
@@ -820,16 +819,19 @@ void getdispcol(DirEntry *entry, Lister *lister, long index, short *fpen, short 
 }
 
 #ifdef DOPUS_AXRT
-// Is an entry a hidden file or folder that is not selected (drawn at the
-// opacity of the environment)?
-static BOOL lister_entry_dimmed(const DirEntry *entry)
+// A cut entry stays dim even while selected.
+static UBYTE lister_entry_opacity(DirBuffer *buffer, DirEntry *entry)
 {
-	return (BOOL)(entry->de_Node.dn_Succ && ENTRYTYPE(entry->de_Node.dn_Type) != ENTRY_DEVICE &&
-				  (entry->de_Protection & FIBF_HIDDEN) && !(entry->de_Flags & ENTF_SELECTED));
+	if (!entry->de_Node.dn_Succ || entry->de_Node.dn_Type == ENTRY_DEVICE)
+		return 100;
+	if (linux_entry_cut(buffer, entry))
+		return 50;
+	if ((entry->de_Protection & FIBF_HIDDEN) && !(entry->de_Flags & ENTF_SELECTED))
+		return environment_hidden_opacity();
+	return 100;
 }
 
-// Draw the text of rp in the colours of a hidden entry when one is drawn
-// (after its pens are set: SetAPen() and the like end the direct colours)
+// SetAPen() and the like end the direct colours, so restore them afterwards.
 static void lister_dim_text(Lister *lister, struct RastPort *rp)
 {
 	if (lister->dim_row)
@@ -1795,21 +1797,20 @@ static struct RastPort *lister_row_bitmap(Lister *lister, short width, short mar
 }
 
 #ifdef DOPUS_AXRT
-// The icon of the Name column; dim: at the opacity of the environment,
-// through a copy with the alpha scaled, as WritePixelArrayAlpha() of AxRT
-// leaves out its global alpha
+// Scale alpha in a copy of the icon. WritePixelArrayAlpha() of AxRT
+// ignores its global alpha.
 static void lister_draw_name_icon(Lister *lister,
 								  struct RastPort *rp,
 								  const struct MimeIconPixels *icon,
 								  short x,
-								  short y,
-								  short row,
-								  BOOL dim)
+								  short y)
 {
+	short row = lister->row_height;
 	short height = icon->height < row ? icon->height : row;
 	ULONG *argb = icon->argb, count = icon->width * icon->height, a;
+	ULONG opacity = lister->row_opacity;
 
-	if (dim)
+	if (opacity < 100)
 	{
 		if (lister->dim_icon_size < count)
 		{
@@ -1820,7 +1821,6 @@ static void lister_draw_name_icon(Lister *lister,
 		{
 			// Pixels are A, R, G, B in memory order: the alpha is each first byte
 			UBYTE *alpha = (UBYTE *)lister->dim_icon;
-			ULONG opacity = environment_hidden_opacity();
 
 			CopyMem(icon->argb, lister->dim_icon, count * sizeof(ULONG));
 			for (a = 0; a < count; a++, alpha += sizeof(ULONG))
@@ -1950,8 +1950,7 @@ static BOOL builddisplaystring_prop(DirEntry *entry,
 #ifdef DOPUS_AXRT
 		name_offset = lister_drive_name_offset(lister, entry, &tab_origin);
 		if (name_offset)
-			lister_draw_name_icon(
-				lister, rp, lister_device_icon(lister, entry), PEXTRA, margin, lister->row_height, FALSE);
+			lister_draw_name_icon(lister, rp, lister_device_icon(lister, entry), PEXTRA, margin);
 #endif
 		Move(rp, PEXTRA + name_offset, margin + rp->TxBaseline + lister_row_text_top(lister));
 		TabbedTextOut(rp, src_ptr, strlen(src_ptr), LISTER_TABSIZE, PEXTRA + tab_origin);
@@ -2003,8 +2002,7 @@ static BOOL builddisplaystring_prop(DirEntry *entry,
 					icon = entry->de_Node.dn_Type >= ENTRY_DIRECTORY ? lister->folder_icon
 																	 : lister_file_icon(lister, entry);
 				if (icon)
-					lister_draw_name_icon(
-						lister, rp, icon, pos, margin, lister->row_height, lister_entry_dimmed(entry));
+					lister_draw_name_icon(lister, rp, icon, pos, margin);
 				text_x += padding;
 				field_width -= padding;
 			}

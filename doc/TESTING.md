@@ -170,7 +170,7 @@ and add the test that precedes the one you check.
 | `gone` | directory removal, redundant reads, unnecessary redraws of the status row and collapsed preview button, a growing file size without redrawing the other rows, menu access during continuous writes and the final file size |
 | `execute` | Execute Command, the Terminal button, the `Linux` command, NewShell |
 | `eliza` | the Eliza console |
-| `menus` | file menus after selection and slight pointer movement, clock, Dual Lister, Print and Format, the directory of a lister in the terminal and in VSCode from its background menu, after a separator below Paste from Clipboard |
+| `menus` | file menus after selection and slight pointer movement, clock, Dual Lister, Print and Format, the directory of a lister in the terminal and in VSCode from its background menu, after a separator |
 | `resize` | the size gadget and the size in the title |
 | `wrap` | long names broken into rows |
 | `longnames` | Linux names beyond 107 characters; UTF-8 names with the `pl` layout: AltGr+a in an in-place edit and in the path field, sorting without case, Copy Path to a clipboard without `STRING`. An X server that ignores the layout skips the AltGr steps |
@@ -192,13 +192,13 @@ and add the test that precedes the one you check.
 | `dialog-input` | keys and text in the GTK helper, values shown as text, the disk pie, the name of a disk through UDisks2 |
 | `windows` | listers among other X11 windows, which stay in front when a tooltip, a menu or another lister closes behind them (only with `--wm`) |
 | `frames` | the look Mixed: window frames of the desktop (only with `--wm`) |
-| `gtk` | GTK listers, row selection by click, sweep and frame, sorting, history after repeated visits, Parent and cancelled clicks on the left edge, Copy Path after the helper changes or the lister closes, keys, menus, requesters, file colours, wrapped names and editing, visible picture and folder previews, Trash buttons, drag between lists, return to a DOpus window for icons and without the helper, then the looks Mixed and Amiga |
+| `gtk` | GTK listers, row selection by click, sweep and frame, sorting, history after repeated visits, Parent and cancelled clicks on the left edge, Copy Path after the helper changes or the lister closes, file clipboard menus, cut icon opacity, keys, menus, requesters, file colours, wrapped names and editing, visible picture and folder previews, Trash buttons, drag between lists, return to a DOpus window for icons and without the helper, then the looks Mixed and Amiga |
 | `places` | the Device List editor, directories with `:` in their names, GTK bookmarks and updating Recent on entry |
 | `environment` | the GTK Environment editor, saving and reloading the preview setting, Terminal page, colours and fonts switch, the three looks of listers, Set... of Default Format, the codes of Status Text, Test of a sound |
 | `banks` | the GTK editors of banks and file types |
 | `ftp` | the FTP bank and its GTK windows |
 | `scripts` | the GTK Scripts editor |
-| `clipboard` | Paste from Clipboard with images and files (`tests/clipboard-peer.c`) |
+| `clipboard` | Cut, Copy, Paste (from clipboard), selection opacity, file URIs and images (`tests/clipboard-peer.c`) |
 | `dual` | a dual lister opened without listers, a Linux path typed into a panel and shown in both path fields, a directory made in its other panel going in by name, the Empty Trash button of the Trash view in a panel, and that view showing a file the other panel deletes |
 | `tray` | the icon in the tray of a panel that comes up later and again: its picture and menu, New Lister, Environment..., About..., Quit... with Cancel, a click on the icon with listers (behind another window with `--wm`) and with none (runs last) |
 

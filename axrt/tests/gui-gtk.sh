@@ -645,6 +645,78 @@ fi
 step "a file dragged to the side out of its list and to another goes to that directory, by the drag and drop action of DOpus" $r
 no_dialog || { xd windowfocus "$(dialog_window)"; xd key Escape; wait_until "$(scaled 5)" no_dialog; }
 
+# The first destination under Copy is the clipboard. The file menu has
+# four enabled items above Cut, then Copy, Paste (when available), Rename.
+clip=$G/clip
+mkdir -p "$clip/in/sub" "$clip/out"
+echo keep > "$clip/out/target.txt"
+echo copied > "$clip/in/a.txt"
+echo moved > "$clip/in/sub/data"
+clip_row_menu() {
+    local xy
+    focus_gtk_window "$1" && xy=$(row_xy "$1" "$2") && copy_menu "$xy"
+}
+clip_menu_height() { window_shell "$(menu_window)" | sed -n 's/^HEIGHT=//p'; }
+clip_uri() { [[ $(timeout 3 "$CLIPBOARD_PEER" read text/uri-list) == "file://$1"$'\r' ]]; }
+clip_cut() { (($(state_flags "$L" sub) & 64)); }
+clip_icon() {
+    local X Y WIDTH HEIGHT WINDOW x y
+    eval "$(window_shell "$L")" || return 1
+    read -r x y <<< "$(row_xy "$L" sub)" || return 1
+    xwd -silent -id "$L" > "$TEST_WORK/clip.xwd" || return 1
+    "$XWDLINES" "$TEST_WORK/clip.xwd" $((x - X - 51)) $((y - Y - 7)) 16 14 hist | awk 'NR == 1 {print $1}'
+    "$XWDLINES" "$TEST_WORK/clip.xwd" $((x - X - 59)) $((y - Y - 6)) 5 12 hist | awk 'NR == 1 {print $1}'
+}
+r=1
+if R=$(gtk_id right) && gtk_goto right "$clip/out" && gtk_goto left "$clip/in" &&
+    clip_row_menu "$L" a.txt; then
+    empty_height=$(clip_menu_height)
+    xd key Home Down Down Down Down Down Right
+    pause 0.5
+    xd key Home Return
+    if wait_until "$(scaled 8)" clip_uri "$clip/in/a.txt" && focus_gtk_window "$R" && click_name "$R" target.txt; then
+        xd key ctrl+v
+        wait_until "$(scaled 12)" cmp -s "$clip/in/a.txt" "$clip/out/a.txt" &&
+            clip_uri "$clip/in/a.txt" && r=0
+    fi
+fi
+no_menu_window || xd key Escape
+step "Copy > to paste and Ctrl+V copy a file and leave it available for another paste" $r
+
+r=1
+if clip_row_menu "$L" sub; then
+    xd key Escape
+    wait_until "$(scaled 5)" no_menu_window
+    pause 0.5
+    read -r solid bg <<< "$(clip_icon | xargs)"
+    if clip_row_menu "$L" sub; then
+        xd key Home Down Down Down Down Return
+        if wait_until "$(scaled 8)" clip_cut && clip_uri "$clip/in/sub"; then
+            pause 0.5
+            read -r faded _ <<< "$(clip_icon | xargs)"
+            half_ink "$solid" "$bg" "$faded" && r=0
+        fi
+    fi
+fi
+no_menu_window || xd key Escape
+step "Cut in the row menu draws the selected directory icon at half opacity" $r \
+    "(icon ${solid:-?}, ${faded:-?} over ${bg:-?})"
+r=1
+pasted_directory() { [[ ! -e $clip/in/sub && $(cat "$clip/out/sub/data" 2>/dev/null) == moved ]]; }
+if clip_row_menu "$R" target.txt; then
+    full_height=$(clip_menu_height)
+    xd key Home Down Down Down Down Down Down Return
+    if wait_until "$(scaled 12)" pasted_directory && wait_until "$(scaled 8)" line_is "$R" busy 0 &&
+        clip_row_menu "$L" a.txt; then
+        after_height=$(clip_menu_height)
+        [[ -n $empty_height && $empty_height == "$after_height" ]] && ((full_height > empty_height)) && r=0
+    fi
+fi
+no_menu_window || xd key Escape
+release_focus
+step "Paste follows Copy in a file menu, moves the directory and disappears again" $r \
+    "(menu heights ${empty_height:-?} ${full_height:-?} ${after_height:-?})"
+
 # View by icon is a window of DOpus in the frame of the desktop; Name comes
 # back as a list
 r=1

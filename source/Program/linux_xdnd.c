@@ -163,9 +163,81 @@ char *linux_paste_destination(Lister *lister)
 
 	DirBuffer *buffer = lister->cur_buffer;
 	if (lister->flags & (LISTERF_BUSY | LISTERF_LOCK) || !(buffer->flags & DWF_VALID) ||
-		buffer->more_flags & (DWF_DEVICE_LIST | DWF_CACHE_LIST) || buffer->buf_CustomHandler[0] || !buffer->buf_Path[0])
+		buffer->more_flags & (DWF_DEVICE_LIST | DWF_CACHE_LIST | DWF_TRASH) || buffer->buf_CustomHandler[0] ||
+		!buffer->buf_Path[0])
 		return NULL;
 	return buffer->buf_Path;
+}
+
+// File operations in a lister use the directory and the original leaf
+// names. The file itself stays in place until Paste starts a move.
+BOOL linux_entry_cut(DirBuffer *buffer, DirEntry *entry)
+{
+	return buffer->buf_HostDir && entry->de_Node.dn_Succ && xdndhost_cut(buffer->buf_HostDir, entry->de_Node.dn_Name);
+}
+
+BOOL linux_clip_source(Lister *lister)
+{
+	return lister && !(lister->flags & LISTERF_VIEW_ICONS) && linux_paste_destination(lister) &&
+		   lister->cur_buffer->buf_HostDir;
+}
+
+BOOL linux_can_paste(Lister *lister)
+{
+	return lister && linux_paste_destination(lister) && xdndhost_can_paste();
+}
+
+static void refresh_cut_entries(void)
+{
+	IPC_ListCommand(&GUI->lister_list, LISTER_REFRESH_WINDOW, REFRESHF_FULL, 0, 0);
+}
+
+static BOOL offer_entries(DirBuffer *buffer, DirEntry *clicked, BOOL cut)
+{
+	if (clicked && !(clicked->de_Flags & ENTF_SELECTED))
+	{
+		const char *name = clicked->de_Node.dn_Name;
+		return xdndhost_offer(buffer->buf_HostDir, &name, 1, cut);
+	}
+
+	long count = buffer->buf_SelectedDirs[0] + buffer->buf_SelectedFiles[0];
+	if (count < 1)
+		return FALSE;
+	const char **names = AllocVec(count * sizeof(*names), 0);
+	if (!names)
+		return FALSE;
+	long n = 0;
+	for (DirEntry *entry = get_entry(&buffer->entry_list, 1, ENTRY_ANYTHING); entry && n < count;
+		 entry = get_entry((struct MinList *)entry, 1, ENTRY_ANYTHING))
+		names[n++] = entry->de_Node.dn_Name;
+	BOOL ok = n == count && xdndhost_offer(buffer->buf_HostDir, names, n, cut);
+	FreeVec(names);
+	return ok;
+}
+
+void linux_clip_entries(Lister *lister, DirEntry *clicked, BOOL cut)
+{
+	if (!linux_clip_source(lister))
+		return;
+	DirBuffer *buffer = lister->cur_buffer;
+	buffer_lock(buffer, FALSE);
+	BOOL ok = offer_entries(buffer, clicked, cut);
+	buffer_unlock(buffer);
+	if (ok)
+		refresh_cut_entries();
+	else
+		DisplayBeep(GUI->screen_pointer);
+}
+
+BOOL linux_clipboard_key(Lister *lister, char key)
+{
+	if (key == 'v')
+		linux_paste_clipboard(lister);
+	else if ((key == 'c' || key == 'x') && linux_clip_source(lister))
+		linux_clip_entries(lister, NULL, key == 'x');
+	else
+		return FALSE;
+	return TRUE;
 }
 
 static void clipboard_add_file(const char *path, int directory, int link, void *data)
@@ -218,6 +290,25 @@ static BOOL paste_clipboard_image(const char *dest)
 	return saved;
 }
 
+static BOOL paste_files(Lister *lister, ClipboardPaste *paste, char *dest, int move, unsigned long owner)
+{
+	BOOL launched = function_launch(FUNCTION_RUN_FUNCTION_EXTERNAL,
+									move ? def_function_move : def_function_copy,
+									0,
+									lister ? 0 : FUNCF_RESCAN_DESKTOP,
+									NULL,
+									lister,
+									paste->first_dir,
+									dest,
+									paste->args,
+									NULL,
+									NULL);
+	paste->args = NULL;
+	if (launched && move && xdndhost_consume(owner))
+		refresh_cut_entries();
+	return launched;
+}
+
 void linux_paste_clipboard(Lister *lister)
 {
 	ClipboardPaste paste = {0};
@@ -229,22 +320,12 @@ void linux_paste_clipboard(Lister *lister)
 	{
 		paste.first_dir = paste.name + FUNC_PATH_LEN;
 		paste.args->aa_Flags = AAF_FIXED_PATHS;
-		int move = xdndhost_clipboard_files(clipboard_add_file, &paste);
+		unsigned long owner = 0;
+		int move = xdndhost_clipboard_files(clipboard_add_file, &paste, &owner);
 
 		if (paste.args->aa_Count && !paste.failed)
 		{
-			launched = function_launch(FUNCTION_RUN_FUNCTION_EXTERNAL,
-									   move ? def_function_move : def_function_copy,
-									   0,
-									   lister ? 0 : FUNCF_RESCAN_DESKTOP,
-									   NULL,
-									   lister,
-									   paste.first_dir,
-									   dest,
-									   paste.args,
-									   NULL,
-									   NULL);
-			paste.args = NULL;
+			launched = paste_files(lister, &paste, dest, move, owner);
 		}
 		else if (move < 0 && (launched = paste_clipboard_image(dest)) && !lister &&
 				 environment->env->env_flags & ENVF_DESKTOP_FOLDER)

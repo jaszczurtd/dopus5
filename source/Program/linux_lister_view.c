@@ -7,6 +7,7 @@
 #include "linux_file_colours.h"
 #include "linux_trash_view.h"
 #include "linux_lister_view.h"
+#include "linux_xdnd.h"
 #include "../Library/linux_dialog.h"
 #include "../Library/linux_dialog_host.h"
 #include "../Library/linux_filechooser_protocol.h"
@@ -389,14 +390,17 @@ static ULONG entry_flags(DirBuffer *buffer, DirEntry *entry)
 		flags |= DIALOG_ROW_SELECTED;
 	if (entry_dim(entry))
 		flags |= DIALOG_ROW_DIM;
+	if (linux_entry_cut(buffer, entry))
+		flags |= DIALOG_ROW_CUT;
 	return flags;
 }
 
 // What a row shows of its entry, but for its selection. Texts kept in tags
-// count by their address: a new comment or file type is a new tag
-static ULONG view_row_hash(DirBuffer *buffer, DirEntry *entry)
+// count by their address: a new comment or file type is a new tag. Hash
+// the flags we send, even if another lister changes the clipboard meanwhile.
+static ULONG view_row_hash(DirEntry *entry, ULONG flags)
 {
-	ULONG flags = entry_flags(buffer, entry) & ~DIALOG_ROW_SELECTED;
+	flags &= ~DIALOG_ROW_SELECTED;
 	ULONG hash = HASH_VALUE(HASH_START, flags);
 
 	hash = HASH_VALUE(hash, entry->de_Size);
@@ -438,7 +442,7 @@ static void view_scan(DirBuffer *buffer, const ListerView *view, struct ViewScan
 		shape = hash_text(shape, entry->de_Node.dn_Name);
 		if (entry->de_Flags & ENTF_SELECTED)
 			chosen = HASH_VALUE(chosen, index);
-		if (index < view->row_count && view->row_hashes[index] != view_row_hash(buffer, entry))
+		if (index < view->row_count && view->row_hashes[index] != view_row_hash(entry, entry_flags(buffer, entry)))
 			++changed;
 	}
 	scan->shape = shape;
@@ -494,7 +498,7 @@ static void view_entry_colour(Lister *lister, DirBuffer *buffer, DirEntry *entry
 
 // A row: one more of the rows that go out anew (index < 0), or the row of
 // that number, which shows something else now
-static void view_send_row(Lister *lister, DirBuffer *buffer, DirEntry *entry, ListerView *view, long index)
+static void view_send_row(Lister *lister, DirBuffer *buffer, DirEntry *entry, ListerView *view, long index, ULONG flags)
 {
 	char size_buf[20], version_buf[40], *custom = (char *)GetTagData(DE_DisplayString, 0, entry->de_Tags);
 
@@ -506,7 +510,7 @@ static void view_send_row(Lister *lister, DirBuffer *buffer, DirEntry *entry, Li
 		view_number(view, view->revision, "\t");
 		view_number(view, index, "\t");
 	}
-	view_number(view, entry_flags(buffer, entry), "\t");
+	view_number(view, flags, "\t");
 	view_entry_colour(lister, buffer, entry, view);
 	if (custom)
 	{
@@ -596,12 +600,13 @@ static void view_send_changes(Lister *lister, DirBuffer *buffer, ListerView *vie
 	for (DirEntry *entry = (DirEntry *)buffer->entry_list.mlh_Head; entry->de_Node.dn_Succ && index < view->row_count;
 		 entry = (DirEntry *)entry->de_Node.dn_Succ, ++index)
 	{
-		ULONG hash = view_row_hash(buffer, entry);
+		ULONG flags = entry_flags(buffer, entry);
+		ULONG hash = view_row_hash(entry, flags);
 
 		if (hash == view->row_hashes[index])
 			continue;
 		view->row_hashes[index] = hash;
-		view_send_row(lister, buffer, entry, view, index);
+		view_send_row(lister, buffer, entry, view, index, flags);
 	}
 }
 
@@ -625,8 +630,10 @@ static void view_send_rows(Lister *lister, DirBuffer *buffer, ListerView *view)
 	for (DirEntry *entry = (DirEntry *)buffer->entry_list.mlh_Head; entry->de_Node.dn_Succ;
 		 entry = (DirEntry *)entry->de_Node.dn_Succ, ++index)
 	{
-		view->row_hashes[index] = view_row_hash(buffer, entry);
-		view_send_row(lister, buffer, entry, view, -1);
+		ULONG flags = entry_flags(buffer, entry);
+
+		view->row_hashes[index] = view_row_hash(entry, flags);
+		view_send_row(lister, buffer, entry, view, -1, flags);
 	}
 	view->row_count = index;
 	view->rows_rest = VIEW_ROWS_REST(index);

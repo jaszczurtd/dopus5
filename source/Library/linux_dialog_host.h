@@ -175,6 +175,7 @@ enum {
 	DIALOG_ROW_PLAIN = 8,	/* no icon: a heading among the rows */
 	DIALOG_ROW_DEVICE = 16, /* a disk of the device list */
 	DIALOG_ROW_ASSIGN = 32, /* an assign of the device list */
+	DIALOG_ROW_CUT = 64,	/* the file is on the clipboard for a move */
 };
 
 /* The flags of the rows of a lister as a whole */

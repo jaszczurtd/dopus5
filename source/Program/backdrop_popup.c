@@ -1207,6 +1207,15 @@ static void popup_copyto_target(PopUpHandle *menu, const char *to_str, const cha
 		item->data = path;
 }
 
+static void popup_copy_clipboard(PopUpHandle *menu)
+{
+	if (linux_clip_source((Lister *)menu->ph_Menu.userdata))
+	{
+		PopUpNewItem(menu, MSG_LISTER_COPY_FILES, MENU_LISTER_COPY_FILES, POPUPF_LOCALE);
+		PopUpSeparator(menu);
+	}
+}
+
 static void popup_copyto_places(PopUpHandle *menu)
 {
 	char names[COPYTO_PLACES][PLACES_NAME_LEN];
@@ -1238,6 +1247,10 @@ void popup_build_copyto(PopUpHandle *menu, PopUpItem *item)
 
 	// Get list pointer
 	menu->ph_List = list;
+
+#ifdef DOPUS_AXRT
+	popup_copy_clipboard(menu);
+#endif
 
 	// Try and lock CopyTo directory
 	if ((lock = Lock("DOpus5:System/CopyTo", ACCESS_READ)))
@@ -1483,10 +1496,23 @@ BOOL popup_lister_view_menu(Lister *lister, PopUpHandle *menu)
 }
 
 #ifdef DOPUS_AXRT
+static Lister *popup_cut(Lister *lister, PopUpHandle *menu, const char *filename, ULONG flags)
+{
+	if (!filename || (flags & BPF_DISK) || !linux_clip_source(lister))
+		return NULL;
+	PopUpNewItem(menu, MSG_LISTER_CUT, MENU_LISTER_CUT, 0);
+	return lister;
+}
+
+static void popup_paste(Lister *lister, PopUpHandle *menu)
+{
+	if (linux_can_paste(lister))
+		PopUpNewItem(menu, MSG_PASTE_CLIPBOARD, MENU_PASTE_CLIPBOARD, 0);
+}
+
 static void popup_linux_items(Lister *lister, PopUpHandle *menu)
 {
-	PopUpNewItem(
-		menu, MSG_PASTE_CLIPBOARD, MENU_PASTE_CLIPBOARD, linux_paste_destination(lister) ? 0 : POPUPF_DISABLED);
+	popup_paste(lister, menu);
 	// The programs that open the directory, apart from the clipboard
 	if (!linux_terminal_available(lister))
 		return;
@@ -1858,6 +1884,10 @@ MatchHandle *popup_build_icon_menu(BackdropInfo *info,
 				}
 			}
 
+#ifdef DOPUS_AXRT
+			Lister *files = popup_cut(info->lister, menu, filename, flags);
+#endif
+
 			// Copy
 			if ((item = PopUpNewItem(menu,
 									 (flags & BPF_DISK) ? MSG_ICON_COPY2 : MSG_ICON_COPY,
@@ -1881,6 +1911,10 @@ MatchHandle *popup_build_icon_menu(BackdropInfo *info,
 						item->flags |= POPUPF_DISABLED;
 				}
 			}
+
+#ifdef DOPUS_AXRT
+			popup_paste(files, menu);
+#endif
 
 			// Rename
 			PopUpNewItem(menu, MSG_ICON_RENAME, MENU_ICON_RENAME, bad | nodev);

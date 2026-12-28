@@ -627,6 +627,8 @@ For more information on Directory Opus for Windows please see:
 	#define MSG_LINUX_PREVIEW_PARTIAL 13646
 	#define MSG_LINUX_OPEN_VSCODE 13647
 	#define MSG_LINUX_OPEN_TERMINAL 13648
+	#define MSG_LISTER_CUT 13649
+	#define MSG_LISTER_COPY_FILES 13650
 
 #endif /* CATCOMP_NUMBERS */
 
@@ -1182,7 +1184,7 @@ For more information on Directory Opus for Windows please see:
 	#define MSG_KEYFINDER_TYPE_HOTKEYS_STR "Match found in Hotkeys."
 	#define MSG_KEYFINDER_TYPE_SCRIPTS_STR "Match found in Scripts."
 	#define MSG_LISTER_COPY_PATH_STR "Copy Path"
-	#define MSG_PASTE_CLIPBOARD_STR "Paste from Clipboard"
+	#define MSG_PASTE_CLIPBOARD_STR "Paste (from clipboard)"
 	#define MSG_LISTER_SET_COLOUR_STR "Set Colour..."
 	#define MSG_LISTER_CLEAR_COLOUR_STR "Clear Colour"
 	#define MSG_FILE_COLOUR_TITLE_STR "File Colour"
@@ -1221,6 +1223,8 @@ For more information on Directory Opus for Windows please see:
 	#define MSG_LINUX_PREVIEW_PARTIAL_STR "Partial"
 	#define MSG_LINUX_OPEN_VSCODE_STR "Open this folder in VSCode"
 	#define MSG_LINUX_OPEN_TERMINAL_STR "Open this folder in Terminal"
+	#define MSG_LISTER_CUT_STR "Cut"
+	#define MSG_LISTER_COPY_FILES_STR "to paste"
 
 #endif /* CATCOMP_STRINGS */
 
@@ -1810,6 +1814,8 @@ static const struct CatCompArrayType CatCompArray[] = {
 	{MSG_LINUX_PREVIEW_PARTIAL, (STRPTR)MSG_LINUX_PREVIEW_PARTIAL_STR},
 	{MSG_LINUX_OPEN_VSCODE, (STRPTR)MSG_LINUX_OPEN_VSCODE_STR},
 	{MSG_LINUX_OPEN_TERMINAL, (STRPTR)MSG_LINUX_OPEN_TERMINAL_STR},
+	{MSG_LISTER_CUT, (STRPTR)MSG_LISTER_CUT_STR},
+	{MSG_LISTER_COPY_FILES, (STRPTR)MSG_LISTER_COPY_FILES_STR},
 };
 
 #endif /* CATCOMP_ARRAY */
@@ -2894,7 +2900,7 @@ static const char CatCompBlock[] = {"\x00\x00\x00\x00\x00\x0C" MSG_ABORTED_STR
 									"\x00"
 									"\x00\x00\x35\x29\x00\x0A" MSG_LISTER_COPY_PATH_STR
 									"\x00"
-									"\x00\x00\x35\x2A\x00\x16" MSG_PASTE_CLIPBOARD_STR
+									"\x00\x00\x35\x2A\x00\x18" MSG_PASTE_CLIPBOARD_STR
 									"\x00\x00"
 									"\x00\x00\x35\x2B\x00\x0E" MSG_LISTER_SET_COLOUR_STR
 									"\x00"
@@ -2966,7 +2972,11 @@ static const char CatCompBlock[] = {"\x00\x00\x00\x00\x00\x0C" MSG_ABORTED_STR
 									"\x00"
 									"\x00\x00\x35\x4F\x00\x1C" MSG_LINUX_OPEN_VSCODE_STR
 									"\x00\x00"
-									"\x00\x00\x35\x50\x00\x1E" MSG_LINUX_OPEN_TERMINAL_STR "\x00\x00"};
+									"\x00\x00\x35\x50\x00\x1E" MSG_LINUX_OPEN_TERMINAL_STR
+									"\x00\x00"
+									"\x00\x00\x35\x51\x00\x04" MSG_LISTER_CUT_STR
+									"\x00"
+									"\x00\x00\x35\x52\x00\x0A" MSG_LISTER_COPY_FILES_STR "\x00\x00"};
 
 #endif /* CATCOMP_BLOCK */
 

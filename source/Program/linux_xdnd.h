@@ -25,6 +25,11 @@ BOOL linux_drop_icons(BackdropInfo *info, short x, short y);
 /* NULL lister selects the Linux Opus desktop folder. */
 char *linux_paste_destination(Lister *lister);
 void linux_paste_clipboard(Lister *lister);
+BOOL linux_clip_source(Lister *lister);
+BOOL linux_entry_cut(DirBuffer *buffer, DirEntry *entry);
+void linux_clip_entries(Lister *lister, DirEntry *clicked, BOOL cut);
+BOOL linux_clipboard_key(Lister *lister, char key);
+BOOL linux_can_paste(Lister *lister);
 #endif
 
 #endif

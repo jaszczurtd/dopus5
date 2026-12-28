@@ -1300,10 +1300,42 @@ static void select_entry_copy(Lister *lister, DirEntry *entry, UWORD id)
 					  (id == MENU_ICON_COPY_DESKTOP) ? FUNCF_RESCAN_DESKTOP : 0);
 }
 
+#ifdef DOPUS_AXRT
+// Clipboard and colour commands apply to the selection when it
+// includes the clicked entry.
+static BOOL select_linux_menu(Lister *lister, DirEntry *entry, UWORD id)
+{
+	switch (id)
+	{
+	case MENU_LISTER_CUT:
+	case MENU_LISTER_COPY_FILES:
+		linux_clip_entries(lister, entry, id == MENU_LISTER_CUT);
+		break;
+
+	case MENU_PASTE_CLIPBOARD:
+		linux_paste_clipboard(lister);
+		break;
+
+	// Colour of the entry, or of the selected entries
+	case MENU_FILE_SET_COLOUR:
+	case MENU_FILE_CLEAR_COLOUR:
+		file_colours_menu_run(lister, entry, id == MENU_FILE_CLEAR_COLOUR);
+		break;
+	default:
+		return FALSE;
+	}
+	return TRUE;
+}
+#endif
+
 // What a choice of the pop-up menu of an entry does
 // Called from the LISTER PROCESS
 static void select_entry_menu(Lister *lister, DirEntry *entry, UWORD id)
 {
+#ifdef DOPUS_AXRT
+	if (select_linux_menu(lister, entry, id))
+		return;
+#endif
 	Cfg_Function *function = select_menu_function(id);
 
 	// A choice that runs one function on the entry
@@ -1343,14 +1375,6 @@ static void select_entry_menu(Lister *lister, DirEntry *entry, UWORD id)
 		}
 	}
 	break;
-
-#ifdef DOPUS_AXRT
-	// Colour of the entry, or of the selected entries
-	case MENU_FILE_SET_COLOUR:
-	case MENU_FILE_CLEAR_COLOUR:
-		file_colours_menu_run(lister, entry, id == MENU_FILE_CLEAR_COLOUR);
-		break;
-#endif
 
 	// Copy
 	case MENU_ICON_COPY_TO:

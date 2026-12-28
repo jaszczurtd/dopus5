@@ -32,6 +32,9 @@ modify it under the terms of the AROS Public License version 1.1.
 #include <string.h>
 #include <unistd.h>
 #include "linux_session_host.h"
+#include "linux_xdnd_host.h"
+
+static int clipboard_fd = -1;
 
 static int fds[2] = {-1, -1};
 static int mounts_fd = -1;
@@ -107,7 +110,15 @@ int session_host_init(void)
 	for (i = 0; i < sizeof(sigs) / sizeof(sigs[0]); i++)
 		sigaction(sigs[i], &sa, 0);
 	mounts_fd = open("/proc/self/mounts", O_RDONLY | O_CLOEXEC);
+	clipboard_fd = xdndhost_clipboard_init();
 	return 0;
+}
+
+static int clipboard_changed(short events)
+{
+	if (events & (POLLERR | POLLHUP | POLLNVAL))
+		clipboard_fd = -1;
+	return xdndhost_clipboard_poll();
 }
 
 int session_host_wait(int timeout_ms)
@@ -116,8 +127,8 @@ int session_host_wait(int timeout_ms)
 
 	for (;;)
 	{
-		struct pollfd p[2] = {{fds[0], POLLIN, 0}, {mounts_fd, POLLPRI, 0}};
-		int ready = poll(p, (mounts_fd >= 0) ? 2 : 1, timeout_ms);
+		struct pollfd p[] = {{fds[0], POLLIN, 0}, {mounts_fd, POLLPRI, 0}, {clipboard_fd, POLLIN, 0}};
+		int ready = poll(p, 3, timeout_ms);
 
 		if (ready < 0)
 		{
@@ -136,6 +147,8 @@ int session_host_wait(int timeout_ms)
 				continue;
 			return 0;
 		}
+		if (p[2].revents && clipboard_changed(p[2].revents))
+			return SESSION_HOST_CLIPBOARD;
 		// the kernel re-arms the event once poll() has reported it
 		if (mounts_fd >= 0 && p[1].revents & (POLLPRI | POLLERR))
 			return SESSION_HOST_MOUNTS;

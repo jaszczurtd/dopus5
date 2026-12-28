@@ -28,6 +28,7 @@ For more information on Directory Opus for Windows please see:
 #include "dopus.h"
 #ifdef DOPUS_AXRT
 	#include "linux_lister_nav.h"
+	#include "linux_xdnd.h"
 #endif
 #ifdef DOPUS_AXRT
 	#include "linux_path_text_host.h"
@@ -378,6 +379,19 @@ void lister_command_popup(Lister *lister, UWORD code, UWORD qualifier)
 	FreeSemaphore(&GUI->lister_menu_lock);
 }
 
+#ifdef DOPUS_AXRT
+// The default bank binds Ctrl+C to an immediate copy to the other
+// lister. A file list uses the clipboard instead. Editors have first say.
+static char lister_control_key(struct IntuiMessage *msg)
+{
+	char plain = 0;
+	if (QualValid(msg->Qualifier) != IEQUALIFIER_CONTROL || (msg->Code & IECODE_UP_PREFIX) ||
+		(msg->Qualifier & IEQUALIFIER_REPEAT) || !ConvertRawKey(msg->Code, 0, &plain))
+		return 0;
+	return tolower((unsigned char)plain);
+}
+#endif
+
 void lister_process_msg(Lister *lister, struct IntuiMessage *msg)
 {
 	struct Gadget *gadget;
@@ -578,6 +592,12 @@ void lister_process_msg(Lister *lister, struct IntuiMessage *msg)
 			char key = 0;
 			int scroll_line = 1;
 
+#ifdef DOPUS_AXRT
+			char control = lister_control_key(msg);
+			if (linux_clipboard_key(lister, control))
+				break;
+#endif
+
 			// Can we match a function key?
 			if ((function = match_function_key(msg->Code, msg->Qualifier, 0, lister, WINDOW_LISTER, 0)))
 			{
@@ -593,19 +613,11 @@ void lister_process_msg(Lister *lister, struct IntuiMessage *msg)
 			ConvertRawKey(msg->Code, msg->Qualifier, &key);
 
 #ifdef DOPUS_AXRT
-			// Ctrl+H shows or hides hidden files and folders, as in the file
-			// managers of Linux, when no key of the user has it (Set HIDDEN);
-			// once a press: not on its release, nor on a repeat
-			if (QualValid(msg->Qualifier) == IEQUALIFIER_CONTROL && !(msg->Code & IECODE_UP_PREFIX) &&
-				!(msg->Qualifier & IEQUALIFIER_REPEAT))
+			// Ctrl+H toggles hidden entries when the user has not bound it.
+			if (control == 'h')
 			{
-				char plain = 0;
-
-				if (ConvertRawKey(msg->Code, 0, &plain) && (plain == 'h' || plain == 'H'))
-				{
-					environment_set_show_hidden(-1);
-					break;
-				}
+				environment_set_show_hidden(-1);
+				break;
 			}
 
 			// Alt+Left and Alt+Right: Back and Forward

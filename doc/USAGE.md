@@ -641,13 +641,18 @@ wakes her again and `quit` closes the console.
 - **Drag and drop** works between listers and other X11 programs in both
   directions. Hold **Shift** while dragging out to ask the target for a
   move. Incoming files follow the lister's drag-and-drop filetype settings.
-- **Paste from Clipboard**, at the bottom of the User Menu and in the
-  lister's background menu, copies or moves files copied or cut in a Linux
-  file manager into the current lister. An image on the clipboard, such as
-  a screenshot, becomes `Clipboard.png`, then `Clipboard-2.png` and so on,
-  never over an existing file. With no lister open, the User Menu pastes
-  into the desktop directory. The entry is an ordinary User Menu entry after a
-  separator, so **Settings > User Menus** can remove it.
+- In a file list, choose **Copy > to paste** (**Ctrl+C**) or **Cut**
+  (**Ctrl+X**). If the clicked entry belongs to the selection, the command
+  takes all selected files and folders. Cut leaves them in place at half
+  opacity until you paste or replace the clipboard. The other destinations
+  under **Copy** still copy immediately.
+- **Paste (from clipboard)** (**Ctrl+V**) copies or moves the files into
+  the directory shown in the lister. A copy can be pasted again. The row
+  and background menus offer Paste when the clipboard holds files or an
+  image, including files copied or cut in another Linux file manager.
+  An image becomes `Clipboard.png`, then `Clipboard-2.png` and so on.
+- The same command in the User Menu pastes into the desktop directory
+  when no lister is open. **Settings > User Menus** can remove that entry.
 - **Open this folder in Terminal** and **Open this folder in VSCode**, in the
   same background menu after a separator, start the desktop's terminal in
   the directory of that lister and run `code .` there. The second item

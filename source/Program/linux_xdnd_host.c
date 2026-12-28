@@ -24,6 +24,9 @@ modify it under the terms of the AROS Public License version 1.1.
 #include <X11/Xatom.h>
 #include <X11/Xlib.h>
 #include <dlfcn.h>
+#include <dos/hostnames.h>
+#include <xcb/xcb.h>
+#include <stdio.h>
 #include <poll.h>
 #include <pthread.h>
 #include <stdlib.h>
@@ -401,6 +404,326 @@ int xdndhost_drop(int px, int py, const char *const *paths, int count)
 	return result;
 }
 
+/****************************** The file clipboard ******************************/
+
+static const char *const types[] = {"x-special/gnome-copied-files", "x-special/mate-copied-files", "text/uri-list"};
+enum { GNOME_FILES, MATE_FILES, URI_LIST, TARGETS, TARGET_COUNT };
+
+// A different window for every Copy or Cut. An old SelectionClear or a
+// Paste already running must never discard a newer selection.
+struct FileOffer
+{
+	xcb_window_t window;
+	char *uris, *files, *dir;
+	char **names;
+	int count;
+};
+
+static pthread_mutex_t clipboard_lock = PTHREAD_MUTEX_INITIALIZER;
+static xcb_connection_t *connection;
+static xcb_window_t root;
+static xcb_atom_t selection_atom, targets[TARGET_COUNT];
+static struct FileOffer offer;
+static int cutting;
+
+static xcb_atom_t clipboard_atom(const char *name)
+{
+	xcb_intern_atom_reply_t *reply =
+		xcb_intern_atom_reply(connection, xcb_intern_atom(connection, 0, strlen(name), name), NULL);
+	xcb_atom_t atom = reply ? reply->atom : XCB_NONE;
+	free(reply);
+	return atom;
+}
+
+// Only the session task reads from this connection after startup.
+int xdndhost_clipboard_init(void)
+{
+	connection = xcb_connect(NULL, NULL);
+	if (xcb_connection_has_error(connection))
+		return -1;
+	root = xcb_setup_roots_iterator(xcb_get_setup(connection)).data->root;
+	selection_atom = clipboard_atom("CLIPBOARD");
+	for (int i = 0; i < TARGET_COUNT; ++i)
+		targets[i] = clipboard_atom(i == TARGETS ? "TARGETS" : types[i]);
+	return xcb_get_file_descriptor(connection);
+}
+
+static void free_offer(struct FileOffer *old)
+{
+	if (old->window)
+		xcb_destroy_window(connection, old->window);
+	for (int i = 0; i < old->count; ++i)
+		free(old->names[i]);
+	free(old->names);
+	free(old->dir);
+	free(old->uris);
+	free(old->files);
+	memset(old, 0, sizeof(*old));
+}
+
+void xdndhost_clipboard_stop(void)
+{
+	pthread_mutex_lock(&clipboard_lock);
+	free_offer(&offer);
+	if (connection)
+		xcb_disconnect(connection);
+	connection = NULL;
+	pthread_mutex_unlock(&clipboard_lock);
+}
+
+static int compare_names(const void *a, const void *b)
+{
+	return strcmp(*(const char *const *)a, *(const char *const *)b);
+}
+
+int xdndhost_cut(const char *dir, const char *name)
+{
+	if (!__atomic_load_n(&cutting, __ATOMIC_ACQUIRE))
+		return 0;
+	pthread_mutex_lock(&clipboard_lock);
+	int cut = offer.count && !strcmp(offer.dir, dir) &&
+			  bsearch(&name, offer.names, offer.count, sizeof(char *), compare_names);
+	pthread_mutex_unlock(&clipboard_lock);
+	return cut;
+}
+
+// Preserve the leaf itself, including a symlink. Only the URI needs
+// the conversion from the spelling the lister uses for a colon.
+static char *entry_uris(const char *dir, const char *const *names, int count)
+{
+	char **paths = calloc(count, sizeof(*paths));
+	const char *sep = dir[strlen(dir) - 1] == '/' ? "" : "/";
+	char *list = NULL;
+	size_t total = 0;
+	if (!paths)
+		return NULL;
+	int i;
+	for (i = 0; i < count; ++i)
+	{
+		int len = asprintf(&paths[i], "%s%s%s", dir, sep, names[i]);
+		if (len < 0)
+			break;
+		HostNameFromAmiga(paths[i] + len - strlen(names[i]));
+		total += len;
+		if (total > CLIPBOARD_MAX)
+		{
+			free(paths[i]);
+			break;
+		}
+	}
+	if (i == count)
+		list = uri_list((const char *const *)paths, count);
+	while (i)
+		free(paths[--i]);
+	free(paths);
+	return list;
+}
+
+static int prepare_offer(struct FileOffer *next, const char *dir, const char *const *names, int count, int cut)
+{
+	if (count < 1 || count > CLIPBOARD_MAX / 9 || !dir || *dir != '/')
+		return 0;
+	next->uris = entry_uris(dir, names, count);
+	if (!next->uris || strlen(next->uris) + 5 > CLIPBOARD_MAX || !(next->files = malloc(strlen(next->uris) + 6)))
+		return 0;
+	// GNOME and MATE use LF and no final newline, the URI list uses CRLF.
+	strcpy(next->files, cut ? "cut\n" : "copy\n");
+	char *out = next->files + strlen(next->files);
+	for (char *p = next->uris; *p; ++p)
+		if (*p != '\r')
+			*out++ = *p;
+	out[-1] = 0;
+	if (!cut)
+		return 1;
+	if (!(next->dir = strdup(dir)) || !(next->names = calloc(count, sizeof(char *))))
+		return 0;
+	while (next->count < count)
+	{
+		if (!(next->names[next->count] = strdup(names[next->count])))
+			return 0;
+		++next->count;
+	}
+	qsort(next->names, count, sizeof(char *), compare_names);
+	return 1;
+}
+
+int xdndhost_offer(const char *dir, const char *const *names, int count, int cut)
+{
+	struct FileOffer next = {0};
+	int ok = 0;
+	if (prepare_offer(&next, dir, names, count, cut))
+	{
+		pthread_mutex_lock(&clipboard_lock);
+		if (connection && !xcb_connection_has_error(connection))
+		{
+			next.window = xcb_generate_id(connection);
+			xcb_create_window(connection,
+							  XCB_COPY_FROM_PARENT,
+							  next.window,
+							  root,
+							  0,
+							  0,
+							  1,
+							  1,
+							  0,
+							  XCB_WINDOW_CLASS_INPUT_ONLY,
+							  XCB_COPY_FROM_PARENT,
+							  0,
+							  NULL);
+			xcb_set_selection_owner(connection, next.window, selection_atom, XCB_CURRENT_TIME);
+			free_offer(&offer);
+			offer = next;
+			__atomic_store_n(&cutting, cut, __ATOMIC_RELEASE);
+			ok = xcb_flush(connection) > 0;
+			memset(&next, 0, sizeof(next));
+		}
+		pthread_mutex_unlock(&clipboard_lock);
+	}
+	free_offer(&next);
+	return ok;
+}
+
+static int discard_offer(void)
+{
+	int redraw = offer.count != 0;
+	__atomic_store_n(&cutting, 0, __ATOMIC_RELEASE);
+	free_offer(&offer);
+	xcb_flush(connection);
+	return redraw;
+}
+
+int xdndhost_consume(unsigned long owner)
+{
+	pthread_mutex_lock(&clipboard_lock);
+	int redraw = offer.count && offer.window == owner && discard_offer();
+	pthread_mutex_unlock(&clipboard_lock);
+	return redraw;
+}
+
+static void send_files(xcb_selection_request_event_t *request)
+{
+	xcb_atom_t prop = request->property ? request->property : request->target;
+	xcb_selection_notify_event_t reply = {.response_type = XCB_SELECTION_NOTIFY,
+										  .time = request->time,
+										  .requestor = request->requestor,
+										  .selection = request->selection,
+										  .target = request->target};
+	for (int i = 0; request->owner == offer.window && i < TARGET_COUNT; ++i)
+	{
+		if (request->target != targets[i])
+			continue;
+		if (i == TARGETS)
+			xcb_change_property(
+				connection, XCB_PROP_MODE_REPLACE, request->requestor, prop, XCB_ATOM_ATOM, 32, TARGET_COUNT, targets);
+		else
+		{
+			const char *data = i == URI_LIST ? offer.uris : offer.files;
+			size_t left = strlen(data);
+			int mode = XCB_PROP_MODE_REPLACE;
+			while (left)
+			{
+				size_t n = left < 65536 ? left : 65536;
+				xcb_change_property(connection, mode, request->requestor, prop, targets[i], 8, n, data);
+				mode = XCB_PROP_MODE_APPEND;
+				left -= n;
+				data += n;
+			}
+		}
+		reply.property = prop;
+		break;
+	}
+	// SendEvent always takes a full X event, including the padding.
+	xcb_generic_event_t event = {0};
+	memcpy(&event, &reply, sizeof(reply));
+	xcb_send_event(connection, 0, request->requestor, 0, (const char *)&event);
+	xcb_flush(connection);
+}
+
+int xdndhost_clipboard_poll(void)
+{
+	xcb_generic_event_t *event;
+	int redraw = 0;
+	pthread_mutex_lock(&clipboard_lock);
+	while (connection && (event = xcb_poll_for_event(connection)))
+	{
+		if (event->response_type == XCB_SELECTION_REQUEST)
+			send_files((xcb_selection_request_event_t *)event);
+		else if (event->response_type == XCB_SELECTION_CLEAR &&
+				 ((xcb_selection_clear_event_t *)event)->owner == offer.window)
+			redraw |= discard_offer();
+		free(event);
+	}
+	pthread_mutex_unlock(&clipboard_lock);
+	return redraw;
+}
+
+// The file formats above and the image targets GTK can paste as PNG.
+static int can_paste_types(Display *d, const Atom *atoms, unsigned long n)
+{
+	static const char *const images[] = {"image/png", "image/jpeg", "image/gif", "image/bmp"};
+	for (unsigned long i = 0; i < n; ++i)
+		if (atoms[i] == targets[GNOME_FILES] || atoms[i] == targets[MATE_FILES] || atoms[i] == targets[URI_LIST])
+			return 1;
+	for (size_t j = 0; j < sizeof(images) / sizeof(images[0]); ++j)
+	{
+		Atom image = x.InternAtom(d, images[j], True);
+		for (unsigned long i = 0; image && i < n; ++i)
+			if (atoms[i] == image)
+				return 1;
+	}
+	return 0;
+}
+
+// Asking for TARGETS does not transfer a potentially large image or list.
+// Keep a slow or unresponsive clipboard owner from holding up a popup.
+static int offered_types(Display *d, Atom selection)
+{
+	Window w = x.CreateSimpleWindow(d, DefaultRootWindow(d), -10, -10, 1, 1, 0, 0, 0);
+	Atom target = x.InternAtom(d, "TARGETS", False);
+	XEvent event;
+	long deadline = now_ms() + 150;
+	x.ConvertSelection(d, selection, target, target, w, CurrentTime);
+	x.Flush(d);
+	while (next_event(d, &event, deadline))
+	{
+		if (event.type != SelectionNotify)
+			continue;
+		if (event.xselection.property != target)
+			break;
+		Atom type;
+		int format, result = 0;
+		unsigned long n, remaining;
+		unsigned char *bytes = NULL;
+		if (x.GetWindowProperty(d, w, target, 0, 1024, True, XA_ATOM, &type, &format, &n, &remaining, &bytes) ==
+				Success &&
+			type == XA_ATOM && format == 32)
+			result = can_paste_types(d, (Atom *)bytes, n);
+		if (bytes)
+			x.Free(bytes);
+		return result;
+	}
+	return 0;
+}
+
+int xdndhost_can_paste(void)
+{
+	Display *display;
+	int kind = 0;
+	if (pthread_once(&x_once, x_load) != 0 || !x_loaded || !(display = x.OpenDisplay(NULL)))
+		return kind;
+	Atom selection = x.InternAtom(display, "CLIPBOARD", False);
+	Window owner = x.GetSelectionOwner(display, selection);
+	if (owner)
+	{
+		pthread_mutex_lock(&clipboard_lock);
+		int ours = owner == offer.window;
+		pthread_mutex_unlock(&clipboard_lock);
+		kind = ours || offered_types(display, selection);
+	}
+	x.CloseDisplay(display);
+	return kind;
+}
+
 static int hex_digit(unsigned char c)
 {
 	if (c >= '0' && c <= '9')
@@ -522,9 +845,8 @@ read_clipboard(Display *display, Window window, Atom selection, Atom target, Ato
 	return NULL;
 }
 
-int xdndhost_clipboard_files(ClipboardFile add, void *data)
+int xdndhost_clipboard_files(ClipboardFile add, void *data, unsigned long *owner)
 {
-	static const char *const types[] = {"x-special/gnome-copied-files", "x-special/mate-copied-files", "text/uri-list"};
 	Display *display;
 	char *list = NULL, *next, *line;
 	int move = 0;
@@ -534,7 +856,7 @@ int xdndhost_clipboard_files(ClipboardFile add, void *data)
 		return -1;
 
 	Atom selection = x.InternAtom(display, "CLIPBOARD", False);
-	if (x.GetSelectionOwner(display, selection) != None)
+	if ((*owner = x.GetSelectionOwner(display, selection)) != None)
 	{
 		Window window = x.CreateSimpleWindow(display, DefaultRootWindow(display), -10, -10, 1, 1, 0, 0, 0);
 		Atom property = x.InternAtom(display, "DOPUS_CLIPBOARD_FILES", False);

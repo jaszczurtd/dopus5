@@ -697,6 +697,67 @@ static void edit_done(GtkCellRendererText *cell, const char *path, const char *t
 
 /************************************ Columns ************************************/
 
+/* GTK supplies the text colour of a selected row. Fade the cells together
+   over the row background, including icons and wrapped names. */
+typedef struct
+{
+	GtkCellAreaBox parent;
+	gboolean cut;
+} ListerCells;
+
+typedef GtkCellAreaBoxClass ListerCellsClass;
+
+G_DEFINE_TYPE(ListerCells, lister_cells, GTK_TYPE_CELL_AREA_BOX)
+
+static void cells_apply(GtkCellArea *area, GtkTreeModel *model, GtkTreeIter *iter, gboolean expander, gboolean expanded)
+{
+	unsigned int flags;
+
+	gtk_tree_model_get(model, iter, COL_FLAGS, &flags, -1);
+	((ListerCells *)area)->cut = (flags & DIALOG_ROW_CUT) != 0;
+	GTK_CELL_AREA_CLASS(lister_cells_parent_class)->apply_attributes(area, model, iter, expander, expanded);
+}
+
+static void cells_render(GtkCellArea *area,
+						 GtkCellAreaContext *context,
+						 GtkWidget *widget,
+						 cairo_t *cr,
+						 const GdkRectangle *background,
+						 const GdkRectangle *cell,
+						 GtkCellRendererState flags,
+						 gboolean focus)
+{
+	gboolean cut = ((ListerCells *)area)->cut;
+
+	if (cut)
+	{
+		cairo_save(cr);
+		gdk_cairo_rectangle(cr, background);
+		cairo_clip(cr);
+		cairo_push_group(cr);
+	}
+	GTK_CELL_AREA_CLASS(lister_cells_parent_class)->render(area, context, widget, cr, background, cell, flags, focus);
+	if (cut)
+	{
+		cairo_pop_group_to_source(cr);
+		cairo_paint_with_alpha(cr, 0.5);
+		cairo_restore(cr);
+	}
+}
+
+static void lister_cells_class_init(ListerCellsClass *class)
+{
+	GtkCellAreaClass *area = GTK_CELL_AREA_CLASS(class);
+
+	area->apply_attributes = cells_apply;
+	area->render = cells_render;
+}
+
+static void lister_cells_init(ListerCells *cells)
+{
+	cells->cut = FALSE;
+}
+
 static void column_clicked(GtkTreeViewColumn *column, gpointer data)
 {
 	(void)data;
@@ -778,7 +839,7 @@ static void add_column(ListerWindow *lw, const char *text)
 
 	if (sscanf(text, "%d:%d:%n", &field, &right, &used) != 2 || !used || lw->fields >= LISTER_FIELDS)
 		return;
-	GtkTreeViewColumn *column = gtk_tree_view_column_new();
+	GtkTreeViewColumn *column = gtk_tree_view_column_new_with_area(g_object_new(lister_cells_get_type(), NULL));
 	gtk_tree_view_column_set_title(column, text + used);
 	gtk_tree_view_column_set_sizing(column, GTK_TREE_VIEW_COLUMN_FIXED);
 	gtk_tree_view_column_set_resizable(column, TRUE);

@@ -29,6 +29,7 @@ modify it under the terms of the AROS Public License version 1.1.
 #include "linux_share_host.h"
 #include "linux_session.h"
 #include "linux_session_host.h"
+#include "linux_xdnd_host.h"
 #include "linux_mime_host.h"
 #include "linux_thumbnail_host.h"
 #include "linux_trash.h"
@@ -108,6 +109,16 @@ static void session_asl_abort(void)
 		AbortAslRequest(found[num]);
 }
 
+// Another X11 client may have replaced a cut selection. The listers
+// can now draw the source entries with their usual colours again.
+static int session_event(int interval)
+{
+	int event;
+	while ((event = session_host_wait(interval)) == SESSION_HOST_CLIPBOARD)
+		IPC_ListCommand(&GUI->lister_list, LISTER_REFRESH_WINDOW, REFRESHF_FULL, 0, 0);
+	return event;
+}
+
 static void session_proc(void)
 {
 	int event, interval = 2000, until_settings = 0;
@@ -116,7 +127,7 @@ static void session_proc(void)
 	// Every 2 s a look at the icon theme of the session: when it changes, the
 	// desktop reads its icons again (Icons/Reset), with the images of the
 	// new theme; and at the Trash, for the image of its icon
-	while ((event = session_host_wait(interval)) == SESSION_HOST_MOUNTS || event == SESSION_HOST_TIMEOUT)
+	while ((event = session_event(interval)) == SESSION_HOST_MOUNTS || event == SESSION_HOST_TIMEOUT)
 	{
 		if (event == SESSION_HOST_TIMEOUT)
 		{
@@ -206,6 +217,8 @@ void session_cleanup(void)
 		for (i = 0; i < 100 && __atomic_load_n(&session_state, __ATOMIC_ACQUIRE) == 1; i++)
 			Delay(1);
 	}
+
+	xdndhost_clipboard_stop();
 
 	// Unless another program patched it after us; a call still in the patch
 	// returns into this program, which stays loaded, and keeps its node
