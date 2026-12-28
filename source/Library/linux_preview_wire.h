@@ -9,12 +9,13 @@
 /* Producer and consumer each own a slot. The third slot, exchanged atomically,
    holds only the latest publication. One handle maps one private memfd. */
 enum { PREVIEW_DIRTY = 4, PREVIEW_MAX_EDGE = 1024 };
+enum { PREVIEW_CONTENTS, PREVIEW_POLICY, PREVIEW_ROW_ICON };
 /* The descriptor of the contents, when wire->file is set */
 enum { PREVIEW_FILE = 3 };
 #define PREVIEW_FILE_PATH "/proc/self/fd/3"
 typedef struct
 {
-	int width, height, play, initial, folder, file, policy_only;
+	int width, height, play, initial, folder, file, mode;
 	long long start_ms;
 	atomic_llong seek_ms;
 	atomic_uint middle;

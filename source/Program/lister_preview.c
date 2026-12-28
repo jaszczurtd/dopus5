@@ -6,6 +6,77 @@
 enum { DRAG_NONE, DRAG_DIVIDER, DRAG_SCROLL, DRAG_SEEK };
 enum { MODE_AUTO, MODE_OPEN, MODE_COLLAPSED };
 
+// Name column icons have their own lifetime, even with the panel disabled.
+typedef struct PreviewRowIcons
+{
+	PreviewIcons *cache;
+	TimerHandle *timer;
+	BOOL pending;
+	char path[DOPUS_PATH_SIZE];
+} PreviewRowIcons;
+
+const UBYTE *lister_preview_icon(Lister *lister, const DirEntry *entry, short size)
+{
+	PreviewRowIcons *icons = lister->row_icons;
+	PreviewEntry file;
+	int pending;
+
+	if (lister->view_hidden || !previewicons_candidate(entry->de_Node.dn_Name) ||
+		(lister->edit_type == DISPLAY_NAME && entry == lister->edit_entry))
+		return NULL;
+	if (!icons && !(lister->row_icons = icons = AllocVec(sizeof(*icons), MEMF_CLEAR)))
+		return NULL;
+	if (!preview_row_file(lister->cur_buffer, entry, &file, icons->path, sizeof(icons->path)))
+		return NULL;
+
+	// The same path may have been replaced or grown since the last read.
+	UQUAD revision = (file.revision * 1099511628211ULL) ^ file.size;
+	const UBYTE *pixels = previewicons_get(&icons->cache, file.path, size, revision, &pending);
+	icons->pending |= pending;
+	return pixels;
+}
+
+static void close_row_icons(Lister *lister)
+{
+	PreviewRowIcons *icons = lister->row_icons;
+	if (icons)
+	{
+		FreeTimer(icons->timer);
+		previewicons_free(icons->cache);
+		FreeVec(icons);
+		lister->row_icons = NULL;
+	}
+}
+
+static void poll_row_icons(Lister *lister)
+{
+	PreviewRowIcons *icons = lister->row_icons;
+	if (!icons)
+		return;
+	if (!lister_valid_window(lister) || lister->view_hidden || (lister->flags & LISTERF_VIEW_ICONS))
+	{
+		close_row_icons(lister);
+		return;
+	}
+	if (!icons->pending || (TimerActive(icons->timer) && !CheckTimer(icons->timer)))
+		return;
+	if (!icons->timer && !(icons->timer = AllocTimer(UNIT_MICROHZ, lister->timer_port)))
+	{
+		close_row_icons(lister);
+		return;
+	}
+	if (!lister->host_resize_pending && lister->edit_type < 0 &&
+		!(lister->flags & (LISTERF_BUSY | LISTERF_LOCK | LISTERF_NO_REFRESH)))
+	{
+		int result = previewicons_poll(icons->cache);
+		icons->pending = result & PREVIEW_ICONS_PENDING;
+		if ((result & PREVIEW_ICONS_CHANGED) && !lister_dual_refresh_all(lister, 0))
+			lister_refresh_display(lister, 0);
+	}
+	if (icons->pending)
+		StartTimer(icons->timer, 0, 80000);
+}
+
 static void drop_request(PreviewSection *s)
 {
 	if (s->request)
@@ -33,7 +104,7 @@ static void clear_sections(ListerPreview *p)
 	}
 }
 
-void lister_preview_close(Lister *lister)
+static void close_panel(Lister *lister)
 {
 	ListerPreview *p = lister->preview;
 	if (p)
@@ -48,6 +119,12 @@ void lister_preview_close(Lister *lister)
 	}
 	lister->preview_width = 0;
 	lister->preview_tab_left = 0;
+}
+
+void lister_preview_close(Lister *lister)
+{
+	close_panel(lister);
+	close_row_icons(lister);
 }
 
 static ListerPreview *new_panel(Lister *lister)
@@ -75,7 +152,7 @@ static int reserve_width(Lister *lister, ListerPreview *p)
 	BOOL dual = lister_dual_one_window(lister);
 	int minimum = dual ? 700 : 320;
 	int width = p->wanted ? p->wanted : w * 37 / 100;
-	int min_panel = MAX(238, 25 * FIELD_FONT->tf_XSize);
+	int min_panel = MAX(238, 25 * lister->window->WScreen->RastPort.TxWidth);
 	int list_min = dual ? 280 : 65;
 	p->compact = FALSE;
 	if (w < 90)
@@ -95,7 +172,7 @@ static int reserve_width(Lister *lister, ListerPreview *p)
 static void scroll_panel(ListerPreview *p, long long offset)
 {
 	int height = p->bottom - p->body + 1;
-	long long total = (long long)p->stride * p->count;
+	long long total = (long long)p->stride * p->count + p->extra;
 	int thumb = (long long)height * height / MAX(1, total);
 	p->range = MAX(0, total - height);
 	p->offset = MIN(p->range, MAX(0, offset));
@@ -115,12 +192,21 @@ static int preview_right(Lister *lister, BOOL tab)
 	return right;
 }
 
-// Stable section heights keep the scroll position independent of probe
-// order. Scrolling to any page costs only as much as its visible entries.
+// On resize keep the same entry at the top. Remeasure only visible text.
+static void reset_heights(ListerPreview *p)
+{
+	if (!p->extra)
+		return;
+	for (unsigned int i = 0; i < p->count; ++i)
+		preview_selection_entry(p->selection, i)->extra = 0;
+	p->offset = (long long)p->first * p->stride + MIN(p->stride - 1, p->offset - p->first_y);
+	p->extra = 0;
+}
+
 static void panel_geometry(Lister *lister, ListerPreview *p)
 {
 	int line = lister->title_area.rast.TxHeight + 3;
-	int previous = p->stride;
+	int previous = p->stride, width = p->image_width;
 	p->right = preview_right(lister, lister->preview_tab_left != 0);
 	p->top = lister->toolbar_area.rect.MaxY + 1;
 	p->bottom = lister->path_border.MinY - 1;
@@ -132,8 +218,10 @@ static void panel_geometry(Lister *lister, ListerPreview *p)
 	}
 	p->left = p->right - (p->compact ? PREVIEW_TAB : lister->preview_width) + 1;
 	p->body = p->top + lister->title_area.box.Height;
-	p->line = line;
 	p->image_width = p->right - preview_image_x(p) - PREVIEW_MARGIN - PREVIEW_SCROLL + 1;
+	if (width != p->image_width || line != p->line)
+		reset_heights(p);
+	p->line = line;
 	p->picture = MAX(1, p->image_width * 9 / 16);
 	p->stride = p->picture + line * 12 + 27;
 	if (previous && p->stride != previous)
@@ -224,14 +312,36 @@ static PreviewSection *new_section(ListerPreview *p, PreviewEntry *e)
 	return s;
 }
 
+// Without overflow, jump straight to the first visible section. Otherwise
+// the wheel needs only the heights between the old and new positions.
+static void find_first(ListerPreview *p)
+{
+	if (!p->extra)
+	{
+		p->first = p->offset / p->stride;
+		p->first_y = (long long)p->first * p->stride;
+		return;
+	}
+	while (p->first && p->first_y > p->offset)
+		p->first_y -= p->stride + preview_selection_entry(p->selection, --p->first)->extra;
+	while (p->first < p->count)
+	{
+		int height = p->stride + preview_selection_entry(p->selection, p->first)->extra;
+		if (p->first_y + height > p->offset)
+			break;
+		p->first_y += height;
+		++p->first;
+	}
+}
+
 static void update_sections(ListerPreview *p)
 {
 	PreviewSection *old = p->visible, **link = &p->visible;
-	unsigned int i = p->offset / p->stride;
-	int top = p->body - p->offset % p->stride;
+	find_first(p);
+	int top = p->body + (int)(p->first_y - p->offset);
 
 	p->visible = NULL;
-	for (; i < p->count && top <= p->bottom; i++, top += p->stride)
+	for (unsigned int i = p->first; i < p->count && top <= p->bottom; ++i)
 	{
 		PreviewEntry *e = preview_selection_entry(p->selection, i);
 		PreviewSection *s = take_section(&old, e, p->image_width);
@@ -239,6 +349,8 @@ static void update_sections(ListerPreview *p)
 			break;
 		s->index = i;
 		s->top = top;
+		top += p->stride + e->extra;
+		s->bottom = top;
 		s->next = NULL;
 		*link = s;
 		link = &s->next;
@@ -327,6 +439,7 @@ static BOOL poll_sections(ListerPreview *p)
 		poll_section(p, s);
 		if (s->frame.not_file)
 		{
+			p->extra -= preview_selection_entry(p->selection, s->index)->extra;
 			preview_selection_remove(p->selection, s->index);
 			++removed;
 			if (p->preferred > (int)s->index)
@@ -335,6 +448,30 @@ static BOOL poll_sections(ListerPreview *p)
 	}
 	p->count -= removed;
 	return removed != 0;
+}
+
+// Keep measured space when a section leaves the screen. New details can
+// only extend it, so reflow never brings another unmeasured section in.
+static void fit_sections(Lister *lister, ListerPreview *p)
+{
+	long long before = p->extra;
+	for (PreviewSection *s = p->visible; s; s = s->next)
+	{
+		if (!p->dirty && !s->details && !(s->folder && s->changed))
+			continue;
+		PreviewEntry *e = preview_selection_entry(p->selection, s->index);
+		int extra = lister_preview_measure(lister, p, s) - p->stride;
+		if (extra > e->extra)
+		{
+			p->extra += extra - e->extra;
+			e->extra = extra;
+		}
+	}
+	if (p->extra != before)
+	{
+		scroll_panel(p, p->offset);
+		update_sections(p);
+	}
 }
 
 static BOOL can_play(ListerPreview *p, PreviewSection *s)
@@ -412,6 +549,7 @@ static void update_selection(ListerPreview *p)
 {
 	p->count = preview_selection_count(p->selection);
 	p->offset = 0;
+	p->extra = 0;
 	p->preferred = -1;
 	p->dirty = TRUE;
 }
@@ -427,7 +565,7 @@ static void hide_preview(Lister *lister)
 {
 	int width = lister->preview_width;
 	BOOL was_tab = lister->preview->compact;
-	lister_preview_close(lister);
+	close_panel(lister);
 	if (!lister_valid_window(lister) || (lister->flags & LISTERF_VIEW_ICONS))
 		return;
 	if (width)
@@ -442,7 +580,7 @@ void lister_preview_resized(Lister *lister, UQUAD before)
 		preview_selection_resized(lister->preview->selection, before, lister->cur_buffer->buf_SelectedBytes[0]);
 }
 
-void lister_preview_idle(Lister *lister)
+static void preview_panel_idle(Lister *lister)
 {
 	ListerPreview *p = lister->preview;
 	int changed;
@@ -471,15 +609,22 @@ void lister_preview_idle(Lister *lister)
 		update_layout(lister, p);
 	if (!p->dirty && !p->visible)
 		return;
+	fit_sections(lister, p);
 	schedule(p, update_media(p));
 	lister_preview_paint(lister, p);
+}
+
+void lister_preview_idle(Lister *lister)
+{
+	preview_panel_idle(lister);
+	poll_row_icons(lister);
 }
 
 static PreviewSection *section_at(ListerPreview *p, int y)
 {
 	PreviewSection *s;
 	for (s = p->visible; s; s = s->next)
-		if (y >= s->top && y < s->top + p->stride)
+		if (y >= s->top && y < s->bottom)
 			return s;
 	return NULL;
 }
@@ -499,7 +644,7 @@ static void press_section(ListerPreview *p, PreviewSection *s, int x, int y)
 {
 	PreviewEntry *e = preview_selection_entry(p->selection, s->index);
 	int bar = preview_controls_y(p, s);
-	if (y >= s->path_y && y < s->path_y + p->line * 2 && *e->path)
+	if (y >= s->path_y && y < s->path_end && *e->path)
 	{
 		lister_clip_text(e->path, strlen(e->path));
 		return;

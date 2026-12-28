@@ -17,6 +17,7 @@ typedef struct
 	struct RastPort rp;
 	ListerPreview *panel;
 	int x, end, clip_top;
+	BOOL measure;
 } Canvas;
 
 static void colour(Canvas *c, ULONG rgb)
@@ -43,13 +44,28 @@ static int label(Canvas *c, int x, int y, int limit, const char *text, ULONG rgb
 	if (!text || !*text || limit <= x)
 		return 0;
 	n = TextFit(rp, (STRPTR)text, strlen(text), &extent, NULL, 1, limit - x, rp->TxHeight);
-	if (n > 0 && y >= c->clip_top && y + rp->TxHeight <= c->panel->bottom + 1)
+	if (!c->measure && n > 0 && y >= c->clip_top && y + rp->TxHeight <= c->panel->bottom + 1)
 	{
 		colour(c, rgb);
 		Move(rp, x, y + rp->TxBaseline);
 		Text(rp, (STRPTR)text, n);
 	}
 	return n;
+}
+
+// TextFit stops at a character boundary even for a MIME type or path
+// without spaces. Keep measuring below the window for the scrollbar.
+static int wrapped(Canvas *c, int x, int y, int limit, const char *text, ULONG rgb)
+{
+	while (*text)
+	{
+		int n = label(c, x, y, limit, text, rgb);
+		y += c->panel->line;
+		if (!n)
+			break;
+		text += n;
+	}
+	return y;
 }
 
 static void header(Canvas *c)
@@ -131,7 +147,11 @@ static void show_image(Canvas *c, const PreviewSection *s)
 	int top = preview_picture_y(p, s) + (p->picture - f->height) / 2;
 	int skip = MAX(0, p->body - top);
 	int rows = MIN(f->height, p->bottom + 1 - top) - skip;
-	if (rows > 0 && f->width <= p->image_width && f->height <= p->picture)
+	if (rows <= 0 || f->width > p->image_width || f->height > p->picture)
+		return;
+	if (f->icon)
+		WritePixelArrayAlpha((APTR)f->pixels, 0, skip, f->width * 4, &c->rp, x, top + skip, f->width, rows, 0xffffffff);
+	else
 		WritePixelArray((APTR)f->pixels, 0, skip, f->width * 4, &c->rp, x, top + skip, f->width, rows, RECTFMT_ARGB);
 }
 
@@ -217,22 +237,22 @@ static int value_column(const Canvas *c)
 static int property(Canvas *c, int y, ULONG id, const char *value)
 {
 	int column = value_column(c);
-	label(c, c->x, y, column - 3, GetString(&locale, id), LABEL);
-	return label(c, column, y, c->end + 1, value && *value ? value : "-", INK);
+	int left = wrapped(c, c->x, y, column - 3, GetString(&locale, id), LABEL);
+	int right = wrapped(c, column, y, c->end + 1, value && *value ? value : "-", INK);
+	return MAX(left, right);
 }
 
-static void video_details(Canvas *c, const PreviewFrame *f, int y)
+static int video_details(Canvas *c, const PreviewFrame *f, int y)
 {
-	int line = c->panel->line;
 	char buf[64] = {0};
 	if (f->duration_ms > 0)
 		timestamp(buf, f->duration_ms);
-	property(c, y, MSG_LINUX_DURATION, buf);
+	y = property(c, y, MSG_LINUX_DURATION, buf);
 	buf[0] = 0;
 	if (f->source_width && f->source_height)
 		lsprintf(buf, "%ld x %ld", (LONG)f->source_width, (LONG)f->source_height);
-	property(c, y + line, MSG_LINUX_RESOLUTION, buf);
-	property(c, y + 2 * line, MSG_LINUX_CODEC, f->codec);
+	y = property(c, y, MSG_LINUX_RESOLUTION, buf);
+	y = property(c, y, MSG_LINUX_CODEC, f->codec);
 	buf[0] = 0;
 	if (f->bitrate > 0)
 	{
@@ -242,26 +262,33 @@ static void video_details(Canvas *c, const PreviewFrame *f, int y)
 		else
 			lsprintf(buf, "%lu kb/s", (ULONG)(f->bitrate / 1000));
 	}
-	property(c, y + 3 * line, f->total_bitrate ? MSG_LINUX_TOTAL_RATE : MSG_LINUX_BITRATE, buf);
+	return property(c, y, f->total_bitrate ? MSG_LINUX_TOTAL_RATE : MSG_LINUX_BITRATE, buf);
 }
 
 // Compare the formatted text: different byte totals may round to the same size.
 static void folder_value(Canvas *c, PreviewSection *s, int row, ULONG id, const char *value)
 {
 	ListerPreview *p = c->panel;
-	int y = preview_controls_y(p, s) + 8 + row * p->line;
+	int y = row ? s->folder_end[row - 1] : preview_controls_y(p, s) + 8;
 	char *previous = s->folder_values[row];
 	if (!value[0])
 		value = "-";
-	if (p->dirty)
-		property(c, y, id, value);
+	if (c->measure || p->dirty)
+	{
+		int end = property(c, y, id, value);
+		if (c->measure && end != s->folder_end[row])
+			p->dirty = TRUE;
+		s->folder_end[row] = end;
+		if (c->measure)
+			return;
+	}
 	else
 	{
 		if (!strcmp(previous, value))
 			return;
 		int column = value_column(c);
-		fill(c, column, y, c->end, y + p->line - 1, PAPER);
-		label(c, column, y, c->end + 1, value, INK);
+		fill(c, column, y, c->end, s->folder_end[row] - 1, PAPER);
+		wrapped(c, column, y, c->end + 1, value, INK);
 	}
 	stccpy(previous, value, sizeof(s->folder_values[row]));
 }
@@ -294,61 +321,54 @@ static void folder_details(Canvas *c, PreviewSection *s)
 
 static int file_details(Canvas *c, const PreviewFrame *f, const PreviewEntry *e, int y)
 {
-	int line = c->panel->line;
 	char buf[48] = {0};
 	if (f->video)
-		y += line + 6;
-	property(c, y, MSG_LISTER_TITLE_FILETYPE, f->mime);
+		y += c->panel->line + 6;
+	y = property(c, y, MSG_LISTER_TITLE_FILETYPE, f->mime);
 	lister_size_units(e->size, buf, sizeof(buf));
-	property(c, y + line, MSG_LISTER_TITLE_SIZE, buf);
-	y += 2 * line;
+	y = property(c, y, MSG_LISTER_TITLE_SIZE, buf);
 	if (f->video)
-	{
-		video_details(c, f, y);
-		y += 4 * line;
-	}
+		y = video_details(c, f, y);
 	else if (f->source_width > 0)
 	{
 		lsprintf(buf, "%ld x %ld", (LONG)f->source_width, (LONG)f->source_height);
-		property(c, y, MSG_LINUX_RESOLUTION, buf);
-		y += line;
+		y = property(c, y, MSG_LINUX_RESOLUTION, buf);
 	}
 	return y;
 }
 
-static void details(Canvas *c, PreviewSection *s, const PreviewEntry *e)
+static void section_text(Canvas *c, PreviewSection *s)
 {
+	ListerPreview *p = c->panel;
+	PreviewEntry *e = preview_selection_entry(p->selection, s->index);
 	const PreviewFrame *f = &s->frame;
-	int line = c->panel->line, y = preview_controls_y(c->panel, s) + 8;
+	int start = s->top + 5;
+	SetSoftStyle(&c->rp, FSF_BOLD, FSF_BOLD);
+	int end = wrapped(c, c->x, start, c->end + 1, e->name, INK);
+	s->name_lines = (end - start) / p->line;
+	SetSoftStyle(&c->rp, 0, FSF_BOLD);
 	if (s->folder)
 	{
 		folder_details(c, s);
-		y += 3 * line;
+		s->path_y = s->folder_end[3];
 	}
 	else
 	{
-		y = file_details(c, f, e, y);
-		property(c, y, MSG_LISTER_TITLE_PROTECT, f->access[0] ? f->access : e->access);
+		int y = file_details(c, f, e, preview_controls_y(p, s) + 8);
+		s->path_y = property(c, y, MSG_LISTER_TITLE_PROTECT, f->access[0] ? f->access : e->access);
 	}
-	s->path_y = y + line;
-	int n = property(c, s->path_y, MSG_PATH, e->path);
-	if (n && e->path[n])
-		label(c, c->x, y + 2 * line, c->end + 1, e->path + n, INK);
+	s->path_end = property(c, s->path_y, MSG_PATH, e->path);
 }
 
 static void draw_section(Canvas *c, PreviewSection *s)
 {
 	ListerPreview *p = c->panel;
-	int bottom = s->top + p->stride - 1;
+	int bottom = s->bottom - 1;
 	if (p->dirty || s->details)
 	{
-		PreviewEntry *e = preview_selection_entry(p->selection, s->index);
 		fill(c, c->x, s->top, c->end, bottom - 1, PAPER);
 		fill(c, c->x, bottom, c->end, bottom, RULE);
-		SetSoftStyle(&c->rp, FSF_BOLD, FSF_BOLD);
-		label(c, c->x, s->top + 5, c->end, e->name, INK);
-		SetSoftStyle(&c->rp, 0, FSF_BOLD);
-		details(c, s, e);
+		section_text(c, s);
 		if (s->folder)
 			folder_icon(c, s);
 		else if (!s->frame.pixels)
@@ -363,15 +383,29 @@ static void draw_section(Canvas *c, PreviewSection *s)
 	s->changed = s->details = FALSE;
 }
 
-void lister_preview_paint(Lister *lister, ListerPreview *p)
+static void init_canvas(Canvas *c, Lister *lister, ListerPreview *p, BOOL measure)
 {
-	Canvas canvas, *c = &canvas;
 	c->rp = lister->title_area.rast;
 	c->panel = p;
+	c->measure = measure;
 	c->x = preview_image_x(p);
 	c->end = c->x + p->image_width - 1;
 	c->clip_top = p->top;
 	SetDrMd(&c->rp, JAM1);
+}
+
+int lister_preview_measure(Lister *lister, ListerPreview *p, PreviewSection *s)
+{
+	Canvas canvas;
+	init_canvas(&canvas, lister, p, TRUE);
+	section_text(&canvas, s);
+	return s->path_end - s->top + 4;
+}
+
+void lister_preview_paint(Lister *lister, ListerPreview *p)
+{
+	Canvas canvas, *c = &canvas;
+	init_canvas(c, lister, p, FALSE);
 	if (p->dirty && p->bottom >= p->body)
 	{
 		header(c);

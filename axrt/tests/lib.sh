@@ -590,6 +590,44 @@ listing() {
 # click_row <y> [more y ...]: select entries of the left lister
 click_row() { local y; for y in "$@"; do xd mousemove "$LIST_X" "$y" click 1; pause 0.3; done; }
 
+# A Windows program with an embedded icon, and a recording Wine in the
+# private PATH of this run. Selecting a file must never start Wine.
+preview_exe() {
+    local file=$1 kind=$2 build=$TEST_WORK/preview-exe
+    local -a flags
+    if [[ ! -x $build ]]; then
+        read -r -a flags <<< "$(pkg-config --cflags --libs gdk-pixbuf-2.0)"
+        gcc -O2 -Wall "$(dirname "${BASH_SOURCE[0]}")/preview-exe.c" "${flags[@]}" -o "$build" || return 1
+    fi
+    "$build" "$file" "$kind"
+}
+preview_wine() {
+    cat > "$1" <<'WINE'
+#!/bin/sh
+echo called > "$TEST_WORK/preview-wine.log"
+WINE
+    chmod +x "$1"
+}
+
+# Two unselected programs with the same MIME type have different icons.
+# Sample only the icon column, clear of the picture in the preview.
+exe_rows() {
+    local shot=$TEST_WORK/row-icons.xwd
+    xwd -silent -id "$1" > "$shot" &&
+        "$XWDLINES" "$shot" "$2" "$3" "$4" 110 hist |
+            awk '$1 == "20c820" && $2 > 32 {green=1}
+                 $1 == "ec3080" && $2 > 32 {pink=1}
+                 END {exit !(green && pink)}'
+}
+
+# Of the last four labels (Type, Size, Access, Path), Type must take
+# more rows than Size. Look at their actual baselines in the panel.
+wrapped_type() {
+    "$XWDLINES" "$1" "$2" "$3" 36 "$4" pos |
+        awk '$2 - $1 >= 4 {y[++n]=$1}
+             END {exit !(n >= 4 && (y[n-2]-y[n-3]) > 1.5*(y[n-1]-y[n-2]))}'
+}
+
 # click "<x> <y>"
 click() { local xy; read -r -a xy <<< "$1"; xd mousemove "${xy[0]}" "${xy[1]}" click 1; }
 

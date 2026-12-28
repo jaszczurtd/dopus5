@@ -10,9 +10,13 @@ typedef struct
 	unsigned long long revision;  // Modification time as known to the lister
 	long long resume_ms;
 	int paused, folder;
+	int extra;	// Space for wrapped text beyond the usual section height
 } PreviewEntry;
 
 typedef struct PreviewSelection PreviewSelection;
+
+// A local file in a visible row, whether selected or not.
+BOOL preview_row_file(DirBuffer *buffer, const DirEntry *entry, PreviewEntry *row, char *path, size_t size);
 
 // Lister process only. 1 replaces the selection, 0 leaves it unchanged,
 // -1 keeps the previous selection until the caller can try again.

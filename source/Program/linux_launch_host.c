@@ -37,6 +37,7 @@ modify it under the terms of the AROS Public License version 1.1.
 #include <unistd.h>
 #include <dos/hostnames.h>
 #include "linux_launch_host.h"
+#include "linux_windows.h"
 #include "../Library/linux_host_env.h"
 
 /* Upper limit for the symbol tables read from one file */
@@ -141,43 +142,6 @@ static int elf_kind(int fd)
 	return LAUNCH_DOCUMENT;
 }
 
-/********************************* Windows programs *******************************/
-
-/* Little-endian fields of a PE file */
-static unsigned int pe_word(const unsigned char *p)
-{
-	return p[0] | (p[1] << 8);
-}
-
-static uint32_t pe_long(const unsigned char *p)
-{
-	return (uint32_t)pe_word(p) | ((uint32_t)pe_word(p + 2) << 16);
-}
-
-/* Is the file a Windows program: a PE image marked executable, not a DLL,
-   for the GUI or console subsystem (no driver, EFI or DOS program)? */
-static int pe_windows_program(int fd)
-{
-	/* "PE\0\0", the COFF header (20 bytes), then the optional header up to
-	   its Subsystem field (offset 68, the same in PE32 and PE32+) */
-	unsigned char dos[64], pe[4 + 20 + 70];
-	unsigned int characteristics, optional, magic, subsystem;
-	uint32_t offset;
-
-	if (pread(fd, dos, sizeof(dos), 0) != (ssize_t)sizeof(dos) || dos[0] != 'M' || dos[1] != 'Z')
-		return 0;
-	offset = pe_long(dos + 0x3c);
-	if (offset < sizeof(dos) || pread(fd, pe, sizeof(pe), (off_t)offset) != (ssize_t)sizeof(pe) ||
-		memcmp(pe, "PE\0\0", 4))
-		return 0;
-	characteristics = pe_word(pe + 4 + 18);
-	optional = pe_word(pe + 4 + 16);
-	magic = pe_word(pe + 24);
-	subsystem = pe_word(pe + 24 + 68);
-	return (characteristics & 0x0002) && !(characteristics & 0x2000) && optional >= 70 &&
-		   (magic == 0x10b || magic == 0x20b) && (subsystem == 2 || subsystem == 3);
-}
-
 int launchhost_kind(const char *path)
 {
 	unsigned char head[SELFMAG];
@@ -192,7 +156,8 @@ int launchhost_kind(const char *path)
 	// Windows does not use the execute bit: its programs count without it.
 	// Media such as FAT mark every file executable: only programs and
 	// scripts run
-	if (pe_windows_program(fd))
+	WindowsProgram program;
+	if (pe_windows_program(fd, &program))
 		kind = LAUNCH_WINDOWS;
 	else if (access(path, X_OK) == 0 && pread(fd, head, sizeof(head), 0) == (ssize_t)sizeof(head))
 	{

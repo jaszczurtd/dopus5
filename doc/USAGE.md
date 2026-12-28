@@ -400,8 +400,9 @@ Each selected file or folder has a section in list order. The header
 counts these sections. Devices and other special entries have no section.
 An empty panel shows **No preview**. Use the wheel over the
 panel or its vertical scrollbar to browse these sections independently of
-the file list. Click the path in the details to copy the full Linux path,
-including any part that does not fit on screen.
+the file list. Long names, file types and paths wrap to fit the panel
+in both Intuition and GTK. In Intuition, click any line of the path to
+copy it in full. In GTK you can select the path text to copy it.
 
 - Below the folder icon, **Files** and **Folders** count the entries
   directly inside the folder, including hidden ones. **Size** adds up
@@ -416,6 +417,11 @@ including any part that does not fit on screen.
   leaves its position saved while the entry stays selected.
 - An image shows its dimensions. A text file shows its opening lines.
   Unsupported files show **No preview** above the available file details.
+- With Wine available, the file list shows each visible `.exe` file's own
+  icon beside its name, even with the preview panel closed. Select a Windows
+  application to see the icon at a larger size in the panel. Linux Opus
+  reads it without starting Wine or the application. If there is no readable
+  icon, the list keeps the theme icon and the panel shows the file details.
 - Previews start automatically, including on mounted shares. A **Never**
   preview setting on the desktop or file system still blocks loading
   file contents and scanning folders.

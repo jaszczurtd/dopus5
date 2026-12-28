@@ -8,7 +8,12 @@
    for each file or folder with its picture, film, text sample or folder
    counts above its details. The program dopus-preview reads the files, as
    it does for the preview of a lister of DOpus. */
-GtkWidget *dialog_preview_pane_new(void);
+typedef void (*DialogPreviewChanged)(gpointer data, gboolean row_icons);
+GtkWidget *dialog_preview_pane_new(DialogPreviewChanged changed, gpointer data);
+/* Icons for visible rows use the same workers even with the pane hidden.
+   The caller owns the returned surface. NULL leaves the theme icon in place. */
+cairo_surface_t *dialog_preview_pane_icon(GtkWidget *pane, const char *path, int size, guint64 revision);
+void dialog_preview_pane_reset_icons(GtkWidget *pane);
 /* The words of the pane in the language of DOpus, in the order of
    DialogPreviewWord; the pane copies them */
 void dialog_preview_pane_words(GtkWidget *pane, char **words);

@@ -543,6 +543,10 @@ typedef struct ListerWindow
 
 	ColourRecord lst_Colours[ENVCOL_MAX];
 
+#ifdef DOPUS_AXRT
+	// Drawing a row passes this RastPort by address from a packed Lister.
+	UWORD render_pad;
+#endif
 	struct RastPort render_rast;
 
 #ifdef DOPUS_AXRT
@@ -593,12 +597,14 @@ typedef struct ListerWindow
 	char view_info[100];  // The text select_show_info() built last
 	BOOL view_failed;	  // No such lister for this window: it opens in the frame of the desktop
 	BOOL view_hidden;	  // The window opened hidden, for its view
+	struct PreviewRowIcons *row_icons;	// Independent of the selection preview
 #endif
 } Lister;
 
 #ifdef DOPUS_AXRT
 void lister_preview_idle(Lister *);
 void lister_preview_close(Lister *);
+const UBYTE *lister_preview_icon(Lister *, const struct DirectoryEntry *, short);
 void lister_preview_resized(Lister *, UQUAD);
 BOOL lister_preview_input(Lister *, struct IntuiMessage *);
 void lister_clip_text(char *, long);
@@ -632,6 +638,7 @@ static inline short lister_row_text_top(const Lister *lister)
 _Static_assert(offsetof(Lister, flags) % 4 == 0, "Lister.flags not aligned");
 _Static_assert(offsetof(Lister, more_flags) % 4 == 0, "Lister.more_flags not aligned");
 _Static_assert(offsetof(Lister, flags2) % 2 == 0, "Lister.flags2 not aligned");
+_Static_assert(offsetof(Lister, render_rast) % _Alignof(struct RastPort) == 0, "Lister.render_rast not aligned");
 #endif
 
 #define LISTERF_BUSY (1 << 1)			   // Lister is busy

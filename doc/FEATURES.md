@@ -29,8 +29,11 @@ The port is a work in progress. The lists below describe its current state.
   shows or hides hidden files.
 - In Name view a [preview panel](USAGE.md#preview-selected-files) shows
   selected files and folders. It plays video without sound and shows
-  pictures, including ILBM, and the first lines of text files. For folders
-  it shows file and folder counts and calculates the total size in the background.
+  pictures, including ILBM, and the first lines of text files. With Wine
+  installed, both the list and the panel show embedded Windows application
+  icons.
+  For folders it shows file and folder counts and calculates the total
+  size in the background.
 - Delete moves files into the Trash of the desktop, which Linux Opus
   empties from its oldest items while the file system has less than 20%
   free.

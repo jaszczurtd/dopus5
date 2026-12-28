@@ -197,6 +197,32 @@ wide_goto() {
     goto_dir left "$1" || return 1
     xd windowsize "$w" 930 645; pause 1
 }
+windows_preview() (
+    local dir=$TEST_WORK/preview-windows wine=${TEST_WORK%/files}/bin/wine
+    local file=$dir/01-installer-of-the-application-for-windows-2026-setup.exe
+    local shot=$TEST_WORK/preview-exe.xwd last
+    mkdir -p "$dir" && preview_exe "$file" dib && preview_exe "$dir/02-other.EXE" png || exit 1
+    if ! command -v wine >/dev/null; then
+        mkdir -p "$dir-off" && preview_exe "$dir-off/no-wine.exe" dib && wide_goto "$dir-off" || exit 1
+        click_row "$ROW1"
+        wait_until "$(scaled 5)" status_text "$cx" "$cy" && ! movie_pixel "$cx" "$cy" green || exit 1
+    fi
+    preview_wine "$wine" || exit 1
+    trap 'rm -f "$wine"' EXIT
+    wide_goto "$dir" && wait_until "$(scaled 10)" exe_rows "$w" 6 $((ROW1 - Y - 4)) 12 || exit 1
+    click_row "$ROW1"
+    expect_pixel "$cx" "$cy" green && xwd -silent -id "$w" > "$shot" &&
+        wrapped_type "$shot" 590 290 185 && [[ ! -e $TEST_WORK/preview-wine.log ]] || exit 1
+    # Click the end of the wrapped path, below its first two lines.
+    last=$("$XWDLINES" "$shot" 688 310 190 195 pos | awk '$2-$1 >= 4 {n++; y=$1} END {if(n >= 7) print y}')
+    [[ -n $last ]] || exit 1
+    xd mousemove $((X + 700)) $((Y + last + 2)) click 1
+    copied_path() { [[ $(timeout 3 "$CLIPBOARD_PEER" read) == "$file" ]]; }
+    wait_until "$(scaled 5)" copied_path
+)
+windows_preview
+step "Preview shows a Windows bitmap icon without starting Wine, wraps Type and copies the full path. The list shows both EXE icons" $?
+
 open_pack() {
     wide_goto "$P/$1" || return 1
     xd mousemove "$LIST_X" "$ROW1" click --repeat 2 --delay 100 1

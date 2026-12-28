@@ -113,6 +113,25 @@ static const struct MimeIconPixels *lister_file_icon(Lister *lister, const DirEn
 	return slot->icon;
 }
 
+// A program's icon is borrowed for this draw only. It has the same
+// straight-alpha ARGB bytes as a theme icon.
+static const struct MimeIconPixels *lister_name_icon(Lister *lister,
+													 const DirEntry *entry,
+													 struct MimeIconPixels *program)
+{
+	if (entry->de_Node.dn_Type >= ENTRY_DIRECTORY)
+		return lister->folder_icon;
+	short size = lister->file_icon_size;
+	if (lister->folder_icon && lister->folder_icon->width < (ULONG)size)
+		size = lister->folder_icon->width;
+	const UBYTE *pixels = lister_preview_icon(lister, entry, size);
+	if (!pixels)
+		return lister_file_icon(lister, entry);
+	program->argb = (ULONG *)pixels;
+	program->width = program->height = size;
+	return program;
+}
+
 // The icon before the name in a row of the device list: a drive or an
 // assign, none for the paths of a multi-path assign below it
 static const struct MimeIconPixels *lister_device_icon(const Lister *lister, const DirEntry *entry)
@@ -1488,7 +1507,7 @@ void lister_update_name(Lister *lister)
 	buffer_lock(buffer, FALSE);
 
 	// If window is not a device list
-	if (IsListEmpty((struct List *)&buffer->entry_list) ||
+	if (buffer->entry_list.mlh_Head == (struct MinNode *)&buffer->entry_list.mlh_Tail ||
 		((DirEntry *)buffer->entry_list.mlh_Head)->de_Node.dn_Type != ENTRY_DEVICE)
 	{
 		D_S(struct InfoData, info)
@@ -1996,11 +2015,11 @@ static BOOL builddisplaystring_prop(DirEntry *entry,
 #ifdef DOPUS_AXRT
 			{
 				short padding = lister_name_icon_padding(lister, entry);
+				struct MimeIconPixels program;
 				const struct MimeIconPixels *icon = NULL;
 
 				if (padding && sub == 0)
-					icon = entry->de_Node.dn_Type >= ENTRY_DIRECTORY ? lister->folder_icon
-																	 : lister_file_icon(lister, entry);
+					icon = lister_name_icon(lister, entry, &program);
 				if (icon)
 					lister_draw_name_icon(lister, rp, icon, pos, margin);
 				text_x += padding;

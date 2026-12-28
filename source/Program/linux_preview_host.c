@@ -240,7 +240,7 @@ static int prepare(PreviewHost *h, int file, int width, int height)
 }
 
 static PreviewHost *
-open_job(const char *path, int file, int width, int height, int play, long long start_ms, int folder, int policy_only)
+open_job(const char *path, int file, int width, int height, int play, long long start_ms, int folder, int mode)
 {
 	if (!program[0] || !path || (file < 0 && path[0] != '/') || width <= 0 || height <= 0)
 		return NULL;
@@ -257,7 +257,7 @@ open_job(const char *path, int file, int width, int height, int play, long long 
 	}
 	strcpy(h->path, path);
 	h->wire->folder = folder;
-	h->wire->policy_only = policy_only;
+	h->wire->mode = mode;
 	h->play = play && !folder;
 	h->position = start_ms > 0 ? start_ms : 0;
 	pthread_mutex_lock(&lock);
@@ -273,13 +273,13 @@ open_job(const char *path, int file, int width, int height, int play, long long 
 
 PreviewHost *previewhost_check(const char *path)
 {
-	return open_job(path, -1, 1, 1, 0, 0, 0, 1);
+	return open_job(path, -1, 1, 1, 0, 0, 0, PREVIEW_POLICY);
 }
 
 PreviewHost *
 previewhost_open(const char *path, int file, int width, int height, int play, long long start_ms, int folder)
 {
-	return open_job(path, file, width, height, play, start_ms, folder, 0);
+	return open_job(path, file, width, height, play, start_ms, folder, PREVIEW_CONTENTS);
 }
 
 static void read_frame(PreviewHost *h, PreviewFrame *out)
@@ -355,4 +355,162 @@ void previewhost_close(PreviewHost *h)
 	pthread_mutex_unlock(&lock);
 	if (!active)
 		release(h);
+}
+
+/* A row may be drawn many times, including while its decoder is starting.
+   Keep both positive and negative answers. Only two decoders per lister
+   may work on rows, leaving room for the selection preview. */
+enum { ICON_JOBS = 2, ICON_ROWS = 256, ICON_EDGE = 128 };
+typedef struct RowIcon
+{
+	struct RowIcon *next;
+	PreviewHost *job;
+	unsigned char *pixels;
+	unsigned long long revision;
+	int size, done;
+	char path[];
+} RowIcon;
+
+struct PreviewIcons
+{
+	RowIcon *first;
+	int count, active, repaint;
+};
+
+int previewicons_candidate(const char *name)
+{
+	const char *extension = strrchr(name, '.');
+	return extension && !strcasecmp(extension, ".exe");
+}
+
+static void release_icon(PreviewIcons *cache, RowIcon *row)
+{
+	if (row->job)
+	{
+		previewhost_close(row->job);
+		--cache->active;
+	}
+	free(row->pixels);
+	free(row);
+}
+
+void previewicons_free(PreviewIcons *cache)
+{
+	if (!cache)
+		return;
+	while (cache->first)
+	{
+		RowIcon *row = cache->first;
+		cache->first = row->next;
+		release_icon(cache, row);
+	}
+	free(cache);
+}
+
+/* Most recently drawn first. Don't replace a full set during the repaint
+   triggered by a completed icon: on a very tall display this could chase
+   the same rows indefinitely. */
+static RowIcon *lookup_icon(PreviewIcons *cache, const char *path, int size, unsigned long long revision)
+{
+	RowIcon **link = &cache->first, **last = link;
+	RowIcon *row;
+	while ((row = *link))
+	{
+		if (row->size == size && row->revision == revision && !strcmp(row->path, path))
+		{
+			*link = row->next;
+			return row;
+		}
+		last = link;
+		link = &row->next;
+	}
+	if (cache->count == ICON_ROWS)
+	{
+		if (cache->repaint)
+			return NULL;
+		release_icon(cache, *last);
+		*last = NULL;
+		--cache->count;
+	}
+	row = calloc(1, sizeof(*row) + strlen(path) + 1);
+	if (!row)
+		return NULL;
+	row->size = size;
+	row->revision = revision;
+	strcpy(row->path, path);
+	++cache->count;
+	return row;
+}
+
+static void start_icon(PreviewIcons *cache, RowIcon *row)
+{
+	if (cache->active >= ICON_JOBS || row->job || row->done)
+		return;
+	row->job = open_job(row->path, -1, row->size, row->size, 0, 0, 0, PREVIEW_ROW_ICON);
+	if (row->job)
+		++cache->active;
+	else
+		row->done = 1;
+}
+
+const unsigned char *previewicons_get(PreviewIcons **cache,
+									  const char *path,
+									  int size,
+									  unsigned long long revision,
+									  int *pending)
+{
+	*pending = 0;
+	if (size < 1 || size > ICON_EDGE || !path || path[0] != '/')
+		return NULL;
+	if (!*cache && !(*cache = calloc(1, sizeof(**cache))))
+		return NULL;
+	RowIcon *row = lookup_icon(*cache, path, size, revision);
+	if (!row)
+		return NULL;
+	row->next = (*cache)->first;
+	(*cache)->first = row;
+	start_icon(*cache, row);
+	*pending = !row->done;
+	return row->pixels;
+}
+
+static unsigned char *copy_icon(const PreviewFrame *frame, int size)
+{
+	if (!frame->icon || !frame->pixels || frame->width > size || frame->height > size)
+		return NULL;
+	unsigned char *pixels = calloc(size * size, 4);
+	if (!pixels)
+		return NULL;
+	int x = (size - frame->width) / 2, y = (size - frame->height) / 2;
+	for (int i = 0; i < frame->height; ++i)
+		memcpy(pixels + ((y + i) * size + x) * 4, frame->pixels + i * frame->width * 4, frame->width * 4);
+	return pixels;
+}
+
+int previewicons_poll(PreviewIcons *cache)
+{
+	int flags = 0;
+	if (!cache)
+		return 0;
+	for (RowIcon *row = cache->first; row; row = row->next)
+	{
+		if (!row->job)
+			continue;
+		PreviewFrame frame;
+		int result = previewhost_poll(row->job, &frame);
+		if (!result)
+			continue;
+		if (result > 0)
+			row->pixels = copy_icon(&frame, row->size);
+		previewhost_close(row->job);
+		row->job = NULL;
+		--cache->active;
+		row->done = 1;
+		if (row->pixels)
+			flags |= PREVIEW_ICONS_CHANGED;
+	}
+	for (RowIcon *row = cache->first; row && cache->active < ICON_JOBS; row = row->next)
+		start_icon(cache, row);
+	cache->repaint = flags & PREVIEW_ICONS_CHANGED;
+	return flags | (cache->active || cache->repaint ? PREVIEW_ICONS_PENDING : 0);
 }

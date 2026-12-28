@@ -41,6 +41,9 @@ typedef struct
 struct PreviewPane
 {
 	GtkWidget *root, *title, *list, *empty;
+	PreviewIcons *icons;
+	DialogPreviewChanged changed;
+	gpointer data;
 	GPtrArray *sections;
 	char *words[DIALOG_PREVIEW_WORDS];
 	unsigned int count;
@@ -167,9 +170,19 @@ static void file_details(const Section *s, GString *text)
 	g_string_free(value, TRUE);
 }
 
-static GtkWidget *detail_label(const char *text, gboolean value, gboolean path)
+static GtkWidget *wrapped_label(const char *text)
 {
 	GtkWidget *label = gtk_label_new(text);
+
+	gtk_label_set_line_wrap(GTK_LABEL(label), TRUE);
+	gtk_label_set_line_wrap_mode(GTK_LABEL(label), PANGO_WRAP_WORD_CHAR);
+	gtk_label_set_max_width_chars(GTK_LABEL(label), 16);
+	return label;
+}
+
+static GtkWidget *detail_label(const char *text, gboolean value, gboolean path)
+{
+	GtkWidget *label = value ? wrapped_label(text) : gtk_label_new(text);
 
 	gtk_label_set_xalign(GTK_LABEL(label), 0.0);
 	gtk_label_set_yalign(GTK_LABEL(label), 0.0);
@@ -177,15 +190,9 @@ static GtkWidget *detail_label(const char *text, gboolean value, gboolean path)
 		gtk_style_context_add_class(gtk_widget_get_style_context(label), "dim-label");
 	else if (path)
 	{
-		/* The whole path, in as many rows as it takes, for the user to copy */
-		gtk_label_set_line_wrap(GTK_LABEL(label), TRUE);
-		gtk_label_set_line_wrap_mode(GTK_LABEL(label), PANGO_WRAP_WORD_CHAR);
-		gtk_label_set_max_width_chars(GTK_LABEL(label), 16);
 		gtk_label_set_selectable(GTK_LABEL(label), TRUE);
 		gtk_widget_set_can_focus(label, FALSE);
 	}
-	else
-		gtk_label_set_ellipsize(GTK_LABEL(label), PANGO_ELLIPSIZE_END);
 	gtk_widget_set_hexpand(label, value);
 	return label;
 }
@@ -232,33 +239,39 @@ static void show_details(Section *s)
 
 /************************************ Section ************************************/
 
-/* The picture of an answer (bytes A, R, G, B of each pixel, the colours
-   already on white) as a surface to draw */
-static void take_image(Section *s, const PreviewFrame *frame)
+/* Cairo uses premultiplied colours. Only application icons retain alpha. */
+static guint32 icon_pixel(const unsigned char *in)
 {
-	if (!s->image || cairo_image_surface_get_width(s->image) != frame->width ||
-		cairo_image_surface_get_height(s->image) != frame->height)
+	guint32 a = in[0];
+	return (a << 24) | (in[1] * a / 255 << 16) | (in[2] * a / 255 << 8) | (in[3] * a / 255);
+}
+
+static cairo_surface_t *take_image(cairo_surface_t *image, const PreviewFrame *frame)
+{
+	if (!image || cairo_image_surface_get_width(image) != frame->width ||
+		cairo_image_surface_get_height(image) != frame->height)
 	{
-		g_clear_pointer(&s->image, cairo_surface_destroy);
-		s->image = cairo_image_surface_create(CAIRO_FORMAT_RGB24, frame->width, frame->height);
+		g_clear_pointer(&image, cairo_surface_destroy);
+		image = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, frame->width, frame->height);
 	}
-	if (cairo_surface_status(s->image) != CAIRO_STATUS_SUCCESS)
+	if (cairo_surface_status(image) != CAIRO_STATUS_SUCCESS)
 	{
-		g_clear_pointer(&s->image, cairo_surface_destroy);
-		return;
+		cairo_surface_destroy(image);
+		return NULL;
 	}
-	cairo_surface_flush(s->image);
-	unsigned char *rows = cairo_image_surface_get_data(s->image);
-	int stride = cairo_image_surface_get_stride(s->image);
+	cairo_surface_flush(image);
+	unsigned char *rows = cairo_image_surface_get_data(image);
+	int stride = cairo_image_surface_get_stride(image);
 	for (int y = 0; y < frame->height; ++y)
 	{
 		const unsigned char *in = frame->pixels + (size_t)y * frame->width * 4;
 		guint32 *out = (guint32 *)(void *)(rows + (size_t)y * stride);
 
 		for (int x = 0; x < frame->width; ++x, in += 4)
-			out[x] = (guint32)in[1] << 16 | (guint32)in[2] << 8 | in[3];
+			out[x] = frame->icon ? icon_pixel(in) : 0xff000000 | (guint32)in[1] << 16 | (guint32)in[2] << 8 | in[3];
 	}
-	cairo_surface_mark_dirty(s->image);
+	cairo_surface_mark_dirty(image);
+	return image;
 }
 
 /* GTK needs the height for the available width before it allocates the
@@ -500,14 +513,13 @@ static GtkWidget *film_controls(Section *s)
 static void section_build(Section *s)
 {
 	char *name = g_path_get_basename(s->path), *shown = g_filename_display_name(name);
-	GtkWidget *title = gtk_label_new(shown);
+	GtkWidget *title = wrapped_label(shown);
 	PangoAttrList *bold = pango_attr_list_new();
 
 	pango_attr_list_insert(bold, pango_attr_weight_new(PANGO_WEIGHT_BOLD));
 	gtk_label_set_attributes(GTK_LABEL(title), bold);
 	pango_attr_list_unref(bold);
 	gtk_label_set_xalign(GTK_LABEL(title), 0.0);
-	gtk_label_set_ellipsize(GTK_LABEL(title), PANGO_ELLIPSIZE_MIDDLE);
 	/* The section keeps its widgets until it goes, also when the pane
 	   is closing around it */
 	s->box = g_object_ref_sink(gtk_box_new(GTK_ORIENTATION_VERTICAL, 6));
@@ -524,10 +536,7 @@ static void section_build(Section *s)
 		((PreviewPicture *)s->picture)->section = s;
 		g_signal_connect(s->picture, "button-press-event", G_CALLBACK(picture_press), s);
 	}
-	s->note = gtk_label_new("...");
-	gtk_label_set_line_wrap(GTK_LABEL(s->note), TRUE);
-	gtk_label_set_line_wrap_mode(GTK_LABEL(s->note), PANGO_WRAP_WORD_CHAR);
-	gtk_label_set_max_width_chars(GTK_LABEL(s->note), 16);
+	s->note = wrapped_label("...");
 	gtk_label_set_lines(GTK_LABEL(s->note), SAMPLE_LINES);
 	gtk_label_set_ellipsize(GTK_LABEL(s->note), PANGO_ELLIPSIZE_END);
 	gtk_widget_set_no_show_all(s->note, TRUE);
@@ -585,8 +594,13 @@ static gboolean section_poll(Section *s)
 	}
 	else if (result > 0)
 	{
+		gboolean picture = s->image != NULL;
+
 		if (frame.pixels)
-			take_image(s, &frame);
+			s->image = take_image(s->image, &frame);
+		/* The state records the presence of a picture, not each film frame. */
+		if (picture != (s->image != NULL) || strcmp(s->frame.mime, frame.mime))
+			s->pane->changed(s->pane->data, FALSE);
 		s->frame = frame;
 		s->frame.pixels = NULL;
 	}
@@ -611,8 +625,11 @@ static void show_title(PreviewPane *pane)
 static gboolean pane_tick(gpointer data)
 {
 	PreviewPane *pane = data;
-	gboolean more = FALSE;
+	int icons = previewicons_poll(pane->icons);
+	gboolean more = (icons & PREVIEW_ICONS_PENDING) != 0;
 
+	if (icons & PREVIEW_ICONS_CHANGED)
+		pane->changed(pane->data, TRUE);
 	for (unsigned int i = 0; i < pane->sections->len; ++i)
 	{
 		Section *s = g_ptr_array_index(pane->sections, i);
@@ -624,6 +641,7 @@ static gboolean pane_tick(gpointer data)
 			g_ptr_array_remove_index(pane->sections, i--);
 			pane->count -= pane->count > 0;
 			show_title(pane);
+			pane->changed(pane->data, FALSE);
 		}
 	}
 	run_films(pane);
@@ -636,6 +654,27 @@ static void pane_wake(PreviewPane *pane)
 {
 	if (!pane->timer)
 		pane->timer = g_timeout_add(TICK_MS, pane_tick, pane);
+}
+
+cairo_surface_t *dialog_preview_pane_icon(GtkWidget *widget, const char *path, int size, guint64 revision)
+{
+	PreviewPane *pane = g_object_get_data(G_OBJECT(widget), "preview");
+	int pending;
+	const unsigned char *pixels = previewicons_get(&pane->icons, path, size, revision, &pending);
+
+	if (pending)
+		pane_wake(pane);
+	if (!pixels)
+		return NULL;
+	PreviewFrame icon = {.width = size, .height = size, .icon = TRUE, .pixels = pixels};
+	return take_image(NULL, &icon);
+}
+
+void dialog_preview_pane_reset_icons(GtkWidget *widget)
+{
+	PreviewPane *pane = g_object_get_data(G_OBJECT(widget), "preview");
+
+	g_clear_pointer(&pane->icons, previewicons_free);
 }
 
 /* The section the pane has for a file that did not change since */
@@ -710,6 +749,7 @@ static void pane_free(gpointer data)
 
 	if (pane->timer)
 		g_source_remove(pane->timer);
+	previewicons_free(pane->icons);
 	g_ptr_array_free(pane->sections, TRUE);
 	for (int word = 0; word < DIALOG_PREVIEW_WORDS; ++word)
 		g_free(pane->words[word]);
@@ -731,7 +771,7 @@ static void find_program(void)
 	g_free(self);
 }
 
-GtkWidget *dialog_preview_pane_new(void)
+GtkWidget *dialog_preview_pane_new(DialogPreviewChanged changed, gpointer data)
 {
 	static const char *const words[DIALOG_PREVIEW_WORDS] = {
 		"Preview",
@@ -754,6 +794,8 @@ GtkWidget *dialog_preview_pane_new(void)
 	GtkWidget *body = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
 
 	find_program();
+	pane->changed = changed;
+	pane->data = data;
 	pane->sections = g_ptr_array_new_with_free_func(section_free);
 	for (int word = 0; word < DIALOG_PREVIEW_WORDS; ++word)
 		pane->words[word] = g_strdup(words[word]);

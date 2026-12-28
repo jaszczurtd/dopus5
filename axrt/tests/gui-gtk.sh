@@ -488,6 +488,30 @@ if wait_until "$(scaled 10)" preview_is '1 0 0*' && click_name "$L" lake.ppm &&
 fi
 step "the preview beside the list shows the picture of a selected file and a section for each" $r \
     "(preview $(state_line "$L" preview))"
+
+windows_preview() (
+    local dir=$G/windows wine=${TEST_WORK%/files}/bin/wine
+    local file=01-installer-of-the-application-for-windows-2026-setup.exe
+    local X Y WIDTH HEIGHT WINDOW px py shot=$TEST_WORK/gtk-preview.xwd
+    mkdir -p "$dir" && preview_exe "$dir/$file" png && preview_exe "$dir/02-other.EXE" dib &&
+        preview_exe "$dir/library.dll" dll &&
+        preview_wine "$wine" || exit 1
+    trap 'rm -f "$wine"' EXIT
+    gtk_goto left "$dir" || exit 1
+    read -r px py _ <<< "$(state_line "$L" place)"
+    wait_until "$(scaled 10)" exe_rows "$L" "$px" "$py" 26 && click_name "$L" "$file" &&
+        wait_until "$(scaled 10)" preview_is '1 1 1 application/*' || exit 1
+    # The larger icon is pink, the smaller one green.
+    preview_pixels hist | awk '$1 == "ec3080" && $2 >= 4000 {found=1} END {exit !found}' || exit 1
+    click_name "$L" "$file" && wait_until "$(scaled 8)" preview_is '1 0 0*' &&
+        click_name "$L" library.dll && wait_until "$(scaled 8)" preview_is '1 1 0 application/*' || exit 1
+    pause 0.5
+    eval "$(window_shell "$L")"
+    xwd -silent -id "$L" > "$shot" && wrapped_type "$shot" $((WIDTH - 249)) 115 $((HEIGHT - 165)) &&
+        [[ ! -e $TEST_WORK/preview-wine.log ]]
+)
+windows_preview
+step "Preview chooses the larger PNG icon of an EXE, skips DLLs and wraps Type. The list shows both EXE icons" $?
 r=1
 xy=$(part_xy "$L" preview) && click "$xy" && wait_until "$(scaled 10)" preview_is '0 0 0*' && r=0
 step "its button closes the preview" $r "(preview $(state_line "$L" preview))"

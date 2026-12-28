@@ -9,6 +9,7 @@ typedef struct
 	int width, height, source_width, source_height;
 	long long duration_ms, position_ms, bitrate;
 	int video, total_bitrate;
+	int icon;			   /* an application icon, with straight alpha and no file resolution */
 	int not_file, blocked; /* drop special entries, keep details for unsupported files */
 	int counted, partial;
 	unsigned long long files, folders, bytes;
@@ -34,5 +35,19 @@ int previewhost_poll(PreviewHost *h, PreviewFrame *out);
 /* seek_ms < 0 keeps the current position. */
 void previewhost_control(PreviewHost *h, int play, long long seek_ms);
 void previewhost_close(PreviewHost *h);
+
+/* Per-lister cache for application icons. Only queue visible rows. The
+   pixels are a square of size x size, straight alpha in A,R,G,B order,
+   borrowed until the next cache operation. A miss uses the theme icon. */
+typedef struct PreviewIcons PreviewIcons;
+enum { PREVIEW_ICONS_PENDING = 1, PREVIEW_ICONS_CHANGED = 2 };
+int previewicons_candidate(const char *name);
+const unsigned char *previewicons_get(PreviewIcons **cache,
+									  const char *path,
+									  int size,
+									  unsigned long long revision,
+									  int *pending);
+int previewicons_poll(PreviewIcons *cache);
+void previewicons_free(PreviewIcons *cache);
 
 #endif

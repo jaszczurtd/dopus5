@@ -15,6 +15,7 @@
 #include <sys/syscall.h>
 #include <unistd.h>
 #include "linux_dialog_ilbm.h"
+#include "linux_preview_icon.h"
 #include "linux_preview_policy.h"
 #include "linux_preview_wire.h"
 #include "../Include/dopus/linux_permissions.h"
@@ -77,19 +78,8 @@ static GdkPixbuf *load_picture(int fd, off_t size, int ilbm)
 	return image ? gdk_pixbuf_apply_embedded_orientation(image) : NULL;
 }
 
-static int picture(PreviewWire *wire, PreviewFrame *frame, GdkPixbuf *source)
+static void store_picture(PreviewWire *wire, const PreviewFrame *frame, GdkPixbuf *small)
 {
-	g_autoptr(GdkPixbuf) image = source;
-	if (!source)
-		return 0;
-	frame->source_width = gdk_pixbuf_get_width(source);
-	frame->source_height = gdk_pixbuf_get_height(source);
-	double scale = MIN((double)wire->width / frame->source_width, (double)wire->height / frame->source_height);
-	frame->width = MAX(1, (int)(frame->source_width * scale));
-	frame->height = MAX(1, (int)(frame->source_height * scale));
-	g_autoptr(GdkPixbuf) small = gdk_pixbuf_scale_simple(image, frame->width, frame->height, GDK_INTERP_BILINEAR);
-	if (!small)
-		return 0;
 	guint8 *dest = preview_slot(wire, wire->writer);
 	int channels = gdk_pixbuf_get_n_channels(small);
 	for (int y = 0; y < frame->height; ++y)
@@ -97,12 +87,34 @@ static int picture(PreviewWire *wire, PreviewFrame *frame, GdkPixbuf *source)
 		const guint8 *p = gdk_pixbuf_read_pixels(small) + y * gdk_pixbuf_get_rowstride(small);
 		for (int x = 0; x < frame->width; ++x, p += channels, dest += 4)
 		{
-			dest[0] = 255;
 			int alpha = channels == 4 ? p[3] : 255;
+			dest[0] = frame->icon ? alpha : 255;
 			for (int c = 0; c < 3; ++c)
-				dest[c + 1] = (p[c] * alpha + 255 * (255 - alpha)) / 255;
+				dest[c + 1] = frame->icon ? p[c] : (p[c] * alpha + 255 * (255 - alpha)) / 255;
 		}
 	}
+}
+
+static int picture(PreviewWire *wire, PreviewFrame *frame, GdkPixbuf *source)
+{
+	g_autoptr(GdkPixbuf) image = source;
+	if (!source)
+		return 0;
+	int width = gdk_pixbuf_get_width(source), height = gdk_pixbuf_get_height(source);
+	double scale = MIN((double)wire->width / width, (double)wire->height / height);
+	if (frame->icon)
+		scale = MIN(scale, 2.0);
+	else
+	{
+		frame->source_width = width;
+		frame->source_height = height;
+	}
+	frame->width = MAX(1, (int)(width * scale));
+	frame->height = MAX(1, (int)(height * scale));
+	g_autoptr(GdkPixbuf) small = gdk_pixbuf_scale_simple(image, frame->width, frame->height, GDK_INTERP_BILINEAR);
+	if (!small)
+		return 0;
+	store_picture(wire, frame, small);
 	return 1;
 }
 
@@ -130,6 +142,19 @@ static int identify_image(PreviewFrame *frame, const char *path, const guint8 *h
 	return ilbm;
 }
 
+static int wine_available(void)
+{
+	g_autofree char *wine = g_find_program_in_path("wine");
+	return wine != NULL;
+}
+
+static int application_icon(PreviewWire *w, PreviewFrame *frame, int fd)
+{
+	GdkPixbuf *icon = preview_windows_icon(fd);
+	frame->icon = icon != NULL;
+	return !icon || picture(w, frame, icon);
+}
+
 static int preview_file(PreviewWire *w, PreviewFrame *frame, const char *path, int fd, off_t size)
 {
 	guint8 head[8192];
@@ -146,6 +171,8 @@ static int preview_file(PreviewWire *w, PreviewFrame *frame, const char *path, i
 		return picture(w, frame, load_picture(fd, size, ilbm));
 	if (g_content_type_is_a(frame->mime, "text/plain") && strcmp(frame->mime, "application/x-desktop"))
 		text_sample(frame, head, n);
+	else if (n >= 2 && head[0] == 'M' && head[1] == 'Z' && wine_available())
+		return application_icon(w, frame, fd);
 	return 1;
 }
 
@@ -285,7 +312,8 @@ static int inspect(PreviewWire *w, PreviewFrame *frame, const char *path)
 	{
 		if (!w->file)
 			linux_permissions(frame->access, st.st_mode);
-		result = preview_file(w, frame, path, fd, st.st_size);
+		result =
+			w->mode == PREVIEW_ROW_ICON ? application_icon(w, frame, fd) : preview_file(w, frame, path, fd, st.st_size);
 	}
 	close(fd);
 	return result;
@@ -310,8 +338,10 @@ int main(int argc, char **argv)
 	if (!wire || (!wire->file && argv[1][0] != '/'))
 		return 1;
 	PreviewFrame frame = {0};
-	if (wire->policy_only)
+	if (wire->mode == PREVIEW_POLICY)
 		frame.blocked = !allowed(argv[1]);
+	else if (wire->mode == PREVIEW_ROW_ICON && !wine_available())
+		frame.blocked = 1;
 	else
 		frame.blocked = !(wire->folder ? preview_folder(wire, &frame, argv[1]) : inspect(wire, &frame, argv[1]));
 	frame.complete = 1;

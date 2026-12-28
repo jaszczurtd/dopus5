@@ -20,7 +20,8 @@ typedef struct PreviewSection
 	PreviewFrame frame;
 	unsigned long long size, revision;
 	unsigned int index;
-	int top, width, changed, requested, details, path_y, folder;
+	int top, bottom, width, changed, requested, details, folder;
+	int name_lines, path_y, path_end, folder_end[4];
 	char access[16];
 	char folder_values[4][48];	// Last displayed file count, folder count, size and access
 	char path[];
@@ -31,8 +32,8 @@ typedef struct ListerPreview
 	PreviewSelection *selection;
 	PreviewSection *visible;
 	TimerHandle *timer;
-	unsigned int count;
-	long long offset, range;
+	unsigned int count, first;
+	long long offset, range, first_y, extra;
 	int preferred;
 	int left, right, top, bottom, body, line, picture, stride, image_width;
 	int thumb, thumb_height;
@@ -42,7 +43,7 @@ typedef struct ListerPreview
 
 static inline int preview_picture_y(const ListerPreview *p, const PreviewSection *s)
 {
-	return s->top + p->line + 9;
+	return s->top + s->name_lines * p->line + 9;
 }
 
 static inline int preview_controls_y(const ListerPreview *p, const PreviewSection *s)
@@ -60,6 +61,7 @@ static inline int preview_seek_x(const ListerPreview *p)
 	return preview_image_x(p) + p->image_width / 2;
 }
 
+int lister_preview_measure(Lister *lister, ListerPreview *p, PreviewSection *s);
 void lister_preview_paint(Lister *lister, ListerPreview *p);
 
 #endif

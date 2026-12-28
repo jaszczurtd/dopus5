@@ -12,6 +12,7 @@
 #include "linux_dialog_panel.h"
 #include "linux_dialog_preview_pane.h"
 #include "linux_filechooser_protocol.h"
+#include "../Program/linux_preview_host.h"
 #include <gdk/gdkx.h>
 #include <X11/Xatom.h>
 #include <limits.h>
@@ -22,7 +23,16 @@
 
 enum { LISTER_FIELDS = 12 };
 /* COL_INK: the colour of the text of a row, none for that of the desktop */
-enum { COL_ICON, COL_FLAGS, COL_INK, COL_STRIPE, COL_NAME, COL_FIELD, COL_COUNT = COL_FIELD + LISTER_FIELDS };
+enum {
+	COL_ICON,
+	COL_ICON_REVISION,
+	COL_FLAGS,
+	COL_INK,
+	COL_STRIPE,
+	COL_NAME,
+	COL_FIELD,
+	COL_COUNT = COL_FIELD + LISTER_FIELDS
+};
 
 /* Room around the texts and icons of a row, in pixels */
 enum { ROW_PAD = 4, CELL_PAD = 8 };
@@ -404,7 +414,7 @@ static gboolean state_write(gpointer data)
    new rows, and several changes in a row make one write */
 static void state_changed(ListerWindow *lw)
 {
-	if (!lw->state_idle)
+	if (!lw->gone && !lw->state_idle)
 		lw->state_idle = g_timeout_add(STATE_DELAY_MS, state_write, lw);
 }
 
@@ -423,8 +433,12 @@ static gboolean lister_delete(GtkWidget *widget, GdkEvent *event, gpointer data)
    its lister as well */
 static void lister_destroyed(GtkWidget *widget, gpointer data)
 {
+	ListerWindow *lw = data;
+
 	(void)widget;
-	((ListerWindow *)data)->gone = TRUE;
+	lw->gone = TRUE;
+	g_clear_handle_id(&lw->state_idle, g_source_remove);
+	g_clear_handle_id(&lw->preview_timer, g_source_remove);
 	/* Not when DOpus ended the helper, which closes the window on its way out */
 	if (gtk_main_level() > 0)
 		lister_code(DIALOG_LISTER_CLOSE);
@@ -702,6 +716,8 @@ static void edit_done(GtkCellRendererText *cell, const char *path, const char *t
 typedef struct
 {
 	GtkCellAreaBox parent;
+	ListerWindow *lister; /* only the name column has icons */
+	guint64 icon_revision;
 	gboolean cut;
 } ListerCells;
 
@@ -711,11 +727,33 @@ G_DEFINE_TYPE(ListerCells, lister_cells, GTK_TYPE_CELL_AREA_BOX)
 
 static void cells_apply(GtkCellArea *area, GtkTreeModel *model, GtkTreeIter *iter, gboolean expander, gboolean expanded)
 {
+	ListerCells *cells = (ListerCells *)area;
 	unsigned int flags;
 
 	gtk_tree_model_get(model, iter, COL_FLAGS, &flags, -1);
-	((ListerCells *)area)->cut = (flags & DIALOG_ROW_CUT) != 0;
+	cells->cut = (flags & DIALOG_ROW_CUT) != 0;
+	if (cells->lister)
+		gtk_tree_model_get(model, iter, COL_ICON_REVISION, &cells->icon_revision, -1);
 	GTK_CELL_AREA_CLASS(lister_cells_parent_class)->apply_attributes(area, model, iter, expander, expanded);
+}
+
+/* GTK measures rows outside the viewport too. Only request the application
+   icon when it actually paints a cell, after applying the row's theme icon. */
+static void application_icon(ListerCells *cells)
+{
+	ListerWindow *lw = cells->lister;
+	g_autofree char *name = NULL;
+	int size = 16;
+
+	g_object_get(lw->name_cell, "text", &name, NULL);
+	g_autofree char *path = g_build_filename(lw->directory, name, NULL);
+	gtk_icon_size_lookup(GTK_ICON_SIZE_MENU, &size, NULL);
+	cairo_surface_t *image = dialog_preview_pane_icon(lw->preview, path, size, cells->icon_revision);
+	if (image)
+	{
+		g_object_set(lw->icon_cell, "surface", image, NULL);
+		cairo_surface_destroy(image);
+	}
 }
 
 static void cells_render(GtkCellArea *area,
@@ -727,8 +765,11 @@ static void cells_render(GtkCellArea *area,
 						 GtkCellRendererState flags,
 						 gboolean focus)
 {
-	gboolean cut = ((ListerCells *)area)->cut;
+	ListerCells *cells = (ListerCells *)area;
+	gboolean cut = cells->cut;
 
+	if (cells->icon_revision)
+		application_icon(cells);
 	if (cut)
 	{
 		cairo_save(cr);
@@ -809,9 +850,11 @@ static void name_width_changed(GObject *column, GParamSpec *spec, gpointer data)
 
 static void name_column(ListerWindow *lw, GtkTreeViewColumn *column)
 {
+	ListerCells *cells = (ListerCells *)gtk_cell_layout_get_area(GTK_CELL_LAYOUT(column));
 	GtkCellRenderer *icon = gtk_cell_renderer_pixbuf_new();
 	GtkCellRenderer *text = dialog_name_cell_new();
 
+	cells->lister = lw;
 	g_object_set(icon, "xpad", CELL_PAD, "ypad", ROW_PAD, "yalign", 0.0, NULL);
 	g_object_set(text, "ellipsize", PANGO_ELLIPSIZE_END, "ypad", ROW_PAD, "yalign", 0.0, NULL);
 	lw->name_column = column;
@@ -970,6 +1013,18 @@ static char *row_file(ListerWindow *lw, GtkTreePath *row)
 
 enum { PREVIEW_FILES_MAX = 32 };
 
+static void preview_ready(gpointer data, gboolean row_icons)
+{
+	ListerWindow *lw = data;
+
+	if (lw->gone)
+		return;
+	if (row_icons)
+		gtk_widget_queue_draw(lw->view);
+	else
+		state_changed(lw);
+}
+
 /* The preview shows the files selected now */
 static gboolean preview_update(gpointer data)
 {
@@ -1096,6 +1151,7 @@ static void begin_rows(ListerWindow *lw, const char *line)
 	GdkRGBA text;
 
 	sweep_end(lw);
+	dialog_preview_pane_reset_icons(lw->preview);
 	++lw->fills;
 	lw->list_flags = list;
 	set_name_rows(lw, name_rows);
@@ -1143,6 +1199,16 @@ static gboolean row_ink(ListerWindow *lw, unsigned int flags, const char *colour
 	return TRUE;
 }
 
+/* A change of size or date can mean a new icon. Selection, Cut and
+   colours do not affect the fields following the name. */
+static guint64 icon_revision(const ListerWindow *lw, unsigned int flags, const char *name, const char *fields)
+{
+	if (!lw->directory || (flags & (DIALOG_ROW_PLAIN | DIALOG_ROW_DIR | DIALOG_ROW_DEVICE | DIALOG_ROW_ASSIGN)) ||
+		!previewicons_candidate(name))
+		return 0;
+	return (guint64)g_str_hash(fields) + 1;
+}
+
 /* "<flags>\t<colour>\t<name>\t<field>...", the fields of the columns after
    the name: what a row shows. Is one of its texts the longest of its
    column so far? */
@@ -1158,6 +1224,8 @@ static gboolean row_values(ListerWindow *lw, GtkTreeIter *row, unsigned int inde
 					   row,
 					   COL_ICON,
 					   row_icon(lw, flags, name),
+					   COL_ICON_REVISION,
+					   icon_revision(lw, flags, name, line),
 					   COL_FLAGS,
 					   flags,
 					   COL_INK,
@@ -2309,6 +2377,7 @@ static GtkWidget *build_list(ListerWindow *lw)
 	GtkTreeSelection *selection;
 
 	types[COL_ICON] = G_TYPE_ICON;
+	types[COL_ICON_REVISION] = G_TYPE_UINT64;
 	types[COL_FLAGS] = G_TYPE_UINT;
 	types[COL_INK] = GDK_TYPE_RGBA;
 	types[COL_STRIPE] = GDK_TYPE_RGBA;
@@ -2339,7 +2408,7 @@ static GtkWidget *build_list(ListerWindow *lw)
 	g_signal_connect(lw->view, "drag-drop", G_CALLBACK(dialog_request_drop), NULL);
 	g_signal_connect(lw->view, "drag-data-received", G_CALLBACK(view_drop), lw);
 	gtk_container_add(GTK_CONTAINER(scroll), lw->view);
-	lw->preview = dialog_preview_pane_new();
+	lw->preview = dialog_preview_pane_new(preview_ready, lw);
 	gtk_paned_pack1(GTK_PANED(panes), scroll, TRUE, TRUE);
 	gtk_paned_pack2(GTK_PANED(panes), lw->preview, FALSE, FALSE);
 	return panes;

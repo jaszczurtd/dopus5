@@ -71,13 +71,18 @@ static BOOL preview_folder(int type)
 	return type == ST_USERDIR || type == ST_LINKDIR || type == ENTRY_DIRECTORY;
 }
 
+static BOOL preview_file(int type)
+{
+	return type == ST_FILE || type == ST_LINKFILE || type == ENTRY_FILE;
+}
+
 static BOOL preview_selected(DirBuffer *buffer, DirEntry *entry, size_t dir_len)
 {
 	const char *name = entry->de_Node.dn_Name;
 	int type = entry->de_Node.dn_Type;
 	if ((entry->de_Flags & (ENTF_SELECTED | ENTF_FAKE)) != ENTF_SELECTED)
 		return FALSE;
-	if (type != ST_FILE && type != ST_LINKFILE && type != ENTRY_FILE && !preview_folder(type))
+	if (!preview_file(type) && !preview_folder(type))
 		return FALSE;
 	if (buffer->more_flags & DWF_TRASH)
 	{
@@ -130,7 +135,8 @@ static PreviewSelection *preview_allocate(DirBuffer *buffer, size_t dir_len)
 // The directory with what joins a name to it: an archive has a ':' at its root
 static char *preview_copy_directory(char *text, const char *dir, BOOL by_handler)
 {
-	strcpy(text, dir);
+	if (text != dir)
+		strcpy(text, dir);
 	text += strlen(dir);
 	if (text[-1] != '/' && !(by_handler && text[-1] == ':'))
 		*text++ = '/';
@@ -138,7 +144,7 @@ static char *preview_copy_directory(char *text, const char *dir, BOOL by_handler
 }
 
 static char *preview_copy_entry(PreviewEntry *row,
-								DirEntry *entry,
+								const DirEntry *entry,
 								char *text,
 								const char *dir,
 								const char *trash,
@@ -148,6 +154,7 @@ static char *preview_copy_entry(PreviewEntry *row,
 	const char *name = entry->de_Node.dn_Name;
 	row->resume_ms = 0;
 	row->paused = 0;
+	row->extra = 0;
 	row->folder = preview_folder(entry->de_Node.dn_Type);
 	row->size = entry->de_Size;
 	row->revision = ((UQUAD)(ULONG)date->ds_Days << 32) | ((UQUAD)(UWORD)date->ds_Minute << 16) | (UWORD)date->ds_Tick;
@@ -164,6 +171,19 @@ static char *preview_copy_entry(PreviewEntry *row,
 	row->name = text;
 	strcpy(text, name);
 	return text + HostNameFromAmiga(text) + 1;
+}
+
+BOOL preview_row_file(DirBuffer *buffer, const DirEntry *entry, PreviewEntry *row, char *path, size_t size)
+{
+	const char *name = entry->de_Node.dn_Name;
+	if (!preview_file(entry->de_Node.dn_Type) || (entry->de_Flags & ENTF_FAKE) || strchr(name, '/') ||
+		size < sizeof(buffer->buf_ExpandedPath))
+		return FALSE;
+	const char *dir = linux_buffer_dir(buffer, path);
+	if (!*dir || strlen(dir) + strlen(name) + 2 > size)
+		return FALSE;
+	preview_copy_entry(row, entry, path, dir, NULL, FALSE);
+	return TRUE;
 }
 
 static PreviewSelection *preview_copy(DirBuffer *buffer, short side)
