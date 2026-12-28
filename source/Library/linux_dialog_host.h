@@ -163,6 +163,10 @@ enum DialogListerCode {
 	DIALOG_LISTER_MENU_NONE, /* a menu went away without a choice */
 };
 
+/* DIALOGHOST_ACTION in a lister: a non-negative row for a rename, or
+   the Linux path to put on the clipboard, captured when the menu opened. */
+enum { DIALOG_LISTER_COPY_PATH = -1 };
+
 /* The flags of a row of a lister */
 enum {
 	DIALOG_ROW_DIR = 1,

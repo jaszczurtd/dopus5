@@ -611,9 +611,14 @@ void lister_add_history(Lister *lister, DirBuffer *buffer)
 	// Buffer was already in list
 	else
 	{
-		// Remove and add to head of list
 		Remove((struct Node *)node);
+#ifdef DOPUS_AXRT
+		// Att_NewNode appends new paths. Keep the latest visit last
+		// too, so the first entry is always the oldest.
+		AddTail(&lister->path_history->list, (struct Node *)node);
+#else
 		AddHead(&lister->path_history->list, (struct Node *)node);
+#endif
 	}
 
 	// Unlock list

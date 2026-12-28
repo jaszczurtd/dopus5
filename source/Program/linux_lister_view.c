@@ -700,8 +700,8 @@ static void view_send_list(Lister *lister, ListerView *view)
 	buffer_unlock(buffer);
 }
 
-// The words of the preview beside the list, in the language of DOpus, in
-// the order of DialogPreviewWord
+// The command both path menus share and the words of the preview, in
+// the language of DOpus
 static void view_send_words(ListerView *view)
 {
 	static const UWORD words[DIALOG_PREVIEW_WORDS] = {
@@ -721,7 +721,10 @@ static void view_send_words(ListerView *view)
 		MSG_LINUX_PREVIEW_PARTIAL,
 	};
 
-	view_text(view, "panel-words ");
+	view_text(view, "panel-copy-path ");
+	view_number(view, MENU_LISTER_COPY_PATH, "\t");
+	view_field(view, GetString(&locale, MSG_LISTER_COPY_PATH));
+	view_text(view, "\npanel-words ");
 	for (short word = 0; word < DIALOG_PREVIEW_WORDS; ++word)
 	{
 		view_text(view, word ? "\t" : "");
@@ -855,16 +858,29 @@ static void view_menu_items(ListerView *view, PopUpMenu *menu, struct MinList *l
 	}
 }
 
+// Both the path field and a row can send Copy Path. In a row menu it
+// arrives before the helper dismisses the menu with MENU_NONE.
+static BOOL view_copy_path(int event, int value, char *path)
+{
+	if (event != DIALOGHOST_ACTION || value != DIALOG_LISTER_COPY_PATH)
+		return FALSE;
+	if (path[0] == '/')
+		lister_clip_text(path, -1);
+	return TRUE;
+}
+
 // The choice of the menu the helper shows: its ID, (UWORD)-1 for none
 static UWORD view_menu_answer(ListerView *view, PopUpMenu *menu, PopUpItem **sel_item)
 {
-	char line[64];
+	char line[CHOOSER_PATH_BYTES];
 
 	for (;;)
 	{
 		int value = 0;
 		int event = dialoghost_read(view->host, VIEW_MENU_WAIT_MS, &value, line, sizeof(line));
 
+		if (view_copy_path(event, value, line))
+			continue;
 		if (event == DIALOGHOST_GONE)
 			view->failed = TRUE;
 		if (event == DIALOGHOST_GONE || (event == DIALOGHOST_CODE && value == DIALOG_LISTER_MENU_NONE))
@@ -1087,6 +1103,9 @@ static void view_part_line(Lister *lister, char kind, unsigned long first, const
 	case 'u':
 		lister_parent_popup(lister, SELECTDOWN);
 		break;
+	case 'g':
+		view_message(lister, IDCMP_GADGETUP, 0, (UWORD)first, &lister->parent_button);
+		break;
 	case 'k':
 		view_lock_format(lister, first != 0);
 		break;
@@ -1240,6 +1259,8 @@ static void view_events(Lister *lister)
 		int value = 0;
 		int event = dialoghost_read(lister->view->host, 0, &value, line, sizeof(line));
 
+		if (view_copy_path(event, value, line))
+			continue;
 		switch (event)
 		{
 		case DIALOGHOST_NONE:

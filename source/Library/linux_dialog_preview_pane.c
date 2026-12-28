@@ -261,8 +261,24 @@ static void take_image(Section *s, const PreviewFrame *frame)
 	cairo_surface_mark_dirty(s->image);
 }
 
-/* The picture as high as its width in the pane makes it, never larger
-   than it came */
+/* GTK needs the height for the available width before it allocates the
+   drawing area. A size request during size-allocate comes too late. */
+typedef struct
+{
+	GtkDrawingArea parent;
+	Section *section;
+} PreviewPicture;
+
+typedef GtkDrawingAreaClass PreviewPictureClass;
+
+G_DEFINE_TYPE(PreviewPicture, preview_picture, GTK_TYPE_DRAWING_AREA)
+
+static GtkSizeRequestMode picture_request_mode(GtkWidget *widget)
+{
+	(void)widget;
+	return GTK_SIZE_REQUEST_HEIGHT_FOR_WIDTH;
+}
+
 static double picture_scale(const Section *s, int width)
 {
 	int image = cairo_image_surface_get_width(s->image);
@@ -270,22 +286,27 @@ static double picture_scale(const Section *s, int width)
 	return image > width ? (double)width / image : 1.0;
 }
 
-static void picture_resized(GtkWidget *picture, GtkAllocation *allocation, gpointer data)
+static void picture_height_for_width(GtkWidget *picture, int width, int *minimum, int *natural)
 {
-	const Section *s = data;
-	int wanted = 0, height = 0;
+	const Section *s = ((PreviewPicture *)picture)->section;
+	int height = 0;
 
-	if (!s->image)
-		return;
-	wanted = cairo_image_surface_get_height(s->image) * picture_scale(s, allocation->width) + 0.5;
-	gtk_widget_get_size_request(picture, NULL, &height);
-	if (wanted != height)
-		gtk_widget_set_size_request(picture, -1, wanted);
+	if (s->image)
+		height = MAX(1, (int)(cairo_image_surface_get_height(s->image) * picture_scale(s, width) + 0.5));
+	if (minimum)
+		*minimum = height;
+	if (natural)
+		*natural = height;
 }
 
-static gboolean picture_draw(GtkWidget *picture, cairo_t *cr, gpointer data)
+static void picture_height(GtkWidget *picture, int *minimum, int *natural)
 {
-	const Section *s = data;
+	picture_height_for_width(picture, IMAGE_WIDTH, minimum, natural);
+}
+
+static gboolean picture_draw(GtkWidget *picture, cairo_t *cr)
+{
+	const Section *s = ((PreviewPicture *)picture)->section;
 	int width = gtk_widget_get_allocated_width(picture);
 
 	if (!s->image)
@@ -296,6 +317,22 @@ static gboolean picture_draw(GtkWidget *picture, cairo_t *cr, gpointer data)
 	cairo_set_source_surface(cr, s->image, 0, 0);
 	cairo_paint(cr);
 	return TRUE;
+}
+
+static void preview_picture_class_init(PreviewPictureClass *class)
+{
+	GtkWidgetClass *widget = GTK_WIDGET_CLASS(class);
+
+	widget->get_request_mode = picture_request_mode;
+	widget->get_preferred_height = picture_height;
+	widget->get_preferred_height_for_width = picture_height_for_width;
+	widget->draw = picture_draw;
+}
+
+static void preview_picture_init(PreviewPicture *picture)
+{
+	gtk_widget_add_events(GTK_WIDGET(picture), GDK_BUTTON_PRESS_MASK);
+	gtk_widget_set_no_show_all(GTK_WIDGET(picture), TRUE);
 }
 
 static gboolean is_film(const Section *s)
@@ -483,11 +520,8 @@ static void section_build(Section *s)
 	}
 	else
 	{
-		s->picture = gtk_drawing_area_new();
-		gtk_widget_add_events(s->picture, GDK_BUTTON_PRESS_MASK);
-		gtk_widget_set_no_show_all(s->picture, TRUE);
-		g_signal_connect(s->picture, "draw", G_CALLBACK(picture_draw), s);
-		g_signal_connect(s->picture, "size-allocate", G_CALLBACK(picture_resized), s);
+		s->picture = g_object_new(preview_picture_get_type(), NULL);
+		((PreviewPicture *)s->picture)->section = s;
 		g_signal_connect(s->picture, "button-press-event", G_CALLBACK(picture_press), s);
 	}
 	s->note = gtk_label_new("...");

@@ -79,6 +79,9 @@ typedef struct
 	GPtrArray *recent;	  /* the directories the lister showed before, the latest first */
 	GPtrArray *submenus;  /* the open menu at each depth while it is built */
 	GdkEvent *menu_event; /* the press a menu was asked for */
+	char *menu_path;	  /* file under the pointer when the row menu was requested */
+	char *copy_label;
+	int copy_id;
 	GArray *selected;	  /* the selection DOpus knows, a byte for each row */
 	char *directory;	  /* host path of the rows, NULL for none */
 	Window shadow;
@@ -463,6 +466,8 @@ static void lister_free(gpointer data)
 	g_ptr_array_free(lw->submenus, TRUE);
 	g_array_free(lw->selected, TRUE);
 	g_clear_pointer(&lw->menu_event, gdk_event_free);
+	g_free(lw->menu_path);
+	g_free(lw->copy_label);
 	g_free(lw->directory);
 	g_free(lw);
 }
@@ -479,22 +484,13 @@ static gboolean info_press(GtkWidget *widget, GdkEventButton *event, gpointer da
 	return TRUE;
 }
 
-static void status_clicked(GtkButton *button, gpointer data)
-{
-	ListerWindow *lw = data;
-
-	(void)button;
-	g_clear_pointer(&lw->menu_event, gdk_event_free);
-	lw->menu_event = gtk_get_current_event();
-	lister_event("t");
-}
-
-/* The Lister menu ("c") and the menu of the parent and the history ("u"):
-   DOpus builds the menu, which comes up at the button */
+/* The menus of the status bar have their own item numbers. None of
+   them refers to the file of an earlier row menu. */
 static void bar_menu_clicked(GtkButton *button, gpointer data)
 {
 	ListerWindow *lw = data;
 
+	g_clear_pointer(&lw->menu_path, g_free);
 	g_clear_pointer(&lw->menu_event, gdk_event_free);
 	lw->menu_event = gtk_get_current_event();
 	lister_event("%s", (const char *)g_object_get_data(G_OBJECT(button), "event"));
@@ -894,6 +890,21 @@ static void show_columns(ListerWindow *lw, const char *line)
 	wrap_names(lw);
 }
 
+/* The Linux name of a row as shown, without opening the file again. */
+static char *row_file(ListerWindow *lw, GtkTreePath *row)
+{
+	GtkTreeModel *model = GTK_TREE_MODEL(lw->model);
+	GtkTreeIter iter;
+	char *name, *path;
+
+	if (!lw->directory || !row || !gtk_tree_model_get_iter(model, &iter, row))
+		return NULL;
+	gtk_tree_model_get(model, &iter, COL_NAME, &name, -1);
+	path = g_build_filename(lw->directory, name, NULL);
+	g_free(name);
+	return path;
+}
+
 /************************************ Preview ************************************/
 
 enum { PREVIEW_FILES_MAX = 32 };
@@ -902,7 +913,6 @@ enum { PREVIEW_FILES_MAX = 32 };
 static gboolean preview_update(gpointer data)
 {
 	ListerWindow *lw = data;
-	GtkTreeModel *model = GTK_TREE_MODEL(lw->model);
 	GtkTreeSelection *selection = gtk_tree_view_get_selection(GTK_TREE_VIEW(lw->view));
 	GList *rows = preview_shown(lw) && lw->directory ? gtk_tree_selection_get_selected_rows(selection, NULL) : NULL;
 	GPtrArray *paths = g_ptr_array_new_with_free_func(g_free);
@@ -910,14 +920,10 @@ static gboolean preview_update(gpointer data)
 	lw->preview_timer = 0;
 	for (GList *row = rows; row && paths->len < PREVIEW_FILES_MAX; row = row->next)
 	{
-		GtkTreeIter iter;
-		char *name = NULL;
+		char *path = row_file(lw, row->data);
 
-		if (!gtk_tree_model_get_iter(model, &iter, row->data))
-			continue;
-		gtk_tree_model_get(model, &iter, COL_NAME, &name, -1);
-		g_ptr_array_add(paths, g_build_filename(lw->directory, name, NULL));
-		g_free(name);
+		if (path)
+			g_ptr_array_add(paths, path);
 	}
 	g_ptr_array_add(paths, NULL);
 	dialog_preview_pane_show(lw->preview, (char **)paths->pdata, g_list_length(rows));
@@ -1287,13 +1293,38 @@ static void row_activated(GtkTreeView *view, GtkTreePath *path, GtkTreeViewColum
 
 /************************************ Menu ************************************/
 
+/* "<id>\t<label>": identify Copy Path even in a translated menu. */
+static void copy_command(ListerWindow *lw, const char *line)
+{
+	lw->copy_id = next_number(&line);
+	g_free(lw->copy_label);
+	lw->copy_label = next_field(&line);
+}
+
+/* DOpus owns the clipboard so the path survives closing this helper. */
+static void copy_path(GtkMenuItem *item, gpointer data)
+{
+	const char *path = data;
+	char hex[CHOOSER_PATH_HEX];
+
+	(void)item;
+	if (!path || strlen(path) >= CHOOSER_PATH_BYTES)
+		return;
+	chooser_encode(hex, path);
+	printf("action %d %s\n", DIALOG_LISTER_COPY_PATH, hex);
+	fflush(stdout);
+}
+
 /* DOpus waits for the answer to a menu: no choice, told once */
 static gboolean menu_none(gpointer data)
 {
 	ListerWindow *lw = data;
 
 	if (!lw->menu_picked)
+	{
+		g_clear_pointer(&lw->menu_path, g_free);
 		lister_code(DIALOG_LISTER_MENU_NONE);
+	}
 	lw->menu_picked = TRUE;
 	return G_SOURCE_REMOVE;
 }
@@ -1319,11 +1350,20 @@ static void menu_closed(GtkMenuShell *menu, gpointer data)
 static void menu_chosen(GtkMenuItem *item, gpointer data)
 {
 	ListerWindow *lw = data;
+	int id = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(item), "id"));
 
 	if (gtk_menu_item_get_submenu(item))
 		return;
+	/* Copy the name as it was at the click, even if the file has moved. */
+	if (id == lw->copy_id && lw->menu_path)
+	{
+		copy_path(item, lw->menu_path);
+		menu_none(lw);
+		return;
+	}
 	lw->menu_picked = TRUE;
-	lister_event("p %d", GPOINTER_TO_INT(g_object_get_data(G_OBJECT(item), "id")));
+	g_clear_pointer(&lw->menu_path, g_free);
+	lister_event("p %d", id);
 }
 
 static void begin_menu(ListerWindow *lw)
@@ -1405,6 +1445,8 @@ static void ask_menu(ListerWindow *lw, GtkTreePath *path, GdkEvent *event)
 	}
 	g_clear_pointer(&lw->menu_event, gdk_event_free);
 	lw->menu_event = event ? gdk_event_copy(event) : NULL;
+	g_free(lw->menu_path);
+	lw->menu_path = row_file(lw, path);
 	lister_event("m %lu %d", lw->revision, path ? gtk_tree_path_get_indices(path)[0] : -1);
 }
 
@@ -1818,8 +1860,7 @@ static void view_drag_get(GtkWidget *widget,
 						  gpointer user)
 {
 	ListerWindow *lw = user;
-	GtkTreeModel *model;
-	GList *rows = gtk_tree_selection_get_selected_rows(gtk_tree_view_get_selection(GTK_TREE_VIEW(widget)), &model);
+	GList *rows = gtk_tree_selection_get_selected_rows(gtk_tree_view_get_selection(GTK_TREE_VIEW(widget)), NULL);
 	GPtrArray *uris = g_ptr_array_new_with_free_func(g_free);
 
 	(void)context;
@@ -1827,18 +1868,14 @@ static void view_drag_get(GtkWidget *widget,
 	(void)time;
 	for (GList *row = rows; row && lw->directory; row = row->next)
 	{
-		GtkTreeIter iter;
-		char *name = NULL;
+		char *path = row_file(lw, row->data);
 
-		if (!gtk_tree_model_get_iter(model, &iter, row->data))
+		if (!path)
 			continue;
-		gtk_tree_model_get(model, &iter, COL_NAME, &name, -1);
-		char *path = g_build_filename(lw->directory, name, NULL);
 		char *uri = g_filename_to_uri(path, NULL, NULL);
 		if (uri)
 			g_ptr_array_add(uris, uri);
 		g_free(path);
-		g_free(name);
 	}
 	g_ptr_array_add(uris, NULL);
 	gtk_selection_data_set_uris(data, (char **)uris->pdata);
@@ -2029,6 +2066,13 @@ static void path_icon(GtkEntry *entry, GtkEntryIconPosition position, GdkEvent *
 {
 	ListerWindow *lw = data;
 
+	if (gdk_event_triggers_context_menu(event))
+	{
+		gboolean handled;
+
+		g_signal_emit_by_name(entry, "popup-menu", &handled);
+		return;
+	}
 	if (position != GTK_ENTRY_ICON_SECONDARY || !lw->recent->len)
 		return;
 	if (lw->history)
@@ -2069,6 +2113,26 @@ static void show_history(ListerWindow *lw, const char *line)
 	gtk_entry_set_icon_sensitive(GTK_ENTRY(lw->path), GTK_ENTRY_ICON_SECONDARY, lw->recent->len > 0);
 }
 
+/* Keep the editing commands of GtkEntry. Copy Path always refers to the
+   directory on display, even while the user is typing another path. */
+static void path_popup(GtkEntry *entry, GtkWidget *menu, gpointer data)
+{
+	ListerWindow *lw = data;
+	GtkWidget *item, *separator;
+	char *path = lw->directory ? g_canonicalize_filename(lw->directory, NULL) : NULL;
+
+	(void)entry;
+	separator = gtk_separator_menu_item_new();
+	item = gtk_menu_item_new_with_label(lw->copy_label);
+	gtk_widget_set_sensitive(item, path != NULL);
+	g_object_set_data_full(G_OBJECT(item), "path", path, g_free);
+	g_signal_connect(item, "activate", G_CALLBACK(copy_path), path);
+	gtk_menu_shell_append(GTK_MENU_SHELL(menu), separator);
+	gtk_menu_shell_append(GTK_MENU_SHELL(menu), item);
+	gtk_widget_show(separator);
+	gtk_widget_show(item);
+}
+
 static GtkWidget *build_path(ListerWindow *lw)
 {
 	GtkEntryCompletion *completion = gtk_entry_completion_new();
@@ -2092,6 +2156,7 @@ static GtkWidget *build_path(ListerWindow *lw)
 	g_signal_connect(lw->path, "activate", G_CALLBACK(path_entered), lw);
 	g_signal_connect(lw->path, "changed", G_CALLBACK(path_changed), lw);
 	g_signal_connect(lw->path, "icon-press", G_CALLBACK(path_icon), lw);
+	g_signal_connect(lw->path, "populate-popup", G_CALLBACK(path_popup), lw);
 	return lw->path;
 }
 
@@ -2101,6 +2166,7 @@ static GtkWidget *build_path(ListerWindow *lw)
 static void lister_style(GtkWidget *window)
 {
 	static const char css[] =
+		".dopus-lister button.parent-edge { min-width: 5px; padding: 0; border-radius: 0; border-width: 0 1px 0 0; }"
 		".dopus-lister .dopus-status button { min-height: 0; padding: 2px 10px; }"
 		".dopus-lister .dopus-status button.source, .dopus-lister .dopus-status button.dest {"
 		" color: #ffffff; font-weight: bold; text-shadow: none; background-image: none; }"
@@ -2161,7 +2227,8 @@ static GtkWidget *build_status(ListerWindow *lw)
 	gtk_widget_set_tooltip_text(lw->status, "Menu of this lister");
 	atk_object_set_name(gtk_widget_get_accessible(lw->status), "Lister status");
 	gtk_widget_set_focus_on_click(lw->status, FALSE);
-	g_signal_connect(lw->status, "clicked", G_CALLBACK(status_clicked), lw);
+	g_object_set_data(G_OBJECT(lw->status), "event", "t");
+	g_signal_connect(lw->status, "clicked", G_CALLBACK(bar_menu_clicked), lw);
 	gtk_box_pack_start(GTK_BOX(bar), area, TRUE, TRUE, 0);
 	gtk_box_pack_start(GTK_BOX(bar), lw->peek, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(bar), lw->commands, FALSE, FALSE, 0);
@@ -2211,12 +2278,36 @@ static GtkWidget *build_list(ListerWindow *lw)
 	g_signal_connect(lw->view, "drag-drop", G_CALLBACK(dialog_request_drop), NULL);
 	g_signal_connect(lw->view, "drag-data-received", G_CALLBACK(view_drop), lw);
 	gtk_container_add(GTK_CONTAINER(scroll), lw->view);
-	/* The preview of the selected files beside the list */
 	lw->preview = dialog_preview_pane_new();
-	gtk_widget_set_no_show_all(lw->preview, TRUE);
 	gtk_paned_pack1(GTK_PANED(panes), scroll, TRUE, TRUE);
 	gtk_paned_pack2(GTK_PANED(panes), lw->preview, FALSE, FALSE);
 	return panes;
+}
+
+/* Like the left border of an Intuition lister, including Shift for a
+   parent in a new lister. A release outside the button cancels the click. */
+static void parent_clicked(GtkButton *button, gpointer data)
+{
+	ListerWindow *lw = data;
+
+	(void)button;
+	gtk_widget_grab_focus(lw->view);
+	lister_event("g %u", current_qualifiers());
+}
+
+static GtkWidget *with_parent_edge(ListerWindow *lw, GtkWidget *contents)
+{
+	GtkWidget *box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+	GtkWidget *edge = gtk_button_new();
+
+	gtk_style_context_add_class(gtk_widget_get_style_context(edge), "parent-edge");
+	gtk_widget_set_focus_on_click(edge, FALSE);
+	gtk_widget_set_tooltip_text(edge, "Parent");
+	atk_object_set_name(gtk_widget_get_accessible(edge), "Parent");
+	g_signal_connect(edge, "clicked", G_CALLBACK(parent_clicked), lw);
+	gtk_box_pack_start(GTK_BOX(box), edge, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(box), contents, TRUE, TRUE, 0);
+	return box;
 }
 
 GtkWidget *dialog_lister_build(const struct DialogPanel *request)
@@ -2268,8 +2359,11 @@ GtkWidget *dialog_lister_build(const struct DialogPanel *request)
 	gtk_box_pack_start(GTK_BOX(root), lw->bar, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(root), build_list(lw), TRUE, TRUE, 0);
 	gtk_box_pack_start(GTK_BOX(root), build_path(lw), FALSE, FALSE, 0);
+	root = with_parent_edge(lw, root);
 	gtk_container_add(GTK_CONTAINER(lw->window), root);
 	gtk_widget_show_all(root);
+	/* Show the children first. preview_apply() toggles only the pane. */
+	gtk_widget_hide(lw->preview);
 	gtk_widget_grab_focus(lw->view);
 	return lw->window;
 }
@@ -2397,6 +2491,7 @@ void dialog_lister_update(GtkWidget *window, const char *line)
 		{"panel-rows-end", end_rows_line},
 		{"panel-bar", show_bar},
 		{"panel-words", show_words},
+		{"panel-copy-path", copy_command},
 		{"panel-select", show_selection},
 		{"panel-columns", show_columns},
 		{"panel-status", show_status},

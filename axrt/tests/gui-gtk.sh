@@ -53,12 +53,16 @@ line_has() { [[ $(state_line "$1" "$2") == *"$3"* ]]; }
 
 # row_xy <id> <name>: the middle of the name of that row on the screen
 row_xy() {
-    local X Y WIDTH HEIGHT WINDOW n px py ph
+    local X Y WIDTH HEIGHT WINDOW n px py i
+    local -a sizes
     eval "$(window_shell "$1")" || return 1
     n=$(state_names "$1" | grep -nxF -- "$2" | head -n 1 | cut -d: -f1)
-    read -r px py ph <<< "$(state_line "$1" place)"
-    [[ -n $n && -n $ph ]] || return 1
-    echo "$((X + px + 60)) $((Y + py + (n - 1) * ph + ph / 2))"
+    read -r px py _ <<< "$(state_line "$1" place)"
+    # Wrapped names can make the rows above the target taller.
+    read -r -a sizes <<< "$(state_line "$1" heights)"
+    [[ -n $py && -n $n ]] && ((n <= ${#sizes[@]})) || return 1
+    for ((i = 0; i < n - 1; ++i)); do py=$((py + sizes[i])); done
+    echo "$((X + px + 60)) $((Y + py + sizes[n - 1] / 2))"
 }
 click_name() { local xy; xy=$(row_xy "$1" "$2") || return 1; click "$xy"; pause 0.5; }
 # part_xy <id> <part>: the middle of that button of the status bar on the
@@ -127,11 +131,11 @@ env_use() {
 # End for GTK; Down from Home is Mixed
 look() { gtk_env_page_keys 1 0 alt+k "$@" alt+u; }
 
-G=$TEST_WORK/gtk; rm -rf "$G"; mkdir -p "$G/src/sub" "$G/dst" "$G/wrap" "$G/view" "$G/edit"
+G=$TEST_WORK/gtk; rm -rf "$G"; mkdir -p "$G/src/sub" "$G/dst" "$G/wrap" "$G/view/folder" "$G/edit"
 echo one > "$G/src/b-one.txt"; echo two > "$G/src/a-two.txt"; echo in > "$G/src/sub/inner.txt"
 LONG="a name long enough to break into several rows of the list $(printf 'word %.0s' 1 2 3 4 5 6 7 8 9 10 11 12)end.txt"
 echo long > "$G/wrap/$LONG"; echo short > "$G/wrap/b.txt"
-printf 'P6\n2 1\n255\n\040\310\040\040\310\040' > "$G/view/lake.ppm"; echo text > "$G/view/notes.txt"
+ppmmake '#20c820' 96 48 > "$G/view/lake.ppm"; echo text > "$G/view/notes.txt"
 echo old > "$G/edit/old.txt"; echo keep > "$G/edit/keep.txt"
 
 r=1
@@ -334,6 +338,71 @@ gtk_goto left "$G/src/sub" && names_are "$L" "inner.txt " || r=1
 step "a menu that cannot come up leaves the lister free for the next directory" $r "(path $(state_line "$L" path))"
 gtk_goto left "$G/src"
 
+# Copy Path is last in the menu of a row and in the path field. Read
+# CLIPBOARD from another X11 client after each choice.
+clipboard_is() { [[ $(timeout 3 "$CLIPBOARD_PEER" read) == "$1" ]]; }
+copy_menu() {
+    local x y
+    read -r x y <<< "$1"
+    xd mousemove "$x" "$y" click 3
+    wait_until "$(scaled 5)" menu_window > /dev/null
+}
+copy_last() {
+    xd key End Return
+    wait_until "$(scaled 5)" no_menu_window && wait_until "$(scaled 5)" clipboard_is "$1"
+}
+field_xy() {
+    local X Y WIDTH HEIGHT WINDOW
+    eval "$(window_shell "$L")" || return 1
+    if [[ $1 == arrow ]]; then
+        echo "$((X + WIDTH - 18)) $((Y + HEIGHT - 16))"
+    else
+        echo "$((X + WIDTH / 2)) $((Y + HEIGHT - 16))"
+    fi
+}
+r=1
+xy=$(row_xy "$L" b-one.txt) && copy_menu "$xy" && copy_last "$G/src/b-one.txt" && r=0
+step "Copy Path of a row copies the file named by the menu" $r
+no_menu_window || xd key Escape
+r=1
+xy=$(field_xy text) && copy_menu "$xy" && copy_last "$G/src" && r=0
+step "Copy Path in the path field copies the directory" $r
+no_menu_window || xd key Escape
+
+# An editor can move the file while its menu is open.
+r=1
+if gtk_goto left "$G/src/sub" && xy=$(row_xy "$L" inner.txt) && copy_menu "$xy"; then
+    mv "$G/src/sub/inner.txt" "$G/away.txt" && copy_last "$G/src/sub/inner.txt" && r=0
+    [[ ! -f $G/away.txt ]] || mv "$G/away.txt" "$G/src/sub/inner.txt"
+fi
+step "Copy Path still copies the path shown when the menu opened" $r
+no_menu_window || xd key Escape
+r=1
+xy=$(field_xy arrow) && copy_menu "$xy" && copy_last "$G/src/sub" && r=0
+step "the right button on the history arrow offers Copy Path too" $r
+no_menu_window || xd key Escape
+
+# The left border of an Intuition lister is its Parent button.
+r=1
+if read -r _ lx ly lw lh <<< "$(gtk_lister left)"; then
+    xd mousemove $((lx + 2)) $((ly + lh / 2)) click 1
+    wait_until "$(scaled 8)" line_is "$L" path "$G/src/" && names_are "$L" "sub a-two.txt b-one.txt " && r=0
+fi
+step "a click on the left edge reads the parent directory" $r "(path $(state_line "$L" path))"
+
+# Cancelling a click on the edge must leave the keys with the list.
+r=1
+if gtk_goto left "$G/src/sub" && click_name "$L" inner.txt &&
+    read -r _ lx ly lw lh <<< "$(gtk_lister left)"; then
+    xd mousemove $((lx + 2)) $((ly + lh / 2)) mousedown 1; pause 0.3
+    xd mousemove $((lx + 60)) $((ly + lh / 2)) mouseup 1; pause 0.5
+    if line_is "$L" path "$G/src/sub/"; then
+        xd key BackSpace
+        wait_until "$(scaled 8)" line_is "$L" path "$G/src/" && r=0
+    fi
+fi
+step "BackSpace still works after a cancelled click on the left edge" $r "(path $(state_line "$L" path))"
+
 # A file with a colour of its own (run-tests.sh gives zfile one) has it in the list
 r=1
 coloured() { state "$L" | grep -A1 '^ink [0-9]* 0000aa 100$' | grep -q '^row [0-9]* zfile$'; }
@@ -347,9 +416,16 @@ wrapped() { heights; line_is "$L" wrap "$1" && [[ -n ${h1:-} ]] && (($2)); }
 r=1
 gtk_goto left "$G/wrap" && wait_until "$(scaled 10)" wrapped 3 'h0 > h1' && r=0
 step "a long name breaks into rows of the list" $r "(wrap $(state_line "$L" wrap), heights $(state_line "$L" heights))"
+# Changing the Environment replaces the helper that sent the path.
+owner=$(lister_pid "$L")
+copied=1
+xy=$(row_xy "$L" "$LONG") && copy_menu "$xy" && copy_last "$G/wrap/$LONG" && copied=0
+no_menu_window || xd key Escape
 r=1
 env_use alt+n ctrl+a 1 alt+u && wait_until "$(scaled 20)" wrapped 1 'h0 == h1' && r=0
 pause 2
+[[ -n $owner && $(lister_pid "$L") != "$owner" ]] && clipboard_is "$G/wrap/$LONG" || copied=1
+step "Copy Path of a long file name survives replacement of the GTK helper" $copied
 env_use alt+n ctrl+a 3 alt+u && wait_until "$(scaled 20)" wrapped 3 'h0 > h1' || r=1
 pause 2
 step "Name rows 1 in the Environment keeps every name in one row, 3 breaks them again" $r \
@@ -389,12 +465,26 @@ step "the middle button edits a name as well; Escape leaves the name as it was" 
 # status bar opens it in a narrow window
 r=1
 preview_is() { [[ $(state_line "$L" preview) == $1 ]]; }
+# A loaded picture can still be inside a hidden widget. Check the pixels
+# beside the rows, clear of the toolbar, scrollbar and path field.
+preview_pixels() {
+    local X Y WIDTH HEIGHT WINDOW shot=$TEST_WORK/gtk-preview.xwd
+    eval "$(window_shell "$L")" && xwd -silent -id "$L" > "$shot" || return 1
+    "$XWDLINES" "$shot" $((WIDTH - 230)) 100 210 $((HEIGHT - 150)) "$@"
+}
+picture_visible() { preview_pixels hist | awk '$1 == "20c820" && $2 >= 4000 { found = 1 } END { exit !found }'; }
+folder_visible() { (($(preview_pixels all) >= 5)); }
 if gtk_goto left "$G/view"; then
     preview_is '1 *' || { xy=$(part_xy "$L" preview) && click "$xy"; }
-    if wait_until "$(scaled 10)" preview_is '1 0 0*' && click_name "$L" lake.ppm &&
-        wait_until "$(scaled 20)" preview_is '1 1 1 image/*'; then
-        click_name "$L" notes.txt && wait_until "$(scaled 20)" preview_is '1 2 1 image/*' && r=0
-    fi
+    wait_until "$(scaled 10)" preview_is '1 0 0*' && click_name "$L" folder &&
+        wait_until "$(scaled 10)" preview_is '1 1 0*' && wait_until "$(scaled 5)" folder_visible && r=0
+fi
+step "the preview shows the details of a selected folder" $r
+if selected "$L" folder; then click_name "$L" folder; fi
+r=1
+if wait_until "$(scaled 10)" preview_is '1 0 0*' && click_name "$L" lake.ppm &&
+    wait_until "$(scaled 20)" preview_is '1 1 1 image/*' && wait_until "$(scaled 5)" picture_visible; then
+    click_name "$L" notes.txt && wait_until "$(scaled 20)" preview_is '1 2 1 image/*' && r=0
 fi
 step "the preview beside the list shows the picture of a selected file and a section for each" $r \
     "(preview $(state_line "$L" preview))"
@@ -421,7 +511,7 @@ bar_shown() { (($(bar_buttons) == $1)); }
 bar_xy() {
     local X Y WIDTH HEIGHT WINDOW bx by
     eval "$(window_shell "$L")" || return 1
-    read -r bx by <<< "$(state "$L" | sed -n 's/^button //p' | sed -n "$(($1 + 1))p")"
+    read -r bx by _ <<< "$(state "$L" | sed -n 's/^button //p' | sed -n "$(($1 + 1))p")"
     [[ -n $by ]] && echo "$((X + bx)) $((Y + by))"
 }
 mkdir -p "$TRASH/files" "$TRASH/info"
@@ -429,7 +519,10 @@ echo back > "$TRASH/files/gtk-back.txt"
 printf '[Trash Info]\nPath=%s/gtk-back.txt\nDeletionDate=%s\n' "$G" "$(date -d '-1 days' +%Y-%m-%dT%H:%M:%S)" \
     > "$TRASH/info/gtk-back.txt.trashinfo"
 r=1
-gtk_path "$L" "Trash:" && wait_until "$(scaled 20)" bar_shown 2 && r=0
+# Refresh the Trash: assign if this test created the home trash.
+dopus_cmd "+DeviceList"
+wait_until "$(scaled 10)" line_is "$L" single 1 &&
+    gtk_path "$L" "Trash:" && wait_until "$(scaled 20)" bar_shown 2 && r=0
 step "the Trash view has its buttons above the list" $r "($(state "$L" | sed -n 's/^button [0-9]* [0-9]* //p' | tr '\n' '|'))"
 if trash_keeps; then
     r=1
@@ -473,18 +566,27 @@ step "the path field completes the typed start of a name to its directory" $r \
 # The arrow of the path field lists the directories shown before
 r=1
 history_menu() {
-    local X Y WIDTH HEIGHT WINDOW
-    eval "$(window_shell "$L")" || return 1
-    xd mousemove $((X + WIDTH - 18)) $((Y + HEIGHT - 16)) click 1
+    local xy
+    xy=$(field_xy arrow) && click "$xy"
 }
-earlier_path() { [[ $(state_line "$L" path) == "$G/src/"* ]]; }
-if (($(state_line "$L" history) >= 2)) && history_menu && wait_until "$(scaled 10)" menu_window > /dev/null; then
+first_history_path() {
+    history_menu && wait_until "$(scaled 10)" menu_window > /dev/null || return 1
     xd key Down Return
-    wait_until "$(scaled 20)" earlier_path && r=0
-fi
+    wait_until "$(scaled 10)" line_is "$L" path "$1/" && wait_until "$(scaled 10)" line_is "$L" busy 0
+}
+(($(state_line "$L" history) >= 2)) && first_history_path "$G/src" && r=0
 no_menu_window || xd key Escape
 step "the arrow of the path field offers the directories shown before, and reads the one chosen" $r \
     "($(state_line "$L" history) directories, path $(state_line "$L" path))"
+
+# Use fresh paths so that a repeated visit at the wrong end of the history
+# leaves B, not A, as the first choice after visiting C.
+mkdir -p "$G/history"/{A,B,C}
+visit() { gtk_goto left "$G/history/$1" && line_is "$L" path "$G/history/$1/"; }
+r=1
+visit A && visit B && visit A && visit C && first_history_path "$G/history/A" && r=0
+no_menu_window || xd key Escape
+step "after A, B, A, C the first history entry opens A" $r "(path $(state_line "$L" path))"
 
 # The device list: disks and assigns apart, whole lines without marks of
 # their columns, and one click opens a place
@@ -611,11 +713,16 @@ step "while a file grows its row changes in place and the list takes clicks" $r 
 
 # Closed from the window manager the lister ends, also while that file grows
 if wmctrl -m > /dev/null 2>&1; then
+    copied=1
+    xy=$(field_xy text) && copy_menu "$xy" && copy_last "$G/grow" && copied=0
+    no_menu_window || xd key Escape
     r=1
     wmctrl -i -c "$L"
     gone_gtk_left() { [[ -z $(gtk_lister left) ]]; }
     wait_until "$(scaled 20)" gone_gtk_left && pause 1 && [[ -z $(lister_window left) ]] && alive && r=0
     step "a list closed from the window manager closes its lister; DOpus runs on" $r
+    ((r == 0)) && clipboard_is "$G/grow" || copied=1
+    step "Copy Path of the path field survives closing the GTK lister" $copied
     stop_grower
     # new_left: a lister on the left again
     new_left() {

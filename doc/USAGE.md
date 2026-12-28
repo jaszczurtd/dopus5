@@ -132,9 +132,14 @@ status 1.
   assigns keep the colours Linux Opus gives them, and long names break into
   rows as **Name rows** sets. Typing searches by name and the other keys work
   as in any lister; in the device list one click opens a disk or an assign.
-  The path field lists the directories that match what you type, and its
-  arrow the directories shown before. **Striped Rows** of the Environment
-  applies in the colours of the desktop theme.
+  Click the left edge of the lister to go to the parent directory. Hold
+  Shift as you click to open the parent in a new lister. The path field
+  lists the directories that match what you type. Its arrow shows recent
+  directories, most recent first. Right-click the field or the arrow and
+  choose **Copy Path** to copy the absolute path of the displayed directory.
+  You can still paste a path copied from a row or the path field after
+  you close the lister, as long as Linux Opus is running.
+  **Striped Rows** uses the colours of the desktop theme.
 - **Selecting in a GTK lister** works as in any lister. A click selects a
   row, a second click deselects it and a double click opens it. The left
   button moved over rows gives each row the state of the first, and a frame
