@@ -220,6 +220,17 @@ if [[ -n $frames ]] &&
 fi
 step "Environment in GTK: Hide Padlock and Window Zooms to Title Bar only with the look Amiga" $r \
     "(frames field ${frames:-?}: $(grep -A1 -E '^label .*(Padlock|Zooms)' "$REQUEST" | tr '\n' ' '))"
+# What the look GTK, its third choice (2), takes from the theme: all of
+# Lister Colours and the spaces between the rows and before the names; no
+# other field is off with it
+r=1
+unless=$(awk '/^page / { colours = $0 == "page Lister Colours" } /^label / { label = substr($0, 7) }
+    /^unless / { by = by $2 " " $3 "|"; if (!colours) others = others label "|"; else n++ }
+    /^field / && colours { all++ } END { print (n == all && n > 0), others; print by }' "$REQUEST")
+[[ $(head -n 1 <<< "$unless") == '1 Icon to name spacin_g (px)|Row _spacing (px)|' ]] &&
+    [[ -z $(tail -n 1 <<< "$unless" | tr '|' '\n' | grep -vx "$frames 2") ]] && r=0
+step "Environment in GTK: the look GTK has no use for the colours and spaces of the listers" $r \
+    "($(head -n 1 <<< "$unless"))"
 # The list of pages: groups in this order with the pages as tabs (Locale
 # and Miscellaneous in none, after them), and the fonts and frames of the
 # desktop on a page of their own
@@ -370,6 +381,35 @@ if lc_page; then
 fi
 alive || r=1
 step "Lister Colours: Use with custom off keeps the custom colour" $r "(${again:-?})"
+# With GTK chosen in Look of listers, the page is off at once: the swatches
+# fade and neither a pen nor a custom switch changes; with Amiga chosen again
+# it is as before. choose_look <key> <tabs>: the choice in the open editor
+# (Alt+K in the group Appearance), then so many tabs of the group Lister on
+# from the one it showed last
+choose_look() {
+    xd mousemove $((X + 50)) $((Y + 64)) click 1; pause 0.5
+    xd key alt+k "$1"; pause 0.5
+    xd mousemove $((X + 50)) $((Y + 24)) click 1; pause 0.5
+    gtk_env_tab "$2"
+}
+colours_try() {
+    lc_click "${FG_PEN[@]}"; xd key Up; pause 0.5
+    lc_click "${BG_CUSTOM[@]}"
+    echo "$(lc_pixel "${FG_SWATCH[@]}") $(lc_pixel "${BG_SWATCH[@]}")"
+}
+r=1
+if gtk_env_open; then
+    choose_look End 3
+    faded=$(lc_pixel "${FG_SWATCH[@]}") locked=$(colours_try)
+    [[ $faded != "$fg" && ${locked% *} == "$faded" && ${locked#* } != 000000 ]] && r=0
+fi
+step "Lister Colours: off with the look GTK" $r "(foreground ${fg:-?}, now ${faded:-?}, after clicks ${locked:-?})"
+r=1
+choose_look Home 0
+free=$(lc_pixel "${FG_SWATCH[@]}") changed=$(colours_try)
+xd key Escape
+wait_until "$(scaled 20)" no_env_editor && [[ $free == "$fg" && $changed == "$background 000000" ]] && r=0
+step "Lister Colours: on again with the look Amiga" $r "(foreground $free, after clicks $changed)"
 
 # Information on a file (popup menu of the lister, third item): the
 # Information window of the Linux desktop (on Linux the Workbench

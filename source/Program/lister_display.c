@@ -109,7 +109,7 @@ void lister_init_display(Lister *lister)
 
 		// Initialise disk name area
 		lister->name_area.box.Left = lister->window->BorderLeft + 1;
-		lister->name_area.box.Top = lister->window->BorderTop + 1;
+		lister->name_area.box.Top = lister->window->BorderTop + 1 + lister_look_bar_space();
 		lister->name_area.box.Width = lister->window->GZZWidth - status_size - 10 - STATUS_BUTTON_WIDTH * 2;
 		lister->name_area.box.Height = lister->window->WScreen->RastPort.Font->tf_YSize;
 		lister->name_area.font = lister->window->WScreen->RastPort.Font;
@@ -139,6 +139,9 @@ void lister_init_display(Lister *lister)
 		lister->status_area.box.Height = lister->window->WScreen->RastPort.Font->tf_YSize;
 		lister->status_area.font = lister->window->WScreen->RastPort.Font;
 		display_gui_complete(&lister->status_area, lister->window->RPort);
+#ifdef DOPUS_AXRT
+		lister_look_place_status(lister);
+#endif
 	}
 
 	// Does the lister have a toolbar?
@@ -146,7 +149,8 @@ void lister_init_display(Lister *lister)
 	{
 		// Position toolbar below title bar
 		lister->toolbar_area.box.Left = lister->window->BorderLeft;
-		lister->toolbar_area.box.Top = lister->name_area.rect.MaxY + 2;
+		lister->toolbar_area.box.Top =
+			lister->name_area.rect.MaxY + 2 + lister_look_bar_space() + lister_look_tools_space();
 		lister->toolbar_area.box.Width = lister->window->GZZWidth;
 		lister->toolbar_area.box.Height = lister->toolbar->height;
 		DOPUS_ATOMIC_OR(lister->flags, LISTERF_TOOLBAR);
@@ -166,9 +170,9 @@ void lister_init_display(Lister *lister)
 
 	// Position title below toolbar
 	lister->title_area.box.Left = lister->window->BorderLeft;
-	lister->title_area.box.Top = lister->toolbar_area.rect.MaxY + 1;
+	lister->title_area.box.Top = lister->toolbar_area.rect.MaxY + 1 + lister_look_tools_space();
 	lister->title_area.box.Width = lister_list_width(lister);
-	lister->title_area.box.Height = lister->window->WScreen->RastPort.Font->tf_YSize + 2;
+	lister->title_area.box.Height = lister->window->WScreen->RastPort.Font->tf_YSize + 2 + 2 * lister_look_bar_space();
 
 	// Initialise title area
 	lister->title_area.font = lister->window->WScreen->RastPort.Font;
@@ -177,7 +181,7 @@ void lister_init_display(Lister *lister)
 	// Path field size
 	lister->path_border.MinX = lister->window->BorderLeft;
 
-	lister->path_border.MinY = lister->window->Height - lister->window->BorderBottom - FIELD_FONT->tf_YSize - 5;
+	lister->path_border.MinY = lister->window->Height - lister->window->BorderBottom - LISTER_PATH_ROOM - 1;
 
 	lister->path_border.MaxX = lister->window->Width - lister->window->BorderRight - 1;
 
@@ -188,7 +192,7 @@ void lister_init_display(Lister *lister)
 	{
 		// Get icon display borders
 		lister->backdrop_info->top_border = (lister->toolbar_area.rect.MaxY - lister->name_area.rect.MinY) + 2;
-		lister->backdrop_info->bottom_border = FIELD_FONT->tf_YSize + 4;
+		lister->backdrop_info->bottom_border = LISTER_PATH_ROOM;
 	}
 
 	// Otherwise, clear borders
@@ -251,6 +255,18 @@ void lister_init_display(Lister *lister)
 	lister_set_limits(lister);
 }
 
+static void lister_show_bar_borders(Lister *lister)
+{
+#ifdef DOPUS_AXRT
+	if (lister_look_show_bars(lister))
+		return;
+#endif
+	display_gui_border(&lister->name_area);
+	display_gui_border(&lister->command_area);
+	display_gui_border(&lister->parent_area);
+	display_gui_border(&lister->status_area);
+}
+
 // Refresh lister display
 void lister_refresh(Lister *lister, unsigned short mode)
 {
@@ -285,10 +301,7 @@ void lister_refresh(Lister *lister, unsigned short mode)
 	if (!(lister->flags & LISTERF_VIEW_ICONS) || lister->flags & LISTERF_ICON_ACTION)
 	{
 		// Draw borders
-		display_gui_border(&lister->name_area);
-		display_gui_border(&lister->command_area);
-		display_gui_border(&lister->parent_area);
-		display_gui_border(&lister->status_area);
+		lister_show_bar_borders(lister);
 
 		// Initialise and redraw toolbar area
 		if (lister->flags & LISTERF_TOOLBAR)
@@ -310,6 +323,9 @@ void lister_refresh(Lister *lister, unsigned short mode)
 			lister_init_lister_area(lister);
 
 		// Refresh path field
+#ifdef DOPUS_AXRT
+		lister_look_show_path(lister, &lister->path_border);
+#endif
 		if (lister->flags & LISTERF_PATH_FIELD && mode & LREFRESH_FULL)
 			RefreshGList(lister->path_field, lister->window, 0, 1);
 
@@ -366,7 +382,7 @@ void lister_refresh(Lister *lister, unsigned short mode)
 short lister_text_row_height(const Lister *lister, short list_height)
 {
 	short font_height = lister->window->RPort->TxHeight;
-	short row_height = font_height + lister_spacing_pixels(environment->env->env_lister_spacing);
+	short row_height = font_height + lister_look_row_space(lister_spacing_pixels(environment->env->env_lister_spacing));
 	short available = list_height - 2;
 
 	// Fit the first row in a small window whenever the font itself fits.
@@ -415,7 +431,7 @@ void lister_init_filelist(Lister *lister)
 #endif
 	lister->list_area.box.Width = lister_list_width(lister);
 	lister->list_area.box.Height =
-		lister->window->Height - lister->window->BorderBottom - lister->list_area.box.Top - FIELD_FONT->tf_YSize - 4;
+		lister->window->Height - lister->window->BorderBottom - lister->list_area.box.Top - LISTER_PATH_ROOM;
 	lister->list_area.font = 0;
 	display_gui_complete(&lister->list_area, lister->window->RPort);
 
@@ -465,11 +481,14 @@ void lister_init_lister_area(Lister *lister)
 	InstallClipRegion(lister->window->WLayer, lister->title_region);
 
 	// Erase area
-	EraseRect(lister->window->RPort,
-			  lister->list_area.rect.MinX,
-			  lister->list_area.rect.MinY,
-			  lister->list_area.rect.MaxX,
-			  lister->list_area.rect.MaxY);
+#ifdef DOPUS_AXRT
+	if (!lister_look_clear_list(lister))
+#endif
+		EraseRect(lister->window->RPort,
+				  lister->list_area.rect.MinX,
+				  lister->list_area.rect.MinY,
+				  lister->list_area.rect.MaxX,
+				  lister->list_area.rect.MaxY);
 
 	// Remove region
 	InstallClipRegion(lister->window->WLayer, 0);
@@ -503,8 +522,11 @@ void lister_add_pathfield(Lister *lister)
 
 	// Add gadgets
 	AddGList(lister->window, &lister->parent_button, pos, 2, 0);
-	RefreshGList(&lister->parent_button, lister->window, 0, 2);
 	DOPUS_ATOMIC_OR(lister->flags, LISTERF_PATH_FIELD);
+#ifdef DOPUS_AXRT
+	lister_look_show_path(lister, &lister->path_border);
+#endif
+	RefreshGList(&lister->parent_button, lister->window, 0, 2);
 
 	// Update the path field
 	lister_update_pathfield(lister);
@@ -686,7 +708,7 @@ REF_CALLBACK_BEGIN(void, lister_refresh_callback, d0, ULONG, type, a0, struct Wi
 
 						// Erase to end of newly uncovered area
 						rect.MaxX = lister->window->Width - lister->window->BorderRight - 1;
-						rect.MaxY = lister->window->Height - lister->window->BorderBottom - FIELD_FONT->tf_YSize - 6;
+						rect.MaxY = lister->window->Height - lister->window->BorderBottom - LISTER_PATH_ROOM - 2;
 
 						// Need to erase path field?
 						if (rect.MinX <= rect.MaxX && rect.MinY <= rect.MaxY)

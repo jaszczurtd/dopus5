@@ -49,6 +49,12 @@ void mimehost_set_thumbnail_helper(const char *program);
    the XSettings manager or its serial. previews_changed reports a change
    to the desktop's thumbnail policy. */
 int mimehost_theme_changed(int xsettings_changed, int *previews_changed);
+/* Did mimehost_theme_changed() find another GTK theme of windows since the
+   last call? */
+int mimehost_gtk_theme_changed(void);
+/* Has the renderer make the skins of the GTK theme (--scrollbar-theme) from
+   the skin <source>, in the directory of the skins <beside>; 0: none */
+int mimehost_make_skin(const char *source, const char *beside, char *out, size_t outlen);
 void mimehost_render_loaded(const char *path);
 void mimehost_render_cleanup(void);
 /* Theme file behind it (for checks) */

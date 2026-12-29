@@ -465,6 +465,18 @@ static void lister_dual_resize_path_gadget(Lister *lister, struct Gadget *gadget
 	DoMethodA((Object *)gadget, (Msg)&resize);
 }
 
+// The room of a path field without the frame of the look GTK
+static struct Rectangle lister_dual_path_rect(ListerDualState *state, short side)
+{
+	struct Rectangle rect = state->path_border[side];
+
+	rect.MinX += lister_look_path_margin();
+	rect.MinY += lister_look_path_margin();
+	rect.MaxX -= lister_look_path_margin();
+	rect.MaxY -= lister_look_path_margin();
+	return rect;
+}
+
 static BOOL lister_dual_gadget_rect(Lister *lister, struct Gadget *gadget, struct Rectangle *rect)
 {
 	LONG left, top, width, height;
@@ -514,8 +526,9 @@ static void lister_dual_clear_gadget_box(Lister *lister, struct Gadget *gadget)
 	if (!lister_dual_gadget_rect(lister, gadget, &rect))
 		return;
 
-	clear_pen = (DOPUS_ATOMIC_LOAD(gadget->Flags) & GFLG_RELBOTTOM) ? FILLPEN : BACKGROUNDPEN;
-	SetAPen(lister->window->RPort, GUI->draw_info->dri_Pens[clear_pen]);
+	clear_pen = (DOPUS_ATOMIC_LOAD(gadget->Flags) & GFLG_RELBOTTOM) ? lister_look_frame_pen()
+																	: LISTER_DRAW_INFO->dri_Pens[BACKGROUNDPEN];
+	SetAPen(lister->window->RPort, clear_pen);
 	RectFill(lister->window->RPort,
 			 rect.MinX,
 			 rect.MinY,
@@ -568,8 +581,6 @@ static BOOL lister_dual_add_pathfield(Lister *lister, ListerDualState *state)
 
 static void lister_dual_restore_pathfield(Lister *lister, ListerDualState *state)
 {
-	struct gpResize resize;
-
 	if (!lister_valid_window(lister) || !state || !lister->path_field)
 		return;
 
@@ -583,17 +594,7 @@ static void lister_dual_restore_pathfield(Lister *lister, ListerDualState *state
 	if (state->path_rel_valid)
 		DOPUS_ATOMIC_MERGE(lister->path_field->Flags, DUAL_PATH_REL_FLAGS, state->path_rel_flags);
 
-	resize.MethodID = GM_RESIZE;
-	resize.gpr_GInfo = 0;
-	resize.gpr_RPort = 0;
-	resize.gpr_Size.Left = lister->window->BorderLeft;
-	resize.gpr_Size.Top = -(lister->window->BorderBottom + FIELD_FONT->tf_YSize + 4);
-	resize.gpr_Size.Width = -(lister->window->BorderLeft + lister->window->BorderRight);
-	resize.gpr_Size.Height = FIELD_FONT->tf_YSize + 4;
-	resize.gpr_Redraw = 0;
-	resize.gpr_Window = lister->window;
-	resize.gpr_Requester = 0;
-	DoMethodA((Object *)lister->path_field, (Msg)&resize);
+	lister_place_path_field(lister);
 
 	if (state->flags & DUALF_PATHFIELD_OWNED)
 	{
@@ -638,6 +639,8 @@ static void lister_dual_close_pathfields(Lister *lister, ListerDualState *state)
 
 static BOOL lister_dual_ensure_pathfields(Lister *lister, ListerDualState *state)
 {
+	struct Rectangle rect;
+
 	if (!lister_valid_window(lister) || !state || !lister->path_field)
 		return FALSE;
 
@@ -657,8 +660,10 @@ static BOOL lister_dual_ensure_pathfields(Lister *lister, ListerDualState *state
 		state->flags |= DUALF_PATHFIELD_OWNED;
 	}
 	DOPUS_ATOMIC_AND(lister->path_field->Flags, ~DUAL_PATH_REL_FLAGS);
-	lister_dual_resize_path_gadget(lister, state->path_field[LISTER_DUAL_LEFT], &state->path_border[LISTER_DUAL_LEFT]);
+	rect = lister_dual_path_rect(state, LISTER_DUAL_LEFT);
+	lister_dual_resize_path_gadget(lister, state->path_field[LISTER_DUAL_LEFT], &rect);
 
+	rect = lister_dual_path_rect(state, LISTER_DUAL_RIGHT);
 	if (!state->path_field[LISTER_DUAL_RIGHT])
 	{
 		if (!(state->path_field[LISTER_DUAL_RIGHT] = (struct Gadget *)NewObject(
@@ -667,13 +672,13 @@ static BOOL lister_dual_ensure_pathfields(Lister *lister, ListerDualState *state
 				  GA_ID,
 				  GAD_PATH,
 				  GA_Left,
-				  state->path_border[LISTER_DUAL_RIGHT].MinX,
+				  rect.MinX,
 				  GA_Top,
-				  state->path_border[LISTER_DUAL_RIGHT].MinY,
+				  rect.MinY,
 				  GA_Width,
-				  lister_dual_rect_width(&state->path_border[LISTER_DUAL_RIGHT]),
+				  lister_dual_rect_width(&rect),
 				  GA_Height,
-				  lister_dual_rect_height(&state->path_border[LISTER_DUAL_RIGHT]),
+				  lister_dual_rect_height(&rect),
 				  GA_RelVerify,
 				  TRUE,
 				  GA_Immediate,
@@ -697,6 +702,12 @@ static BOOL lister_dual_ensure_pathfields(Lister *lister, ListerDualState *state
 #ifdef DOPUS_AXRT
 				  STRINGA_EditModes,
 				  SGM_UTF8,
+				  GTCustom_Borderless,
+				  lister_look_drawn(),
+				  lister_look_tag(STRINGA_Pens),
+				  lister_look_path_pens(),
+				  lister_look_tag(STRINGA_ActivePens),
+				  lister_look_path_pens(),
 #endif
 				  STRINGA_EditHook,
 				  (IPTR)lister->path_edit_hook,
@@ -709,8 +720,7 @@ static BOOL lister_dual_ensure_pathfields(Lister *lister, ListerDualState *state
 		AddGList(lister->window, state->path_field[LISTER_DUAL_RIGHT], -1, 1, 0);
 	}
 	else
-		lister_dual_resize_path_gadget(
-			lister, state->path_field[LISTER_DUAL_RIGHT], &state->path_border[LISTER_DUAL_RIGHT]);
+		lister_dual_resize_path_gadget(lister, state->path_field[LISTER_DUAL_RIGHT], &rect);
 
 	return TRUE;
 }
@@ -720,6 +730,10 @@ static void lister_dual_refresh_pathfields(Lister *lister, ListerDualState *stat
 	if (!lister_valid_window(lister) || !state || !(lister->flags & LISTERF_PATH_FIELD))
 		return;
 
+#ifdef DOPUS_AXRT
+	lister_look_show_path(lister, &state->path_border[LISTER_DUAL_LEFT]);
+	lister_look_show_path(lister, &state->path_border[LISTER_DUAL_RIGHT]);
+#endif
 	if (state->path_field[LISTER_DUAL_LEFT])
 		RefreshGList(state->path_field[LISTER_DUAL_LEFT], lister->window, 0, 1);
 	if (state->path_field[LISTER_DUAL_RIGHT])
@@ -1309,7 +1323,7 @@ static void lister_dual_layout(Lister *lister, ListerDualState *state)
 	if (lister_valid_toolbar(lister))
 	{
 		lister->toolbar_area.box.Left = lister->window->BorderLeft;
-		lister->toolbar_area.box.Top = lister->window->BorderTop + 1;
+		lister->toolbar_area.box.Top = lister->window->BorderTop + 1 + lister_look_tools_space();
 		lister->toolbar_area.box.Width = lister->window->GZZWidth;
 		lister->toolbar_area.box.Height = lister->toolbar->height;
 		DOPUS_ATOMIC_OR(lister->flags, LISTERF_TOOLBAR);
@@ -1325,9 +1339,10 @@ static void lister_dual_layout(Lister *lister, ListerDualState *state)
 	lister->toolbar_area.font = lister->window->WScreen->RastPort.Font;
 	display_gui_complete(&lister->toolbar_area, lister->window->RPort);
 
-	panel_top = (lister->flags & LISTERF_TOOLBAR) ? lister->toolbar_area.rect.MaxY + 2 : lister->window->BorderTop + 1;
+	panel_top = (lister->flags & LISTERF_TOOLBAR) ? lister->toolbar_area.rect.MaxY + 2 + lister_look_tools_space()
+												  : lister->window->BorderTop + 1;
 	path_bottom = lister->window->Height - lister->window->BorderBottom - 1;
-	path_top = path_bottom - FIELD_FONT->tf_YSize - 4;
+	path_top = path_bottom - LISTER_PATH_ROOM;
 	panel_width[LISTER_DUAL_LEFT] = (lister_list_width(lister) - gap) / 2;
 	panel_width[LISTER_DUAL_RIGHT] = lister_list_width(lister) - panel_width[LISTER_DUAL_LEFT] - gap;
 	panel_left[LISTER_DUAL_LEFT] = lister->window->BorderLeft;
@@ -1348,7 +1363,8 @@ static void lister_dual_layout(Lister *lister, ListerDualState *state)
 		state->header_rect[panel].MinX = panel_left[panel];
 		state->header_rect[panel].MinY = panel_top - 1;
 		state->header_rect[panel].MaxX = panel_left[panel] + content_width - 1;
-		state->header_rect[panel].MaxY = panel_top + lister->window->WScreen->RastPort.Font->tf_YSize;
+		state->header_rect[panel].MaxY =
+			panel_top + lister->window->WScreen->RastPort.Font->tf_YSize + 2 * lister_look_bar_space();
 
 		state->close_area[panel].box.Left = panel_left[panel] + content_width;
 		state->close_area[panel].box.Top = state->header_rect[panel].MinY;
@@ -1358,7 +1374,7 @@ static void lister_dual_layout(Lister *lister, ListerDualState *state)
 		display_gui_complete(&state->close_area[panel], lister->window->RPort);
 
 		state->name_area[panel].box.Left = state->header_rect[panel].MinX + 1;
-		state->name_area[panel].box.Top = panel_top;
+		state->name_area[panel].box.Top = panel_top + lister_look_bar_space();
 		state->name_area[panel].box.Height = lister->window->WScreen->RastPort.Font->tf_YSize;
 
 		state->command_area[panel].box.Width = DUAL_TITLE_BUTTON_WIDTH;
@@ -1387,14 +1403,16 @@ static void lister_dual_layout(Lister *lister, ListerDualState *state)
 		display_gui_complete(&state->parent_area[panel], lister->window->RPort);
 
 		state->title_area[panel].box.Left = panel_left[panel];
-		state->title_area[panel].box.Top = state->name_area[panel].rect.MaxY + 2;
+		state->title_area[panel].box.Top = state->header_rect[panel].MaxY + 1;
 		state->title_area[panel].box.Width = content_width;
-		state->title_area[panel].box.Height = lister->window->WScreen->RastPort.Font->tf_YSize + 2;
+		state->title_area[panel].box.Height =
+			lister->window->WScreen->RastPort.Font->tf_YSize + 2 + 2 * lister_look_bar_space();
 		state->title_area[panel].font = lister->window->WScreen->RastPort.Font;
 		display_gui_complete(&state->title_area[panel], lister->window->RPort);
 
-		list_top = (lister->more_flags & LISTERF_TITLE) ? state->title_area[panel].rect.MaxY + 1
-														: state->name_area[panel].rect.MaxY + 2;
+		list_top = ((lister->more_flags & LISTERF_TITLE) ? state->title_area[panel].rect.MaxY
+														 : state->header_rect[panel].MaxY) +
+				   1;
 #ifdef DOPUS_AXRT
 		// The buttons of the Trash view (the panel shown has the buffer of
 		// the Lister, perhaps newer than the one it kept)
@@ -1504,17 +1522,17 @@ static void lister_dual_draw_separator(Lister *lister, ListerDualState *state)
 		return;
 
 	rp = lister->window->RPort;
-	SetAPen(rp, GUI->draw_info->dri_Pens[BACKGROUNDPEN]);
+	SetAPen(rp, LISTER_DRAW_INFO->dri_Pens[BACKGROUNDPEN]);
 	RectFill(rp, state->separator.MinX, state->separator.MinY, state->separator.MaxX, state->separator.MaxY);
 
 	x = (state->separator.MinX + state->separator.MaxX) >> 1;
-	SetAPen(rp, GUI->draw_info->dri_Pens[SHADOWPEN]);
+	SetAPen(rp, LISTER_DRAW_INFO->dri_Pens[SHADOWPEN]);
 	Move(rp, x, state->separator.MinY);
 	Draw(rp, x, state->separator.MaxY);
 
 	if (x < state->separator.MaxX)
 	{
-		SetAPen(rp, GUI->draw_info->dri_Pens[SHINEPEN]);
+		SetAPen(rp, LISTER_DRAW_INFO->dri_Pens[SHINEPEN]);
 		Move(rp, x + 1, state->separator.MinY);
 		Draw(rp, x + 1, state->separator.MaxY);
 	}
@@ -1525,7 +1543,7 @@ static void lister_dual_clear_toolbar_area(Lister *lister)
 	if (!lister_valid_window(lister) || !(lister->flags & LISTERF_TOOLBAR))
 		return;
 
-	SetAPen(&lister->toolbar_area.rast, GUI->draw_info->dri_Pens[BACKGROUNDPEN]);
+	SetAPen(&lister->toolbar_area.rast, LISTER_DRAW_INFO->dri_Pens[BACKGROUNDPEN]);
 	RectFill(&lister->toolbar_area.rast,
 			 lister->toolbar_area.rect.MinX,
 			 lister->toolbar_area.rect.MinY,
@@ -1581,12 +1599,12 @@ static void lister_dual_draw_close_button(Lister *lister, ListerDualState *state
 
 	area = &state->close_area[side];
 	rect = area->rect;
-	SetAPen(&area->rast, GUI->draw_info->dri_Pens[BACKGROUNDPEN]);
+	SetAPen(&area->rast, LISTER_DRAW_INFO->dri_Pens[BACKGROUNDPEN]);
 	RectFill(&area->rast, rect.MinX, rect.MinY, rect.MaxX, rect.MaxY);
 	do3dbox(&area->rast, &rect, 0);
 
-	SetAPen(&area->rast, GUI->draw_info->dri_Pens[TEXTPEN]);
-	SetBPen(&area->rast, GUI->draw_info->dri_Pens[BACKGROUNDPEN]);
+	SetAPen(&area->rast, LISTER_DRAW_INFO->dri_Pens[TEXTPEN]);
+	SetBPen(&area->rast, LISTER_DRAW_INFO->dri_Pens[BACKGROUNDPEN]);
 	SetDrMd(&area->rast, JAM1);
 	text_width = TextLength(&area->rast, "x", 1);
 	Move(&area->rast,
@@ -1610,7 +1628,7 @@ static void lister_dual_clear_top_gutter(Lister *lister, ListerDualState *state,
 	if (rect.MaxX < rect.MinX || rect.MaxY < rect.MinY)
 		return;
 
-	SetAPen(lister->window->RPort, GUI->draw_info->dri_Pens[BACKGROUNDPEN]);
+	SetAPen(lister->window->RPort, LISTER_DRAW_INFO->dri_Pens[BACKGROUNDPEN]);
 	RectFill(lister->window->RPort, rect.MinX, rect.MinY, rect.MaxX, rect.MaxY);
 }
 
@@ -1620,7 +1638,7 @@ static void lister_dual_draw_header(Lister *lister, ListerDualState *state, shor
 		return;
 
 	lister_dual_clear_top_gutter(lister, state, side);
-	SetAPen(&lister->name_area.rast, GUI->draw_info->dri_Pens[BACKGROUNDPEN]);
+	SetAPen(&lister->name_area.rast, LISTER_DRAW_INFO->dri_Pens[BACKGROUNDPEN]);
 	if (state->list_area[side].rect.MinX < state->header_rect[side].MinX)
 		RectFill(&lister->name_area.rast,
 				 state->list_area[side].rect.MinX,

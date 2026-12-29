@@ -124,21 +124,27 @@ status 1.
   draws every window of Linux Opus with its own title bar and gadgets.
   **Mixed (frames of the Linux Desktop)** puts the windows in the frames of
   the window manager and opens button banks and icon groups in GTK. **GTK
-  (widgets of the Linux Desktop)** adds listers built from GTK widgets. A
-  change applies after Use or Save.
+  (widgets of the Linux Desktop)** adds listers built from GTK widgets and
+  gives every lister the colours of the desktop theme and the row height of a
+  GTK list. A change applies after Use or Save.
+- **Options without a use in the GTK look.** While **GTK** is chosen in Look
+  of listers, the page **Lister Colours**, **Row spacing (px)** and **Icon to
+  name spacing (px)** are greyed out. Their values stay and apply again with
+  another look. **Icon Colours** stay available, because icon groups use
+  them.
 - **A GTK lister** shows a lister in Name mode as a list with sortable
   columns, the lister toolbar with its own button images, the status bar and
-  the path field, and its menus are menus of the desktop. Files, disks and
-  assigns keep the colours Linux Opus gives them, and long names break into
-  rows as **Name rows** sets. Typing searches by name and the other keys work
-  as in any lister; in the device list one click opens a disk or an assign.
-  Click the left edge of the lister to go to the parent directory. Hold
-  Shift as you click to open the parent in a new lister. The path field
-  lists the directories that match what you type. Its arrow shows recent
-  directories, most recent first. Right-click the field or the arrow and
-  choose **Copy Path** to copy the absolute path of the displayed directory.
-  You can still paste a path copied from a row or the path field after
-  you close the lister, as long as Linux Opus is running.
+  the path field, and its menus are menus of the desktop. Rows have the
+  colours of the desktop theme, except files and folders with a colour of
+  their own. Long names break into rows as **Name rows** sets. Typing searches
+  by name and the other keys work as in any lister; in the device list one
+  click opens a disk or an assign. Click the left edge of the lister to go to
+  the parent directory. Hold Shift as you click to open the parent in a new
+  lister. The path field lists the directories that match what you type. Its
+  arrow shows recent directories, most recent first. Right-click the field or
+  the arrow and choose **Copy Path** to copy the absolute path of the
+  displayed directory. You can still paste a path copied from a row or the
+  path field after you close the lister, as long as Linux Opus is running.
   **Striped Rows** uses the colours of the desktop theme.
 - **Selecting in a GTK lister** works as in any lister. A click selects a
   row, a second click deselects it and a double click opens it. The left
@@ -163,14 +169,17 @@ status 1.
   leaves the name as it was.
 - **The Trash view in a GTK lister** has its buttons **Restore Selected
   Items** and **Empty Trash** above the list.
-- **Outside the GTK lister.** Icon and Icon Action views and the Dual Lister
-  open in the Mixed look, as does a lister when the GTK helper is missing.
+- **Outside the GTK lister.** Linux Opus itself draws the Icon and Icon
+  Action views and the Dual Lister, in the colours of the desktop theme. When
+  the GTK helper is missing, all listers have the Mixed look.
 - **Scroll bars** in the window borders look like those of the desktop's GTK
   theme. `run-dopus` has `dopus-dialog --scrollbar-theme` draw them into a
   copy of the AxRT skin in `~/.cache/dopus5/skins`, 20 pixels thick, with
   arrows only when the theme has stepper buttons and the theme's resize grip
-  in the corner. A new theme applies at the next start; with an `AXRT_THEME`
-  of its own caller, or when the copy fails, the AxRT skin stays.
+  in the corner. With an `AXRT_THEME` of its own caller, or when the copy
+  fails, the AxRT skin stays.
+- **A new desktop theme** applies to open listers and scroll bars within a
+  few seconds, without a restart of Linux Opus.
 - The Linux taskbar shows the classic orange Opus icon for DOpus windows.
 
 ## The desktop

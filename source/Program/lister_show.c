@@ -67,25 +67,34 @@ static void builddisplayrow(DirEntry *, char *, size_t, Lister *, DirBuffer *, s
 static struct RastPort *lister_row_bitmap(Lister *, short, short);
 static BOOL builddisplaystring_prop(DirEntry *, Lister *, short, short, BOOL, short, char *);
 
+// What is left of a column. TextFit() takes a negative width for a huge one
+static short lister_text_room(short width, short used)
+{
+	return width > used ? width - used : 0;
+}
+
 #ifdef DOPUS_AXRT
 	#include <dopus/lister_spacing.h>
 
 static short lister_icon_space(const struct MimeIconPixels *icon)
 {
-	return icon ? icon->width + 1 + lister_icon_spacing_pixels(environment->env->env_icon_spacing) : 0;
+	return icon ? icon->width + 1 +
+					  lister_look_icon_space(lister_icon_spacing_pixels(environment->env->env_icon_spacing))
+				: 0;
 }
 
-// Folders and files share one icon column, so that their names line up
+// The space before a name. Folders and files share one icon column, so that
+// their names line up
 short lister_entry_icon_space(const Lister *lister, const DirEntry *entry)
 {
-	short width;
+	short width, cell = lister_look_cell_space();
 
 	if (!entry->de_Node.dn_Succ || entry->de_Node.dn_Type == ENTRY_DEVICE)
-		return 0;
+		return cell;
 	if (entry->de_Node.dn_Type >= ENTRY_DIRECTORY ? !lister->folder_icon : !lister->file_icon_size)
-		return 0;
+		return cell;
 	width = lister->folder_icon ? (short)lister->folder_icon->width : lister->file_icon_size;
-	return width + 1 + lister_icon_spacing_pixels(environment->env->env_icon_spacing);
+	return cell + width + 1 + lister_look_icon_space(lister_icon_spacing_pixels(environment->env->env_icon_spacing));
 }
 
 // The theme icon of the file's MIME type, by its name; the lister keeps the
@@ -149,8 +158,8 @@ short lister_drive_name_offset(const Lister *lister, const DirEntry *entry, shor
 	// start after their icons
 	short drive = lister_icon_space(lister->drive_icon), assign = lister_icon_space(lister->assign_icon);
 
-	*tab_origin = drive > assign ? drive : assign;
-	return lister_device_icon(lister, entry) ? *tab_origin : 0;
+	*tab_origin = lister_look_cell_space() + (drive > assign ? drive : assign);
+	return lister_device_icon(lister, entry) ? *tab_origin : lister_look_cell_space();
 }
 
 short lister_name_icon_padding(const Lister *lister, const DirEntry *entry)
@@ -171,6 +180,14 @@ static BOOL lister_entry_beyond_ascii(DirEntry *entry)
 	if (entry->de_Flags & ENTF_NETWORK)
 		network = (NetworkInfo *)GetTagData(DE_NetworkInfo, 0, entry->de_Tags);
 	return network && (lister_beyond_ascii(network->owner) || lister_beyond_ascii(network->group));
+}
+
+// Icons, extra spaces and UTF-8 names need a row drawn column by column
+static BOOL lister_needs_columns(const Lister *lister, DirEntry *entry, char *display_date)
+{
+	return lister->drive_icon || lister->assign_icon || lister_name_icon_padding(lister, entry) ||
+		   lister_look_cell_space() ||
+		   (entry->de_Node.dn_Succ && (lister_entry_beyond_ascii(entry) || lister_beyond_ascii(display_date)));
 }
 #endif
 
@@ -546,8 +563,7 @@ static void lister_draw_entry(Lister *lister,
 	// Draw UTF-8 a column at a time so byte offsets cannot split a glyph.
 	if (prop
 #ifdef DOPUS_AXRT
-		|| lister->drive_icon || lister->assign_icon || lister_name_icon_padding(lister, entry) ||
-		(entry->de_Node.dn_Succ && (lister_entry_beyond_ascii(entry) || lister_beyond_ascii(display_date)))
+		|| lister_needs_columns(lister, entry, display_date)
 #endif
 	)
 	{
@@ -1968,8 +1984,9 @@ static BOOL builddisplaystring_prop(DirEntry *entry,
 		// Draw display string
 #ifdef DOPUS_AXRT
 		name_offset = lister_drive_name_offset(lister, entry, &tab_origin);
-		if (name_offset)
-			lister_draw_name_icon(lister, rp, lister_device_icon(lister, entry), PEXTRA, margin);
+		if (name_offset > lister_look_cell_space())
+			lister_draw_name_icon(
+				lister, rp, lister_device_icon(lister, entry), PEXTRA + lister_look_cell_space(), margin);
 #endif
 		Move(rp, PEXTRA + name_offset, margin + rp->TxBaseline + lister_row_text_top(lister));
 		TabbedTextOut(rp, src_ptr, strlen(src_ptr), LISTER_TABSIZE, PEXTRA + tab_origin);
@@ -2018,10 +2035,10 @@ static BOOL builddisplaystring_prop(DirEntry *entry,
 				struct MimeIconPixels program;
 				const struct MimeIconPixels *icon = NULL;
 
-				if (padding && sub == 0)
+				if (padding > lister_look_cell_space() && sub == 0)
 					icon = lister_name_icon(lister, entry, &program);
 				if (icon)
-					lister_draw_name_icon(lister, rp, icon, pos, margin);
+					lister_draw_name_icon(lister, rp, icon, pos + lister_look_cell_space(), margin);
 				text_x += padding;
 				field_width -= padding;
 			}
@@ -2031,6 +2048,8 @@ static BOOL builddisplaystring_prop(DirEntry *entry,
 		default:
 			src_ptr = lister_entry_field(entry, num, display_date, size_buf, version_buf, &right);
 			split = (num == DISPLAY_DATE && display_date == entry->de_DateBuf);
+			text_x += lister_look_cell_space();
+			field_width = lister_text_room(field_width, lister_look_cell_space());
 			break;
 		}
 
@@ -2070,12 +2089,12 @@ static BOOL builddisplaystring_prop(DirEntry *entry,
 				tlen = len;
 				if (buffer->buf_CustomWidthFlags & (1 << num))
 				{
-					tlen = TextFit(rp, src_ptr, tlen, &ex, 0, 1, buffer->buf_FieldWidth[num], rp->TxHeight);
+					tlen = TextFit(rp, src_ptr, tlen, &ex, 0, 1, field_width, rp->TxHeight);
 					used = ex.te_Width;
 				}
 
 				// Draw left column
-				Move(rp, pos, baseline);
+				Move(rp, text_x, baseline);
 				Text(rp, src_ptr, tlen);
 
 				// Bump pointer
@@ -2123,7 +2142,7 @@ static BOOL builddisplaystring_prop(DirEntry *entry,
 			{
 				if (right)
 					used += rp->TxWidth;
-				tlen = TextFit(rp, src_ptr, tlen, &ex, 0, 1, field_width - used, rp->TxHeight);
+				tlen = TextFit(rp, src_ptr, tlen, &ex, 0, 1, lister_text_room(field_width, used), rp->TxHeight);
 			}
 
 			// Text to display?

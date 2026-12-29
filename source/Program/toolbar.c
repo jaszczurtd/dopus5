@@ -83,6 +83,17 @@ void FreeToolBar(ToolBarInfo *toolbar)
 	}
 }
 
+// Draw the border of a button; image: it has one, which a borderless bank
+// shows alone
+static void toolbar_button_border(ToolBarInfo *toolbar, struct Rectangle *rect, BOOL image)
+{
+	// The look GTK shows every image alone
+	if (lister_look_tools_space())
+		return;
+	if (!image || !(toolbar->buttons->window.flags & BTNWF_BORDERLESS))
+		DrawBox(&toolbar->rp, rect, GUI->draw_info, 0);
+}
+
 // Update toolbar cache
 BOOL GetToolBarCache(ToolBarInfo *toolbar, BOOL real)
 {
@@ -302,6 +313,9 @@ BOOL GetToolBarCache(ToolBarInfo *toolbar, BOOL real)
 	{
 		SetAPen(&toolbar->rp, GUI->draw_info->dri_Pens[BACKGROUNDPEN]);
 		RectFill(&toolbar->rp, 0, 0, toolbar->width - 1, toolbar->height - 1);
+	#ifdef DOPUS_AXRT
+		lister_look_show_tools(&toolbar->rp, 0, toolbar->width - 1, 0, toolbar->height);
+	#endif
 	}
 #endif
 
@@ -361,8 +375,7 @@ BOOL GetToolBarCache(ToolBarInfo *toolbar, BOOL real)
 		}
 
 		// Draw button border
-		if (!ok || !(toolbar->buttons->window.flags & BTNWF_BORDERLESS))
-			DrawBox(&toolbar->rp, &rect, GUI->draw_info, 0);
+		toolbar_button_border(toolbar, &rect, ok);
 	}
 
 	return 1;

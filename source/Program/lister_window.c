@@ -70,6 +70,7 @@ struct Window *lister_open_window(Lister *lister, struct Screen *screen)
 	struct Gadget *gadget, *lock_gad;
 	struct IBox *dims;
 	ULONG mode;
+	short margin = lister_look_path_margin();
 
 	// If lister is already open, return
 	if (!lister || lister->window)
@@ -399,13 +400,13 @@ struct Window *lister_open_window(Lister *lister, struct Screen *screen)
 										 GA_ID,
 										 GAD_PATH,
 										 GA_Left,
-										 lister->window->BorderLeft,
+										 lister->window->BorderLeft + margin,
 										 GA_RelBottom,
-										 -(lister->window->BorderBottom + FIELD_FONT->tf_YSize + 4),
+										 -(lister->window->BorderBottom + LISTER_PATH_HEIGHT + margin),
 										 GA_RelWidth,
-										 -(lister->window->BorderLeft + lister->window->BorderRight),
+										 -(lister->window->BorderLeft + lister->window->BorderRight + 2 * margin),
 										 GA_Height,
-										 FIELD_FONT->tf_YSize + 4,
+										 LISTER_PATH_HEIGHT,
 										 GA_RelVerify,
 										 TRUE,
 										 GA_Immediate,
@@ -429,6 +430,12 @@ struct Window *lister_open_window(Lister *lister, struct Screen *screen)
 #ifdef DOPUS_AXRT
 										 STRINGA_EditModes,
 										 SGM_UTF8,
+										 GTCustom_Borderless,
+										 lister_look_drawn(),
+										 lister_look_tag(STRINGA_Pens),
+										 lister_look_path_pens(),
+										 lister_look_tag(STRINGA_ActivePens),
+										 lister_look_path_pens(),
 #endif
 										 STRINGA_EditHook,
 										 (IPTR)lister->path_edit_hook,
@@ -798,7 +805,7 @@ void lister_calc_limits(Lister *lister, struct Screen *screen)
 	height = screen->WBorTop + screen->WBorBottom + screen->RastPort.TxHeight + 1;
 
 	// Status bar height
-	height += lister->name_area.box.Height;
+	height += lister->name_area.box.Height + 2 * (lister_look_bar_space() + lister_look_tools_space());
 
 	// Add toolbar height
 	if (GUI->toolbar)
@@ -806,7 +813,7 @@ void lister_calc_limits(Lister *lister, struct Screen *screen)
 
 	// Add field titles height
 	if (lister->more_flags & LISTERF_TITLE)
-		height += screen->RastPort.TxHeight + 4;
+		height += screen->RastPort.TxHeight + 4 + 2 * lister_look_bar_space();
 
 #ifdef DOPUS_AXRT
 	// The buttons of the Trash view
@@ -818,7 +825,7 @@ void lister_calc_limits(Lister *lister, struct Screen *screen)
 
 	// Path field height
 	if (lister->flags & LISTERF_PATH_FIELD)
-		height += FIELD_FONT->tf_YSize + 4;
+		height += LISTER_PATH_ROOM;
 
 	// Store in lister
 	lister->win_limits.Left = width;
@@ -934,6 +941,24 @@ void lister_build_icon_name(Lister *lister)
 	}
 }
 
+// Move the path field to the bottom of the window
+void lister_place_path_field(Lister *lister)
+{
+	struct gpResize resize;
+
+	resize.MethodID = GM_RESIZE;
+	resize.gpr_GInfo = 0;
+	resize.gpr_RPort = 0;
+	resize.gpr_Size.Left = lister->window->BorderLeft + lister_look_path_margin();
+	resize.gpr_Size.Top = -(lister->window->BorderBottom + LISTER_PATH_HEIGHT + lister_look_path_margin());
+	resize.gpr_Size.Width = -(lister->window->BorderLeft + lister->window->BorderRight + 2 * lister_look_path_margin());
+	resize.gpr_Size.Height = LISTER_PATH_HEIGHT;
+	resize.gpr_Redraw = 0;
+	resize.gpr_Window = lister->window;
+	resize.gpr_Requester = 0;
+	DoMethodA((Object *)lister->path_field, (Msg)&resize);
+}
+
 // Add or remove fuel gauge
 void lister_set_gauge(Lister *lister, BOOL refresh)
 {
@@ -1032,22 +1057,7 @@ void lister_set_gauge(Lister *lister, BOOL refresh)
 		// placed its path fields in lister_init_display)
 		if (lister->path_field && lister->flags & LISTERF_PATH_FIELD && !lister_dual_one_window(lister))
 		{
-			struct gpResize resize;
-
-			// Fill out resize packet
-			resize.MethodID = GM_RESIZE;
-			resize.gpr_GInfo = 0;
-			resize.gpr_RPort = 0;
-			resize.gpr_Size.Left = lister->window->BorderLeft;
-			resize.gpr_Size.Top = -(lister->window->BorderBottom + FIELD_FONT->tf_YSize + 4);
-			resize.gpr_Size.Width = -(lister->window->BorderLeft + lister->window->BorderRight);
-			resize.gpr_Size.Height = FIELD_FONT->tf_YSize + 4;
-			resize.gpr_Redraw = 0;
-			resize.gpr_Window = lister->window;
-			resize.gpr_Requester = 0;
-
-			// Tell string gadget to resize
-			DoMethodA((Object *)lister->path_field, (Msg)&resize);
+			lister_place_path_field(lister);
 
 			// Erase behind path field
 			SetAPen(lister->window->RPort, 3);
@@ -1058,6 +1068,9 @@ void lister_set_gauge(Lister *lister, BOOL refresh)
 					 lister->window->Height + lister->path_field->TopEdge + lister->path_field->Height + 1);
 
 			// Refresh path field
+#ifdef DOPUS_AXRT
+			lister_look_show_path(lister, &lister->path_border);
+#endif
 			RefreshGList(lister->path_field, lister->window, 0, 1);
 		}
 
@@ -1121,6 +1134,11 @@ short lister_colour_pen(Lister *lister, short col, short num)
 {
 	short pen;
 
+#ifdef DOPUS_AXRT
+	if ((pen = lister_look_list_pen(col, num)) >= 0)
+		return pen;
+#endif
+
 	// Holding a custom pen?
 	if (lister->lst_Colours[col].cr_Alloc & (COLRF_CUSTOM(num) | COLRF_SHARED(num)))
 		return lister->lst_Colours[col].cr_Pen[num];
@@ -1157,6 +1175,10 @@ void lister_init_colour(Lister *lister, short col, short free)
 	// Do two pens
 	for (a = 0; a < 2; a++)
 	{
+#ifdef DOPUS_AXRT
+		if ((colour->cr_Pen[a] = lister_look_list_pen(col, a)) >= 0)
+			continue;
+#endif
 		// See if there's a custom pen
 		if ((colour->cr_Pen[a] = GetCustomPen(col, a, 0)) > -1)
 			colour->cr_Alloc |= COLRF_CUSTOM(a);

@@ -2,7 +2,8 @@
    --scrollbar-theme on a fixture skin with two fixture GTK themes, one
    without and one with stepper buttons. Checks the images of each state,
    the tiles and keys of System/Config, the case of the names of the source
-   skin, the files it keeps, the cache and the failures.
+   skin, the files it keeps, the second skin of the look GTK, the cache and
+   the failures.
 
    scrollbar-theme <dopus-dialog> <empty directory>; needs a display. */
 #include <gdk-pixbuf/gdk-pixbuf.h>
@@ -41,6 +42,18 @@ static const char steppers_css[] =
 	" -GtkScrollbar-has-forward-stepper: true; }\n"
 	"scrollbar button { background-color: #0000ff; color: #ffff00; }\n"
 	"scrollbar button:active { background-color: #ff00ff; }\n";
+
+/* Colours of a window, its list and a tooltip; the text of the window lets
+   half of the background through */
+static const char colours_css[] =
+	"@define-color borders #803020;\n"
+	"window { background-color: #f0f0e0; color: rgba(0, 0, 0, 0.5); }\n"
+	"button { background: #c0ffc0; }\n"
+	"treeview.view { background-color: #fff0f0; color: #101010; }\n"
+	"treeview.view:selected { background-color: #2040a0; color: #ffff00; }\n"
+	"treeview.view header button { background: #e0e0ff; }\n"
+	"tooltip { background-color: #302010; }\n"
+	"tooltip label { color: #e0d0c0; }\n";
 
 static const char source_config[] =
 	"/* fixture */\n"
@@ -301,6 +314,31 @@ static void check_steppers(const char *skin)
 	pixel(right, "arrow right", 1, 1, 0x0000ff);
 }
 
+/* The skin of the look GTK has the same scroll bars, window frames in the
+   colour of the window (the last line of a key counts) and the colours for
+   the listers; the skin of the other looks has none of them */
+static void check_look(const char *skin)
+{
+	g_autofree char *look = g_build_filename(skin, "GTK", NULL);
+	g_autofree char *config = read_file(look, "System/Config");
+	g_autofree char *plain = read_file(skin, "System/Config");
+	g_autofree char *arrow = read_file(look, "System/arrowup/default");
+	g_autoptr(GdkPixbuf) title = image(look, "System/Titlebar/Default", 286, 62);
+	g_autoptr(GdkPixbuf) knob = image(look, "System/knob/Vertical", 3 * RIGHT, 5);
+	const char *base = g_strrstr(config, "BaseColors");
+
+	config_line(config, "ListerColours = fff0f0 101010 2040a0 ffff00 f0f0e0 787870 803020 e0e0ff c0ffc0 302010 e0d0c0");
+	g_assert_true(g_str_has_prefix(base, "BaseColors = 0x00f0f0e0 0x00f0f0e0\n"));
+	config_line(config, "RightBorderGads = 20");
+	pixel(title, "top edge", 100, 61, 0xf0f0e0);
+	pixel(knob, "slider", RIGHT / 2, 2, 0xa0b0c0);
+	g_assert_cmpstr(arrow, ==, "arrow up");
+
+	config_line(plain, "BaseColors = 0x005b7fa1 0x00cfcfcf");
+	g_assert_cmpint(key_lines(plain, "ListerColours", NULL), ==, 0);
+	g_assert_false(exists(skin, "System/Titlebar"));
+}
+
 static void old_entry(const char *name, time_t age)
 {
 	g_autofree char *path = g_build_filename(cache, name, NULL);
@@ -319,6 +357,7 @@ int main(int argc, char **argv)
 	g_autofree char *data = g_build_filename(argv[2], "data", NULL);
 	g_autofree char *broken = g_build_filename(argv[2], "broken", NULL);
 	g_autofree char *steppers = g_strconcat(bars_css, steppers_css, NULL);
+	g_autofree char *colours = g_strconcat(bars_css, colours_css, NULL);
 	g_autofree char *out = NULL;
 	guint i;
 
@@ -327,6 +366,7 @@ int main(int argc, char **argv)
 	g_assert_true(g_setenv("XDG_DATA_HOME", data, TRUE));
 	write_file(data, "themes/dopus-test-bars/gtk-3.0/gtk.css", bars_css);
 	write_file(data, "themes/dopus-test-steppers/gtk-3.0/gtk.css", steppers);
+	write_file(data, "themes/dopus-test-colours/gtk-3.0/gtk.css", colours);
 	write_file(source, "System/Config", source_config);
 	write_file(source, "System/knob/Vertical", "knob");
 	write_file(source, "System/size/default", "size");
@@ -340,14 +380,17 @@ int main(int argc, char **argv)
 	g_assert_cmpstr(again, ==, bars);
 
 	// Another theme replaces the skin and what other generators left over
+	g_autofree char *coloured = make_skin("dopus-test-colours");
+	check_look(coloured);
 	old_entry(".scrollbars-left", 3600);
 	old_entry(".scrollbars-running", 0);
 	old_entry("scrollbars-0000000000000000", 0);
 	old_entry("other", 3600);
 	g_autofree char *stepped = make_skin("dopus-test-steppers");
-	g_assert_cmpstr(stepped, !=, bars);
+	g_assert_cmpstr(stepped, !=, coloured);
 	check_steppers(stepped);
 	g_assert_false(g_file_test(bars, G_FILE_TEST_EXISTS));
+	g_assert_false(g_file_test(coloured, G_FILE_TEST_EXISTS));
 	g_assert_false(exists(cache, ".scrollbars-left"));
 	g_assert_true(exists(cache, ".scrollbars-running"));
 	g_assert_false(exists(cache, "scrollbars-0000000000000000"));

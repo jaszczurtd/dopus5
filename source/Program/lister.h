@@ -221,6 +221,7 @@ enum {
 	LISTER_SPRING_OPEN,	   // A drag rests over a folder: open it
 	LISTER_SHOW_TRASH,	   // Show the Trash view (linux_trash_view.c) in panel flags
 	LISTER_TRASH_CHANGED,  // The trashes changed: the Trash view reads them again
+	LISTER_NEW_SKIN,	   // The GTK theme changed (linux_skin.c)
 #endif
 };
 
@@ -685,12 +686,23 @@ _Static_assert(offsetof(Lister, render_rast) % _Alignof(struct RastPort) == 0, "
 #endif
 
 #ifdef DOPUS_AXRT
+	#include "linux_lister_look.h"
 	#include "linux_lister_view.h"
+	#define LISTER_DRAW_INFO lister_look_info()
 	// A lister shown by GTK widgets has its own window and menus there
 	#define lister_activate_window(lister) linux_lister_view_activate(lister)
 	#define lister_popup_menu(lister, window, menu, item, code) \
 		linux_lister_view_popup(lister, window, menu, item, code)
 #else
+	#define LISTER_DRAW_INFO GUI->draw_info
+	#define lister_look_drawn() FALSE
+	#define lister_look_frame_pen() GUI->draw_info->dri_Pens[FILLPEN]
+	#define lister_look_bar_space() 0
+	#define lister_look_tools_space() 0
+	#define lister_look_row_space(spacing) (spacing)
+	#define lister_look_cell_space() 0
+	#define lister_look_path_space() 0
+	#define lister_look_path_margin() 0
 	#define lister_activate_window(lister) ActivateWindow((lister)->window)
 	#define lister_popup_menu(lister, window, menu, item, code) DoPopUpMenu(window, menu, item, code)
 #endif
@@ -961,6 +973,7 @@ void lister_icon_copy_add(struct icon_copy_data *data);
 void lister_icon_copy_rem(Lister *lister, char *name);
 
 // lister_window.c
+void lister_place_path_field(Lister *);
 struct Window *lister_open(Lister *lister, struct Screen *screen);
 void lister_close(Lister *lister, BOOL);
 
@@ -995,6 +1008,10 @@ void lister_update_pathfield(Lister *lister);
 void lister_fix_priority(Lister *);
 
 #define FIELD_FONT lister->window->WScreen->RastPort.Font
+
+// The height of the path field and of the room it takes below the list
+#define LISTER_PATH_HEIGHT (FIELD_FONT->tf_YSize + 4 + 2 * lister_look_path_space())
+#define LISTER_PATH_ROOM (LISTER_PATH_HEIGHT + 2 * lister_look_path_margin())
 
 #define LREFRESH_FULL (1 << 0)
 #define LREFRESH_CLEAR (1 << 1)

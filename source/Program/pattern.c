@@ -476,6 +476,18 @@ void FreePattern(PatternData *pattern)
 	pattern->bitmap = 0;
 }
 
+// The pen around a picture, or of the whole background without one
+static short pattern_border_pen(PatternInstance *instance)
+{
+	const PatternData *pattern = instance->pattern;
+
+#ifdef DOPUS_AXRT
+	if (!pattern->valid && !instance->disabled && lister_look_backfill(instance->hook.h_Data))
+		return lister_look_backfill(instance->hook.h_Data);
+#endif
+	return (pattern->border_pen == -1) ? 0 : pattern->border_pen;
+}
+
 // Window backfill
 void ASM SAVEDS PatternBackfill(REG(a0, PatternInstance *instance),
 								REG(a2, struct RastPort *rport),
@@ -483,7 +495,7 @@ void ASM SAVEDS PatternBackfill(REG(a0, PatternInstance *instance),
 {
 	PatternData *pattern;
 	struct RastPort rp;
-	short border_pen = 0;
+	short border_pen;
 
 	// Copy rastport and clear any layer clipping
 	rp = *rport;
@@ -492,11 +504,7 @@ void ASM SAVEDS PatternBackfill(REG(a0, PatternInstance *instance),
 	// Get pattern
 	pattern = instance->pattern;
 
-	// Get border pen colour
-	if (pattern->border_pen != 0)
-	{
-		border_pen = (pattern->border_pen == -1) ? 0 : pattern->border_pen;
-	}
+	border_pen = pattern_border_pen(instance);
 
 	// Valid picture?
 	if (pattern->valid && !instance->disabled && pattern->bitmap)

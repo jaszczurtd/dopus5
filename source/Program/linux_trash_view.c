@@ -525,7 +525,7 @@ void linux_trash_view_bar_show(Lister *lister)
 
 	if (linux_trash_view_bar_height(lister) <= 0 || !lister_valid_window(lister))
 		return;
-	SetAPen(rp, GUI->draw_info->dri_Pens[BACKGROUNDPEN]);
+	SetAPen(rp, LISTER_DRAW_INFO->dri_Pens[BACKGROUNDPEN]);
 	RectFill(rp, area->rect.MinX, area->rect.MinY, area->rect.MaxX, area->rect.MaxY);
 	SetDrMd(rp, JAM1);
 	for (num = 0; num < BAR_BUTTONS; num++)
@@ -538,14 +538,14 @@ void linux_trash_view_bar_show(Lister *lister)
 		do3dbox(rp, &rect, lister->trash_press == num + 1);
 		if (lister->trash_press == num + 1)
 		{
-			SetAPen(rp, GUI->draw_info->dri_Pens[FILLPEN]);
+			SetAPen(rp, LISTER_DRAW_INFO->dri_Pens[FILLPEN]);
 			RectFill(rp, rect.MinX + 1, rect.MinY + 1, rect.MaxX - 1, rect.MaxY - 1);
 		}
 
 		// The label in the middle, cut to the button
 		text = linux_trash_view_bar_label(num);
 		len = TextFit(rp, (STRPTR)text, strlen(text), &extent, 0, 1, rect.MaxX - rect.MinX - 7, rp->TxHeight);
-		SetAPen(rp, GUI->draw_info->dri_Pens[(lister->trash_press == num + 1) ? FILLTEXTPEN : TEXTPEN]);
+		SetAPen(rp, LISTER_DRAW_INFO->dri_Pens[(lister->trash_press == num + 1) ? FILLTEXTPEN : TEXTPEN]);
 		Move(rp,
 			 rect.MinX + (rect.MaxX - rect.MinX + 1 - extent.te_Width) / 2,
 			 rect.MinY + (rect.MaxY - rect.MinY + 1 - rp->TxHeight) / 2 + rp->TxBaseline);

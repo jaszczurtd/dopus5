@@ -421,20 +421,27 @@ static void lister_trash_reread(Lister *lister)
 		lister->host_notify_reading = 1;
 }
 
-// The commands of the Trash view: LISTER_SHOW_TRASH shows it in panel side,
-// LISTER_TRASH_CHANGED reads it again; other commands are not for it
-static void lister_trash_command(Lister *lister, IPTR command, ULONG side)
+// Commands of this port only: LISTER_SHOW_TRASH shows the Trash view in panel
+// side, LISTER_TRASH_CHANGED reads it again, LISTER_NEW_SKIN draws the lister
+// in a new theme
+static void lister_linux_command(Lister *lister, IPTR command, ULONG side)
 {
-	if (command == LISTER_SHOW_TRASH)
+	switch (command)
 	{
+	case LISTER_SHOW_TRASH:
 		lister_proc_view_side(lister, side);
 		buffer_show_special(lister, GetString(&locale, MSG_LINUX_TRASH_NAME), DWF_TRASH);
 		lister_dual_active_side(lister);
-	}
-	else if (command == LISTER_TRASH_CHANGED)
-	{
+		break;
+
+	case LISTER_TRASH_CHANGED:
 		lister->trash_due = TRUE;
 		lister_trash_reread(lister);
+		break;
+
+	case LISTER_NEW_SKIN:
+		lister_look_changed(lister);
+		break;
 	}
 }
 #endif
@@ -2303,9 +2310,8 @@ IPC_EntryCode(lister_code)
 					lmsg->command = lister_spring_open(lister);
 					break;
 
-				// The commands of the Trash view (linux_trash_view.c)
 				default:
-					lister_trash_command(lister, lmsg->command, flags);
+					lister_linux_command(lister, lmsg->command, flags);
 					break;
 #endif
 				}

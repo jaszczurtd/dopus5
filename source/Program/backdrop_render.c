@@ -721,6 +721,42 @@ static void backdrop_fill_frame(struct RastPort *rp,
 }
 #endif
 
+// The pens and the mode of a label: those of the configuration, or of the look
+// GTK in a lister. Returns the configured mode (MODE_*)
+static UBYTE backdrop_label_pens(BackdropInfo *info, BackdropObject *object, UBYTE *fpen, UBYTE *bpen, UBYTE *drawmode)
+{
+	BOOL desktop = (info->flags & BDIF_MAIN_DESKTOP) != 0;
+	UBYTE mode = desktop ? environment->env->icon_style : environment->env->iconw_style;
+
+#ifdef DOPUS_AXRT
+	if (lister_look_label(info, object->flags & BDOF_SELECTED, fpen, bpen))
+	{
+		*drawmode = JAM2;
+		return JAM2;
+	}
+#endif
+	*fpen = desktop ? environment->env->icon_fpen : environment->env->iconw_fpen;
+	*bpen = desktop ? environment->env->icon_bpen : environment->env->iconw_bpen;
+	*drawmode = mode;
+
+	// Shadow/Outline?
+	if (mode == MODE_SHADOW || mode == MODE_OUTLINE)
+	{
+		UBYTE temp = *fpen;
+
+		*drawmode = JAM1;
+		*fpen = *bpen;
+		*bpen = temp;
+	}
+
+	// Fix pens for user colours
+	if (*fpen >= 4 && *fpen < 252)
+		*fpen = GUI->pens[*fpen - 4];
+	if (*bpen >= 4 && *bpen < 252)
+		*bpen = GUI->pens[*bpen - 4];
+	return mode;
+}
+
 // Draw an object
 #ifdef DOPUS_AXRT
 static void backdrop_draw_plain(BackdropInfo *info,
@@ -1066,31 +1102,7 @@ void backdrop_draw_object(BackdropInfo *info,
 			}
 		}
 
-		// Get pens from configuration
-		fpen = (info->flags & BDIF_MAIN_DESKTOP) ? environment->env->icon_fpen : environment->env->iconw_fpen;
-		bpen = (info->flags & BDIF_MAIN_DESKTOP) ? environment->env->icon_bpen : environment->env->iconw_bpen;
-		drawmode = (info->flags & BDIF_MAIN_DESKTOP) ? environment->env->icon_style : environment->env->iconw_style;
-		opus_drawmode = drawmode;
-
-		// Shadow/Outline?
-		if (drawmode == MODE_SHADOW || drawmode == MODE_OUTLINE)
-		{
-			UBYTE temp;
-
-			// Set back to JAM1
-			drawmode = JAM1;
-
-			// Swap the pens
-			temp = fpen;
-			fpen = bpen;
-			bpen = temp;
-		}
-
-		// Fix pens for user colours
-		if (fpen >= 4 && fpen < 252)
-			fpen = GUI->pens[fpen - 4];
-		if (bpen >= 4 && bpen < 252)
-			bpen = GUI->pens[bpen - 4];
+		opus_drawmode = backdrop_label_pens(info, object, &fpen, &bpen, &drawmode);
 
 		// Use fast call under 39
 		if (((struct Library *)GfxBase)->lib_Version >= 39)

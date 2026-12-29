@@ -26,6 +26,7 @@ For more information on Directory Opus for Windows please see:
 #include "dopus.h"
 #ifdef DOPUS_AXRT
 	#include "linux_thumbnail_host.h"
+	#include "linux_skin.h"
 	#include "linux_trash.h"
 	#include "linux_tray.h"
 	#include <dopus/lister_priority.h>
@@ -43,6 +44,17 @@ For more information on Directory Opus for Windows please see:
 void handle_icon_notify(DOpusNotify *);
 
 TimerHandle *filetype_timer = 0;
+
+#ifdef DOPUS_AXRT
+// New thumbnails for the listers, the desktop or both (THUMB_REDRAW_*)
+static void show_thumbnails(ULONG where, TimerHandle *desktop_timer)
+{
+	if (where & THUMB_REDRAW_LISTER)
+		IPC_ListCommand(&GUI->lister_list, LISTER_THUMBNAILS, 0, 0, FALSE);
+	if ((where & THUMB_REDRAW_DESKTOP) && GUI->window)
+		StartTimer(desktop_timer, 0, 100000);
+}
+#endif
 
 // Main event loop
 void event_loop()
@@ -533,10 +545,11 @@ void event_loop()
 			// Refresh drives
 #ifdef DOPUS_AXRT
 			case MAINCMD_THUMBNAILS_READY:
-				if (ipc_msg->flags & THUMB_REDRAW_LISTER)
-					IPC_ListCommand(&GUI->lister_list, LISTER_THUMBNAILS, 0, 0, FALSE);
-				if ((ipc_msg->flags & THUMB_REDRAW_DESKTOP) && GUI->window)
-					StartTimer(desktop_timer, 0, 100000);
+				show_thumbnails(ipc_msg->flags, desktop_timer);
+				break;
+
+			case MAINCMD_NEW_SKIN:
+				linux_skin_change();
 				break;
 
 			// The first look a moment later: no bar for what is done by then

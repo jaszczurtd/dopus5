@@ -18,6 +18,7 @@ struct FormField
 {
 	char *page, *label, *text;
 	int kind, minimum, maximum, number, require_toggle;
+	int unless_field, unless_choice;
 	int pen_field, custom; /* colour field with a pen: its number field, its own colour */
 	unsigned int text_options;
 	GPtrArray *choices;
@@ -25,6 +26,7 @@ struct FormField
 	GPtrArray *reserved;	/* place list: names only for their own entry ("NAME:") */
 	char *font_description; /* font field: the font it started with (Pango) */
 	GtkWidget *input, *container, *browse, *entry, *dir_entry;
+	GtkWidget *caption; /* the label before the input */
 	GtkWidget *grid;   /* the grid of its page and its row there, shared by */
 	int row;		   /* the fields of a row with a pen or beside a check box */
 	GtkWidget *beside; /* beside a check box: the box of its label and input */

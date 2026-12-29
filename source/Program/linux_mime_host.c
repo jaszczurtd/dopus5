@@ -483,23 +483,24 @@ static void add_theme(const char *name)
 	load_theme(&themes[nthemes++]);
 }
 
-/* Read a setting with the session environment, without DOpus' sanitizer. */
-static void setting_output(char *const argv[], char *line, size_t size)
+/* Read a setting with the session environment, without DOpus' sanitizer.
+   Returns the output after its first line. */
+static const char *setting_output(char *const argv[], char *line, size_t size)
 {
 	char **envp;
 	posix_spawn_file_actions_t fa;
 	int fds[2], status, ok;
 	pid_t pid;
-	size_t used = 0;
+	size_t used = 0, end;
 	ssize_t r;
 
 	line[0] = 0;
 	if (!(envp = hostenv_environ()))
-		return;
+		return line;
 	if (pipe2(fds, O_CLOEXEC) != 0)
 	{
 		hostenv_free(envp);
-		return;
+		return line;
 	}
 	posix_spawn_file_actions_init(&fa);
 	posix_spawn_file_actions_adddup2(&fa, fds[1], 1);
@@ -518,14 +519,20 @@ static void setting_output(char *const argv[], char *line, size_t size)
 	}
 	close(fds[0]);
 	line[used] = 0;
-	line[strcspn(line, "\n")] = 0;
+	end = strcspn(line, "\n");
+	line[end] = 0;
 	if (ok)
 		while (waitpid(pid, &status, 0) < 0 && errno == EINTR)
 			;
+	return end < used ? line + end + 1 : line + end;
 }
 
-/* Use the setting of GTK applications on this display, including XSettings.
-   Without the GTK helper use the settings of the running desktop. */
+static char gtk_theme[256]; /* its name and whether its dark variant is preferred */
+static int gtk_theme_pending;
+
+/* With theme_lock held. Use the setting of GTK applications on this display,
+   including XSettings. Without the GTK helper use the settings of the running
+   desktop. */
 static void session_theme(char *name, size_t size)
 {
 	char *query[] = {renderer, "--icon-theme", NULL};
@@ -535,7 +542,14 @@ static void session_theme(char *name, size_t size)
 
 	if (renderer[0])
 	{
-		setting_output(query, name, size);
+		const char *windows = setting_output(query, line, sizeof(line));
+
+		if (*windows && strcmp(windows, gtk_theme))
+		{
+			gtk_theme_pending = gtk_theme[0] != 0;
+			snprintf(gtk_theme, sizeof(gtk_theme), "%s", windows);
+		}
+		snprintf(name, size, "%.*s", (int)size - 1, line);
 		if (name[0])
 			return;
 	}
@@ -1288,6 +1302,31 @@ int mimehost_theme_changed(int xsettings_changed, int *previews_changed)
 	preview_settings_dirty = 0;
 	pthread_mutex_unlock(&theme_lock);
 	return changed;
+}
+
+int mimehost_gtk_theme_changed(void)
+{
+	int changed;
+
+	pthread_mutex_lock(&theme_lock);
+	changed = gtk_theme_pending;
+	gtk_theme_pending = 0;
+	pthread_mutex_unlock(&theme_lock);
+	return changed;
+}
+
+int mimehost_make_skin(const char *source, const char *beside, char *out, size_t outlen)
+{
+	char cache[PATH_MAX], skin[PATH_MAX];
+	char *argv[] = {renderer, "--scrollbar-theme", cache, skin, NULL}, *slash;
+
+	snprintf(cache, sizeof(cache), "%s", beside);
+	snprintf(skin, sizeof(skin), "%s", source);
+	if (!(slash = strrchr(cache, '/')))
+		return 0;
+	*slash = 0;
+	setting_output(argv, out, outlen);
+	return out[0] == '/';
 }
 
 struct DesktopSidecar

@@ -184,6 +184,30 @@ pause 1
 click_name "$L" a-two.txt && wait_until "$(scaled 10)" line_is "$L" selected 0 && ! line_has "$L" info "F:[1/2]" && r=0
 step "a click on the selected row deselects it" $r "(selected $(state_line "$L" selected), $(state_line "$L" info))"
 
+# A row takes the clicks from its first line of pixels to its last (the next
+# row comes later than a double click)
+row_edges() {
+    local xy x y i=0 name
+    local -a sizes
+    read -r -a sizes <<< "$(state_line "$L" heights)"
+    for name in "$@"; do
+        xy=$(row_xy "$L" "$name") || return 1
+        read -r x y <<< "$xy"
+        y=$((y - sizes[i] / 2))
+        click "$x $y"
+        wait_until "$(scaled 10)" line_is "$L" selected 1 && selected "$L" "$name" || return 1
+        click "$x $((y + sizes[i] - 1))"
+        wait_until "$(scaled 10)" line_is "$L" selected 0 || return 1
+        pause 0.5
+        i=$((i + 1))
+    done
+}
+r=1
+pause 1
+row_edges sub a-two.txt b-one.txt && r=0
+step "a click on the first or the last line of a row reaches that row" $r \
+    "(selected $(state_line "$L" selected), rows $(state "$L" | sed -n 's/^row //p' | tr '\n' '|'))"
+
 # The bank selects in DOpus: the list follows
 bank_all() {
     local panel X Y WIDTH HEIGHT WINDOW row
@@ -377,6 +401,9 @@ if gtk_goto left "$G/src/sub" && xy=$(row_xy "$L" inner.txt) && copy_menu "$xy";
 fi
 step "Copy Path still copies the path shown when the menu opened" $r
 no_menu_window || xd key Escape
+# DOpus reads the directory again, and a busy lister offers no Copy Path
+wait_screen "$(scaled 10)" 2
+wait_until "$(scaled 10)" line_is "$L" busy 0
 r=1
 xy=$(field_xy arrow) && copy_menu "$xy" && copy_last "$G/src/sub" && r=0
 step "the right button on the history arrow offers Copy Path too" $r

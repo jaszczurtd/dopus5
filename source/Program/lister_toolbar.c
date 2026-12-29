@@ -32,12 +32,39 @@ BOOL lister_valid_toolbar(Lister *lister)
 				  (!(lister->flags & LISTERF_VIEW_ICONS) || lister->flags & LISTERF_ICON_ACTION));
 }
 
+// Fill the toolbar from the end of its buttons to its right edge
+static void lister_fill_toolbar(Lister *lister, short button_end)
+{
+	struct RastPort *rp = &lister->toolbar_area.rast;
+	const struct Rectangle *rect = &lister->toolbar_area.rect;
+	unsigned short lister_stipple[2] = {0xaaaa, 0x5555};
+
+	if (button_end >= rect->MaxX)
+		return;
+
+	// Draw shine line
+	SetAPen(rp, LISTER_DRAW_INFO->dri_Pens[SHINEPEN]);
+	Move(rp, button_end + 1, rect->MaxY - 1);
+	Draw(rp, rect->MaxX, rect->MaxY - 1);
+
+	// Draw shadow line below it
+	SetAPen(rp, LISTER_DRAW_INFO->dri_Pens[SHADOWPEN]);
+	Move(rp, button_end + 1, rect->MaxY);
+	Draw(rp, rect->MaxX, rect->MaxY);
+
+	// Stipple-fill the background above
+	SetAfPt(rp, lister_stipple, 1);
+	RectFill(rp, button_end + 1, rect->MinY, rect->MaxX, rect->MaxY - 2);
+	SetAfPt(rp, 0, 0);
+}
+
 // Show a lister toolbar
 void lister_show_toolbar(Lister *lister)
 {
 	Cfg_Button *button;
 	struct Rectangle rect;
 	short x, button_end, count, num, col, off, width, arrow = 0;
+	BOOL themed = FALSE;
 	struct TagItem draw_tags[4];
 	ToolBarInfo *toolbar;
 
@@ -58,6 +85,13 @@ void lister_show_toolbar(Lister *lister)
 
 	// Cache toolbar pointer
 	toolbar = lister->toolbar;
+#ifdef DOPUS_AXRT
+	themed = lister_look_show_tools(&lister->toolbar_area.rast,
+									lister->toolbar_area.rect.MinX,
+									lister->toolbar_area.rect.MaxX,
+									lister->toolbar_area.rect.MinY,
+									lister->toolbar_area.box.Height);
+#endif
 	if (lister->toolbar_offset < 0)
 		lister->toolbar_offset = 0;
 	if (lister->toolbar_offset >= toolbar->count)
@@ -231,34 +265,8 @@ void lister_show_toolbar(Lister *lister)
 				 0xc0);
 	}
 
-	// Draw to end of button area
-	if (button_end < lister->toolbar_area.rect.MaxX)
-	{
-		unsigned short lister_stipple[2];
-
-		// Initialise pattern
-		lister_stipple[0] = 0xaaaa;
-		lister_stipple[1] = 0x5555;
-
-		// Draw shine line
-		SetAPen(&lister->toolbar_area.rast, GUI->draw_info->dri_Pens[SHINEPEN]);
-		Move(&lister->toolbar_area.rast, button_end + 1, lister->toolbar_area.rect.MaxY - 1);
-		Draw(&lister->toolbar_area.rast, lister->toolbar_area.rect.MaxX, lister->toolbar_area.rect.MaxY - 1);
-
-		// Draw shadow line below it
-		SetAPen(&lister->toolbar_area.rast, GUI->draw_info->dri_Pens[SHADOWPEN]);
-		Move(&lister->toolbar_area.rast, button_end + 1, lister->toolbar_area.rect.MaxY);
-		Draw(&lister->toolbar_area.rast, lister->toolbar_area.rect.MaxX, lister->toolbar_area.rect.MaxY);
-
-		// Stipple-fill the background above
-		SetAfPt(&lister->toolbar_area.rast, lister_stipple, 1);
-		RectFill(&lister->toolbar_area.rast,
-				 button_end + 1,
-				 lister->toolbar_area.rect.MinY,
-				 lister->toolbar_area.rect.MaxX,
-				 lister->toolbar_area.rect.MaxY - 2);
-		SetAfPt(&lister->toolbar_area.rast, 0, 0);
-	}
+	if (!themed)
+		lister_fill_toolbar(lister, button_end);
 }
 
 // Handle a click on the toolbar
@@ -1056,7 +1064,7 @@ static void lister_toolbar_tooltip_show(Lister *lister, short but)
 	RectFill(rp, 0, 0, width - 1, height - 1);
 
 	// Draw 1px shadow-coloured frame
-	SetAPen(rp, GUI->draw_info->dri_Pens[SHADOWPEN]);
+	SetAPen(rp, LISTER_DRAW_INFO->dri_Pens[SHADOWPEN]);
 	Move(rp, 0, 0);
 	Draw(rp, width - 1, 0);
 	Draw(rp, width - 1, height - 1);

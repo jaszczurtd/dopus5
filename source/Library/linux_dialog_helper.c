@@ -130,6 +130,7 @@ static struct
 	GdkPixbuf *form_image; /* the image of the next field, form_image_rows of its rows so far */
 	int form_image_rows, form_action_fields[2];
 	int form_cancel, form_changes_only, form_toggle, form_pen_field, preferences_window;
+	int form_unless[2]; /* the list of choices and its choice */
 	unsigned int form_focus;
 	int action_choice, inactive_value;
 	unsigned int inactive_buttons;
@@ -294,6 +295,20 @@ static gboolean place_rows_valid(const struct FormField *field)
 			if (!place_row_valid(field, g_ptr_array_index(sets[set], i)))
 				return FALSE;
 	}
+	return TRUE;
+}
+
+/* What a field of a form depends on; FALSE: another line of the request */
+static gboolean read_condition(const char *line, const char *value)
+{
+	if (!strcmp(line, "require-toggle"))
+		req.form_toggle = atoi(value);
+	else if (!strcmp(line, "unless"))
+		sscanf(value, "%d %d", &req.form_unless[0], &req.form_unless[1]);
+	else if (!strcmp(line, "pen-field"))
+		req.form_pen_field = atoi(value);
+	else
+		return FALSE;
 	return TRUE;
 }
 
@@ -484,10 +499,8 @@ static gboolean read_request(void)
 			req.form_changes_only = atoi(value) != 0;
 		else if (!strcmp(line, "preferences-window"))
 			req.preferences_window = atoi(value) != 0;
-		else if (!strcmp(line, "require-toggle"))
-			req.form_toggle = atoi(value);
-		else if (!strcmp(line, "pen-field"))
-			req.form_pen_field = atoi(value);
+		else if (read_condition(line, value))
+			continue;
 		else if (!strcmp(line, "pen"))
 		{
 			unsigned int rgb;
@@ -618,6 +631,9 @@ static gboolean read_request(void)
 			field->reserved = g_steal_pointer(&req.form_reserved);
 			field->require_toggle = req.form_toggle;
 			req.form_toggle = 0;
+			field->unless_field = req.form_unless[0];
+			field->unless_choice = req.form_unless[1];
+			memset(req.form_unless, 0, sizeof(req.form_unless));
 			field->pen_field = req.form_pen_field;
 			req.form_pen_field = 0;
 			field->custom = field->number;
@@ -1766,12 +1782,40 @@ static int pen_colour(unsigned int pen)
 	return req.pens[pen].rgb;
 }
 
-/* A colour field with a pen shows its own colour while it is available,
+/* The check box or list of choices with a 1-based index, NULL without one */
+static GtkWidget *condition_input(int number)
+{
+	GtkWidget *input = number >= 1 && number <= (int)req.field_count ? req.fields[number - 1].input : NULL;
+	return GTK_IS_TOGGLE_BUTTON(input) || GTK_IS_COMBO_BOX(input) ? input : NULL;
+}
+
+/* The condition of require_toggle: a check box is on, or a list of choices
+   has any choice but its first; the opposite for a negative one */
+static gboolean required_on(const struct FormField *field)
+{
+	GtkWidget *input = condition_input(abs(field->require_toggle));
+	if (!input)
+		return TRUE;
+	gboolean on = GTK_IS_TOGGLE_BUTTON(input) ? gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(input))
+											  : gtk_combo_box_get_active(GTK_COMBO_BOX(input)) > 0;
+	return on == (field->require_toggle > 0);
+}
+
+/* The list of choices of unless_field has the choice without a use for the
+   field */
+static gboolean out_of_use(const struct FormField *field)
+{
+	GtkWidget *input = condition_input(field->unless_field);
+	return GTK_IS_COMBO_BOX(input) && gtk_combo_box_get_active(GTK_COMBO_BOX(input)) ==
+										  field->unless_choice - req.fields[field->unless_field - 1].minimum;
+}
+
+/* A colour field with a pen shows its own colour while its condition is met,
    else the colour of the pen its number field picks */
 static void show_pen(struct FormField *field)
 {
 	int rgb = field->custom;
-	if (!gtk_widget_get_sensitive(field->input))
+	if (!required_on(field))
 	{
 		int pen = gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(req.fields[field->pen_field - 1].input));
 		if (pen < 0 || (unsigned int)pen >= req.pen_count)
@@ -1785,13 +1829,6 @@ static void show_pen(struct FormField *field)
 static void on_pen_picked(GtkSpinButton *spin, gpointer field)
 {
 	(void)spin;
-	show_pen(field);
-}
-
-static void on_pen_available(GObject *input, GParamSpec *spec, gpointer field)
-{
-	(void)input;
-	(void)spec;
 	show_pen(field);
 }
 
@@ -1811,9 +1848,7 @@ static void on_pen_source_set(GtkColorButton *button, gpointer unused)
 }
 
 /* Links the colour fields with a pen to their number fields and the pens
-   that follow a colour field; drops links to fields of another kind. An
-   unavailable colour field with a pen shows that colour at full strength,
-   not faded as the theme draws a disabled swatch. */
+   that follow a colour field; drops links to fields of another kind */
 static void link_pens(void)
 {
 	gboolean any = FALSE;
@@ -1849,9 +1884,7 @@ static void link_pens(void)
 		struct FormField *field = req.fields + i;
 		if (!field->pen_field)
 			continue;
-		gtk_style_context_add_class(gtk_widget_get_style_context(field->input), "dopus-pen");
 		g_signal_connect(req.fields[field->pen_field - 1].input, "value-changed", G_CALLBACK(on_pen_picked), field);
-		g_signal_connect(field->input, "notify::sensitive", G_CALLBACK(on_pen_available), field);
 		g_signal_connect(field->input, "color-set", G_CALLBACK(on_pen_colour_set), field);
 		show_pen(field);
 	}
@@ -3484,42 +3517,41 @@ static void prepare_disk_labels(void)
 	}
 }
 
-/* A list of choices as a condition: on with any choice but its first */
-static gboolean choice_is_on(GBinding *binding, const GValue *from, GValue *to, gpointer invert)
+/* A field is available while its conditions allow it. A colour field that
+   shows its pen instead has that colour at full strength, not faded as the
+   theme draws a disabled swatch; a field out of use is faded with its label. */
+static void update_available(GObject *condition, GParamSpec *spec, gpointer data)
 {
-	(void)binding;
-	g_value_set_boolean(to, (g_value_get_int(from) > 0) != (invert != NULL));
-	return TRUE;
+	struct FormField *field = data;
+	gboolean unused = out_of_use(field), available = !unused && required_on(field);
+
+	(void)condition;
+	(void)spec;
+	// beside a check box its label goes grey with it
+	gtk_widget_set_sensitive(field->beside ? field->beside : field->input, available);
+	if (field->browse)
+		gtk_widget_set_sensitive(field->browse, available);
+	if (field->caption)
+		gtk_widget_set_sensitive(field->caption, !unused);
+	if (!field->pen_field)
+		return;
+	GtkStyleContext *style = gtk_widget_get_style_context(field->input);
+	if (unused)
+		gtk_style_context_remove_class(style, "dopus-pen");
+	else
+		gtk_style_context_add_class(style, "dopus-pen");
+	show_pen(field);
 }
 
-/* A field with a condition (require_toggle) is available while the check
-   box or the list of choices it names is on, or off for a negative one */
-static void bind_required(struct FormField *field)
+static void bind_conditions(struct FormField *field)
 {
-	int condition = field->require_toggle;
+	GtkWidget *conditions[] = {condition_input(abs(field->require_toggle)), condition_input(field->unless_field)};
 
-	if (!condition || condition < -(int)req.field_count || condition > (int)req.field_count)
-		return;
-	GtkWidget *toggle = req.fields[abs(condition) - 1].input;
-	// beside a check box its label goes grey with it
-	GtkWidget *target = field->beside ? field->beside : field->input;
-	if (GTK_IS_TOGGLE_BUTTON(toggle))
-	{
-		GBindingFlags flags = G_BINDING_SYNC_CREATE | (condition < 0 ? G_BINDING_INVERT_BOOLEAN : 0);
-		g_object_bind_property(toggle, "active", target, "sensitive", flags);
-		if (field->browse)
-			g_object_bind_property(toggle, "active", field->browse, "sensitive", flags);
-	}
-	else if (GTK_IS_COMBO_BOX(toggle))
-		g_object_bind_property_full(toggle,
-									"active",
-									target,
-									"sensitive",
-									G_BINDING_SYNC_CREATE,
-									choice_is_on,
-									NULL,
-									GINT_TO_POINTER(condition < 0),
-									NULL);
+	for (unsigned int i = 0; i < G_N_ELEMENTS(conditions); ++i)
+		if (conditions[i])
+			g_signal_connect(conditions[i], "notify::active", G_CALLBACK(update_available), field);
+	if (conditions[0] || conditions[1])
+		update_available(NULL, NULL, field);
 }
 
 static GtkWidget *build_form(const char *title)
@@ -3651,7 +3683,7 @@ static GtkWidget *build_form(const char *title)
 		}
 		else
 		{
-			label = gtk_label_new_with_mnemonic(caption);
+			field->caption = label = gtk_label_new_with_mnemonic(caption);
 			if (pen_row)
 				wrap_pen_label(label);
 			gtk_widget_set_halign(label, GTK_ALIGN_START);
@@ -3810,9 +3842,9 @@ static GtkWidget *build_form(const char *title)
 		g_free(caption);
 	}
 	drop_empty_slots(GTK_STACK(stack));
-	for (unsigned int i = 0; i < req.field_count; ++i)
-		bind_required(req.fields + i);
 	link_pens();
+	for (unsigned int i = 0; i < req.field_count; ++i)
+		bind_conditions(req.fields + i);
 
 	GtkWidget *tools = NULL;
 	if (req.count > 8)
@@ -4278,6 +4310,30 @@ static gboolean save_clipboard_image(const char *directory)
 	return saved;
 }
 
+/* --icon-theme: the icon theme, then the GTK theme and whether its dark
+   variant is preferred; the exit status */
+static int print_themes(void)
+{
+	gchar *icons = NULL, *windows = NULL;
+	gboolean dark = FALSE;
+
+	if (!gtk_init_check(NULL, NULL))
+		return 1;
+	g_object_get(gtk_settings_get_default(),
+				 "gtk-icon-theme-name",
+				 &icons,
+				 "gtk-theme-name",
+				 &windows,
+				 "gtk-application-prefer-dark-theme",
+				 &dark,
+				 NULL);
+	if (icons)
+		printf("%s\n%s %d\n", icons, windows ? windows : "", dark);
+	g_free(windows);
+	g_free(icons);
+	return icons ? 0 : 1;
+}
+
 int main(int argc, char **argv)
 {
 	GIOChannel *input;
@@ -4305,17 +4361,7 @@ int main(int argc, char **argv)
 		return dialog_checksum_run(argc - 2, argv + 2);
 	}
 	if (argc == 2 && !strcmp(argv[1], "--icon-theme"))
-	{
-		gchar *name = NULL;
-		if (!gtk_init_check(NULL, NULL))
-			return 1;
-		g_object_get(gtk_settings_get_default(), "gtk-icon-theme-name", &name, NULL);
-		if (!name)
-			return 1;
-		puts(name);
-		g_free(name);
-		return 0;
-	}
+		return print_themes();
 	if (!valid_request())
 		return 1;
 	g_set_prgname("dopus-dialog");

@@ -4,12 +4,16 @@
 #include "lister_preview.h"
 #include <graphics/rpattr.h>
 
-#define PAPER 0xffffffff
-#define INK 0xff16191e
-#define LABEL 0xff485665
-#define RULE 0xffb7bcc0
-#define TRACK 0xffe6e8eb
+#define PAPER lister_look_rgb(LOOK_BASE, 0xffffffff)
+#define INK lister_look_rgb(LOOK_TEXT, 0xff16191e)
+#define LABEL lister_look_rgb(LOOK_LABEL, 0xff485665)
+#define RULE lister_look_rgb(LOOK_BORDER, 0xffb7bcc0)
+#define HEADING lister_look_rgb(LOOK_HEADER, 0xffb7bcc0)
+#define TRACK lister_look_rgb(LOOK_WINDOW, 0xffe6e8eb)
+#define SAMPLE lister_look_rgb(LOOK_WINDOW, 0xfff1f3f5)
 #define PLAYER 0xff22252a
+#define PLAYER_INK 0xffffffff
+#define PLAYER_TRACK 0xff485665
 #define PROGRESS 0xff21a6da
 
 typedef struct
@@ -73,16 +77,16 @@ static void header(Canvas *c)
 	ListerPreview *p = c->panel;
 	struct Rectangle box = {p->left, p->top, p->right, p->body - 1};
 	char heading[128];
-	fill(c, box.MinX, box.MinY, box.MaxX, box.MaxY, RULE);
+	fill(c, box.MinX, box.MinY, box.MaxX, box.MaxY, HEADING);
 	do3dbox(&c->rp, &box, FALSE);
 	if (!p->compact)
 	{
 		stccpy(heading, GetString(&locale, MSG_LINUX_PREVIEW), sizeof(heading) - 16);
 		if (p->count)
 			lsprintf(heading + strlen(heading), " (%lu)", (ULONG)p->count);
-		label(c, c->x, p->top + 1, p->right - PREVIEW_TAB, heading, INK);
+		label(c, c->x, p->top + 1 + lister_look_bar_space(), p->right - PREVIEW_TAB, heading, INK);
 	}
-	label(c, p->right - 14, p->top + 1, p->right, p->compact ? "<" : ">", INK);
+	label(c, p->right - 14, p->top + 1 + lister_look_bar_space(), p->right, p->compact ? "<" : ">", INK);
 }
 
 static void timestamp(char *buf, long long ms)
@@ -98,19 +102,19 @@ static void playback_icon(Canvas *c, int x, int y, BOOL playing)
 {
 	if (playing)
 	{
-		fill(c, x, y - 5, x + 2, y + 5, PAPER);
-		fill(c, x + 6, y - 5, x + 8, y + 5, PAPER);
+		fill(c, x, y - 5, x + 2, y + 5, PLAYER_INK);
+		fill(c, x + 6, y - 5, x + 8, y + 5, PLAYER_INK);
 	}
 	else
 		for (int i = 0; i < 6; i++)
-			fill(c, x + 2 * i, y - 5 + i, x + 2 * i + 1, y + 5 - i, PAPER);
+			fill(c, x + 2 * i, y - 5 + i, x + 2 * i + 1, y + 5 - i, PLAYER_INK);
 }
 
 static void muted_icon(Canvas *c, int x, int y)
 {
-	fill(c, x, y - 2, x + 3, y + 2, PAPER);
+	fill(c, x, y - 2, x + 3, y + 2, PLAYER_INK);
 	for (int i = 0; i <= 4; i++)
-		fill(c, x + 4 + i, y - 2 - i, x + 4 + i, y + 2 + i, PAPER);
+		fill(c, x + 4 + i, y - 2 - i, x + 4 + i, y + 2 + i, PLAYER_INK);
 	for (int i = 0; i < 13; i++)
 		fill(c, x - 1 + i, y + 6 - i, x + i, y + 6 - i, 0xffff695e);
 }
@@ -129,8 +133,8 @@ static void controls(Canvas *c, PreviewSection *s)
 	timestamp(time, frame->position_ms);
 	strcat(time, " / ");
 	timestamp(time + strlen(time), frame->duration_ms);
-	label(c, c->x + 24, y + 4, start - 4, time, PAPER);
-	fill(c, start, mid - 1, end, mid + 1, LABEL);
+	label(c, c->x + 24, y + 4, start - 4, time, PLAYER_INK);
+	fill(c, start, mid - 1, end, mid + 1, PLAYER_TRACK);
 	if (frame->duration_ms > 0)
 	{
 		int played = (end - start) * (double)frame->position_ms / frame->duration_ms;
@@ -220,7 +224,7 @@ static void show_sample(Canvas *c, const PreviewSection *s)
 	int top = preview_picture_y(c->panel, s), bottom = top + c->panel->picture;
 	const PreviewFrame *f = &s->frame;
 	const char *text = f->text;
-	fill(c, c->x, top, c->end, bottom - 1, 0xfff1f3f5);
+	fill(c, c->x, top, c->end, bottom - 1, SAMPLE);
 	if (!*text)
 	{
 		preview_status(c, top, bottom, f->complete);
@@ -418,7 +422,8 @@ void lister_preview_paint(Lister *lister, ListerPreview *p)
 		}
 		if (!p->compact)
 		{
-			fill(c, p->left, p->body, p->left + PREVIEW_SPLIT - 1, p->bottom, RULE);
+			// The look GTK shows a line; the panel is dragged by its whole edge
+			fill(c, p->left, p->body, p->left + (lister_look_drawn() ? 1 : PREVIEW_SPLIT) - 1, p->bottom, RULE);
 			if (!p->count)
 				preview_status(c, p->body, p->bottom + 1, TRUE);
 		}

@@ -606,6 +606,8 @@ BOOL lister_fix_horiz_len(Lister *lister)
 	buffer_lock(buffer, FALSE);
 
 #ifdef DOPUS_AXRT
+	short icon_size = lister_look_icon_size(lister->row_height);
+
 	lister->folder_icon = NULL;
 	lister->drive_icon = NULL;
 	lister->assign_icon = NULL;
@@ -616,18 +618,18 @@ BOOL lister_fix_horiz_len(Lister *lister)
 	{
 		if (buffer->more_flags & DWF_DEVICE_LIST)
 		{
-			lister->drive_icon = mime_list_icon(lister->row_height, TRUE);
-			lister->assign_icon = mime_list_assign_icon(lister->row_height);
+			lister->drive_icon = mime_list_icon(icon_size, TRUE);
+			lister->assign_icon = mime_list_assign_icon(icon_size);
 		}
 		else
 		{
 			// The rows of the sections of the Trash view show a disk
 			if (buffer->more_flags & DWF_TRASH)
-				lister->drive_icon = mime_list_icon(lister->row_height, TRUE);
+				lister->drive_icon = mime_list_icon(icon_size, TRUE);
 			if (buffer->buf_TotalDirs[0] > 0)
-				lister->folder_icon = mime_list_icon(lister->row_height, FALSE);
+				lister->folder_icon = mime_list_icon(icon_size, FALSE);
 			if (buffer->buf_TotalFiles[0] > 0 && mime_list_icons_available())
-				lister->file_icon_size = lister->row_height;
+				lister->file_icon_size = icon_size;
 		}
 	}
 #endif
@@ -822,14 +824,17 @@ BOOL lister_fix_horiz_len(Lister *lister)
 
 #ifdef DOPUS_AXRT
 			// Linux: the name column gets no more than the window leaves it
-			// beside the other columns (at least 12 characters), so that
-			// they show without horizontal scrolling; a longer name breaks
-			// into rows (lister_show.c). A width set by hand stays, and so
-			// does the full width while a name is edited (in one row, the
-			// lister scrolling sideways to the cursor, lister_edit.c)
+			// beside the other columns (at least 12 characters and the spaces
+			// of the look around the icon), so that they show without
+			// horizontal scrolling; a longer name breaks into rows
+			// (lister_show.c). A width set by hand stays, and so does the
+			// full width while a name is edited (in one row, the lister
+			// scrolling sideways to the cursor, lister_edit.c)
 			if (!(buffer->buf_CustomWidthFlags & (1 << DISPLAY_NAME)) && lister->edit_type != DISPLAY_NAME)
 			{
-				short others = 0, room, least = 12 * lister->text_area.rast.TxWidth;
+				short others = 0, room;
+				short least =
+					12 * lister->text_area.rast.TxWidth + lister_look_cell_space() + lister_look_icon_space(0);
 
 				for (item = 0; item < DISPLAY_LAST && buffer->buf_ListFormat.display_pos[item] >= 0 &&
 							   buffer->buf_ListFormat.display_pos[item] < DISPLAY_LAST;
@@ -878,7 +883,7 @@ BOOL lister_fix_horiz_len(Lister *lister)
 void lister_check_max_length(Lister *lister, char *string, short *storage, short field)
 #ifdef DOPUS_AXRT
 {
-	lister_check_column_length(lister, string, storage, field, 0);
+	lister_check_column_length(lister, string, storage, field, lister_look_cell_space());
 }
 
 static void lister_check_column_length(Lister *lister, char *string, short *storage, short field, short padding)

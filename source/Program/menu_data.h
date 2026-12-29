@@ -281,6 +281,7 @@ enum {
 	MAINCMD_TRASH_EMPTYING,	 // Linux: the bar over the Trash of the desktop (linux_trash.h)
 	MENU_LISTER_CUT,
 	MENU_LISTER_COPY_FILES,
+	MAINCMD_NEW_SKIN,  // Linux: the windows take the colours of a new GTK theme (linux_skin.c)
 #endif
 
 	MENU_OPEN_WITH_BASE = 7900,

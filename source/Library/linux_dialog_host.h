@@ -316,6 +316,9 @@ struct DialogField
 	int kind, minimum, maximum, number;
 	const char *const *choices;
 	int require_toggle;	 // 1-based checkbox index, negative when it must be off
+	/* 1-based index of a list of choices and its choice (from its minimum)
+	   that has no use for the field, which is unavailable then (0: none) */
+	int unless_field, unless_choice;
 	int choice_count;	 // for editable lists, whose maximum is a path length
 	unsigned int text_options;
 	/* Colour field: 1-based index of the number field that picks a pen of

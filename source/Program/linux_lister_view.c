@@ -160,7 +160,7 @@ static ULONG hash_text(ULONG hash, const char *text)
 
 BOOL linux_lister_view_wanted(Lister *lister)
 {
-	return (environment->env->env_flags & ENVF_LINUX_GTK) && !lister->view_failed &&
+	return (environment->env->env_flags & ENVF_LINUX_GTK) && !lister_look_replaces_view() && !lister->view_failed &&
 		   !(lister->flags & LISTERF_VIEW_ICONS) && !(lister->flags2 & LISTERF2_DUAL);
 }
 
@@ -477,20 +477,13 @@ static void view_own_row(ListerView *view, const char *text)
 	}
 }
 
-// The colour DOpus gives an entry of its own: the colour set for the file
-// or folder, or that of the devices and assigns; "-" for the others, which
-// take the colours of the desktop
-static void view_entry_colour(Lister *lister, DirBuffer *buffer, DirEntry *entry, ListerView *view)
+// The colour set for the file or folder; "-" for the others, which take the
+// colours of the desktop
+static void view_entry_colour(DirBuffer *buffer, DirEntry *entry, ListerView *view)
 {
-	struct ColorMap *map = GUI->screen_pointer ? GUI->screen_pointer->ViewPort.ColorMap : NULL;
 	long colour = file_colours_entry(buffer, entry);
 	char text[12] = "-\t";
 
-	if (colour < 0 && (entry->de_Flags & (ENTF_COLOUR_DEVICE | ENTF_COLOUR_ASSIGN)))
-		colour = linux_pen_rgb(
-			map,
-			lister_colour_pen(lister, (entry->de_Flags & ENTF_COLOUR_DEVICE) ? ENVCOL_DEVICES : ENVCOL_VOLUMES, 0),
-			-1);
 	if (colour >= 0)
 		snprintf(text, sizeof(text), "%06lx\t", (unsigned long)colour & 0xffffff);
 	view_text(view, text);
@@ -511,7 +504,7 @@ static void view_send_row(Lister *lister, DirBuffer *buffer, DirEntry *entry, Li
 		view_number(view, index, "\t");
 	}
 	view_number(view, flags, "\t");
-	view_entry_colour(lister, buffer, entry, view);
+	view_entry_colour(buffer, entry, view);
 	if (custom)
 	{
 		view_own_row(view, custom);

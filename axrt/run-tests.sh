@@ -1416,6 +1416,13 @@ if want gui; then
         grep '^FAIL' "$logs/scrollbars.log"
         record "gui: the scroll bars of a GTK theme fill the lister borders (run-dopus)" $status
     fi
+    # the look GTK drawn by DOpus; starts DOpus itself
+    if [[ -z $gui_tests || ,$gui_tests, == *,lister-look,* ]]; then
+        bash "$tests/gui-lister-look.sh" "$run" > "$logs/lister-look.log" 2>&1
+        status=$?
+        grep '^FAIL' "$logs/lister-look.log"
+        record "gui: the look GTK drawn by DOpus: spaces, colours and changes of the theme (run-dopus)" $status
+    fi
     # the check for a new version against update-fake; starts DOpus itself
     if [[ -z $gui_tests || ,$gui_tests, == *,update,* ]]; then
         # The dual lister saved by gui-scrollbars covers the desktop menu click.

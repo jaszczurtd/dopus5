@@ -34,6 +34,7 @@ For more information on Directory Opus for Windows please see:
 #ifdef DOPUS_AXRT
 	#include "../Library/linux_dialog.h"
 	#include "linux_session_host.h"
+	#include "linux_skin.h"
 	#include "linux_file_colours.h"
 	#include "linux_trash_view.h"
 	#include "linux_tray.h"
@@ -121,6 +122,7 @@ int main(int argc, char **argv)
 	startup_init_ipc();
 	PROG(3);  // Initialise IPC
 #ifdef DOPUS_AXRT
+	linux_skin_init();
 	session_init();	 // The quit command for those signals (main_ipc is up)
 #endif
 	startup_init_ports();

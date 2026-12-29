@@ -26,7 +26,7 @@ For more information on Directory Opus for Windows please see:
 // Draw a 3D box
 void do3dbox(struct RastPort *rp, struct Rectangle *rect, BOOL recessed)
 {
-	DrawBox(rp, rect, GUI->draw_info, recessed);
+	DrawBox(rp, rect, LISTER_DRAW_INFO, recessed);
 }
 
 #define SMALL_ARROW_WIDTH 4
@@ -51,7 +51,7 @@ void show_list_selector(Lister *lister, short line, BOOL erase)
 
 	// Get position
 	left = lister->text_area.rect.MinX - KEY_SEL_OFFSET;
-	top = lister->text_area.rect.MinY + line * lister->row_height;
+	top = lister->text_area.rect.MinY + line * lister->row_height + lister_row_text_top(lister);
 
 	// Small font?
 	if (height < BIG_ARROW_HEIGHT)
@@ -133,9 +133,11 @@ void show_list_selector(Lister *lister, short line, BOOL erase)
 		return;
 	}
 
-	// Draw arrow-like thing
+	// Draw arrow-like thing (in the look of GTK in the colour of the entry)
 	SetAPen(&lister->list_area.rast,
-			(entry && bpen == lister->drawinfo->dri_Pens[TEXTPEN]) ? fpen : lister->drawinfo->dri_Pens[TEXTPEN]);
+			(entry && (lister_look_drawn() || bpen == lister->drawinfo->dri_Pens[TEXTPEN]))
+				? fpen
+				: lister->drawinfo->dri_Pens[TEXTPEN]);
 	SetDrMd(&lister->list_area.rast, JAM1);
 	BltTemplate((unsigned char *)image, 0, 2, &lister->list_area.rast, left, top, image_width, image_height);
 }

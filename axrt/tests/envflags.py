@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """envflags.py <environment file> [+NAME|-NAME ...]: env_flags of a DOpus
 environment file. Without changes it prints the names of the flags that are
-on; +NAME turns one on, -NAME off (LINUX_FONTS, LINUX_FONTS_SET, BACKDROP,
-LOOK_HARMONISED, TERMINAL_CLOSE; Program/dopus_config.h).
+on; +NAME turns one on, -NAME off (LINUX_FONTS, LINUX_FONTS_SET,
+LINUX_FRAMES, LINUX_GTK, BACKDROP, LOOK_HARMONISED, TERMINAL_CLOSE;
+Program/dopus_config.h).
 
 The flags are in the ENVR chunk (CFG_ENVR) at offset 2110, big-endian: the
 file keeps the 68000 layout of two-byte alignment. The config version at
@@ -14,6 +15,8 @@ import sys
 FLAGS = {
     "BACKDROP": 1 << 1,
     "LOOK_HARMONISED": 1 << 8,
+    "LINUX_GTK": 1 << 22,
+    "LINUX_FRAMES": 1 << 27,
     "LINUX_FONTS_SET": 1 << 28,
     "LINUX_FONTS": 1 << 29,
     "TERMINAL_CLOSE": 1 << 30,

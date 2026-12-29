@@ -92,23 +92,19 @@ void class_free(Class *cl)
 }
 
 #ifdef DOPUS_AXRT
-enum { SCROLL_SKIN_UNKNOWN, SCROLL_SKIN_AXRT, SCROLL_SKIN_GTK, SCROLL_SKIN_GTK_ARROWS };
-
-static int scroll_skin = SCROLL_SKIN_UNKNOWN;
+enum { SCROLL_SKIN_AXRT, SCROLL_SKIN_GTK, SCROLL_SKIN_GTK_ARROWS };
 
 // The skin of the window decorator: the skin of AxRT has arrows apart from
 // the bar; a skin with the scroll bars of the GTK theme (dopus-dialog
 // --scrollbar-theme, linux_scrollbar_theme.c) fills the border with the bar
-// and has arrows only when its System/Config says so
+// and has arrows only when its System/Config says so. The skin changes with
+// the theme
 static int scroll_bar_skin(void)
 {
-	int skin = DOPUS_ATOMIC_LOAD(scroll_skin);
+	int skin = SCROLL_SKIN_AXRT;
 	char line[256];
 	BPTR file;
 
-	if (skin != SCROLL_SKIN_UNKNOWN)
-		return skin;
-	skin = SCROLL_SKIN_AXRT;
 	if ((file = Open("THEME:System/Config", MODE_OLDFILE)))
 	{
 		while (FGets(file, line, sizeof(line)))
@@ -124,7 +120,6 @@ static int scroll_bar_skin(void)
 		}
 		Close(file);
 	}
-	DOPUS_ATOMIC_STORE(scroll_skin, skin);
 	return skin;
 }
 #endif

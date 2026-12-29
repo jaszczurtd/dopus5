@@ -252,12 +252,15 @@ done
 # of the skin of AxRT, Library/linux_scrollbar_theme.c; the runtime takes it
 # from AXRT_THEME). An AXRT_THEME of the caller stays; if the copy fails, the
 # skin of AxRT stays
+unset DOPUS_SKIN_SOURCE
 skin=$bundle/USERSYS/Prefs/Presets/Themes/pixblue
 if [[ -z ${AXRT_THEME:-} && -x DOpus5/dopus-dialog && -d $skin ]]; then
     cache=${XDG_CACHE_HOME:-}
     [[ $cache == /* ]] || cache=${HOME:?HOME is required}/.cache
-    if skin=$(DOpus5/dopus-dialog --scrollbar-theme "$cache/dopus5/skins" "$skin") && [[ $skin == /* && $skin != *:* ]]; then
-        export AXRT_THEME="ROOT:${skin#/}"
+    if made=$(DOpus5/dopus-dialog --scrollbar-theme "$cache/dopus5/skins" "$skin") && [[ $made == /* && $made != *:* ]]; then
+        export AXRT_THEME="ROOT:${made#/}"
+        # DOpus makes the skins of a new theme itself (Program/linux_skin.c)
+        export DOPUS_SKIN_SOURCE=$skin
     else
         echo "run-dopus: no skin with the scroll bars of the GTK theme, the skin of AxRT stays" >&2
     fi

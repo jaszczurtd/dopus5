@@ -208,7 +208,7 @@ static void panel_geometry(Lister *lister, ListerPreview *p)
 	int line = lister->title_area.rast.TxHeight + 3;
 	int previous = p->stride, width = p->image_width;
 	p->right = preview_right(lister, lister->preview_tab_left != 0);
-	p->top = lister->toolbar_area.rect.MaxY + 1;
+	p->top = lister->toolbar_area.rect.MaxY + 1 + lister_look_tools_space();
 	p->bottom = lister->path_border.MinY - 1;
 	if (lister_dual_one_window(lister))
 	{

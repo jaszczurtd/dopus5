@@ -26,6 +26,7 @@ For more information on Directory Opus for Windows please see:
 #include "dopus.h"
 #ifdef DOPUS_AXRT
 	#include "linux_mime.h"
+	#include "linux_skin.h"
 #endif
 
 // CYBRMATTR_ISCYBERGFX for the RTG probe (the OS3 SDK keeps it under cybergraphics/)
@@ -203,6 +204,10 @@ BOOL display_open(long flags)
 	struct Gadget *gadget = 0;
 	struct TextFont *font = 0;
 	BOOL pattern_started = FALSE;
+
+#ifdef DOPUS_AXRT
+	linux_skin_show();
+#endif
 
 	// Clear "display-closed" flag (and any pending Workbench close, which this open supersedes)
 	DOPUS_ATOMIC_AND(GUI->flags, ~(GUIF_CLOSED | GUIF_CLOSE_PENDING));
@@ -595,6 +600,9 @@ BOOL display_open(long flags)
 			// Get DrawInfo
 			if (!GUI->draw_info)
 				GUI->draw_info = GetScreenDrawInfo(GUI->screen_pointer);
+#ifdef DOPUS_AXRT
+			lister_look_open();
+#endif
 
 #ifdef __amigaos3__
 			// Once Opus has used IconLib (icon.library 51) on an RTG screen, IconLib
@@ -890,6 +898,10 @@ void close_display(int close_flags, BOOL quit_all)
 
 		// Initialise custom pens
 		InitCustomPens();
+
+#ifdef DOPUS_AXRT
+		lister_look_close();
+#endif
 
 		// Free DrawInfo
 		if (GUI->draw_info)

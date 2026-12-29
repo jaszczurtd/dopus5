@@ -176,7 +176,12 @@ static const UWORD picture_precision[] = {
 #define PICTURE_REMAP_BITS \
 	(ENVBF_PRECISION_NONE | ENVBF_PRECISION_GUI | ENVBF_PRECISION_ICON | ENVBF_PRECISION_IMAGE | ENVBF_PRECISION_EXACT)
 
-static const UWORD linux_looks[] = {MSG_LINUX_LOOK_AMIGA, MSG_LINUX_LOOK_MIXED, MSG_LINUX_LOOK_GTK};
+enum { LINUX_LOOK_AMIGA, LINUX_LOOK_MIXED, LINUX_LOOK_GTK };
+static const UWORD linux_looks[] = {
+	[LINUX_LOOK_AMIGA] = MSG_LINUX_LOOK_AMIGA,
+	[LINUX_LOOK_MIXED] = MSG_LINUX_LOOK_MIXED,
+	[LINUX_LOOK_GTK] = MSG_LINUX_LOOK_GTK,
+};
 
 static const struct EnvField env_fields[] = {
 	CHECK(MSG_LINUX_FONTS_FRAMES, MSG_LINUX_DESKTOP_FONTS, env_flags, ENVF_LINUX_FONTS),
@@ -985,6 +990,23 @@ static int place_reserved(struct EnvForm *form_data)
 	return count;
 }
 
+// The look GTK takes the colours and spaces of a lister from the theme
+// (Program/linux_lister_look.c), so what Environment says about them is
+// unavailable with it
+static void give_to_theme(struct DialogField *fields, int look)
+{
+	for (unsigned int i = 0; i < FIELD_COUNT; ++i)
+	{
+		const struct EnvField *field = env_fields + i;
+
+		if (field->page != MSG_ENVIRONMENT_SUB_LISTER_COLOURS && field->encoding != VALUE_ROW_SPACING &&
+			field->encoding != VALUE_ICON_SPACING)
+			continue;
+		fields[i].unless_field = look;
+		fields[i].unless_choice = LINUX_LOOK_GTK;
+	}
+}
+
 static DialogHost *open_form(const char *program,
 							 const CFG_ENVR *config,
 							 struct Screen *screen,
@@ -1235,6 +1257,7 @@ static DialogHost *open_form(const char *program,
 			out->choices = names;
 		}
 	}
+	give_to_theme(fields, frames);
 	for (unsigned int i = 0; i < extra_count; ++i)
 		add_extra_field(form_data, EXTRA_FIELDS_START + i, &edits[i]);
 	env_pens(form_data, config, screen, pen_table);

@@ -1177,7 +1177,7 @@ void lister_process_msg(Lister *lister, struct IntuiMessage *msg)
 					tlen = TextFit(rp, text, strlen(text), &extent, 0, 1, RECTWIDTH(&rect) - 8, rp->TxHeight);
 
 					// Show text
-					SetAPen(rp, GUI->draw_info->dri_Pens[TEXTPEN]);
+					SetAPen(rp, LISTER_DRAW_INFO->dri_Pens[TEXTPEN]);
 					Move(rp, 4, rp->TxBaseline + 1);
 					Text(rp, text, tlen);
 

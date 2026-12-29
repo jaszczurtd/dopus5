@@ -306,6 +306,14 @@ void lister_show_status(Lister *lister)
 	if (lister->flags & LISTERF_VIEW_ICONS && !(lister->flags & LISTERF_ICON_ACTION))
 		return;
 
+#ifdef DOPUS_AXRT
+	if (lister_look_show_status(lister))
+	{
+		select_show_info(lister, 1);
+		return;
+	}
+#endif
+
 	// Is this a locked source or destination?
 	if (lister->flags & LISTERF_SOURCEDEST_LOCK && (lister->flags & LISTERF_SOURCE || lister->flags & LISTERF_DEST))
 		lock = 1;
@@ -402,10 +410,15 @@ void lister_title_pens(struct RastPort *rp, Lister *lister, int type)
 	short fg, bg;
 
 	// Lister busy?
-	if ((lister->flags & (LISTERF_BUSY | LISTERF_BUSY_VISUAL)) == (LISTERF_BUSY | LISTERF_BUSY_VISUAL))
+	if ((lister->flags & (LISTERF_BUSY | LISTERF_BUSY_VISUAL)) == (LISTERF_BUSY | LISTERF_BUSY_VISUAL)
+#ifdef DOPUS_AXRT
+		// The look GTK shows the state in the status button, not in the whole bar
+		|| (lister_look_drawn() && !lister_dual_one_window(lister))
+#endif
+	)
 	{
-		fg = GUI->draw_info->dri_Pens[TEXTPEN];
-		bg = GUI->draw_info->dri_Pens[BACKGROUNDPEN];
+		fg = LISTER_DRAW_INFO->dri_Pens[TEXTPEN];
+		bg = LISTER_DRAW_INFO->dri_Pens[BACKGROUNDPEN];
 	}
 
 	// Source window
@@ -427,8 +440,8 @@ void lister_title_pens(struct RastPort *rp, Lister *lister, int type)
 	// Off
 	else
 	{
-		fg = GUI->draw_info->dri_Pens[TEXTPEN];
-		bg = GUI->draw_info->dri_Pens[BACKGROUNDPEN];
+		fg = LISTER_DRAW_INFO->dri_Pens[TEXTPEN];
+		bg = LISTER_DRAW_INFO->dri_Pens[BACKGROUNDPEN];
 	}
 
 	if (type)
@@ -800,6 +813,36 @@ static short title_length(DirBuffer *buffer, short item, short length)
 	return -1;
 }
 
+static void show_sort_arrow(struct RastPort *rp, const struct Rectangle *rect, BOOL reverse)
+{
+#ifdef DOPUS_AXRT
+	if (lister_look_sort_arrow(rp, rect, reverse))
+		return;
+#endif
+
+	// Reverse sort?
+	if (reverse)
+	{
+		SetAPen(rp, LISTER_DRAW_INFO->dri_Pens[SHADOWPEN]);
+		Move(rp, rect->MaxX - 8, rect->MinY + 2);
+		Draw(rp, rect->MaxX - 5, rect->MaxY - 2);
+		Draw(rp, rect->MaxX - 11, rect->MaxY - 2);
+		SetAPen(rp, LISTER_DRAW_INFO->dri_Pens[SHINEPEN]);
+		Draw(rp, rect->MaxX - 8, rect->MinY + 2);
+	}
+
+	// Forwards sort
+	else
+	{
+		SetAPen(rp, LISTER_DRAW_INFO->dri_Pens[SHINEPEN]);
+		Move(rp, rect->MaxX - 5, rect->MinY + 2);
+		Draw(rp, rect->MaxX - 11, rect->MinY + 2);
+		Draw(rp, rect->MaxX - 8, rect->MaxY - 2);
+		SetAPen(rp, LISTER_DRAW_INFO->dri_Pens[SHADOWPEN]);
+		Draw(rp, rect->MaxX - 5, rect->MinY + 2);
+	}
+}
+
 // Show title
 void lister_show_title(Lister *lister, BOOL show)
 {
@@ -847,6 +890,10 @@ void lister_show_title(Lister *lister, BOOL show)
 		return;
 	}
 
+#ifdef DOPUS_AXRT
+	lister_look_begin_titles(rp);
+#endif
+
 	// Start at left edge of display
 	x = lister->title_area.rect.MinX;
 
@@ -872,7 +919,7 @@ void lister_show_title(Lister *lister, BOOL show)
 			do3dbox(rp, &rect, FALSE);
 
 			// Clear the inside
-			SetAPen(rp, GUI->draw_info->dri_Pens[BACKGROUNDPEN]);
+			SetAPen(rp, LISTER_DRAW_INFO->dri_Pens[BACKGROUNDPEN]);
 			if (rect.MaxX > rect.MinX + 1 && rect.MaxY > rect.MinY + 1)
 				RectFill(rp, rect.MinX + 1, rect.MinY + 1, rect.MaxX - 1, rect.MaxY - 1);
 		}
@@ -1010,7 +1057,10 @@ void lister_show_title(Lister *lister, BOOL show)
 					max = lister->title_area.rect.MaxX;
 
 				// Clear the inside
-				SetAPen(rp, GUI->draw_info->dri_Pens[BACKGROUNDPEN]);
+#ifdef DOPUS_AXRT
+				lister_look_clear_title(rp, rect.MinX, rect.MinY, max, rect.MaxY);
+#endif
+				SetAPen(rp, LISTER_DRAW_INFO->dri_Pens[BACKGROUNDPEN]);
 				RectFill(rp, rect.MinX, rect.MinY, (tx < max) ? tx : max, rect.MaxY);
 				if ((x1 = rect.MinX + extent.te_Width + 3) > tx && x1 <= max)
 					RectFill(rp, x1, rect.MinY, max, rect.MaxY);
@@ -1019,8 +1069,8 @@ void lister_show_title(Lister *lister, BOOL show)
 			// Show text if there's any to show
 			if (tlen > 0 && (++tx) < rect.MaxX)
 			{
-				SetAPen(rp, GUI->draw_info->dri_Pens[TEXTPEN]);
-				Move(rp, tx, rect.MinY + rp->TxBaseline);
+				SetAPen(rp, LISTER_DRAW_INFO->dri_Pens[TEXTPEN]);
+				Move(rp, tx, rect.MinY + lister_look_bar_space() + rp->TxBaseline);
 				Text(rp, text, tlen);
 				tx = rp->cp_x;
 			}
@@ -1030,29 +1080,7 @@ void lister_show_title(Lister *lister, BOOL show)
 			{
 				// Show arrow for sort field
 				if (tx < rect.MaxX - 11)
-				{
-					// Reverse sort?
-					if (buffer->buf_ListFormat.sort.sort_flags & SORT_REVERSE)
-					{
-						SetAPen(rp, GUI->draw_info->dri_Pens[SHADOWPEN]);
-						Move(rp, rect.MaxX - 8, rect.MinY + 2);
-						Draw(rp, rect.MaxX - 5, rect.MaxY - 2);
-						Draw(rp, rect.MaxX - 11, rect.MaxY - 2);
-						SetAPen(rp, GUI->draw_info->dri_Pens[SHINEPEN]);
-						Draw(rp, rect.MaxX - 8, rect.MinY + 2);
-					}
-
-					// Forwards sort
-					else
-					{
-						SetAPen(rp, GUI->draw_info->dri_Pens[SHINEPEN]);
-						Move(rp, rect.MaxX - 5, rect.MinY + 2);
-						Draw(rp, rect.MaxX - 11, rect.MinY + 2);
-						Draw(rp, rect.MaxX - 8, rect.MaxY - 2);
-						SetAPen(rp, GUI->draw_info->dri_Pens[SHADOWPEN]);
-						Draw(rp, rect.MaxX - 5, rect.MinY + 2);
-					}
-				}
+					show_sort_arrow(rp, &rect, (buffer->buf_ListFormat.sort.sort_flags & SORT_REVERSE) != 0);
 			}
 		}
 
@@ -1083,10 +1111,13 @@ void lister_show_title(Lister *lister, BOOL show)
 		if (rect.MinX < rect.MaxX - 1)
 		{
 			// Clear the inside
-			SetAPen(rp, GUI->draw_info->dri_Pens[BACKGROUNDPEN]);
+			SetAPen(rp, LISTER_DRAW_INFO->dri_Pens[BACKGROUNDPEN]);
 			RectFill(rp, rect.MinX + 1, rect.MinY + 1, rect.MaxX - 1, rect.MaxY - 1);
 		}
 	}
+#ifdef DOPUS_AXRT
+	SetSoftStyle(rp, 0, FSF_BOLD);
+#endif
 }
 
 // Highlight a title box

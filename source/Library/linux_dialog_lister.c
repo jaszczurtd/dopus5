@@ -1625,21 +1625,29 @@ static void set_rows(ListerWindow *lw, int from, int to, gboolean on)
 	selection_changed(selection, lw);
 }
 
-/* The row under a height of the visible part of the list, the nearest one
-   for a place above or below that part; the number of rows below the last */
-static int row_at(ListerWindow *lw, double y)
+/* The row at a height of the visible part of the list, the number of rows
+   below the last. GTK gives the row above for the top line of some rows */
+static int row_under(ListerWindow *lw, int y)
 {
 	GtkTreeView *view = GTK_TREE_VIEW(lw->view);
 	GtkTreePath *path = NULL;
-	int height = gdk_window_get_height(gtk_tree_view_get_bin_window(view));
-	int row = lw->rows;
+	GdkRectangle area;
+	int row;
 
-	if (gtk_tree_view_get_path_at_pos(view, 0, CLAMP((int)y, 0, MAX(height - 1, 0)), &path, NULL, NULL, NULL))
-	{
-		row = gtk_tree_path_get_indices(path)[0];
-		gtk_tree_path_free(path);
-	}
+	if (!gtk_tree_view_get_path_at_pos(view, 0, y, &path, NULL, NULL, NULL))
+		return lw->rows;
+	gtk_tree_view_get_background_area(view, path, NULL, &area);
+	row = gtk_tree_path_get_indices(path)[0] + (y >= area.y + area.height);
+	gtk_tree_path_free(path);
 	return row;
+}
+
+/* The same, the nearest row for a place above or below that part */
+static int row_at(ListerWindow *lw, double y)
+{
+	int height = gdk_window_get_height(gtk_tree_view_get_bin_window(GTK_TREE_VIEW(lw->view)));
+
+	return row_under(lw, CLAMP((int)y, 0, MAX(height - 1, 0)));
 }
 
 /************************************ Sweeping ************************************/
@@ -1882,15 +1890,15 @@ static gboolean view_press(GtkWidget *widget, GdkEventButton *event, gpointer da
 {
 	ListerWindow *lw = data;
 	GtkTreeView *view = GTK_TREE_VIEW(widget);
-	GtkTreePath *path = NULL;
 	gboolean handled;
 
 	if (event->window != gtk_tree_view_get_bin_window(view))
 		return FALSE;
-	gtk_tree_view_get_path_at_pos(view, event->x, event->y, &path, NULL, NULL, NULL);
+	int row = row_under(lw, event->y);
+	GtkTreePath *path = row < (int)lw->rows ? gtk_tree_path_new_from_indices(row, -1) : NULL;
 	/* A list that opens a row at one click (the device list) selects nothing */
 	if (event->button == 1 && !gtk_tree_view_get_activate_on_single_click(view))
-		handled = press_left(lw, event, path ? gtk_tree_path_get_indices(path)[0] : (int)lw->rows);
+		handled = press_left(lw, event, row);
 	else
 		handled = press_other(lw, event, path);
 	g_clear_pointer(&path, gtk_tree_path_free);
@@ -2016,20 +2024,15 @@ static void view_drag_get(GtkWidget *widget,
    the directory of the lister */
 static unsigned int drop_row(ListerWindow *lw, GtkTreeView *view, int x, int y)
 {
-	GtkTreePath *path = NULL;
 	GtkTreeIter iter;
-	unsigned int row = 0, flags = 0;
+	unsigned int flags = 0;
 	int bin_x, bin_y;
 
 	gtk_tree_view_convert_widget_to_bin_window_coords(view, x, y, &bin_x, &bin_y);
-	if (!gtk_tree_view_get_path_at_pos(view, bin_x, bin_y, &path, NULL, NULL, NULL))
-		return 0;
-	if (gtk_tree_model_get_iter(GTK_TREE_MODEL(lw->model), &iter, path))
+	int row = row_under(lw, bin_y);
+	if (gtk_tree_model_iter_nth_child(GTK_TREE_MODEL(lw->model), &iter, NULL, row))
 		gtk_tree_model_get(GTK_TREE_MODEL(lw->model), &iter, COL_FLAGS, &flags, -1);
-	if (flags & DIALOG_ROW_DIR)
-		row = gtk_tree_path_get_indices(path)[0] + 1;
-	gtk_tree_path_free(path);
-	return row;
+	return flags & DIALOG_ROW_DIR ? row + 1 : 0;
 }
 
 static void view_drop(GtkWidget *widget,

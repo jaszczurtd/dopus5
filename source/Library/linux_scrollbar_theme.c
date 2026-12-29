@@ -45,7 +45,7 @@ modify it under the terms of the AROS Public License version 1.1.
 #include <time.h>
 
 /* Changed with the drawing, so that a new version makes a new skin */
-#define SKIN_VERSION "3"
+#define SKIN_VERSION "4"
 
 /* The thickness of the bars, in percent of the borders with gadgets of the
    source skin (24 pixels in pixblue give bars of 20) */
@@ -78,6 +78,8 @@ struct Skin
 	int container_end[2], knob_end[2]; /* [vertical]: the length of the start and end tiles */
 	int knob_min[2];				   /* [vertical]: the shortest slider */
 	GPtrArray *images;				   /* struct Image * */
+	char *config, *gtk_config;		   /* System/Config, also in the look GTK */
+	guint32 window_face;			   /* the background of a window */
 };
 
 /* The nodes of a scroll bar at the right (vertical) or bottom of a window */
@@ -573,6 +575,125 @@ static int config_number(const char *config, const char *key)
 	return number;
 }
 
+/************************************ Colours ************************************/
+
+static guint32 pack_rgb(const GdkRGBA *colour)
+{
+	return (guint32)(colour->red * 255 + 0.5) << 16 | (guint32)(colour->green * 255 + 0.5) << 8 |
+		   (guint32)(colour->blue * 255 + 0.5);
+}
+
+/* The colour of the text of a node over <under>: a theme may give the text
+   of a window as black or white that lets the background through */
+static guint32 node_text(GtkStyleContext *node, guint32 under)
+{
+	GdkRGBA colour;
+
+	gtk_style_context_get_color(node, gtk_style_context_get_state(node), &colour);
+	colour.red = colour.red * colour.alpha + (under >> 16 & 255) / 255.0 * (1 - colour.alpha);
+	colour.green = colour.green * colour.alpha + (under >> 8 & 255) / 255.0 * (1 - colour.alpha);
+	colour.blue = colour.blue * colour.alpha + (under & 255) / 255.0 * (1 - colour.alpha);
+	return pack_rgb(&colour);
+}
+
+/* The colour in the middle of a node over <under>, as the theme paints it:
+   a background can be an image as well as a colour */
+static guint32 node_face(GtkStyleContext *node, guint32 under)
+{
+	enum { SIDE = 32 };
+	cairo_surface_t *surface = cairo_image_surface_create(CAIRO_FORMAT_RGB24, SIDE, SIDE);
+	cairo_t *cr = cairo_create(surface);
+	guint32 *pixels, rgb;
+
+	cairo_set_source_rgb(cr, (under >> 16 & 255) / 255.0, (under >> 8 & 255) / 255.0, (under & 255) / 255.0);
+	cairo_paint(cr);
+	gtk_render_background(node, cr, 0, 0, SIDE, SIDE);
+	cairo_destroy(cr);
+	cairo_surface_flush(surface);
+	pixels = (guint32 *)cairo_image_surface_get_data(surface);
+	rgb = pixels[SIDE / 2 * SIDE + SIDE / 2] & 0xffffff;
+	cairo_surface_destroy(surface);
+	return rgb;
+}
+
+/* The line of System/Config with the colours of a list and its window */
+static char *lister_colours(guint32 *window_face)
+{
+	GtkStyleContext *window = style_node(NULL, GTK_TYPE_WINDOW, "window.background", GTK_STATE_FLAG_NORMAL);
+	GtkStyleContext *list = style_node(window, GTK_TYPE_TREE_VIEW, "treeview.view", GTK_STATE_FLAG_NORMAL);
+	GtkStyleContext *row = style_node(window, GTK_TYPE_TREE_VIEW, "treeview.view", GTK_STATE_FLAG_SELECTED);
+	GtkStyleContext *header = style_node(list, G_TYPE_NONE, "header", GTK_STATE_FLAG_NORMAL);
+	GtkStyleContext *title = style_node(header, GTK_TYPE_BUTTON, "button", GTK_STATE_FLAG_NORMAL);
+	GtkStyleContext *button = style_node(window, GTK_TYPE_BUTTON, "button", GTK_STATE_FLAG_NORMAL);
+	GtkStyleContext *tip = style_node(NULL, GTK_TYPE_WINDOW, "tooltip.background", GTK_STATE_FLAG_NORMAL);
+	GtkStyleContext *tip_label = style_node(tip, GTK_TYPE_LABEL, "label", GTK_STATE_FLAG_NORMAL);
+	guint32 face = node_face(window, 0xffffff), base = node_face(list, face), selected = node_face(row, base);
+	guint32 tip_face = node_face(tip, face);
+	GdkRGBA border = {0.5, 0.5, 0.5, 1};
+	char *line;
+
+	gtk_style_context_lookup_color(window, "borders", &border);
+	line = g_strdup_printf(LISTER_THEME_COLOURS_KEY " = %06x %06x %06x %06x %06x %06x %06x %06x %06x %06x %06x\n",
+						   base,
+						   node_text(list, base),
+						   selected,
+						   node_text(row, selected),
+						   face,
+						   node_text(window, face),
+						   pack_rgb(&border),
+						   node_face(title, base),
+						   node_face(button, face),
+						   tip_face,
+						   node_text(tip_label, tip_face));
+	*window_face = face;
+	g_object_unref(tip_label);
+	g_object_unref(tip);
+	g_object_unref(button);
+	g_object_unref(title);
+	g_object_unref(header);
+	g_object_unref(row);
+	g_object_unref(list);
+	g_object_unref(window);
+	return line;
+}
+
+/* A window in the frame of the desktop shows the bottom of the title bar of
+   the skin as its top edge: a plain one here, of the size of that image in
+   the skin of AxRT */
+static void draw_plain_title(struct Skin *skin, guint32 rgb)
+{
+	cairo_surface_t *surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 286, 62);
+	cairo_t *cr = cairo_create(surface);
+
+	cairo_set_source_rgb(cr, (rgb >> 16 & 255) / 255.0, (rgb >> 8 & 255) / 255.0, (rgb & 255) / 255.0);
+	cairo_paint(cr);
+	cairo_destroy(cr);
+	add_image(skin, "System/Titlebar/Default", surface);
+}
+
+/* <config> with the colours for the listers DOpus draws in the look GTK, and
+   frames in the colour of the window (*window_face) */
+static char *gtk_config(const char *config, guint32 *window_face)
+{
+	char *colours = lister_colours(window_face), *all;
+	guint32 face = *window_face;
+
+	all = g_strdup_printf(
+		"%s%sBaseColors = 0x00%06x 0x00%06x\n"
+		"UseGradients = Yes\nActivatedGradient = 0x%06x 0x%06x 0\n"
+		"DeactivatedGradient = 0x%06x 0x%06x 0\n",
+		config,
+		colours,
+		face,
+		face,
+		face,
+		face,
+		face,
+		face);
+	g_free(colours);
+	return all;
+}
+
 static const char *const replaced_keys[] = {"RightBorderGads",
 											"BottomBorderGads",
 											"ContainerTop",
@@ -687,18 +808,16 @@ static gboolean write_file(const char *root, const char *relative, const char *d
 	return ok;
 }
 
-/* The skin made in a temporary directory of <cache> and renamed to
-   <target> when complete; another generator may have made it first */
-static gboolean write_skin(const char *cache,
-						   const char *target,
-						   const char *source,
-						   GPtrArray *files,
-						   const struct Skin *skin,
-						   const char *config_path,
-						   const char *config)
+/* One skin below <root>: the files of <source>, the images of <skin> and
+   <config> in place of theirs */
+static gboolean write_files(const char *root,
+							const char *source,
+							GPtrArray *files,
+							const struct Skin *skin,
+							const char *config_path,
+							const char *config)
 {
-	char *temporary = g_build_filename(cache, ".scrollbars-XXXXXX", NULL);
-	gboolean ok = g_mkdtemp(temporary) != NULL;
+	gboolean ok = TRUE;
 	guint i, j;
 
 	for (i = 0; ok && i < files->len; i++)
@@ -713,7 +832,7 @@ static gboolean write_skin(const char *cache,
 		if (drawn)
 			continue;
 		path = g_build_filename(source, relative, NULL);
-		ok = g_file_get_contents(path, &data, &length, NULL) && write_file(temporary, relative, data, length);
+		ok = g_file_get_contents(path, &data, &length, NULL) && write_file(root, relative, data, length);
 		g_free(data);
 		g_free(path);
 	}
@@ -723,14 +842,49 @@ static gboolean write_skin(const char *cache,
 		gsize length;
 		const char *data = g_bytes_get_data(image->png, &length);
 
-		ok = write_file(temporary, image->path, data, length);
+		ok = write_file(root, image->path, data, length);
 	}
-	if (ok)
-		ok = write_file(temporary, config_path, config, strlen(config));
+	return ok && write_file(root, config_path, config, strlen(config));
+}
+
+/* The images replace those of the source, in the case of its names */
+static void match_images(struct Skin *skin, GPtrArray *files)
+{
+	guint i;
+
+	for (i = 0; i < skin->images->len; i++)
+	{
+		struct Image *image = skin->images->pdata[i];
+		char *path = skin_path(files, image->path);
+
+		g_free(image->path);
+		image->path = path;
+	}
+}
+
+/* The skin made in a temporary directory of <cache> and renamed to <target>
+   when complete, with the skin of the look GTK in SCROLLBAR_THEME_GTK;
+   another generator may have made it first */
+static gboolean write_skin(const char *cache,
+						   const char *target,
+						   const char *source,
+						   GPtrArray *files,
+						   struct Skin *skin,
+						   const char *config_path)
+{
+	char *temporary = g_build_filename(cache, ".scrollbars-XXXXXX", NULL);
+	gboolean ok = g_mkdtemp(temporary) != NULL;
+	char *look = g_build_filename(temporary, SCROLLBAR_THEME_GTK, NULL);
+
+	ok = ok && write_files(temporary, source, files, skin, config_path, skin->config);
+	draw_plain_title(skin, skin->window_face);
+	match_images(skin, files);
+	ok = ok && write_files(look, source, files, skin, config_path, skin->gtk_config);
 	if (ok && rename(temporary, target) != 0)
 		ok = (errno == EEXIST || errno == ENOTEMPTY) && g_file_test(target, G_FILE_TEST_IS_DIR);
 	if (g_file_test(temporary, G_FILE_TEST_EXISTS))
 		remove_tree(temporary);
+	g_free(look);
 	g_free(temporary);
 	return ok;
 }
@@ -800,7 +954,7 @@ int scrollbar_theme_main(int argc, char **argv)
 	GPtrArray *files = g_ptr_array_new_with_free_func(g_free);
 	struct Skin skin = {0};
 	const char *cache, *source, *config_path;
-	char *source_config = NULL, *config = NULL, *name = NULL, *target = NULL, *path;
+	char *source_config = NULL, *name = NULL, *target = NULL, *path;
 	gpointer scrollbar_class = NULL;
 	int result = 1, i;
 
@@ -857,23 +1011,15 @@ int scrollbar_theme_main(int argc, char **argv)
 		draw_arrows(&skin, FALSE);
 	}
 
-	// The images replace those of the source, in the case of its names
-	for (i = 0; i < (int)skin.images->len; i++)
-	{
-		struct Image *image = skin.images->pdata[i];
-
-		path = skin_path(files, image->path);
-		g_free(image->path);
-		image->path = path;
-	}
-	config = skin_config(source_config, &skin);
+	skin.config = skin_config(source_config, &skin);
+	skin.gtk_config = gtk_config(skin.config, &skin.window_face);
+	match_images(&skin, files);
 
 	// A skin with this content stays; otherwise it is made
-	name = skin_name(source, files, &skin, config);
+	name = skin_name(source, files, &skin, skin.gtk_config);
 	target = g_build_filename(cache, name, NULL);
 	if (g_mkdir_with_parents(cache, 0700) != 0 ||
-		(!g_file_test(target, G_FILE_TEST_IS_DIR) &&
-		 !write_skin(cache, target, source, files, &skin, config_path, config)))
+		(!g_file_test(target, G_FILE_TEST_IS_DIR) && !write_skin(cache, target, source, files, &skin, config_path)))
 	{
 		g_printerr("dopus-dialog: cannot write the skin %s\n", target);
 		goto done;
@@ -889,7 +1035,8 @@ done:
 		g_ptr_array_unref(skin.images);
 	g_ptr_array_unref(files);
 	g_free(source_config);
-	g_free(config);
+	g_free(skin.config);
+	g_free(skin.gtk_config);
 	g_free(name);
 	g_free(target);
 	return result;

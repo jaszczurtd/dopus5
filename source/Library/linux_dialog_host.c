@@ -570,6 +570,27 @@ DialogHost *dialoghost_choose(const char *program, const struct DialogChooser *c
 	return d;
 }
 
+static void text_conditions(Text *req, const struct DialogField *field)
+{
+	char spec[32];
+
+	if (field->require_toggle)
+	{
+		snprintf(spec, sizeof(spec), "%d", field->require_toggle);
+		text_item(req, "require-toggle", spec);
+	}
+	if (field->unless_field)
+	{
+		snprintf(spec, sizeof(spec), "%d %d", field->unless_field, field->unless_choice);
+		text_item(req, "unless", spec);
+	}
+	if (field->pen_field)
+	{
+		snprintf(spec, sizeof(spec), "%d", field->pen_field);
+		text_item(req, "pen-field", spec);
+	}
+}
+
 DialogHost *dialoghost_form(const char *program, const struct DialogForm *form)
 {
 	Text req = {0};
@@ -631,16 +652,7 @@ DialogHost *dialoghost_form(const char *program, const struct DialogForm *form)
 			text_item(&req, "page", page);
 		}
 		text_item(&req, "label", field->label);
-		if (field->require_toggle)
-		{
-			snprintf(spec, sizeof(spec), "%d", field->require_toggle);
-			text_item(&req, "require-toggle", spec);
-		}
-		if (field->pen_field)
-		{
-			snprintf(spec, sizeof(spec), "%d", field->pen_field);
-			text_item(&req, "pen-field", spec);
-		}
+		text_conditions(&req, field);
 		if (dialog_field_is_text(field->kind) || field->kind == DIALOG_FIELD_BUTTON)
 			text_path(&req, "value", field->text);
 		if (field->device)
