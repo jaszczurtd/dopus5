@@ -110,6 +110,9 @@ struct Window *lister_open_window(Lister *lister, struct Screen *screen)
 
 		// Clear zoomed flag
 		lister->dimensions.wd_Flags &= ~WDF_ZOOMED;
+
+		// The window opens at the zoomed size, which is not a change to save
+		lister->autosave_dims.Width = 0;
 	}
 
 	// Get dimensions pointer
@@ -278,6 +281,9 @@ struct Window *lister_open_window(Lister *lister, struct Screen *screen)
 
 	// Initialise dimensions
 	InitWindowDims(lister->window, &lister->dimensions);
+
+	// The screen may have shrunk or moved the window from the size asked for
+	StoreWindowDims(lister->window, &lister->dimensions);
 
 	// Close existing font
 	if (lister->font)
@@ -496,6 +502,9 @@ struct Window *lister_open_window(Lister *lister, struct Screen *screen)
 	// Clear old flags
 	lister->old_flags = 0;
 
+	// Remember where the window opened, unless it is already known
+	PositionAutoOpen(lister);
+
 	// Is this our first time open?
 	if (lister->flags & LISTERF_FIRST_TIME)
 	{
@@ -578,6 +587,9 @@ void lister_close_window(Lister *lister, BOOL run_script)
 	// Close window
 	if (lister->window)
 	{
+		// Forget where the window was, unless a change is still to be saved
+		PositionAutoClose(lister);
+
 		// Cancel edit
 		lister_end_edit(lister, EDITF_CANCEL | EDITF_NOREFRESH);
 
@@ -629,7 +641,7 @@ void lister_close_window(Lister *lister, BOOL run_script)
 		if (lister->cur_buffer)
 		{
 			// Store dimensions of window in buffer
-			lister->cur_buffer->dimensions = *((struct IBox *)&lister->window->LeftEdge);
+			PositionWindowBox(lister, &lister->cur_buffer->dimensions);
 			lister->cur_buffer->dim_valid = 1;
 		}
 
@@ -861,6 +873,7 @@ void lister_set_limits(Lister *lister)
 		WindowLimits(lister->window, 1, 1, (UWORD)~0, (UWORD)~0);
 
 		// Change size
+		PositionAutoResize(lister, width, height);
 		ChangeWindowBox(lister->window, lister->window->LeftEdge, lister->window->TopEdge, width, height);
 	}
 

@@ -160,6 +160,7 @@ and add the test that precedes the one you check.
 | `stress` | scrolling 400 files, a lister moved over another |
 | `mimeicons` | previews and theme icons in icon listers, the mouse wheel there, also with Ctrl |
 | `iconkeys` | a lister in icon mode: selecting an icon by typing its name (the same letter again, spaces, Backspace, Polish letters) and opening it with Return |
+| `autosnapshot` | Auto snapshot icon windows: off by default; a moved or resized icon window stored when it closes, is iconified, shows another directory or changes to names, and opened there again; nothing written for an untouched or zoomed window or the change to Icon Action; a dragged icon stored in its `.info` with its picture unchanged or, on the desktop, in the position list, never in a new `.info` and not from the Cache List; the places of other directories, also of one whose name differs only in case, and one record for an icon of a program with a long name |
 | `copy-stress` | a background copy of 968 files while shell commands change both directories |
 | `devlist` | the device list shows the places of a Linux file manager and the capacity of volumes |
 | `open` | double-click, Open With, Copy Path, the path field with Linux paths (`/`, `~`, `..`, history), Wine, pop-up menus above a panel |
@@ -194,11 +195,11 @@ and add the test that precedes the one you check.
 | `hotkey` | a global hotkey while another program has the focus |
 | `dialog-input` | keys and text in the GTK helper, values shown as text, the disk pie, the name of a disk through UDisks2 |
 | `windows` | listers among other X11 windows, which stay in front when a tooltip, a menu or another lister closes behind them (only with `--wm`) |
-| `frames` | the look Mixed: window frames of the desktop (only with `--wm`) |
+| `frames` | the look Mixed: window frames of the desktop; icon windows in them stored by Auto snapshot only when the user moved them, never maximised (only with `--wm`) |
 | `gtk` | GTK listers, row selection by click (also on the first and the last line of a row), sweep and frame, sorting, history after repeated visits, Parent and cancelled clicks on the left edge, Copy Path after the helper changes or the lister closes, file clipboard menus, cut icon opacity, keys, menus, requesters, file colours, wrapped names and editing, visible picture and folder previews, individual EXE icons in the list, PNG icons in Windows executables, wrapped file types, Trash buttons, drag between lists, return to a DOpus window for icons and without the helper, then the looks Mixed and Amiga |
 | `places` | the Device List editor, directories with `:` in their names, GTK bookmarks and updating Recent on entry |
-| `environment` | the GTK Environment editor, saving and reloading the preview setting, Terminal page, colours and fonts switch, the three looks of listers, Set... of Default Format, the codes of Status Text, Test of a sound |
-| `banks` | the GTK editors of banks and file types; an icon group as a GTK panel and as a window of DOpus, with typed names and the mouse wheel |
+| `environment` | the GTK Environment editor, saving and reloading the preview setting, Terminal page, colours and fonts switch, the three looks of listers, Set... of Default Format, the codes of Status Text, Test of a sound, the option Auto snapshot in environments saved by earlier versions, on AROS and since then |
+| `banks` | the GTK editors of banks and file types; an icon group as a GTK panel and as a window of DOpus, with typed names, the mouse wheel and a dragged icon stored while the window of the group keeps its place |
 | `ftp` | the FTP bank and its GTK windows |
 | `scripts` | the GTK Scripts editor |
 | `clipboard` | Cut, Copy, Paste (from clipboard), selection opacity, file URIs and images (`tests/clipboard-peer.c`) |

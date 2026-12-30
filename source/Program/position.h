@@ -91,6 +91,16 @@ typedef struct position_record
 #ifdef DOPUS_AXRT
 	#define PTYPE_DISKPOS 5
 #endif
+#define PTYPE_STORED 6	// A position_rec in memory only: what is stored for a record of POSITIONF_SESSION
+
+// The names of directories differ in case on Linux
+#ifdef DOPUS_AXRT
+	#define FIND_POSITION_NAME(list, name) FindName(list, name)
+	#define SAME_POSITION_NAME(a, b) (strcmp(a, b) == 0)
+#else
+	#define FIND_POSITION_NAME(list, name) FindNameI(list, name)
+	#define SAME_POSITION_NAME(a, b) (stricmp(a, b) == 0)
+#endif
 
 #define LISTERMODE_ICON 1
 #define LISTERMODE_SHOW_ALL 2
@@ -107,6 +117,13 @@ typedef struct position_record
 #define POSITIONF_POSITION (1 << 24)	 // Has position info
 #define POSITIONF_NEW_FLAG (1 << 25)
 
+#define POSITIONF_VIEW (POSITIONF_ICON | POSITIONF_ICON_ACTION | POSITIONF_SHOW_ALL)
+
+// In memory only: the session has changed this part of the record (PTYPE_STORED)
+#define POSITIONF_SESSION_PLACE (1 << 26)  // POSITIONF_POSITION, text_dims and icon_dims
+#define POSITIONF_SESSION_VIEW (1 << 27)   // POSITIONF_VIEW
+#define POSITIONF_SESSION (POSITIONF_SESSION_PLACE | POSITIONF_SESSION_VIEW)
+
 void GetPositions(struct ListLock *list, APTR memory, char *name);
 position_rec *GetListerPosition(char *,
 								char *,
@@ -118,6 +135,17 @@ position_rec *GetListerPosition(char *,
 								struct ListerWindow *,
 								unsigned long);
 position_rec *PositionUpdate(struct ListerWindow *, short);
+leftout_record *PositionAppIcon(const char *);
+void PositionWindowBox(struct ListerWindow *, struct IBox *);
+BOOL PositionAutoBuffer(struct ListerWindow *);
+void PositionAutoSave(struct ListerWindow *);
+void PositionAutoLeave(struct ListerWindow *);
+void PositionAutoRebase(struct ListerWindow *);
+void PositionAutoClose(struct ListerWindow *);
+void PositionAutoOpen(struct ListerWindow *);
+void PositionAutoResize(struct ListerWindow *, short, short);
+void PositionAutoResized(struct ListerWindow *);
+void PositionAutoIconMode(struct ListerWindow *, short, short);
 void CopyPositions(struct ListLock *, struct List *, APTR);
 void FreePositions(struct List *);
 void SavePositions(struct List *, char *);

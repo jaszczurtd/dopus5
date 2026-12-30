@@ -577,9 +577,9 @@ if new_group_menu && wait_until "$(scaled 15)" new_dialog && focus_gtk_window "$
     xd key Return
     stage="its window"
     if group_opens && close_group; then
-        printf '\0PRG%s\n' "$(aros_path "$B/Amber")" > "$shortcuts/Amber"
-        printf '\0PRG%s\n' "$(aros_path "$B/Apple")" > "$shortcuts/Apple"
-        printf '\0PRG%s\n\x0a\0\xd0\x07\0\0\0\0' "$(aros_path "$B/Zebra")" > "$shortcuts/Zebra"
+        printf 'GRP\0%s\n' "$(aros_path "$B/Amber")" > "$shortcuts/Amber"
+        printf 'GRP\0%s\n' "$(aros_path "$B/Apple")" > "$shortcuts/Apple"
+        printf 'GRP\0%s\n\xd0\x07\x0a\0\0\0\0\0' "$(aros_path "$B/Zebra")" > "$shortcuts/Zebra"
         stage="its icon on the desktop"
         screen_part 0 0 700 50 > "$B/group.pnm"
         if read -r x y <<< "$(changed_centre "$B/group.pnm" "$B/no-group.pnm")" && [[ -n $y ]]; then
@@ -610,5 +610,41 @@ if [[ $r == 0 ]]; then
         eval "$(window_shell "$win")"
     fi
     close_group
+    # Auto snapshot icon windows, on for this step. open_group: from its icon
+    open_group() {
+        xd mousemove "$x" "$y" click --repeat 2 --delay 120 1
+        group_opens && wait_screen "$(scaled 10)" 1
+    }
+    r=1 from= there=
+    auto_snapshot
+    before=$(stamp "$shortcuts/Amber")
+    shortcut_written() { [[ $(stamp "$shortcuts/Amber") != "$before" ]]; }
+    if open_group && from=$(theme_centre image-x-generic) && [[ -n $from ]]; then
+        drag_to "${from% *}" "${from#* }" $((${from% *} + 30)) $((${from#* } + 60))
+        if wait_until "$(scaled 10)" shortcut_written && close_group && open_group; then
+            there=$(theme_centre image-x-generic)
+            [[ $there == "$((${from% *} + 30)) $((${from#* } + 60))" ]] && r=0
+        fi
+    fi
+    step "an icon dragged in a group is there when the group opens again" $r "(from ${from:-?} to ${there:-?})"
+    # DOpus remembers for the session where the window of a group was. The file
+    # of its icon, which a drag writes, has an older place
+    r=1 from= there=
+    before=$(stamp "$shortcuts.info")
+    icon_stored() { [[ $(stamp "$shortcuts.info") != "$before" ]]; }
+    if group_window || open_group; then
+        eval "$(window_shell "$win")"
+        drag_to $((X + 100)) $((Y + 10)) $((X + 177)) $((Y + 60))
+        eval "$(window_shell "$win")"
+        from="$X $Y"
+        if close_group; then
+            drag_to "$x" "$y" $((x + 90)) "$y"
+            x=$((x + 90))
+            wait_until "$(scaled 10)" icon_stored && open_group && there="$X $Y" && [[ $there == "$from" ]] && r=0
+        fi
+    fi
+    step "the window of a group stays where it was when its icon is dragged" $r "(at ${from:-?}, then ${there:-?})"
+    if group_window; then close_group; fi
+    auto_snapshot
 fi
 finish gui-banks

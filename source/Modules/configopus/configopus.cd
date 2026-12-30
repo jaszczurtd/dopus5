@@ -1344,6 +1344,9 @@ B
 MSG_ENVIRONMENT_LISTER_SPACING (23079//)
 Row _spacing (px)
 ;
+MSG_ENVIRONMENT_AUTO_SNAPSHOT (//)
+_Auto snapshot icon windows
+;
 ;
 ;
 ; Button editor strings

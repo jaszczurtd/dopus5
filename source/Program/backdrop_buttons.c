@@ -523,6 +523,7 @@ BOOL backdrop_handle_button(BackdropInfo *info, struct IntuiMessage *msg, unsign
 					if (x != info->last_sel_object->pos.Left || y != info->last_sel_object->pos.Top)
 					{
 						BackdropObject *object, *on_object;
+						BOOL moved = FALSE;
 
 						// Convert to delta
 						x -= info->last_sel_object->pos.Left;
@@ -597,10 +598,13 @@ BOOL backdrop_handle_button(BackdropInfo *info, struct IntuiMessage *msg, unsign
 
 							// Update virtual size
 							backdrop_calc_virtual(info);
+							moved = TRUE;
 						}
 
 						// Unlock backdrop list
 						unlock_listlock(&info->objects);
+
+						backdrop_auto_snapshot(info, moved);
 
 						// Did we move very far?
 						if (x < -4 || x > 4 || y < -4 || y > 4)

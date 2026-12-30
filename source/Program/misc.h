@@ -71,6 +71,9 @@ short key_utf8_sequence(struct IntuiMessage *, char *, short);
 #endif
 void lock_listlock(struct ListLock *list, BOOL exclusive);
 void unlock_listlock(struct ListLock *list);
+APTR dos_requesters_off(void);
+void dos_requesters_restore(APTR window);
+BOOL disk_write_protected(char *path);
 int request_file(struct Window *parent,
 				 char *title,
 				 char *buffer,

@@ -188,42 +188,120 @@ static void find_windows(xcb_connection_t *connection,
 	free(tree);
 }
 
+static struct WindowHint window_hint(uintptr_t window)
+{
+	struct WindowHint hint = {{(uint32_t)getpid(), (uint32_t)window, (uint32_t)((uint64_t)window >> 32)},
+							  XCB_WINDOW_NONE};
+
+	return hint;
+}
+
+/* The X windows of these windows on the screen of the connection; 0 unless
+   all of them are there */
+static int find_on_screen(xcb_connection_t *connection,
+						  int screen_number,
+						  struct WindowHint *hints,
+						  unsigned int hint_count)
+{
+	xcb_screen_iterator_t screen;
+	xcb_atom_t atom;
+
+	if (xcb_connection_has_error(connection) || !(atom = window_address_atom(connection)))
+		return 0;
+	screen = xcb_setup_roots_iterator(xcb_get_setup(connection));
+	for (int i = 0; i < screen_number && screen.rem; i++)
+		xcb_screen_next(&screen);
+	if (!screen.rem)
+		return 0;
+	find_windows(connection, screen.data->root, atom, hints, hint_count, 0);
+	return hints_found(hints, hint_count);
+}
+
 void linux_window_set_transient(uintptr_t window, uintptr_t parent)
 {
-	const uint32_t pid = (uint32_t)getpid();
-	struct WindowHint hints[] = {
-		{{pid, (uint32_t)window, (uint32_t)((uint64_t)window >> 32)}, XCB_WINDOW_NONE},
-		{{pid, (uint32_t)parent, (uint32_t)((uint64_t)parent >> 32)}, XCB_WINDOW_NONE},
-	};
+	struct WindowHint hints[] = {window_hint(window), window_hint(parent)};
 	int screen_number;
 	xcb_connection_t *connection = xcb_connect(NULL, &screen_number);
 
-	if (!xcb_connection_has_error(connection))
+	if (find_on_screen(connection, screen_number, hints, 2))
 	{
-		xcb_atom_t atom = window_address_atom(connection);
-		xcb_screen_iterator_t screen = xcb_setup_roots_iterator(xcb_get_setup(connection));
+		xcb_void_cookie_t change = xcb_change_property_checked(connection,
+															   XCB_PROP_MODE_REPLACE,
+															   hints[0].xid,
+															   XCB_ATOM_WM_TRANSIENT_FOR,
+															   XCB_ATOM_WINDOW,
+															   32,
+															   1,
+															   &hints[1].xid);
 
-		for (int i = 0; i < screen_number && screen.rem; i++)
-			xcb_screen_next(&screen);
-		if (atom && screen.rem)
-		{
-			find_windows(connection, screen.data->root, atom, hints, 2, 0);
-			if (hints[0].xid && hints[1].xid)
-			{
-				xcb_void_cookie_t change = xcb_change_property_checked(connection,
-																	   XCB_PROP_MODE_REPLACE,
-																	   hints[0].xid,
-																	   XCB_ATOM_WM_TRANSIENT_FOR,
-																	   XCB_ATOM_WINDOW,
-																	   32,
-																	   1,
-																	   &hints[1].xid);
-
-				free(xcb_request_check(connection, change));
-			}
-		}
+		free(xcb_request_check(connection, change));
 	}
 	xcb_disconnect(connection);
+}
+
+/* A connection of its own and the X window of this window, XCB_WINDOW_NONE
+   without one */
+static xcb_connection_t *connect_to_window(uintptr_t window, xcb_window_t *xid)
+{
+	struct WindowHint hint = window_hint(window);
+	int screen_number;
+	xcb_connection_t *connection = xcb_connect(NULL, &screen_number);
+
+	*xid = find_on_screen(connection, screen_number, &hint, 1) ? hint.xid : XCB_WINDOW_NONE;
+	return connection;
+}
+
+int linux_window_box(uintptr_t window, int *left, int *top, int *width, int *height)
+{
+	xcb_window_t xid;
+	xcb_connection_t *connection = connect_to_window(window, &xid);
+	xcb_get_geometry_reply_t *size = NULL;
+	xcb_translate_coordinates_reply_t *place = NULL;
+	int found;
+
+	if (xid)
+		size = xcb_get_geometry_reply(connection, xcb_get_geometry(connection, xid), NULL);
+	if (size)
+		place = xcb_translate_coordinates_reply(
+			connection, xcb_translate_coordinates(connection, xid, size->root, 0, 0), NULL);
+	if ((found = place != NULL))
+	{
+		*left = place->dst_x;
+		*top = place->dst_y;
+		*width = size->width;
+		*height = size->height;
+	}
+	free(place);
+	free(size);
+	xcb_disconnect(connection);
+	return found;
+}
+
+int linux_window_maximised(uintptr_t window)
+{
+	int maximised = 0;
+	xcb_window_t xid;
+	xcb_connection_t *connection = connect_to_window(window, &xid);
+
+	if (xid)
+	{
+		xcb_atom_t state = existing_atom(connection, "_NET_WM_STATE");
+		xcb_atom_t height = existing_atom(connection, "_NET_WM_STATE_MAXIMIZED_VERT");
+		xcb_atom_t width = existing_atom(connection, "_NET_WM_STATE_MAXIMIZED_HORZ");
+		xcb_get_property_reply_t *property =
+			xcb_get_property_reply(connection, xcb_get_property(connection, 0, xid, state, XCB_ATOM_ATOM, 0, 64), NULL);
+
+		if (property && property->type == XCB_ATOM_ATOM && property->format == 32)
+		{
+			const xcb_atom_t *states = xcb_get_property_value(property);
+
+			for (uint32_t i = 0; i < property->value_len; i++)
+				maximised |= states[i] == height || states[i] == width;
+		}
+		free(property);
+	}
+	xcb_disconnect(connection);
+	return maximised;
 }
 
 /* The window with keyboard focus can be a child of the GTK toplevel. */
@@ -252,8 +330,7 @@ static int on_window_resize_border(xcb_connection_t *connection,
 	if (!pointer->child)
 		return 0;
 	xcb_atom_t atom = window_address_atom(connection);
-	struct WindowHint hint = {{(uint32_t)getpid(), (uint32_t)window, (uint32_t)((uint64_t)window >> 32)},
-							  XCB_WINDOW_NONE};
+	struct WindowHint hint = window_hint(window);
 	if (!atom)
 		return 0;
 	find_windows(connection, pointer->child, atom, &hint, 1, 0);

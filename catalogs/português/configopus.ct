@@ -1878,3 +1878,7 @@ MSG_START_DEF_TITLE
 Menu de Arranque
 ; Start Menu
 ;
+MSG_ENVIRONMENT_AUTO_SNAPSHOT
+Gravar _automaticamente janelas de ícones
+; _Auto snapshot icon windows
+;

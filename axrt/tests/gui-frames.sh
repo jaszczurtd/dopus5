@@ -237,6 +237,45 @@ if [[ -n $rw ]] && framed "$rw"; then
 fi
 step "a lister in the frame of the window manager closes from it" $r
 
+# Auto snapshot icon windows (gui-autosnapshot.sh has the rest) in that frame:
+# the place it gets from the window manager and the maximised size, which
+# Intuition does not know as such, are not the user's choice
+I=$TEST_WORK/frames-icons; rm -rf "$I"; mkdir -p "$I"
+icon_window() { named_window '[/.]frames-icons/?$'; }
+no_icon_window() { ! icon_window > /dev/null; }
+open_icon_window() {
+    dopus_cmd "+ScanDir $(aros_path "$I")/ NEW MODE=ICON"
+    wait_until "$(scaled 20)" icon_window > /dev/null && wait_screen "$(scaled 20)" 2
+    read -r lw _ <<< "$(icon_window)" && framed "$lw"
+}
+close_icon_window() { wmctrl -i -c "$lw" && wait_until "$(scaled 10)" no_icon_window && pause 0.5; }
+r=1
+auto_snapshot && open_icon_window && close_icon_window && [[ -z $(stored "$I") ]] && r=0
+step "an icon window in the frame of the window manager that nobody moved is not stored" $r "(stored: $(stored "$I"))"
+r=1 now= again=
+if open_icon_window; then
+    eval "$(window_shell "$lw")"
+    top=$(top_extent "$lw")
+    drag_to $((X + WIDTH / 2)) $((Y - top / 2)) $((X + WIDTH / 2 + 70)) $((Y - top / 2 + 40))
+    now=$(geometry)
+    if [[ $now == "$((X + 70)) $((Y + 40)) $WIDTH $HEIGHT" ]] && close_icon_window && [[ -n $(stored "$I") ]]; then
+        before=$(stamp "$POSITIONS")
+        open_icon_window && again=$(geometry) && close_icon_window && [[ $again == "$now" ]] &&
+            [[ $(stamp "$POSITIONS") == "$before" ]] && r=0
+    fi
+fi
+step "moved by its title bar it opens there again, which stores nothing new" $r \
+    "(moved to ${now:-?}, opened at ${again:-?}, stored: $(stored "$I"))"
+r=1
+if open_icon_window; then
+    before=$(stamp "$POSITIONS")
+    wmctrl -i -r "$lw" -b add,maximized_vert,maximized_horz
+    wait_until "$(scaled 10)" large && pause 1 && close_icon_window && [[ $(stamp "$POSITIONS") == "$before" ]] &&
+        open_icon_window && again=$(geometry) && close_icon_window && [[ $again == "$now" ]] && r=0
+fi
+step "a maximised one is not stored and opens at its place again" $r "(opened at ${again:-?}, stored: $(stored "$I"))"
+auto_snapshot
+
 # The option off again, from the editor in the frame of the window manager
 r=1
 look_option Home && wait_until "$(scaled 30)" left_plain && wait_until "$(scaled 5)" var_is 0 && r=0

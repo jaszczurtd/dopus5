@@ -1,0 +1,13 @@
+# Header dependencies of the os3, os4, mos and aros builds (axrt.mk has its own).
+# Each component makefile includes this file last: it needs OBJDIR and OBJS, and
+# the recipes take CFLAGS as it is at the end.
+
+DEPS_MAKEFILE := $(lastword $(MAKEFILE_LIST))
+
+CFLAGS += -MMD -MP
+
+-include $(OBJS:.o=.d)
+
+# Objects of a build before this file have no .d and may be out of date with the
+# headers: compile them once more
+$(filter-out $(patsubst %.d,%.o,$(wildcard $(OBJS:.o=.d))),$(wildcard $(OBJS))) : $(DEPS_MAKEFILE)

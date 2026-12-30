@@ -1890,3 +1890,7 @@ MSG_START_DEF_TITLE
 Start menü
 ; Start Menu
 ;
+MSG_ENVIRONMENT_AUTO_SNAPSHOT
+Ikonablakok _automatikus mentése
+; _Auto snapshot icon windows
+;

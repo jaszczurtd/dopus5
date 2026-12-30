@@ -1471,6 +1471,7 @@ if want gui; then
         gui_test "$log" gui-stress.sh
         gui_test "$log" gui-mimeicons.sh
         gui_test "$log" gui-iconkeys.sh
+        gui_test "$log" gui-autosnapshot.sh
         gui_test "$log" gui-copy-stress.sh "$copy_rounds"
         gui_test "$log" gui-devlist.sh
         gui_test "$log" gui-open.sh

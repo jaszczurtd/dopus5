@@ -22,6 +22,9 @@ For more information on Directory Opus for Windows please see:
 */
 
 #include "dopus.h"
+#ifdef DOPUS_AXRT
+	#include "../Library/linux_window_host.h"
+#endif
 
 // Load position list
 void GetPositions(struct ListLock *list, APTR memory, char *name)
@@ -89,6 +92,7 @@ void GetPositions(struct ListLock *list, APTR memory, char *name)
 			entry->ln_Name = rec->name;
 
 			// Check flags
+			rec->flags &= ~POSITIONF_SESSION;
 			if (!(rec->flags & POSITIONF_NEW_FLAG))
 				rec->flags |= POSITIONF_POSITION | POSITIONF_NEW_FLAG;
 		}
@@ -142,124 +146,233 @@ void GetPositions(struct ListLock *list, APTR memory, char *name)
 	unlock_listlock(list);
 }
 
+// Find a record of the position list by type and name; the caller has the list locked
+static position_rec *position_find_type(struct List *list, char *name, UBYTE type)
+{
+	struct Node *node = (struct Node *)list;
+
+	do
+		node = FIND_POSITION_NAME((struct List *)node, name);
+	while (node && node->ln_Type != type);
+	return (position_rec *)node;
+}
+
+// The position record of a directory; the caller has the list locked
+static position_rec *position_find(char *path)
+{
+	return position_find_type(&GUI->positions.list, path, PTYPE_POSITION);
+}
+
+static position_rec *position_new(char *path, UBYTE type)
+{
+	position_rec *pos;
+
+	if ((pos = AllocMemH(GUI->position_memory, sizeof(position_rec) + strlen(path))))
+	{
+		pos->node.ln_Type = type;
+		pos->node.ln_Name = pos->name;
+		strcpy(pos->name, path);
+		AddTail(&GUI->positions.list, &pos->node);
+	}
+	return pos;
+}
+
+// Listers leave their last place in the record of a directory, for the session.
+// Only a Snapshot changes what position-info has for it, but the list is always
+// written as a whole: a PTYPE_STORED node keeps the values that go to disk.
+
+// which: POSITIONF_SESSION_PLACE and POSITIONF_SESSION_VIEW
+static void position_copy_values(position_rec *from, position_rec *to, ULONG which)
+{
+	ULONG mask = 0;
+
+	if (which & POSITIONF_SESSION_PLACE)
+	{
+		to->text_dims = from->text_dims;
+		to->icon_dims = from->icon_dims;
+		mask = POSITIONF_POSITION;
+	}
+	if (which & POSITIONF_SESSION_VIEW)
+		mask |= POSITIONF_VIEW;
+	to->flags = (to->flags & ~mask) | (from->flags & mask);
+}
+
+// The node with the stored values of a record, a new one if there is none
+static position_rec *position_stored_node(position_rec *pos)
+{
+	position_rec *stored;
+
+	if ((stored = position_find_type(&GUI->positions.list, pos->name, PTYPE_STORED)))
+		return stored;
+	return position_new(pos->name, PTYPE_STORED);
+}
+
+// The session is about to change this record
+static void position_keep_stored(position_rec *pos)
+{
+	position_rec *stored;
+
+	if (pos->flags & POSITIONF_TEMP || !(stored = position_stored_node(pos)))
+		return;
+
+	position_copy_values(pos, stored, ~pos->flags & POSITIONF_SESSION);
+	pos->flags |= POSITIONF_SESSION;
+}
+
+// A record is written from now on. When that is for its format only, the place
+// a temporary one has is still that of the session
+static void position_end_temp(position_rec *pos, BOOL format_only)
+{
+	position_rec *stored;
+
+	if (pos->flags & POSITIONF_TEMP && format_only && (stored = position_stored_node(pos)))
+	{
+		stored->flags = 0;
+		pos->flags |= POSITIONF_SESSION;
+	}
+	pos->flags &= ~POSITIONF_TEMP;
+}
+
+// What the record has now is to be stored
+static void position_forget_stored(position_rec *pos)
+{
+	position_rec *stored;
+
+	if ((stored = position_find_type(&GUI->positions.list, pos->name, PTYPE_STORED)))
+	{
+		Remove(&stored->node);
+		FreeMemH(stored);
+	}
+	pos->flags &= ~POSITIONF_SESSION;
+}
+
+// Turn a copy of a record into what is stored for it
+static void position_restore_stored(struct List *list, position_rec *copy)
+{
+	position_rec *stored;
+
+	if (copy->flags & POSITIONF_SESSION && (stored = position_find_type(list, copy->node.ln_Name, PTYPE_STORED)))
+		position_copy_values(stored, copy, copy->flags);
+	copy->flags &= ~POSITIONF_SESSION;
+}
+
+#ifdef __AROS__
+static void position_dims_to_be(struct IBox *dims)
+{
+	dims->Left = AROS_WORD2BE(dims->Left);
+	dims->Top = AROS_WORD2BE(dims->Top);
+	dims->Width = AROS_WORD2BE(dims->Width);
+	dims->Height = AROS_WORD2BE(dims->Height);
+}
+
+static void position_to_be(struct Node *node)
+{
+	position_rec *pos = (position_rec *)node;
+	leftout_record *left = (leftout_record *)node;
+
+	// These two start every record
+	left->icon_x = AROS_WORD2BE(left->icon_x);
+	left->icon_y = AROS_WORD2BE(left->icon_y);
+	if (node->ln_Type != PTYPE_POSITION)
+	{
+		left->flags = AROS_LONG2BE(left->flags);
+		return;
+	}
+
+	position_dims_to_be(&pos->text_dims);
+	position_dims_to_be(&pos->icon_dims);
+	pos->code = AROS_WORD2BE(pos->code);
+	pos->qual = AROS_WORD2BE(pos->qual);
+	pos->qual_mask = AROS_WORD2BE(pos->qual_mask);
+	pos->qual_same = AROS_WORD2BE(pos->qual_same);
+	pos->flags = AROS_LONG2BE(pos->flags);
+}
+#endif
+
+// The chunk of a record and its size without the name; 0 if it is not written
+static ULONG position_chunk(struct Node *node, long *size)
+{
+	*size = sizeof(leftout_record) - sizeof(struct Node);
+
+	switch (node->ln_Type)
+	{
+	case PTYPE_POSITION:
+		*size = sizeof(position_rec) - sizeof(struct Node);
+		return (((position_rec *)node)->flags & POSITIONF_TEMP || !node->ln_Name || !*node->ln_Name) ? 0 : ID_POSI;
+	case PTYPE_LEFTOUT:
+		return (!node->ln_Name || !*node->ln_Name) ? 0 : ID_LOUT;
+	case PTYPE_APPICON:
+		return ID_ICON;
+#ifdef DOPUS_AXRT
+	// Volume icon on the desktop
+	case PTYPE_DISKPOS:
+		return ID_DPOS;
+#endif
+	}
+	return 0;
+}
+
+static BOOL position_write(APTR iff, struct List *list, struct Node *node, ULONG id, long size)
+{
+	struct Node *copy;
+	BOOL ok;
+
+	size += strlen(node->ln_Name);
+	if (!(copy = AllocVec(sizeof(struct Node) + size, MEMF_CLEAR)))
+		return FALSE;
+	CopyMem((char *)node, (char *)copy, sizeof(struct Node) + size);
+
+	if (node->ln_Type == PTYPE_POSITION)
+		position_restore_stored(list, (position_rec *)copy);
+#ifdef __AROS__
+	position_to_be(copy);
+#endif
+	ok = IFFWriteChunk(iff, (APTR)(copy + 1), id, size) != 0;
+	FreeVec(copy);
+	return ok;
+}
+
 // Save all positions
 void SavePositions(struct List *list, char *name)
 {
 	APTR iff;
 	struct Node *node;
+	ULONG id;
+	long size;
 
 	// Open file
 	if (!(iff = IFFOpen(name, IFF_WRITE | IFF_SAFE, ID_OPUS)))
 		return;
 
-
 	// Go through entries
 	for (node = list->lh_Head; node->ln_Succ; node = node->ln_Succ)
 	{
-		// Valid path, or AppIcon?
-		if ((node->ln_Name && *node->ln_Name) || node->ln_Type == PTYPE_APPICON)
+		if ((id = position_chunk(node, &size)) && !position_write(iff, list, node, id, size))
 		{
-			ULONG id = 0;
-			short size = 0;
-#ifdef __AROS__
-			BOOL okay = FALSE;
-			struct Node *node_be;
-#endif
-
-			// Position?
-			if (node->ln_Type == PTYPE_POSITION)
-			{
-				// Skip temporaries
-				if (((position_rec *)node)->flags & POSITIONF_TEMP)
-					continue;
-
-				// Get id and chunk size
-				id = ID_POSI;
-				size = sizeof(position_rec) - sizeof(struct Node);
-			}
-
-			// Left-out?
-			else if (node->ln_Type == PTYPE_LEFTOUT)
-			{
-				// Get id and chunk size
-				id = ID_LOUT;
-				size = sizeof(leftout_record) - sizeof(struct Node);
-			}
-
-			// AppIcon?
-			else if (node->ln_Type == PTYPE_APPICON)
-			{
-				// Get id and chunk size
-				id = ID_ICON;
-				size = sizeof(leftout_record) - sizeof(struct Node);
-			}
-
-#ifdef DOPUS_AXRT
-			// Volume icon on the desktop?
-			else if (node->ln_Type == PTYPE_DISKPOS)
-			{
-				id = ID_DPOS;
-				size = sizeof(leftout_record) - sizeof(struct Node);
-			}
-#endif
-
-#ifdef __AROS__
-			if ((node_be = AllocVec(sizeof(struct Node) + size + strlen(node->ln_Name) + 1, MEMF_CLEAR)))
-			{
-				CopyMem(node, node_be, sizeof(struct Node) + size + strlen(node->ln_Name) + 1);
-
-				if (node->ln_Type == PTYPE_POSITION)
-				{
-					position_rec *rec_be = (position_rec *)node_be;
-
-					rec_be->icon_x = AROS_WORD2BE(rec_be->icon_x);
-					rec_be->icon_y = AROS_WORD2BE(rec_be->icon_y);
-
-					rec_be->text_dims.Left = AROS_WORD2BE(rec_be->text_dims.Left);
-					rec_be->text_dims.Top = AROS_WORD2BE(rec_be->text_dims.Top);
-					rec_be->text_dims.Width = AROS_WORD2BE(rec_be->text_dims.Width);
-					rec_be->text_dims.Height = AROS_WORD2BE(rec_be->text_dims.Height);
-					rec_be->icon_dims.Left = AROS_WORD2BE(rec_be->icon_dims.Left);
-					rec_be->icon_dims.Top = AROS_WORD2BE(rec_be->icon_dims.Top);
-					rec_be->icon_dims.Width = AROS_WORD2BE(rec_be->icon_dims.Width);
-					rec_be->icon_dims.Height = AROS_WORD2BE(rec_be->icon_dims.Height);
-
-					rec_be->code = AROS_WORD2BE(rec_be->code);
-					rec_be->qual = AROS_WORD2BE(rec_be->qual);
-					rec_be->qual_mask = AROS_WORD2BE(rec_be->qual_mask);
-					rec_be->qual_same = AROS_WORD2BE(rec_be->qual_same);
-					rec_be->flags = AROS_LONG2BE(rec_be->flags);
-				}
-				else
-				{
-					leftout_record *rec_be = (leftout_record *)node_be;
-
-					rec_be->icon_x = AROS_WORD2BE(rec_be->icon_x);
-					rec_be->icon_y = AROS_WORD2BE(rec_be->icon_y);
-					rec_be->flags = AROS_LONG2BE(rec_be->flags);
-				}
-
-				if ((IFFWriteChunk(iff, (APTR)(node_be + 1), id, size + strlen(node_be->ln_Name))))
-					okay = TRUE;
-
-				FreeVec(node_be);
-			}
-
-			if (!okay)
-#else
-			// Write chunk
-			if (!(IFFWriteChunk(iff, (APTR)(node + 1), id, size + strlen(node->ln_Name))))
-#endif
-			{
-				// Mark failure
-				IFFFailure(iff);
-				break;
-			}
+			// Mark failure
+			IFFFailure(iff);
+			break;
 		}
 	}
 
 	// Close file
 	IFFClose(iff);
+}
+
+// The record of an AppIcon; the label in it has room for 31 characters. The
+// caller has the list locked
+leftout_record *PositionAppIcon(const char *label)
+{
+	struct Node *node;
+
+	for (node = GUI->positions.list.lh_Head; node->ln_Succ; node = node->ln_Succ)
+	{
+		leftout_record *left = (leftout_record *)node;
+
+		if (node->ln_Type == PTYPE_APPICON && !strncmp(left->icon_label, label, sizeof(left->icon_label) - 1))
+			return left;
+	}
+	return 0;
 }
 
 #ifdef DOPUS_AXRT
@@ -398,8 +511,6 @@ position_rec *GetListerPosition(char *path,
 								unsigned long flags)
 {
 	position_rec *pos;
-	struct List *search;
-	struct Node *entry;
 
 	// Lock position list
 	lock_listlock(&GUI->positions, FALSE);
@@ -446,32 +557,8 @@ position_rec *GetListerPosition(char *path,
 	if (format)
 		*format = environment->env->list_format;
 
-	// Look for position in list
-	search = (struct List *)&GUI->positions;
-	while ((entry = FindNameI(search, path)))
-	{
-		// Position info?
-		if (entry->ln_Type == PTYPE_POSITION)
-			break;
-		search = (struct List *)entry;
-	}
-
-	// Not found, and have device name?
-	if (!entry && device && *device)
-	{
-		// Look for device
-		search = (struct List *)&GUI->positions;
-		while ((entry = FindNameI(search, path)))
-		{
-			// Position info?
-			if (entry->ln_Type == PTYPE_POSITION)
-				break;
-			search = (struct List *)entry;
-		}
-	}
-
 	// Found in list?
-	if ((pos = (position_rec *)entry))
+	if ((pos = position_find(path)))
 	{
 		// Get format
 		if (format && (pos->flags & POSITIONF_FORMAT))
@@ -611,13 +698,124 @@ position_rec *GetListerPosition(char *path,
 	return 0;
 }
 
+// The icon of the directory shown in a lister, when it can hold the position
+// of the window; name (512 bytes) gets its name
+static struct DiskObject *position_drawer_icon(Lister *lister, char *name, BOOL *disk)
+{
+	struct DiskObject *icon;
+	char *ptr;
+
+	// Get lister path, strip trailing '/' character
+	strcpy(name, lister->cur_buffer->buf_Path);
+	if (*(ptr = name + strlen(name) - 1) == '/')
+		*ptr = 0;
+
+	// Disk?
+	if (*ptr == ':')
+	{
+		strcat(ptr, "Disk");
+		*disk = 1;
+	}
+
+	// Can't use an icon without drawer info
+	if ((icon = GetDiskObject(name)) && !icon->do_DrawerData)
+	{
+		FreeDiskObject(icon);
+		icon = 0;
+	}
+	return icon;
+}
+
+// Where a window ends up when resized to this size. Intuition keeps it on the
+// screen; on Linux that is up to the window manager (PositionAutoResized())
+static void position_resized_box(Lister *lister, short width, short height, struct IBox *box)
+{
+	struct Screen *screen = lister->window->WScreen;
+
+	*box = *((struct IBox *)&lister->window->LeftEdge);
+	box->Width = (width > screen->Width) ? screen->Width : width;
+	box->Height = (height > screen->Height) ? screen->Height : height;
+#ifndef DOPUS_AXRT
+	if (box->Left + box->Width > screen->Width)
+		box->Left = screen->Width - box->Width;
+	if (box->Top + box->Height > screen->Height)
+		box->Top = screen->Height - box->Height;
+#endif
+}
+
+// The box the window has, or goes back to if it is zoomed (either way of zooming)
+static void position_real_box(Lister *lister, struct IBox *box)
+{
+	if (lister->more_flags & LISTERF_TITLEBARRED)
+		position_resized_box(lister, lister->restore_dims.Width, lister->restore_dims.Height, box);
+	else if (DOPUS_ATOMIC_LOAD(lister->window->Flags) & WFLG_ZOOMED)
+		*box = lister->dimensions.wd_Normal;
+	else
+		*box = *((struct IBox *)&lister->window->LeftEdge);
+}
+
+// Is the window somewhere else than the program put it?
+static BOOL position_moved(Lister *lister)
+{
+	struct IBox dims;
+
+	position_real_box(lister, &dims);
+
+	return memcmp(&dims, &lister->autosave_dims, sizeof(struct IBox)) &&
+		   memcmp(&dims, &lister->autosave_expect, sizeof(struct IBox));
+}
+
+// Has the window manager maximised the window? Intuition does not know, nor
+// the size it goes back to
+static BOOL position_host_maximised(Lister *lister)
+{
+#ifdef DOPUS_AXRT
+	return linux_window_maximised((uintptr_t)lister->window) != 0;
+#else
+	return FALSE;
+#endif
+}
+
+// The box to remember for the window of a lister. With auto snapshot a zoomed or
+// maximised icon window counts at its normal size, which it opens with again
+void PositionWindowBox(Lister *lister, struct IBox *box)
+{
+	*box = *((struct IBox *)&lister->window->LeftEdge);
+	if (!(environment->env->env_flags & ENVF_AUTO_SNAPSHOT) || !(lister->flags & LISTERF_VIEW_ICONS))
+		return;
+
+	position_real_box(lister, box);
+	if (lister->autosave_expect.Width && position_moved(lister) && position_host_maximised(lister))
+		*box = lister->autosave_expect;
+}
+
+// The box PositionUpdate() stores: a Snapshot takes the window as it is on screen
+static struct IBox *position_update_box(Lister *lister, short flags, struct IBox *box)
+{
+	if (!lister_valid_window(lister))
+		return &lister->cur_buffer->dimensions;
+
+	if (flags & POSUPF_SAVE)
+		*box = *((struct IBox *)&lister->window->LeftEdge);
+	else
+		PositionWindowBox(lister, box);
+	return box;
+}
+
+// A Snapshot stores what is on screen; auto snapshot has nothing to add to it.
+// The fields of auto snapshot belong to the process of the lister: after a
+// Snapshot from the desktop it finds the position stored (position_is_saved())
+static void position_snapshot_taken(Lister *lister, short flags)
+{
+	if (!(flags & POSUPF_FORMAT) && lister->ipc->proc == (struct Process *)FindTask(0))
+		PositionAutoRebase(lister);
+}
+
 // Update position list for a lister
 position_rec *PositionUpdate(Lister *lister, short flags)
 {
 	position_rec *pos = 0;
-	struct IBox *dims;
-	struct List *search;
-	struct Node *entry;
+	struct IBox *dims, box;
 	struct DiskObject *icon = 0;
 	char icon_path[512];
 	BOOL new = 0, disk_flag = 0;
@@ -680,18 +878,9 @@ position_rec *PositionUpdate(Lister *lister, short flags)
 						// If we have an icon, set info in that
 						if (object->icon && object->icon->do_DrawerData)
 						{
-							struct IBox *dims;
-
-							// Get position
-							if (pos)
-								dims = &pos->icon_dims;
-							else if (lister_valid_window(lister))
-								dims = (struct IBox *)&lister->window->LeftEdge;
-							else
-								dims = &lister->cur_buffer->dimensions;
-
 							// Set position in icon
-							*((struct IBox *)&object->icon->do_DrawerData->dd_NewWindow.LeftEdge) = *dims;
+							*((struct IBox *)&object->icon->do_DrawerData->dd_NewWindow.LeftEdge) =
+								*position_update_box(lister, flags, &box);
 
 							// Clear flags
 							object->icon->do_DrawerData->dd_Flags &= ~(WBSHOWFLAG_SHOWALL | WBSHOWFLAG_ACTION);
@@ -738,6 +927,8 @@ position_rec *PositionUpdate(Lister *lister, short flags)
 	// Save?
 	if (flags & POSUPF_SAVE)
 	{
+		position_snapshot_taken(lister, flags);
+
 		// Custom handler?
 		if (lister->cur_buffer->buf_CustomHandler[0])
 		{
@@ -756,49 +947,13 @@ position_rec *PositionUpdate(Lister *lister, short flags)
 
 	// Use Workbench icon positions?
 	if (environment->env->display_options & DISPOPTF_ICON_POS && !(flags & POSUPF_FORMAT))
-	{
-		char *ptr;
-
-		// Get lister path, strip trailing '/' character
-		strcpy(icon_path, lister->cur_buffer->buf_Path);
-		if (*(ptr = icon_path + strlen(icon_path) - 1) == '/')
-			*ptr = 0;
-
-		// Disk?
-		if (*ptr == ':')
-		{
-			strcat(ptr, "Disk");
-			disk_flag = 1;
-		}
-
-		// Try to get icon
-		if ((icon = GetDiskObject(icon_path)))
-		{
-			// No drawer info?
-			if (!icon->do_DrawerData)
-			{
-				// Can't use icon
-				FreeDiskObject(icon);
-				icon = 0;
-			}
-		}
-	}
+		icon = position_drawer_icon(lister, icon_path, &disk_flag);
 
 	// Store in position-info if no icon
 	if (!icon)
 	{
-		// Find position in list
-		search = (struct List *)&GUI->positions;
-		while ((entry = FindNameI(search, lister->cur_buffer->buf_ExpandedPath)))
-		{
-			// Is this a position record?
-			if (entry->ln_Type == PTYPE_POSITION)
-				break;
-			search = (struct List *)entry;
-		}
-
 		// Not found?
-		if (!(pos = (position_rec *)entry))
+		if (!(pos = position_find(lister->cur_buffer->buf_ExpandedPath)))
 		{
 			// Fail?
 			if (flags & POSUPF_FAIL)
@@ -808,8 +963,7 @@ position_rec *PositionUpdate(Lister *lister, short flags)
 			}
 
 			// Allocate new entry
-			if (!(pos = AllocMemH(GUI->position_memory,
-								  sizeof(position_rec) + strlen(lister->cur_buffer->buf_ExpandedPath))))
+			if (!(pos = position_new(lister->cur_buffer->buf_ExpandedPath, PTYPE_POSITION)))
 			{
 				// Fail
 				unlock_listlock(&GUI->positions);
@@ -817,17 +971,11 @@ position_rec *PositionUpdate(Lister *lister, short flags)
 			}
 
 			// Initialise entry
-			pos->node.ln_Type = PTYPE_POSITION;
-			pos->node.ln_Name = pos->name;
-			strcpy(pos->name, lister->cur_buffer->buf_ExpandedPath);
 			pos->code = 0xffff;
 			new = 1;
 
 			// Store default format
 			CopyMem((char *)&environment->env->list_format, (char *)&pos->format, sizeof(ListFormatStorage));
-
-			// Add to list
-			AddTail((struct List *)&GUI->positions, (struct Node *)pos);
 
 			// Initially a temporary entry
 			pos->flags |= POSITIONF_TEMP | POSITIONF_NEW_FLAG;
@@ -866,11 +1014,13 @@ position_rec *PositionUpdate(Lister *lister, short flags)
 		// Otherwise, snapshot position
 		else
 		{
-			// Get dimensions pointer
-			if (lister_valid_window(lister))
-				dims = (struct IBox *)&lister->window->LeftEdge;
+			if (flags & POSUPF_SAVE)
+				position_forget_stored(pos);
 			else
-				dims = &lister->cur_buffer->dimensions;
+				position_keep_stored(pos);
+
+			// Get dimensions pointer
+			dims = position_update_box(lister, flags, &box);
 
 			// Currently in icon mode?
 			if (lister->flags & LISTERF_VIEW_ICONS)
@@ -917,15 +1067,8 @@ position_rec *PositionUpdate(Lister *lister, short flags)
 		// If we have an icon, save to that
 		if (icon)
 		{
-			struct IBox *dims;
-
 			// Get position
-			if (pos)
-				dims = &pos->icon_dims;
-			else if (lister_valid_window(lister))
-				dims = (struct IBox *)&lister->window->LeftEdge;
-			else
-				dims = &lister->cur_buffer->dimensions;
+			dims = position_update_box(lister, flags, &box);
 
 			// Set position in icon
 			CopyMem((char *)dims, (char *)&icon->do_DrawerData->dd_NewWindow.LeftEdge, sizeof(struct IBox));
@@ -970,9 +1113,9 @@ position_rec *PositionUpdate(Lister *lister, short flags)
 		// Save position info
 		else
 		{
-			// Clear temp flag and save list
-			if (pos)
-				pos->flags &= ~POSITIONF_TEMP;
+			// Clear temp flag, unless the default format leaves nothing to store, and save list
+			if (pos && !(flags & POSUPF_DEFAULT))
+				position_end_temp(pos, flags & POSUPF_FORMAT);
 			SavePositions(&GUI->positions.list, GUI->position_name);
 		}
 	}
@@ -987,15 +1130,202 @@ position_rec *PositionUpdate(Lister *lister, short flags)
 	return pos;
 }
 
+// Is the window of a lister stored as it is now (dims), or impossible to store?
+static BOOL position_is_saved(Lister *lister, struct IBox *dims)
+{
+	struct DiskObject *icon;
+	position_rec *pos, stored;
+	char icon_path[512];
+	BOOL saved = 0, disk;
+
+	// Workbench icon positions are stored in the drawer's icon
+	if (environment->env->display_options & DISPOPTF_ICON_POS &&
+		(icon = position_drawer_icon(lister, icon_path, &disk)))
+	{
+		saved = !memcmp(&icon->do_DrawerData->dd_NewWindow.LeftEdge, dims, sizeof(struct IBox)) &&
+				icon->do_DrawerData->dd_ViewModes == WBVIEWMODE_ICON;
+		FreeDiskObject(icon);
+		return saved || disk_write_protected(lister->cur_buffer->buf_Path);
+	}
+
+	// Otherwise they are in the position list; a temporary record is never written
+	lock_listlock(&GUI->positions, FALSE);
+	if ((pos = position_find(lister->cur_buffer->buf_ExpandedPath)))
+	{
+		stored = *pos;
+		position_restore_stored(&GUI->positions.list, &stored);
+		saved = (stored.flags & (POSITIONF_POSITION | POSITIONF_ICON | POSITIONF_TEMP)) ==
+					(POSITIONF_POSITION | POSITIONF_ICON) &&
+				!memcmp(&stored.icon_dims, dims, sizeof(struct IBox));
+	}
+	unlock_listlock(&GUI->positions);
+
+	return saved;
+}
+
+static BOOL position_untouched(Lister *lister)
+{
+	return !lister->autosave_expect.Width || !position_moved(lister) || position_host_maximised(lister);
+}
+
+// Start afresh: the lister as it is now is not the user's doing
+static void position_auto_reset(Lister *lister)
+{
+	lister->autosave_dims = *((struct IBox *)&lister->window->LeftEdge);
+	lister->autosave_expect = lister->autosave_dims;
+}
+
+// Remember where a window opened, unless it is already known
+void PositionAutoOpen(Lister *lister)
+{
+#ifdef DOPUS_AXRT
+	int left, top, width, height;
+#endif
+
+	if (lister->autosave_dims.Width)
+		return;
+	position_auto_reset(lister);
+
+#ifdef DOPUS_AXRT
+	// The window manager may have put it elsewhere, to keep its frame on the
+	// screen for example, and Intuition does not know yet
+	if (linux_window_box((uintptr_t)lister->window, &left, &top, &width, &height))
+	{
+		struct IBox placed = {left, top, width, height};
+
+		lister->autosave_expect = placed;
+	}
+#endif
+}
+
+// A window closing with nothing left to save starts afresh when it is reopened, so that
+// what the program does to it then (fitting it on a smaller screen) is not saved
+void PositionAutoClose(Lister *lister)
+{
+	if (position_untouched(lister))
+		lister->autosave_dims.Width = 0;
+}
+
+// The program is about to resize a lister; an untouched window stays untouched
+void PositionAutoResize(Lister *lister, short width, short height)
+{
+	struct IBox box;
+
+	position_resized_box(lister, width, height, &box);
+	if ((box.Width != lister->window->Width || box.Height != lister->window->Height) && position_untouched(lister))
+		lister->autosave_expect.Width = 0;
+}
+
+// The window has a new size, the first since then is the one the program asked for
+void PositionAutoResized(Lister *lister)
+{
+	if (!lister->autosave_expect.Width)
+		lister->autosave_expect = *((struct IBox *)&lister->window->LeftEdge);
+}
+
+// The program is about to resize a lister for an icon mode; coming from Name
+// mode, the icon window starts afresh
+void PositionAutoIconMode(Lister *lister, short width, short height)
+{
+	if (!(lister->flags & LISTERF_VIEW_ICONS))
+		position_auto_reset(lister);
+	PositionAutoResize(lister, width, height);
+}
+
+// Remember the directory the lister was opened for; that is the one lister->backdrop belongs to
+static void position_note_home(Lister *lister)
+{
+	if (!lister->autosave_home[0] && lister->cur_buffer && lister->cur_buffer->flags & DWF_VALID)
+		stccpy(lister->autosave_home, lister->cur_buffer->buf_ExpandedPath, sizeof(lister->autosave_home));
+}
+
+// The lister is about to show something else: save this directory's window first
+void PositionAutoLeave(Lister *lister)
+{
+	position_note_home(lister);
+	PositionAutoSave(lister);
+
+	// The next directory starts from the window as it is
+	PositionAutoRebase(lister);
+}
+
+// The window as it is now has been dealt with, or is not meant for what is shown
+// next; a further change is measured from here
+void PositionAutoRebase(Lister *lister)
+{
+	if (!lister->window || position_untouched(lister))
+		return;
+
+	position_real_box(lister, &lister->autosave_dims);
+	lister->autosave_expect = lister->autosave_dims;
+}
+
+// Can what a lister shows be saved automatically? Custom handlers (FTP, archives)
+// only hear about an explicit Snapshot, and in a list of caches or devices an entry
+// is not where its icon is
+BOOL PositionAutoBuffer(Lister *lister)
+{
+	DirBuffer *buffer = lister->cur_buffer;
+
+	return buffer && buffer != lister->special_buffer && !buffer->buf_CustomHandler[0] && buffer->buf_ExpandedPath[0] &&
+		   buffer->flags & DWF_VALID;
+}
+
+// Can the window of this lister be saved automatically?
+static BOOL position_auto_allowed(Lister *lister)
+{
+	if (!(environment->env->env_flags & ENVF_AUTO_SNAPSHOT) || !(lister->flags & LISTERF_VIEW_ICONS))
+		return FALSE;
+
+	// A zoomed window is not the drawer's normal size
+	if (!lister_valid_window(lister) || DOPUS_ATOMIC_LOAD(lister->window->Flags) & WFLG_ZOOMED)
+		return FALSE;
+
+	return PositionAutoBuffer(lister);
+}
+
+// Snapshot an icon mode lister by itself, if the option is on and the user moved or resized it
+void PositionAutoSave(Lister *lister)
+{
+	struct IBox dims;
+	APTR window_ptr;
+
+	if (!position_auto_allowed(lister))
+		return;
+
+	position_note_home(lister);
+
+	// Not moved or resized by the user?
+	if (position_untouched(lister))
+		return;
+	dims = *((struct IBox *)&lister->window->LeftEdge);
+
+	window_ptr = dos_requesters_off();
+	if (!position_is_saved(lister, &dims))
+	{
+		PositionUpdate(lister, POSUPF_SAVE);
+
+		// Keep the drawer icon in memory in step (lister_cleanup() skips this with "Always use snapshot")
+		if (environment->env->lister_options & LISTEROPTF_SNAPSHOT &&
+			SAME_POSITION_NAME(lister->autosave_home, lister->cur_buffer->buf_ExpandedPath))
+			PositionUpdate(lister, 0);
+	}
+	dos_requesters_restore(window_ptr);
+
+	PositionAutoRebase(lister);
+}
+
 // Remove position list for a lister
 void PositionRemove(Lister *lister, BOOL save)
 {
-	struct List *search;
 	position_rec *entry;
 
 	// Save?
 	if (save)
 	{
+		// Unsnapshot; auto snapshot must not store the window again as it is now
+		PositionAutoRebase(lister);
+
 		// Custom handler?
 		if (lister->cur_buffer->buf_CustomHandler[0])
 		{
@@ -1013,20 +1343,11 @@ void PositionRemove(Lister *lister, BOOL save)
 	// Lock list
 	lock_listlock(&GUI->positions, TRUE);
 
-	// Find position in list
-	search = (struct List *)&GUI->positions;
-	while ((entry = (position_rec *)FindNameI(search, lister->cur_buffer->buf_ExpandedPath)))
-	{
-		// Is this a position record?
-		if (entry->node.ln_Type == PTYPE_POSITION)
-			break;
-		search = (struct List *)entry;
-	}
-
 	// Found?
-	if (entry)
+	if ((entry = position_find(lister->cur_buffer->buf_ExpandedPath)))
 	{
 		// Clear position flag
+		position_forget_stored(entry);
 		entry->flags &= ~POSITIONF_POSITION;
 
 		// Remove and free if no format

@@ -1830,3 +1830,7 @@ MSG_START_DEF_TITLE
 Startmeny
 ; Start Menu
 ;
+MSG_ENVIRONMENT_AUTO_SNAPSHOT
+Spara _ikonfönster automatiskt
+; _Auto snapshot icon windows
+;

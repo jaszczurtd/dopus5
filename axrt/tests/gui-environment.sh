@@ -721,6 +721,56 @@ for kind in basedata aros workbench wbpattern; do
     step "$what keeps the colours DOpus gave it" $r "(${old_colours:-no request})"
 done
 
+# Auto snapshot icon windows is bit 8 of env_flags, as on the other systems.
+# Files that DOpus saved on Linux and AROS before (without LOOK_BIT_MOVED) have
+# the mark of the look there (LOOK_HARMONISED now): it moves and leaves the
+# option off. A file of an Amiga can not be told from one of AROS.
+# auto_snapshot <file>: the option in the editor once DOpus loaded that file
+ENVFLAGS=$(dirname "${BASH_SOURCE[0]}")/envflags.py
+auto_snapshot() {
+    dopus_cmd "+LoadEnvironment $(aros_path "$1")"
+    wait_screen "$(scaled 30)" 2
+    capture_request "$OLD_REQUEST" && number_of '_Auto snapshot icon windows' "$OLD_REQUEST"
+}
+has_flags() { [[ " $(python3 -B "$ENVFLAGS" "$ENV_FILE") " == *" $1 "* ]]; }
+r=1 option=
+if python3 -B "$ENVFLAGS" "$ENV_FILE" -LOOK_BIT_MOVED -LOOK_HARMONISED +AUTO_SNAPSHOT &&
+    option=$(auto_snapshot "$ENV_FILE") && [[ $option == 0 ]]; then
+    before=$(stat -c %Y "$ENV_FILE")
+    sleep 1.1
+    screen_menu 158 196 265 && wait_until "$(scaled 20)" saved && has_flags LOOK_BIT_MOVED &&
+        has_flags LOOK_HARMONISED && ! has_flags AUTO_SNAPSHOT && r=0
+fi
+step "an environment saved by an earlier version leaves Auto snapshot icon windows off" $r \
+    "(${option:-no request}; $(python3 -B "$ENVFLAGS" "$ENV_FILE"))"
+r=1 option=
+if gtk_env_page_keys 2 1 alt+a alt+s && wait_until "$(scaled 20)" has_flags AUTO_SNAPSHOT &&
+    option=$(auto_snapshot "$ENV_FILE") && [[ $option == 1 ]]; then
+    r=0
+fi
+step "Save keeps the option on" $r "(${option:-no request}; $(python3 -B "$ENVFLAGS" "$ENV_FILE"))"
+# One of AROS has no mark of Linux either (env_pad_15). The part of the look the
+# user turned off there, realtime scrolling, stays off
+r=1 option= display=; REALTIME_SCROLL=$((1 << 10))
+mkdir -p "$OLD_DIR"
+if bsdtar -xOf "$BASEDATA" DOpus5/Environment/default > "$OLD_DIR/default" 2> /dev/null; then
+    display=$(printf '%04x' $((16#$(envr "$OLD_DIR/default" 1128 2) & ~REALTIME_SCROLL)))
+    envr "$OLD_DIR/default" 1128 2 "$display" > /dev/null &&
+        python3 -B "$ENVFLAGS" "$OLD_DIR/default" -LOOK_BIT_MOVED -LOOK_HARMONISED +AUTO_SNAPSHOT &&
+        cp "$OLD_DIR/default" "$ENV_FILE" && option=$(auto_snapshot "$ENV_FILE") && [[ $option == 0 ]] &&
+        before=$(stat -c %Y "$ENV_FILE") && sleep 1.1 && screen_menu 158 196 265 &&
+        wait_until "$(scaled 20)" saved && has_flags LOOK_HARMONISED && ! has_flags AUTO_SNAPSHOT &&
+        (((16#$(envr "$ENV_FILE" 1128 2) & REALTIME_SCROLL) == 0)) && r=0
+fi
+step "an environment of AROS does not turn it on either and keeps its look" $r \
+    "(option ${option:-?}, display ${display:-?} then $(envr "$ENV_FILE" 1128 2))"
+r=1 option=
+python3 -B "$ENVFLAGS" "$OLD_DIR/default" +LOOK_BIT_MOVED && option=$(auto_snapshot "$OLD_DIR/default") &&
+    [[ $option == 1 ]] && r=0
+restore_environment
+alive || r=1
+step "one of another system saved since then has the option as it is there" $r "(${option:-no request})"
+
 # Give even the malformed chunk fixtures a correct outer FORM length.
 bad_environment() {
     bsdtar -xOf "$BASEDATA" DOpus5/Environment/default > "$1" 2> /dev/null || return 1
@@ -811,9 +861,6 @@ step "Environment in GTK: the search for the group Programs shows its tab Termin
 # it) and Use, then Save of the Environment editor change the default
 # format of the environment (list_format at offset 1140 of ENVR, its sort
 # and flags in the first 44 bytes)
-format_editor() { gtk_window_named 'List Format'; }
-no_format_editor() { [[ -z $(format_editor) ]]; }
-focus_format_editor() { focus_gtk_window "$(format_editor)"; }
 r=1 format=$(envr "$ENV_FILE" 1140 44) saved_format=
 if [[ -n $format ]] && gtk_env_page 0 2; then
     xd key alt+t

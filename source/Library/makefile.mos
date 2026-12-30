@@ -79,3 +79,5 @@ dump:
 #ifneq ($(MAKECMDGOALS),clean)
 #-include Makefile.dep
 #endif
+
+include ../makefile.deps

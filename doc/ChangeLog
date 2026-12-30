@@ -1,3 +1,52 @@
+[dopus5 next] Keep the shortcuts of icon groups on little-endian systems
+Program change; version bump deferred.
+
+- On Linux and x86 AROS a program or file put into an icon group was gone
+  when the group opened again. The shortcuts saved so far come back.
+- A Snapshot of an icon in a group swapped its x and y position there.
+- On all systems a shortcut is replaced only after the new one has been
+  written in full. A full disk used to leave an empty one.
+
+[dopus5 next] Store only the positions that were asked for
+Program and path format module change; version bump deferred.
+
+- Snapshot and Save Layout of one lister wrote the places and views other
+  directories only had for the time until Opus quits, too. Those stay in
+  memory now and the file keeps what was stored for them.
+- On Linux directories whose names differ only in case have positions of
+  their own.
+- A Snapshot of an icon of a program with a name of more than 31
+  characters replaces its stored position instead of adding another one.
+
+[dopus5 next] Show the date of a file the same way each time
+Text viewer module change; version bump deferred.
+
+- The date in the title of the text viewer could change the order of day,
+  month and year, as its format was left to chance.
+
+[dopus5 next] Compile the files again that use a changed header
+Build change on AROS, AmigaOS 3, AmigaOS 4 and MorphOS.
+
+- The makefiles only knew the source files, so after a change in a header
+  the old object files stayed and the parts of a program could disagree
+  about the size of a structure. The first build after this change
+  compiles everything once.
+
+[dopus5 next] Save the layout of icon windows without Snapshot
+Program, library and configuration module change; version bump deferred.
+
+- New option Auto snapshot icon windows on the Icon Layout page of the
+  Environment, off by default (#270). An icon window you moved or resized
+  is stored when it closes, is iconified, shows another directory or goes
+  back to names. Icons you drag are stored at once.
+- Nothing is written when nothing changed. No .info file is made for a
+  file without one, and zoomed windows are not stored, nor are windows
+  the window manager of a Linux desktop maximised.
+- On AROS and Linux the mark of the applied look moved to another bit of
+  the environment file, as the option has the bit of the other systems.
+  An environment saved by an earlier version keeps its look and has the
+  option off there, and so has one of another system: turn it on again.
+
 [dopus5 next] Close icon groups with scroll bars without arrows
 Library change on Linux only; version bump deferred.
 

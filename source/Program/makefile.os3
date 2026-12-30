@@ -27,7 +27,7 @@ $(TARGET): $(OBJS)
 
 $(OBJDIR)/68k_asm_a5_a6.o : 68k_asm_a5_a6.c
 	@$(MAKEDIR) $(dir $@)
-	$(CC) -c $^ -o $@
+	$(CC) -c $< -o $@
 
 $(OBJDIR)/%.o : %.c
 	@echo ">>>>>Compiling $<"
@@ -45,3 +45,5 @@ clean:
 cleanall : clean
 	@$(REMOVE) $(TARGET) $(TARGET).map $(TARGET).s
 
+
+include ../makefile.deps

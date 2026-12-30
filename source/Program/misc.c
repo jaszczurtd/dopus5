@@ -130,6 +130,37 @@ void unlock_listlock(struct ListLock *list)
 	*/
 }
 
+// No requesters of this process for a disk that is missing or can't be written,
+// until dos_requesters_restore() gets the result
+APTR dos_requesters_off(void)
+{
+	struct Process *proc = (struct Process *)FindTask(0);
+	APTR window = proc->pr_WindowPtr;
+
+	proc->pr_WindowPtr = (APTR)-1;
+	return window;
+}
+
+void dos_requesters_restore(APTR window)
+{
+	((struct Process *)FindTask(0))->pr_WindowPtr = window;
+}
+
+// Is the disk of a path write-protected?
+BOOL disk_write_protected(char *path)
+{
+	BOOL is_protected = FALSE;
+	BPTR lock;
+	D_S(struct InfoData, data)
+
+	if ((lock = Lock(path, ACCESS_READ)))
+	{
+		is_protected = Info(lock, data) && data->id_DiskState == ID_WRITE_PROTECTED;
+		UnLock(lock);
+	}
+	return is_protected;
+}
+
 // Flush a message port
 void flush_port(struct MsgPort *port)
 {

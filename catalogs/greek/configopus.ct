@@ -1854,3 +1854,7 @@ MSG_START_DEF_TITLE
 Έναρξη
 ; Start Menu
 ;
+MSG_ENVIRONMENT_AUTO_SNAPSHOT
+Αυτόματη αποθήκευση παραθύρων
+; _Auto snapshot icon windows
+;

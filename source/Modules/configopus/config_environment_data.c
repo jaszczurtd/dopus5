@@ -1387,11 +1387,21 @@ const ObjectDef _config_environment_objects[] =
 			 GAD_ENVIRONMENT_BENIFY,
 			 _environment_relative_taglist},
 
+			// Save icon window layout without Snapshot
+			{OD_GADGET,
+			 CHECKBOX_KIND,
+			 {4, 10, 0, 1},
+			 {5, 64, 26, 4},
+			 MSG_ENVIRONMENT_AUTO_SNAPSHOT,
+			 PLACETEXT_RIGHT,
+			 GAD_ENVIRONMENT_AUTO_SNAPSHOT,
+			 _environment_relative_taglist},
+
 #ifdef DOPUS_AXRT
 			{OD_GADGET,
 			 INTEGER_KIND,
 			 {1, 11, 6, 1},
-			 {5, 65, 8, 6},
+			 {5, 71, 8, 6},
 			 MSG_LINUX_ICON_LABEL_ROWS,
 			 PLACETEXT_RIGHT,
 			 GAD_ENVIRONMENT_ICON_LABEL_ROWS,

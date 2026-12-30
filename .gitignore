@@ -9,7 +9,7 @@
 */bin.x86_64-aros/*
 */bin.x86_64-axrt/*
 */bin.x86_64-axrt-*/*
-# Header dependency files written by the x86_64-axrt build (-MMD).
+# Header dependency files written by the builds (-MMD).
 **/.objects/**/*.d
 .omg
 */bin.aarch64-aros/*

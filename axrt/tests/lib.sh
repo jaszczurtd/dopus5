@@ -845,6 +845,63 @@ theme_counts() {
 theme_pixels() { theme_counts | awk -v n="$1" '$1 == n { print $2 }'; }
 theme_centre() { theme_counts | awk -v n="$1" '$1 == n && $3 != "-" { print $3, $4 }'; }
 
+# The List Format editor of a lister (Configure). save_folders_by_name turns
+# Always sort directories by name over there (on the Sorting page, which the
+# search shows) and saves the format for the directory
+format_editor() { gtk_window_named 'List Format'; }
+no_format_editor() { [[ -z $(format_editor) ]]; }
+focus_format_editor() { focus_gtk_window "$(format_editor)"; }
+save_folders_by_name() {
+    dopus_cmd "+Configure" && wait_until "$(scaled 15)" focus_format_editor || return 1
+    xd key ctrl+f; xd type --delay 25 "directories"; pause 0.5
+    xd key alt+n; pause 0.3
+    xd key alt+s
+    wait_until "$(scaled 10)" no_format_editor
+}
+
+# Auto snapshot icon windows: auto_snapshot turns the option over (page Icon
+# Layout of the Environment, Use). What DOpus stored in position-info:
+# stored <directory> the icon window of a directory as "x y w h", nothing
+# without one, stored_icon <key> the place of a desktop icon as "x y",
+# has_stored_format <directory> whether it has a list format of its own
+auto_snapshot() { gtk_env_page_keys 2 1 alt+a alt+u && wait_screen "$(scaled 20)" 1; }
+POSITIONS=$RUN_DIR/DOpus5/System/position-info
+position_records() {
+    perl -e '
+        open my $f, "<:raw", $ARGV[0] or exit; local $/; my $d = <$f>;
+        for (my $p = 12; $p + 8 <= length $d;) {
+            my ($id, $size) = unpack "a4N", substr $d, $p, 8;
+            my $r = substr $d, $p + 8, $size;
+            $p += 8 + $size + ($size & 1);
+            if ($id eq "POSI" && $r =~ /([^\0]+)\0*$/) {
+                my $flags = unpack "N", substr $r, $-[1] - 5, 4;
+                # POSITIONF_FORMAT
+                print "format\t$1\n" if $flags & 0x80000;
+                # POSITIONF_POSITION and POSITIONF_ICON
+                next if ($flags & 0x1100000) != 0x1100000;
+                printf "window\t%s\t%d %d %d %d\n", $1, unpack "s>4", substr $r, 12, 8;
+            } elsif ($id eq "DPOS") {
+                printf "icon\t%s\t%d %d\n", unpack("Z*", substr $r, 40), unpack "s>2", $r;
+            } elsif ($id eq "ICON") {
+                printf "appicon\t%s\t%d %d\n", unpack("Z*", substr $r, 8, 32), unpack "s>2", $r;
+            }
+        }' "$POSITIONS"
+}
+stored() { position_records | awk -F '\t' -v name="$(aros_path "$1")/" '$1 == "window" && $2 == name { print $3 }'; }
+stored_icon() { position_records | awk -F '\t' -v name="$1" '$1 == "icon" && $2 == name { print $3 }'; }
+has_stored_format() { position_records | grep -qxF "$(printf 'format\t%s/' "$(aros_path "$1")")"; }
+# stamp <file>: changes with every write of the file
+stamp() { stat -c '%y %i' "$1"; }
+# drag_to <x> <y> <to x> <to y>: an icon, a title bar or a size gadget with
+# the left button
+drag_to() {
+    xd mousemove "$1" "$2"; pause 0.3
+    xd mousedown 1; pause 0.3
+    xd mousemove $((($1 + $3) / 2)) $((($2 + $4) / 2)); pause 0.3
+    xd mousemove "$3" "$4"; pause 0.5
+    xd mouseup 1; pause 0.5
+}
+
 # changed_centre <a.pnm> <b.pnm>: "x y", the middle of the pixels that differ
 # between two pictures of the same size from screen_part (from their top
 # left corner); nothing when they are the same

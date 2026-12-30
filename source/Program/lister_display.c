@@ -634,6 +634,7 @@ void lister_mode_change(Lister *lister, struct IBox *dims)
 	WindowLimits(lister->window, 1, 1, (UWORD)~0, (UWORD)~0);
 
 	// Resize window
+	PositionAutoResize(lister, dims->Width, dims->Height);
 	ChangeWindowBox(lister->window, lister->window->LeftEdge, lister->window->TopEdge, dims->Width, dims->Height);
 
 	// Need to refresh?
@@ -691,6 +692,7 @@ REF_CALLBACK_BEGIN(void, lister_refresh_callback, d0, ULONG, type, a0, struct Wi
 				{
 					// Store new size
 					StoreWindowDims(lister->window, &lister->dimensions);
+					PositionAutoResized(lister);
 
 					// Set flag for resize
 					DOPUS_ATOMIC_OR(lister->flags, LISTERF_RESIZED);

@@ -621,7 +621,9 @@ typedef struct
 #define ENVF_BENIFY (1 << 5)		  // Drop on Desktop saves position permanently (was dopus/ReturnOfBenify)
 #define ENVF_ENABLE_SHORTCUTS (1 << 6) // Extra desktop popup keyboard shortcuts (was dopus/EnableShortcuts)
 #define ENVF_STRIPED_ROWS (1 << 7)	   // Alternate lister rows use the stripe colour
-#define ENVF_LOOK_HARMONISED (1 << 8)  // AROS: the default look was applied once (environment.c)
+#define ENVF_AUTO_SNAPSHOT (1 << 8)	   // Save icon window layout without Snapshot
+#define ENVF_LOOK_HARMONISED (1 << 21)	// AROS: the default look was applied once (environment.c)
+#define ENVF_LOOK_BIT_MOVED (1 << 20)	// Saved since ENVF_LOOK_HARMONISED left bit 8 (config_open.c)
 #ifdef DOPUS_AXRT
 	#define ENVF_TERMINAL_CLOSE (1 << 30)  // Linux: the terminal closes when its command ends
 	#define ENVF_LINUX_FONTS (1 << 29)	   // Linux: listers, icons and button banks in the font of the desktop

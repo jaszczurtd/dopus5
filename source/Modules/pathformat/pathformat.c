@@ -217,8 +217,8 @@ int LIBFUNC L_Module_Entry(REG(a0, struct List *files),
 								// Set flag
 								pos->flags |= POSITIONF_OPEN_NEW;
 
-								// Clear type flags
-								pos->flags &= ~(POSITIONF_ICON | POSITIONF_ICON_ACTION);
+								// Clear type flags; the view chosen here is the one to store
+								pos->flags &= ~(POSITIONF_ICON | POSITIONF_ICON_ACTION | POSITIONF_SESSION_VIEW);
 
 								// Icon action?
 								if (msg_copy.Code == MODE_ACTION)
@@ -304,7 +304,7 @@ int LIBFUNC L_Module_Entry(REG(a0, struct List *files),
 							AddPart(buf, "", 256);
 
 							// Check it's not already in the list
-							if (!(node = (Att_Node *)FindNameI((struct List *)data->path_list, buf)))
+							if (!(node = (Att_Node *)FIND_POSITION_NAME((struct List *)data->path_list, buf)))
 							{
 								// Add a new entry
 								config_paths_add(data, FALSE);
@@ -521,7 +521,7 @@ void config_paths_change(config_path_data *data)
 	AddPart(path, "", 256);
 
 	// See if path is already in edit list
-	if ((node = (Att_Node *)FindNameI((struct List *)data->path_list, path)))
+	if ((node = (Att_Node *)FIND_POSITION_NAME((struct List *)data->path_list, path)))
 	{
 		// Not the currently selected node?
 		if (node != data->path_sel)
@@ -535,7 +535,7 @@ void config_paths_change(config_path_data *data)
 
 	// Is path already in snapshot list?
 	search = data->paths;
-	while ((pos = (position_rec *)FindNameI(search, path)))
+	while ((pos = (position_rec *)FIND_POSITION_NAME(search, path)))
 	{
 		// Position entry?
 		if (pos->node.ln_Type == PTYPE_POSITION)

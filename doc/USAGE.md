@@ -206,6 +206,17 @@ Layout**, or **Snapshot > Lister** in its background menu. Save Layout
 stores the view and window position of every open lister for its directory,
 in `DOpus5:System/position-info`.
 
+**Auto snapshot icon windows** on the Icon Layout page of the Environment (off
+by default) does that for icon windows without a command: a lister in the view
+**Icon** or **Icon Action** that you moved or resized is stored when it
+closes, is iconified, shows another directory or changes to a list of names,
+and so is an icon you drag to another place, at once. Zoomed and maximised
+windows are not stored. In a lister this needs an icon file: a file without a
+`.info` gets none, so its icon is not kept where you put it. On the desktop
+and in program groups all icons are kept. An environment file saved by an
+earlier version or on another system never turns the option on: if you had it
+on there, tick it again and save.
+
 Desktop files show the previews of the Linux file manager: Linux Opus reads
 valid freedesktop thumbnails, asks the system thumbnailer for missing ones in
 the background and follows the file manager's preview preferences. A

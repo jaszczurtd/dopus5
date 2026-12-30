@@ -1186,6 +1186,8 @@ int environment_save(Cfg_Environment *env, char *name, short snapshot, CFG_ENVR 
 		else
 			env_be->palette_count_extra = 0;
 
+		env_be->env_flags |= ENVF_LOOK_BIT_MOVED;
+
 #ifdef __AROS__
 		{
 			int i;

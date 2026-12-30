@@ -41,3 +41,5 @@ clean:
 cleanall : clean
 	@$(REMOVE) $(TARGET) $(TARGET).map $(TARGET).s
 
+
+include ../../makefile.deps

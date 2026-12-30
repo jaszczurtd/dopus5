@@ -171,21 +171,11 @@ BackdropObject *backdrop_add_appicon(AppEntry *appicon, BackdropInfo *info, shor
 		lock_listlock(&GUI->positions, FALSE);
 
 		// Look for entry for icon
-		for (left = (leftout_record *)&GUI->positions.list.lh_Head; left->node.ln_Succ;
-			 left = (leftout_record *)left->node.ln_Succ)
+		if ((left = PositionAppIcon(appicon->text)))
 		{
-			// Leftout?
-			if (left->node.ln_Type == PTYPE_APPICON)
-			{
-				// Match this icon?
-				if (strcmp(left->icon_label, appicon->text) == 0)
-				{
-					// Set position in icon
-					((struct DiskObject *)appicon->object)->do_CurrentX = left->icon_x;
-					((struct DiskObject *)appicon->object)->do_CurrentY = left->icon_y;
-					break;
-				}
-			}
+			// Set position in icon
+			((struct DiskObject *)appicon->object)->do_CurrentX = left->icon_x;
+			((struct DiskObject *)appicon->object)->do_CurrentY = left->icon_y;
 		}
 
 		// Unlock position list

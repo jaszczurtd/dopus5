@@ -406,6 +406,7 @@ static const struct EnvField env_fields[] = {
 	NUMBER(MSG_ENVIRONMENT_SUB_ICON_LAYOUT, MSG_ENVIRONMENT_ICON_GRID_Y, env_icon_grid_y, 1, 9999),
 	NUMBER(MSG_ENVIRONMENT_SUB_ICON_LAYOUT, MSG_LINUX_ICON_LABEL_ROWS, env_icon_label_rows, 1, 9),
 	CHECK(MSG_ENVIRONMENT_SUB_ICON_LAYOUT, MSG_ENVIRONMENT_BENIFY, env_flags, ENVF_BENIFY),
+	CHECK(MSG_ENVIRONMENT_SUB_ICON_LAYOUT, MSG_ENVIRONMENT_AUTO_SNAPSHOT, env_flags, ENVF_AUTO_SNAPSHOT),
 
 	// No Cache icon images: icon.library 44 of AxRT draws the icons, and the
 	// cache of DOpus stays unused (Library/icon_cache.c)

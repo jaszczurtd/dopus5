@@ -2472,6 +2472,7 @@ void _config_env_set(config_env_data *data, short option)
 		SetGadgetValue(data->option_list, GAD_ENVIRONMENT_ICON_GRID_X, data->config->env_icon_grid_x);
 		SetGadgetValue(data->option_list, GAD_ENVIRONMENT_ICON_GRID_Y, data->config->env_icon_grid_y);
 		SetGadgetValue(data->option_list, GAD_ENVIRONMENT_BENIFY, data->config->env_flags & ENVF_BENIFY);
+		SetGadgetValue(data->option_list, GAD_ENVIRONMENT_AUTO_SNAPSHOT, data->config->env_flags & ENVF_AUTO_SNAPSHOT);
 #ifdef DOPUS_AXRT
 		SetGadgetValue(data->option_list, GAD_ENVIRONMENT_ICON_LABEL_ROWS, data->config->env_icon_label_rows);
 #endif
@@ -2658,6 +2659,14 @@ void _config_env_set(config_env_data *data, short option)
 					   data->config->settings.general_flags & GENERALF_EXCLUSIVE_STARTUP_SND);
 		break;
 	}
+}
+
+static void _config_env_store_flag(config_env_data *data, short gadget, ULONG flag)
+{
+	if (GetGadgetValue(data->option_list, gadget))
+		data->config->env_flags |= flag;
+	else
+		data->config->env_flags &= ~flag;
 }
 
 // Store gadget values
@@ -3133,10 +3142,8 @@ void _config_env_store(config_env_data *data, short option)
 		data->config->env_icon_label_rows = (val < 1) ? 1 : (val > 9) ? 9 : val;
 #endif
 
-		if (GetGadgetValue(data->option_list, GAD_ENVIRONMENT_BENIFY))
-			data->config->env_flags |= ENVF_BENIFY;
-		else
-			data->config->env_flags &= ~ENVF_BENIFY;
+		_config_env_store_flag(data, GAD_ENVIRONMENT_BENIFY, ENVF_BENIFY);
+		_config_env_store_flag(data, GAD_ENVIRONMENT_AUTO_SNAPSHOT, ENVF_AUTO_SNAPSHOT);
 		break;
 	}
 

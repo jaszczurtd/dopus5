@@ -27,7 +27,7 @@ def read_layout_source(layout_name):
 
 def read_function_source(function_name):
     source = CONFIG_ENVIRONMENT_C.read_text(encoding="latin-1")
-    start = source.find(f"void {function_name}")
+    start = source.find(f"\nvoid {function_name}(")
     if start == -1:
         raise AssertionError(f"Could not find {function_name}")
 

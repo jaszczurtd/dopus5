@@ -460,6 +460,9 @@ int lister_do_function(Lister *lister, IPTR func)
 				}
 			}
 
+			// The new size is not one the user chose
+			PositionAutoIconMode(lister, dims.Width, dims.Height);
+
 			// Set icon mode flag
 			DOPUS_ATOMIC_OR(lister->flags, LISTERF_VIEW_ICONS);
 
@@ -524,6 +527,9 @@ int lister_do_function(Lister *lister, IPTR func)
 			// Already in name mode?
 			if (!(lister->flags & LISTERF_VIEW_ICONS))
 				break;
+
+			// While it is still the window of the icons
+			PositionAutoSave(lister);
 
 			// Filter icons off temporarily?
 			if (lister->format.flags & LFORMATF_TEMP_ICONS)
@@ -629,6 +635,8 @@ int lister_do_function(Lister *lister, IPTR func)
 		// Try to iconify
 		if (lister_iconify(lister))
 		{
+			PositionAutoSave(lister);
+
 			// Close window
 			lister_close(lister, 0);
 		}

@@ -23,412 +23,421 @@ For more information on Directory Opus for Windows please see:
 
 #include "dopus.h"
 
-// Snapshot objects
-void backdrop_snapshot(BackdropInfo *info, BOOL unsnapshot, BOOL all, BackdropObject *icon)
+// One pass over the icons (snapshot_objects())
+typedef struct
 {
-	BackdropObject *object;
-	Lister *lister;
-	IPCData *ipc;
-	BPTR old, lock;
-	short count = 0, beep = 0;
+	BackdropInfo *info;
+	BOOL unsnapshot;
+	BOOL automatic;		  // After a drag: only what it moved, and nothing that is stored already
+	BOOL beep;			  // When nothing could be snapshotted
+	BOOL save_positions;  // The position list has changed
 #ifdef DISTINCT_OK
-	BOOL save_env = 0;
+	BOOL save_env;
 #endif
-	BOOL savepos = 0;
+	short count;
+} SnapshotPass;
 
-	// Lock backdrop list
+// The place of an icon is kept in the position list, unless it is there already
+static void snapshot_store_record(SnapshotPass *pass, leftout_record *left, short x, short y)
+{
+	if (!pass->automatic || left->icon_x != x || left->icon_y != y || left->flags & LEFTOUTF_NO_POSITION)
+		pass->save_positions = 1;
+	left->icon_x = x;
+	left->icon_y = y;
+	left->flags &= ~LEFTOUTF_NO_POSITION;
+}
+
+// Is this icon part of the pass?
+static BOOL snapshot_wanted(SnapshotPass *pass, BackdropObject *object, BOOL all, BackdropObject *icon)
+{
+	if (!object->icon)
+		return 0;
+
+	// Icon supplied?
+	if (icon)
+		return object == icon;
+
+	// The drag leaves locked icons where they are
+	if (pass->automatic && object->flags & BDOF_LOCKED)
+		return 0;
+
+	return object->state || all;
+}
+
+// Can its position be stored here? An AppIcon may do that itself
+static BOOL snapshot_supported(SnapshotPass *pass, BackdropObject *object)
+{
+	if (object->type != BDO_APP_ICON)
+		return object->type != BDO_BAD_DISK;
+
+	if (WB_AppIconFlags((struct AppIcon *)object->misc_data) & APPENTF_SNAPSHOT)
+	{
+		backdrop_appicon_message(object, (pass->unsnapshot) ? BAPPF_UNSNAPSHOT : 0);
+		++pass->count;
+		return 0;
+	}
+
+	// Otherwise, fake snapshot
+	return *object->name != 0;
+}
+
+// The window of a drawer or group is stored along with its icon
+static void snapshot_drawer_window(SnapshotPass *pass, BackdropObject *object)
+{
+	IPCData *ipc;
+
+	// A drag stores places only; listers save their windows on close (PositionAutoSave())
+	if (pass->automatic || !object->icon->do_DrawerData)
+		return;
+
+	// Group icon?
+	if (object->type == BDO_GROUP)
+	{
+		GroupData *group;
+
+		// See if group is open
+		if ((group = backdrop_find_group(object)))
+			*((struct IBox *)&object->icon->do_DrawerData->dd_NewWindow.LeftEdge) = group->dimensions;
+		return;
+	}
+
+	for (ipc = (IPCData *)GUI->lister_list.list.lh_Head; ipc->node.mln_Succ; ipc = (IPCData *)ipc->node.mln_Succ)
+	{
+		Lister *lister = IPCDATA(ipc);
+
+		// Is lister from this icon?
+		if (lister->backdrop == object)
+		{
+			PositionUpdate(lister, POSUPF_SAVE);
+			break;
+		}
+	}
+}
+
+static void snapshot_appicon(SnapshotPass *pass, BackdropObject *object, short x, short y)
+{
+	leftout_record *left;
+	ULONG iflags;
+
+	lock_listlock(&GUI->positions, TRUE);
+	left = PositionAppIcon(object->name);
+
+	if (pass->unsnapshot)
+	{
+		// All entries: earlier versions added one with each Snapshot of a long name
+		for (; left; left = PositionAppIcon(object->name))
+		{
+			Remove((struct Node *)left);
+			FreeMemH(left);
+			pass->save_positions = 1;
+		}
+		unlock_listlock(&GUI->positions);
+		return;
+	}
+
+	// Create a new entry
+	if (!left && (left = AllocMemH(GUI->position_memory, sizeof(leftout_record))))
+	{
+		stccpy(left->icon_label, object->name, sizeof(left->icon_label));
+		left->node.ln_Name = left->name;
+		left->node.ln_Type = PTYPE_APPICON;
+		left->flags = LEFTOUTF_NO_POSITION;
+		AddTail((struct List *)&GUI->positions, (struct Node *)left);
+	}
+
+	if (left)
+	{
+		// Adjust for borders?
+		if (!((iflags = GetIconFlags(object->icon)) & ICONF_BORDER_OFF) &&
+			(!(environment->env->desktop_flags & DESKTOPF_NO_BORDERS) || (iflags & ICONF_BORDER_ON)))
+		{
+			// Shift back by border size
+			x -= ICON_BORDER_X;
+			y -= ICON_BORDER_Y_TOP;
+		}
+		snapshot_store_record(pass, left, x, y);
+	}
+	unlock_listlock(&GUI->positions);
+}
+
+// A left-out not in the list is a temporary one
+static void snapshot_leftout(SnapshotPass *pass, BackdropObject *object, short x, short y)
+{
+	struct Node *node;
+
+	lock_listlock(&GUI->positions, 0);
+	for (node = GUI->positions.list.lh_Head; node->ln_Succ; node = node->ln_Succ)
+		if (node->ln_Type == PTYPE_LEFTOUT && object->misc_data == (IPTR)node)
+			break;
+
+	if (node->ln_Succ)
+		snapshot_store_record(pass, (leftout_record *)node, x, y);
+	unlock_listlock(&GUI->positions);
+}
+
+#ifdef DOPUS_AXRT
+// Volumes on the desktop and files of the desktop folder: the position goes to
+// the position list, not into a Disk.info in the root of a Linux file system
+// or a .info next to the Linux file (which would then show its frozen image
+// instead of the icon theme's)
+static void snapshot_desktop(SnapshotPass *pass, BackdropObject *object, short x, short y)
+{
+	char key[300];
+	short old_x, old_y;
+
+	if (object->type == BDO_DISK)
+		stccpy(key, object->name, sizeof(key));
+	else
+		lsprintf(key, "desktop:%s", (IPTR)object->name);
+
+	if (pass->automatic && PositionDiskFind(key, &old_x, &old_y) && old_x == x && old_y == y)
+		return;
+
+	if (!PositionDiskStore(key, x, y))
+		return;
+
+	// The next layout of the desktop uses it (backdrop_get_icon())
+	if (pass->unsnapshot)
+		object->flags &= ~BDOF_CUSTOM_POS;
+	else
+	{
+		object->custom_pos = ((ULONG)(UWORD)x << 16) | (UWORD)y;
+		object->flags |= BDOF_CUSTOM_POS;
+	}
+}
+
+static BOOL snapshot_on_linux_desktop(SnapshotPass *pass, BackdropObject *object)
+{
+	return pass->info->flags & BDIF_MAIN_DESKTOP && (object->type == BDO_DISK || object->type == BDO_LEFT_OUT);
+}
+#endif
+
+static char *snapshot_icon_name(BackdropObject *object)
+{
+	return (object->icon->do_Type == WBDISK) ? "Disk" : object->name;
+}
+
+static void snapshot_set_position(struct DiskObject *icon, BOOL unsnapshot, short x, short y)
+{
+	// Using Workbench positions?
+	if (environment->env->display_options & DISPOPTF_ICON_POS)
+	{
+		icon->do_CurrentX = (unsnapshot) ? NO_ICON_POSITION : x - WBICONMAGIC_X;
+		icon->do_CurrentY = (unsnapshot) ? NO_ICON_POSITION : y - WBICONMAGIC_Y;
+
+		// Remove Opus position from icon
+		if (environment->env->display_options & DISPOPTF_REMOPUSPOS)
+			SetIconFlags(icon, GetIconFlags(icon) & ~ICONF_POSITION_OK);
+	}
+
+	// Using Opus positions
+	else
+	{
+		SetIconFlags(icon, GetIconFlags(icon) | ICONF_POSITION_OK);
+		SetIconPosition(icon, x, y);
+	}
+}
+
+typedef struct
+{
+	LONG x, y;			   // Workbench position
+	short opus_x, opus_y;  // Opus position
+	ULONG flags;
+} IconPlace;
+
+static void snapshot_get_place(struct DiskObject *icon, IconPlace *place)
+{
+	place->x = icon->do_CurrentX;
+	place->y = icon->do_CurrentY;
+	GetIconPosition(icon, &place->opus_x, &place->opus_y);
+	place->flags = GetIconFlags(icon);
+}
+
+// Store the place of a dragged icon in its file, unless it is there already. Only
+// the place: the icon in memory may have another image than the file, or older
+// contents. An icon that is not on disk is not created
+static BOOL snapshot_write_place(char *name, short x, short y)
+{
+	struct DiskObject *disk;
+	IconPlace before, after;
+	BOOL written = 0;
+
+	if (!(disk = GetDiskObject(name)))
+		return 0;
+
+	snapshot_get_place(disk, &before);
+	snapshot_set_position(disk, FALSE, x, y);
+	snapshot_get_place(disk, &after);
+	if (before.x != after.x || before.y != after.y || before.opus_x != after.opus_x || before.opus_y != after.opus_y ||
+		before.flags != after.flags)
+		written = WriteIcon(name, disk);
+
+	FreeDiskObject(disk);
+	return written;
+}
+
+// The icon file has been written, reload it in its lister
+static void snapshot_reload(SnapshotPass *pass, BackdropObject *object)
+{
+	char name[256];
+
+#ifdef DOPUS_AXRT
+	if (pass->unsnapshot)
+		object->flags &= ~BDOF_LISTER_PINNED;
+	else
+		object->flags |= BDOF_LISTER_PINNED;
+#endif
+
+	strcpy(name, snapshot_icon_name(object));
+	strcat(name, ".info");
+	rexx_lister_reload_file(pass->info->lister, name);
+}
+
+// Save the position to the icon; FALSE when nothing was written
+static BOOL snapshot_icon_file(SnapshotPass *pass, BackdropObject *object, short x, short y)
+{
+	BPTR lock, old;
+	BOOL written = 0;
+
+	if (!pass->automatic)
+		snapshot_set_position(object->icon, pass->unsnapshot, x, y);
+
+	if (!(lock = backdrop_icon_lock(object)))
+		return 0;
+	old = CurrentDir(lock);
+
+	if (!pass->automatic)
+		written = WriteIcon(snapshot_icon_name(object), object->icon);
+	else if (!disk_write_protected("") && (written = snapshot_write_place(snapshot_icon_name(object), x, y)))
+		snapshot_set_position(object->icon, FALSE, x, y);
+
+	if (written && pass->info->lister)
+		snapshot_reload(pass, object);
+
+	CurrentDir(old);
+	UnLock(lock);
+	return written;
+}
+
+static void snapshot_object(SnapshotPass *pass, BackdropObject *object)
+{
+	BackdropInfo *info = pass->info;
+	BOOL written = 1;
+
+	// "No position" for UnSnapshot
+	short x = -1, y = -1;
+
+	if (!pass->unsnapshot)
+	{
+		snapshot_drawer_window(pass, object);
+		x = object->pos.Left;
+		y = object->pos.Top;
+	}
+
+	if (object->type == BDO_APP_ICON)
+		snapshot_appicon(pass, object, x, y);
+
+	// Left-out on desktop?
+	else if (object->type == BDO_LEFT_OUT && !(object->flags & BDOF_DESKTOP_FOLDER) && info->flags & BDIF_MAIN_DESKTOP)
+		snapshot_leftout(pass, object, x, y);
+
+#ifdef DOPUS_AXRT
+	else if (snapshot_on_linux_desktop(pass, object))
+		snapshot_desktop(pass, object, x, y);
+#endif
+
+#ifdef DISTINCT_OK
+	// Distinct icon positions?
+	else if (environment->env->desktop_flags & DESKTOPF_DISTINCT && info->flags & BDIF_MAIN_DESKTOP)
+	{
+		desktop_snapshot_icon(object, x, y);
+		pass->save_env = 1;
+	}
+#endif
+
+	else if (info->flags & BDIF_GROUP)
+		group_snapshot_icon(info, object, x, y);
+
+	else
+		written = snapshot_icon_file(pass, object, x, y);
+
+	// Automatically, only count what was written
+	if (!pass->automatic || written)
+		++pass->count;
+}
+
+static void snapshot_objects(SnapshotPass *pass, BOOL all, BackdropObject *icon)
+{
+	BackdropInfo *info = pass->info;
+	BackdropObject *object;
+
 	lock_listlock(&info->objects, 0);
-
-	// Lock lister list
 	lock_listlock(&GUI->lister_list, 0);
-
-	// Lock group list
 	lock_listlock(&GUI->group_list, 0);
 
-	// Go through backdrop list
 	for (object = (BackdropObject *)info->objects.list.lh_Head; object->node.ln_Succ;
 		 object = (BackdropObject *)object->node.ln_Succ)
 	{
-		BOOL ok = 0;
-
-		// Icon supplied?
-		if (icon)
-		{
-			// Does it match?
-			if (object != icon || !object->icon)
-				continue;
-		}
-
-		// Is object selected?
-		else if ((!object->state && !all) || !object->icon)
+		if (!snapshot_wanted(pass, object, all, icon))
 			continue;
-		beep = 1;
+		pass->beep = !pass->automatic;
 
-		// Appicon?
-		if (object->type == BDO_APP_ICON)
-		{
-			// Does icon support snapshot itself?
-			if (WB_AppIconFlags((struct AppIcon *)object->misc_data) & APPENTF_SNAPSHOT)
-			{
-				backdrop_appicon_message(object, (unsnapshot) ? BAPPF_UNSNAPSHOT : 0);
-				++count;
-			}
+		if (snapshot_supported(pass, object))
+			snapshot_object(pass, object);
 
-			// Otherwise, fake snapshot
-			else if (*object->name)
-				ok = 1;
-		}
-
-		// Otherwise, is it ok to snapshot?
-		else if (object->type != BDO_BAD_DISK)
-			ok = 1;
-
-		// Ok to snapshot?
-		if (ok)
-		{
-			short x, y;
-
-			// UnShapshot?
-			if (unsnapshot)
-			{
-				// Set "no position" position
-				x = -1;
-				y = -1;
-			}
-
-			// Snapshot
-			else
-			{
-				// Drawer?
-				if (object->icon->do_DrawerData)
-				{
-					// Group icon?
-					if (object->type == BDO_GROUP)
-					{
-						GroupData *group;
-
-						// See if group is open
-						if ((group = backdrop_find_group(object)))
-						{
-							// Update window position
-							*((struct IBox *)&object->icon->do_DrawerData->dd_NewWindow.LeftEdge) = group->dimensions;
-						}
-					}
-
-					// Otherwise go through listers
-					else
-						for (ipc = (IPCData *)GUI->lister_list.list.lh_Head; ipc->node.mln_Succ;
-							 ipc = (IPCData *)ipc->node.mln_Succ)
-						{
-							// Get lister
-							lister = IPCDATA(ipc);
-
-							// Is lister from this icon?
-							if (lister->backdrop == object)
-							{
-								// Update lister
-								PositionUpdate(lister, POSUPF_SAVE);
-								break;
-							}
-						}
-				}
-
-				// Get position
-				x = object->pos.Left;
-				y = object->pos.Top;
-			}
-
-			// AppIcon?
-			if (object->type == BDO_APP_ICON)
-			{
-				leftout_record *left;
-
-				// Lock position list
-				lock_listlock(&GUI->positions, TRUE);
-
-				// Look for entry for icon
-				for (left = (leftout_record *)&GUI->positions.list.lh_Head; left->node.ln_Succ;
-					 left = (leftout_record *)left->node.ln_Succ)
-				{
-					// Leftout?
-					if (left->node.ln_Type == PTYPE_APPICON)
-					{
-						// Match this icon?
-						if (strcmp(left->icon_label, object->name) == 0)
-							break;
-					}
-				}
-
-				// Didn't find one?
-				if (!(left->node.ln_Succ) && !unsnapshot)
-				{
-					// Create a new entry
-					if ((left = AllocMemH(GUI->position_memory, sizeof(leftout_record))))
-					{
-						// Fill out entry
-						stccpy(left->icon_label, object->name, sizeof(left->icon_label));
-						left->node.ln_Name = left->name;
-						left->node.ln_Type = PTYPE_APPICON;
-
-						// Add to list
-						AddTail((struct List *)&GUI->positions, (struct Node *)left);
-					}
-				}
-
-				// Got one?
-				if (left->node.ln_Succ)
-				{
-					// Unsnapshot?
-					if (unsnapshot)
-					{
-						// Remove entry and free it
-						Remove((struct Node *)left);
-						FreeMemH(left);
-					}
-
-					// Update entry
-					else
-					{
-						ULONG iflags;
-
-						// Adjust for borders?
-						if (!((iflags = GetIconFlags(object->icon)) & ICONF_BORDER_OFF) &&
-							(!(environment->env->desktop_flags & DESKTOPF_NO_BORDERS) || (iflags & ICONF_BORDER_ON)))
-						{
-							// Shift back by border size
-							x -= ICON_BORDER_X;
-							y -= ICON_BORDER_Y_TOP;
-						}
-
-						// Save position
-						left->icon_x = x;
-						left->icon_y = y;
-						left->flags &= ~LEFTOUTF_NO_POSITION;
-					}
-
-					// Set flag to save positions
-					savepos = 1;
-				}
-
-				// Can't snapshot for some reason
-				else if (!unsnapshot)
-					beep = 1;
-
-				// Unlock position list
-				unlock_listlock(&GUI->positions);
-			}
-
-			// Left-out on desktop?
-			else if (object->type == BDO_LEFT_OUT && !(object->flags & BDOF_DESKTOP_FOLDER) &&
-					 info->flags & BDIF_MAIN_DESKTOP)
-			{
-				leftout_record *left;
-
-				// Lock position list
-				lock_listlock(&GUI->positions, 0);
-
-				// Look for entry for icon
-				for (left = (leftout_record *)&GUI->positions.list.lh_Head; left->node.ln_Succ;
-					 left = (leftout_record *)left->node.ln_Succ)
-				{
-					// Leftout?
-					if (left->node.ln_Type == PTYPE_LEFTOUT)
-					{
-						// Match this icon?
-						if (object->misc_data == (IPTR)left)
-							break;
-					}
-				}
-
-				// Got one?
-				if (left->node.ln_Succ)
-				{
-					// Save position
-					left->icon_x = x;
-					left->icon_y = y;
-					left->flags &= ~LEFTOUTF_NO_POSITION;
-
-					// Set flag to save positions
-					savepos = 1;
-				}
-
-				// Must be temporary
-				else
-					beep = 1;
-
-				// Unlock position list
-				unlock_listlock(&GUI->positions);
-			}
-
-#ifdef DOPUS_AXRT
-			// Volume on the desktop: the position goes to the position list,
-			// not into a Disk.info in the root of a Linux file system
-			else if (object->type == BDO_DISK && info->flags & BDIF_MAIN_DESKTOP)
-			{
-				if (PositionDiskStore(object->name, x, y))
-				{
-					// The next layout of the desktop uses it (backdrop_get_icon())
-					if (unsnapshot)
-						object->flags &= ~BDOF_CUSTOM_POS;
-					else
-					{
-						object->custom_pos = ((ULONG)(UWORD)x << 16) | (UWORD)y;
-						object->flags |= BDOF_CUSTOM_POS;
-					}
-				}
-				else
-					beep = 1;
-			}
-
-			// File of the desktop folder: the position goes to the position
-			// list too, not into a .info next to the Linux file (which would
-			// then show its frozen image instead of the icon theme's)
-			else if (object->type == BDO_LEFT_OUT && object->flags & BDOF_DESKTOP_FOLDER &&
-					 info->flags & BDIF_MAIN_DESKTOP)
-			{
-				char key[300];
-
-				lsprintf(key, "desktop:%s", (IPTR)object->name);
-				if (PositionDiskStore(key, x, y))
-				{
-					if (unsnapshot)
-						object->flags &= ~BDOF_CUSTOM_POS;
-					else
-					{
-						object->custom_pos = ((ULONG)(UWORD)x << 16) | (UWORD)y;
-						object->flags |= BDOF_CUSTOM_POS;
-					}
-				}
-				else
-					beep = 1;
-			}
-#endif
-
-#ifdef DISTINCT_OK
-			// Distinct icon positions?
-			else if (environment->env->desktop_flags & DESKTOPF_DISTINCT && info->flags & BDIF_MAIN_DESKTOP)
-			{
-				// Snapshot icon for this environment
-				desktop_snapshot_icon(object, x, y);
-				save_env = 1;
-			}
-#endif
-
-			// Group icon?
-			else if (info->flags & BDIF_GROUP)
-			{
-				// Snapshot in group
-				group_snapshot_icon(info, object, x, y);
-			}
-
-			// Save to icon
-			else
-			{
-				// Using Workbench positions?
-				if (environment->env->display_options & DISPOPTF_ICON_POS)
-				{
-					// Set position
-					object->icon->do_CurrentX = (unsnapshot) ? NO_ICON_POSITION : x - WBICONMAGIC_X;
-					object->icon->do_CurrentY = (unsnapshot) ? NO_ICON_POSITION : y - WBICONMAGIC_Y;
-
-					// Removing Opus positions?
-					if (environment->env->display_options & DISPOPTF_REMOPUSPOS)
-					{
-						// Remove Opus position from icon
-						SetIconFlags(object->icon, GetIconFlags(object->icon) & ~ICONF_POSITION_OK);
-					}
-				}
-
-				// Using Opus positions
-				else
-				{
-					// Set "position ok" flag
-					SetIconFlags(object->icon, GetIconFlags(object->icon) | ICONF_POSITION_OK);
-
-					// Update icon position
-					SetIconPosition(object->icon, x, y);
-				}
-
-				// Get icon lock
-				if ((lock = backdrop_icon_lock(object)))
-				{
-					// Change directory
-					old = CurrentDir(lock);
-
-					// Save this object out
-					if (!(WriteIcon((object->icon->do_Type == WBDISK) ? "Disk" : object->name, object->icon)))
-						beep = 1;
-
-					// Success; is this in a lister?
-					else if (info->lister)
-					{
-						char name[256];
-#ifdef DOPUS_AXRT
-						if (unsnapshot)
-							object->flags &= ~BDOF_LISTER_PINNED;
-						else
-							object->flags |= BDOF_LISTER_PINNED;
-#endif
-
-						// Get icon name
-						strcpy(name, (object->icon->do_Type == WBDISK) ? "Disk" : object->name);
-						strcat(name, ".info");
-
-						// Reload the file
-						rexx_lister_reload_file(info->lister, name);
-					}
-
-					// Restore directory
-					CurrentDir(old);
-					UnLock(lock);
-				}
-			}
-
-			++count;
-		}
-
-		// Icon supplied?
 		if (icon)
 			break;
 	}
 
 	// Failed to do anything?
-	if (!count && beep)
+	if (!pass->count && pass->beep)
 		DisplayBeep(info->window->WScreen);
 
-	// Unlock group list
 	unlock_listlock(&GUI->group_list);
-
-	// Unlock backdrop list
 	unlock_listlock(&info->objects);
-
-	// Unlock lister list
 	unlock_listlock(&GUI->lister_list);
 
 #ifdef DISTINCT_OK
-	// Save environment file?
-	if (save_env && environment->env->flags & ENVF_CHANGED)
+	if (pass->save_env && environment->env->flags & ENVF_CHANGED)
 	{
-		// Save environment
 		if (environment_save(environment, environment->path, 0, 0))
 			environment->env->flags &= ~ENVF_CHANGED;
 	}
 #endif
 
-	// Save positions?
-	if (savepos)
+	if (pass->save_positions)
 	{
-		// Lock list
 		lock_listlock(&GUI->positions, 0);
-
-		// Save list
 		SavePositions(&GUI->positions.list, GUI->position_name);
-
-		// Unlock list
 		unlock_listlock(&GUI->positions);
 	}
 
 	// If this is a lister, update its datestamp
-	if (info->lister)
+	if (info->lister && (pass->count || !pass->automatic))
 		update_buffer_stamp(info->lister);
+}
+
+// Snapshot objects
+void backdrop_snapshot(BackdropInfo *info, BOOL unsnapshot, BOOL all, BackdropObject *icon)
+{
+	SnapshotPass pass = {info, unsnapshot};
+
+	snapshot_objects(&pass, all, icon);
+}
+
+// Save the positions of the icons that were just dragged (moved), if the option is on
+void backdrop_auto_snapshot(BackdropInfo *info, BOOL moved)
+{
+	SnapshotPass pass = {info, FALSE, TRUE};
+	APTR window_ptr;
+
+	if (!moved || !(environment->env->env_flags & ENVF_AUTO_SNAPSHOT))
+		return;
+
+	if (info->lister && !PositionAutoBuffer(info->lister))
+		return;
+
+	window_ptr = dos_requesters_off();
+	snapshot_objects(&pass, FALSE, 0);
+	dos_requesters_restore(window_ptr);
 }

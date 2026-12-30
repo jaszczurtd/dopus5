@@ -94,3 +94,5 @@ cleanall : clean
 .PHONY dump:
 dump:
 	ppc-morphos-objdump --disassemble-all --reloc $(TARGET) >$(TARGET).s
+
+include ../../makefile.deps

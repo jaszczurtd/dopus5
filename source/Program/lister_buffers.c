@@ -371,6 +371,8 @@ void lister_show_buffer(Lister *lister, DirBuffer *buffer, int show, BOOL active
 	// Different to current buffer?
 	if (lister->cur_buffer != buffer)
 	{
+		PositionAutoLeave(lister);
+
 		// End a direct edit
 		lister_end_edit(lister, 0);
 

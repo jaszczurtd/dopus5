@@ -1398,6 +1398,18 @@ void dump_button_info(Cfg_ButtonBank *bank)
 }
 */
 
+#ifdef __AROS__
+// Bit 8 of the flags is ENVF_AUTO_SNAPSHOT, but on AROS and Linux it was the mark
+// of the applied look (ENVF_LOOK_HARMONISED) before. Files of other systems have
+// neither mark and can not be told from those, so without ENVF_LOOK_BIT_MOVED the
+// bit is the mark: better the option off than on by itself
+static void env_move_look_bit(CFG_ENVR *env)
+{
+	if ((env->env_flags & (ENVF_LOOK_BIT_MOVED | ENVF_AUTO_SNAPSHOT)) == ENVF_AUTO_SNAPSHOT)
+		env->env_flags ^= ENVF_AUTO_SNAPSHOT | ENVF_LOOK_HARMONISED;
+}
+#endif
+
 BOOL LIBFUNC L_OpenEnvironment(REG(a0, char *name), REG(a1, struct OpenEnvironmentData *data))
 {
 	APTR iff;
@@ -1501,6 +1513,7 @@ BOOL LIBFUNC L_OpenEnvironment(REG(a0, char *name), REG(a1, struct OpenEnvironme
 				data->env.lister_popup_code = AROS_BE2WORD(data->env.lister_popup_code);
 				data->env.lister_popup_qual = AROS_BE2WORD(data->env.lister_popup_qual);
 				data->env.env_flags = AROS_BE2LONG(data->env.env_flags);
+				env_move_look_bit(&data->env);
 				data->env.clock_left = AROS_BE2WORD(data->env.clock_left);
 				data->env.clock_top = AROS_BE2WORD(data->env.clock_top);
 				data->env.lister_width = AROS_BE2WORD(data->env.lister_width);

@@ -33,7 +33,7 @@ def read_layout_source(layout_name):
 
 def read_case_source(function_name, case_name):
     source = read_source(CONFIG_ENVIRONMENT_C)
-    start = source.find(f"void {function_name}")
+    start = source.find(f"\nvoid {function_name}(")
     if start == -1:
         raise AssertionError(f"Could not find {function_name}")
     end = source.find("\nvoid ", start + 1)
