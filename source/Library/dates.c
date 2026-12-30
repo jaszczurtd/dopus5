@@ -305,6 +305,9 @@ BOOL LIBFUNC L_DateFromStringsNew(REG(a0, char *date),
 	char tempdate[80], temptime[12], *ptr;
 	BOOL ret;
 
+	if (!date || !time || !ds)
+		return 0;
+
 	// Initialise DateTime structure
 	datetime.dat_Format = method;
 	datetime.dat_Flags = DTF_FUTURE;
@@ -313,11 +316,12 @@ BOOL LIBFUNC L_DateFromStringsNew(REG(a0, char *date),
 	datetime.dat_StrTime = temptime;
 
 	// Copy time
-	strcpy(temptime, time);
+	stccpy(temptime, time, sizeof(temptime));
 
 	// If time is in 12 hour format, fix it
 	if ((ptr = strchr(temptime, 'a')) || (ptr = strchr(temptime, 'p')))
 	{
+		char hour_text[12], minutes[12];
 		short hour;
 
 		// Get hour
@@ -337,8 +341,14 @@ BOOL LIBFUNC L_DateFromStringsNew(REG(a0, char *date),
 				hour += 12;
 		}
 
-		// Rebuild time string
-		lsprintf(temptime, "%ld%s", hour, (IPTR)strchr(time, ':'));
+		// Rebuild time string without the suffix (only an hour is no time)
+		*ptr = 0;
+		if ((ptr = strchr(temptime, ':')))
+		{
+			stccpy(minutes, ptr, sizeof(minutes));
+			lsprintf(hour_text, "%ld", (long)hour);
+			L_StrCombine(temptime, hour_text, minutes, sizeof(temptime));
+		}
 	}
 
 	// Do conversion

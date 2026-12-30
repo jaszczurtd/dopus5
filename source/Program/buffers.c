@@ -999,6 +999,35 @@ void removefile(DirBuffer *buffer, DirEntry *entry)
 	free_file_memory(entry);
 }
 
+// Free what a tag of an entry points to
+static void free_tag_data(struct TagItem *tag)
+{
+	switch (tag->ti_Tag)
+	{
+	// Copies made by direntry_add_network(), direntry_add_string() and
+	// direntry_add_version()
+	case DE_NetworkInfo:
+	case DE_Comment:
+	case DE_DisplayString:
+	case DE_Filetype:
+	case DE_VersionInfo:
+		FreeMemH((void *)tag->ti_Data);
+		break;
+
+	// Menu
+	case DE_PopupMenu: {
+		struct List *list = (struct List *)tag->ti_Data;
+		struct Node *node;
+
+		// Free the entries of the list, then the list
+		while (list && (node = RemHead(list)))
+			FreeMemH(node);
+		FreeMemH(list);
+	}
+	break;
+	}
+}
+
 // Free all memory associated with an entry
 void free_file_memory(DirEntry *entry)
 {
@@ -1037,36 +1066,7 @@ void free_file_memory(DirEntry *entry)
 				// Otherwise
 				else
 				{
-					// NetworkInfo?
-					if (tags->ti_Tag == DE_NetworkInfo)
-					{
-						// Free info
-						FreeMemH((void *)tags->ti_Data);
-					}
-
-					// Menu
-					else if (tags->ti_Tag == DE_PopupMenu)
-					{
-						struct List *list;
-						struct Node *node, *next;
-
-						// Get list pointer
-						if ((list = (struct List *)tags->ti_Data))
-						{
-							// Go through list
-							for (node = list->lh_Head; node->ln_Succ; node = next)
-							{
-								// Cache next
-								next = node->ln_Succ;
-
-								// Free this entry
-								FreeMemH(node);
-							}
-
-							// Free list
-							FreeMemH(list);
-						}
-					}
+					free_tag_data(tags);
 
 					// Skip to next
 					++tags;
@@ -1304,22 +1304,26 @@ void direntry_add_network(DirBuffer *buffer, DirEntry *entry, NetworkInfo *netwo
 	struct TagItem *tags;
 
 	// Allocate tags and NetworkInfo copy
-	if ((tags = AllocMemH(buffer->memory, sizeof(struct TagItem) * 2)) &&
-		(tags[0].ti_Data = (IPTR)AllocMemH(buffer->memory, sizeof(NetworkInfo))))
+	if (!(tags = AllocMemH(buffer->memory, sizeof(struct TagItem) * 2)) ||
+		!(tags[0].ti_Data = (IPTR)AllocMemH(buffer->memory, sizeof(NetworkInfo))))
 	{
-		// Fill out tags
-		tags[0].ti_Tag = DE_NetworkInfo;
-		tags[1].ti_Tag = TAG_END;
-
-		// Copy NetworkInfo
-		CopyMem((char *)network_info, (char *)tags[0].ti_Data, sizeof(NetworkInfo));
-
-		// Chain tags
-		ChainTagItems(&entry->de_Tags, tags);
-
-		// Set flag
-		entry->de_Flags |= ENTF_NETWORK;
+		// Failed
+		FreeMemH(tags);
+		return;
 	}
+
+	// Fill out tags
+	tags[0].ti_Tag = DE_NetworkInfo;
+	tags[1].ti_Tag = TAG_END;
+
+	// Copy NetworkInfo
+	CopyMem((char *)network_info, (char *)tags[0].ti_Data, sizeof(NetworkInfo));
+
+	// Chain tags
+	ChainTagItems(&entry->de_Tags, tags);
+
+	// Set flag
+	entry->de_Flags |= ENTF_NETWORK;
 }
 
 // Add a string

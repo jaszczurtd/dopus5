@@ -30,11 +30,141 @@ For more information on Directory Opus for Windows please see:
 
 // The text is UTF-8: the cursor keys move over whole characters, and a
 // position moved by a page or a word lands on the start of a character
-static short string_hook_boundary(struct SGWork *work, short pos)
+static short string_hook_boundary(const char *text, struct SGWork *work, short pos)
 {
-	return pos > 0 ? UTF8Start(work->PrevBuffer, work->StringInfo->NumChars, pos) : pos;
+	return pos > 0 ? UTF8Start(text, work->StringInfo->NumChars, pos) : pos;
 }
 #endif
+
+// Room for the text and its end. A secure field has asterisks in the first
+// half of its buffer and the real text in the second half
+static short string_hook_size(HookData *hook, struct SGWork *work)
+{
+	return (hook->flags & OBJECTF_SECURE) ? work->StringInfo->MaxChars >> 1 : work->StringInfo->MaxChars;
+}
+
+// The text before the key
+static char *string_hook_text(HookData *hook, struct SGWork *work)
+{
+	return (char *)work->PrevBuffer + ((hook->flags & OBJECTF_SECURE) ? work->StringInfo->MaxChars >> 1 : 0);
+}
+
+// How much of text goes into size bytes with its end
+static short string_hook_fit(const char *text, short size)
+{
+	size_t length = strlen(text);
+
+	if (size < 1)
+		return 0;
+	if (length < (size_t)size)
+		return length;
+#ifdef DOPUS_AXRT
+	return UTF8Cut(text, size - 1);
+#else
+	return size - 1;
+#endif
+}
+
+// Put another text in the field, with the cursor at its end
+static void string_hook_set_text(struct SGWork *work, const char *text)
+{
+	short length = string_hook_fit(text, work->StringInfo->MaxChars);
+
+	memmove(work->WorkBuffer, text, length);
+	work->WorkBuffer[length] = 0;
+	work->NumChars = length;
+	work->BufferPos = length;
+	work->Actions |= SGA_REDISPLAY;
+}
+
+// The real text of a secure field has a new length: show it as asterisks
+static void string_hook_mask(struct SGWork *work, char *real, short length)
+{
+	real[length] = 0;
+	memset(work->WorkBuffer, '*', length);
+	work->WorkBuffer[length] = 0;
+	work->NumChars = length;
+}
+
+// A key changed the asterisks of a secure field: change the real text in the
+// same way. typed bytes at start took the place of what was there
+static void string_hook_secure_edit(struct SGWork *work, char *real, short start, short typed)
+{
+	const char *text = (const char *)work->WorkBuffer + start;
+	short length = work->StringInfo->NumChars;
+	short end = start + typed + length - work->NumChars;
+
+#ifdef DOPUS_AXRT
+	// An asterisk is one byte: whole characters go, and no text comes inside one
+	const short first = UTF8Start(real, length, start), last = UTF8Start(real, length, end);
+
+	if (end == start)
+		end = first;
+	else if (last < end)
+		end = last + UTF8Char(real + last, length - last);
+	start = first;
+#endif
+
+	memmove(real + start + typed, real + end, length - end);
+	memcpy(real + start, text, typed);
+	string_hook_mask(work, real, start + typed + length - end);
+	work->BufferPos = start + typed;
+}
+
+// A character that the field does not take
+BOOL string_edit_refused(ULONG flags, unsigned char ch)
+{
+	if (flags & OBJECTF_PATH_FILTER && (ch == '/' || ch == ':'))
+		return TRUE;
+	return flags & OBJECTF_INTEGER && (ch < '0' || ch > '9') && ch != '-' && ch != '+';
+}
+
+// Paste the clipboard, in place of the text or at the cursor. Returns FALSE
+// if there is nothing to paste
+static BOOL string_hook_paste(HookData *hook, struct SGWork *work, BOOL insert)
+{
+	ClipData data = {0};
+	char *text = string_hook_text(hook, work), *work_text = (char *)work->WorkBuffer;
+	short size = string_hook_size(hook, work), head = 0, tail = 0, length;
+
+	// Read more than fits, so that the cut comes between two characters
+	data.length = size + 4;
+	if (size < 1 || !(data.string = AllocVec(data.length, MEMF_CLEAR)))
+		return FALSE;
+
+	L_IPC_Command(launcher_ipc, CLIP_GETSTRING, 0, &data, 0, REPLY_NO_PORT_IPC);
+	if (data.result)
+	{
+		// Strip from the first character that does not belong here
+		for (length = 0; data.string[length] && !string_edit_refused(hook->flags, data.string[length]); length++)
+			;
+		data.string[length] = 0;
+
+		// Keep the old text on both sides of the cursor
+		if (insert)
+		{
+			head = work->StringInfo->BufferPos;
+			tail = work->StringInfo->NumChars - head;
+		}
+		length = string_hook_fit(data.string, size - head - tail);
+		memmove(work_text + head + length, text + head, tail);
+		memmove(work_text, text, head);
+		memcpy(work_text + head, data.string, length);
+		work->NumChars = head + length + tail;
+		work->BufferPos = head + length;
+		work_text[work->NumChars] = 0;
+		work->Actions |= SGA_REDISPLAY;
+
+		if (hook->flags & OBJECTF_SECURE)
+		{
+			memcpy(text, work_text, work->NumChars);
+			string_hook_mask(work, text, work->NumChars);
+		}
+	}
+
+	FreeVec(data.string);
+	return data.result != 0;
+}
 
 HookData *LIBFUNC L_GetEditHook(REG(d0, ULONG type), REG(d1, ULONG flags), REG(a0, struct TagItem *tags))
 {
@@ -74,15 +204,19 @@ char *LIBFUNC L_GetSecureString(REG(a0, struct Gadget *gadget))
 {
 	struct StringInfo *info;
 	char *ptr;
+	short size;
 
 	// Get StringInfo pointer
-	info = (struct StringInfo *)gadget->SpecialInfo;
+	if (!gadget || !(info = (struct StringInfo *)gadget->SpecialInfo))
+		return 0;
 
 	// Get pointer to real string
-	ptr = info->Buffer + (info->MaxChars >> 1);
+	size = info->MaxChars >> 1;
+	ptr = info->Buffer + size;
 
-	// Make sure string is null-terminated
-	ptr[info->NumChars] = 0;
+	// Make sure string is null-terminated, inside its half of the buffer
+	if (size > 0)
+		ptr[(info->NumChars < size) ? info->NumChars : size - 1] = 0;
 
 	// Return pointer to 'real' string
 	return ptr;
@@ -93,6 +227,9 @@ ULONG ASM string_edit_hook(REG(a0, HookData *hook), REG(a2, struct SGWork *work)
 	ULONG ret = 1;
 	short buffer_pos;
 	BOOL signal = 0;
+#ifdef DOPUS_AXRT
+	const char *text = string_hook_text(hook, work);
+#endif
 
 	// Cache buffer position
 	buffer_pos = work->StringInfo->BufferPos;
@@ -250,21 +387,8 @@ ULONG ASM string_edit_hook(REG(a0, HookData *hook), REG(a2, struct SGWork *work)
 				case 'C': {
 					ClipData data;
 
-					// Secure field?
-					if (hook->flags & OBJECTF_SECURE)
-					{
-						short len;
-
-						// Get maximum length of string, and string pointer
-						len = work->StringInfo->MaxChars >> 1;
-						data.string = work->PrevBuffer + len;
-					}
-
-					// Normal field
-					else
-						data.string = work->PrevBuffer;
-
-					// Get length
+					// Get string and length
+					data.string = string_hook_text(hook, work);
 					data.length = work->StringInfo->NumChars;
 
 					// Clip string
@@ -279,128 +403,19 @@ ULONG ASM string_edit_hook(REG(a0, HookData *hook), REG(a2, struct SGWork *work)
 				case 'v':
 				case 'V':
 
-					// Not read only?
-					if (!(hook->flags & OBJECTF_READ_ONLY))
-					{
-						ClipData data;
-						char *buffer = 0;
-
-						// Fill out packet
-						data.string = work->WorkBuffer;
-						data.length = work->StringInfo->MaxChars;
-
-						// Try to allocate buffer for insert
-						if (work->Code == 'V' && (buffer = AllocVec((work->StringInfo->MaxChars + 1) * 2, MEMF_CLEAR)))
-						{
-							// Fill out packet
-							data.string = buffer;
-						}
-
-						// Paste string
-						L_IPC_Command(launcher_ipc, CLIP_GETSTRING, 0, &data, 0, REPLY_NO_PORT_IPC);
-
-						// Got a valid string?
-						if (data.result)
-						{
-							char *ptr;
-
-							// Integer?
-							if (hook->flags & OBJECTF_INTEGER)
-							{
-								// Go through string, strip after a non-digit
-								for (ptr = data.string; *ptr; ptr++)
-								{
-									// Not a digit?
-									if ((*ptr < '0' || *ptr > '9') && *ptr != '-' && *ptr != '+')
-									{
-										// Strip from here
-										*ptr = 0;
-										break;
-									}
-								}
-							}
-
-							// Path filter?
-							if (hook->flags & OBJECTF_PATH_FILTER)
-							{
-								// Go through string, strip after a path character
-								for (ptr = data.string; *ptr; ptr++)
-								{
-									// Path character?
-									if (*ptr == '/' || *ptr == ':')
-									{
-										// Strip from here
-										*ptr = 0;
-										break;
-									}
-								}
-							}
-
-							// Insert?
-							if (buffer)
-							{
-								char *temp;
-								short a, len;
-
-								// Get temp buffer pointer
-								temp = buffer + work->StringInfo->MaxChars + 1;
-
-								// Copy head of old string
-								stccpy(temp, work->StringInfo->Buffer, work->StringInfo->BufferPos + 1);
-
-								// Tack on insertion string
-								a = work->StringInfo->MaxChars - work->StringInfo->NumChars;
-								if ((len = strlen(buffer)) > a)
-									len = a;
-								if (len > 0)
-									stccpy(temp + strlen(temp), buffer, len + 1);
-
-								// Tack on end of old string
-								strcat(temp, work->StringInfo->Buffer + work->StringInfo->BufferPos);
-
-								// Copy new string to work buffer
-								strcpy(work->WorkBuffer, temp);
-							}
-
-							// Fix length
-							work->NumChars = strlen(work->WorkBuffer);
-							work->BufferPos = (buffer) ? work->StringInfo->BufferPos + strlen(buffer) : work->NumChars;
-							work->Actions |= SGA_REDISPLAY;
-
-							// Set flag to signal
-							signal = 1;
-
-							// Secure field?
-							if (hook->flags & OBJECTF_SECURE)
-							{
-								short len;
-
-								// Get maximum length of string, and string pointer
-								len = work->StringInfo->MaxChars >> 1;
-								ptr = work->PrevBuffer + len;
-
-								// Copy string to real buffer
-								strcpy(ptr, work->WorkBuffer);
-
-								// Replace work buffer with asterisks
-								for (len = work->NumChars - 1; len >= 0; len--)
-									work->WorkBuffer[len] = '*';
-							}
-						}
-						else
-						{
-							// Don't use
-							work->Actions &= ~SGA_USE;
-							work->Actions |= SGA_BEEP;
-						}
-
-						// Free buffer
-						FreeVec(buffer);
-					}
-
-					// Don't use
-					else
+					// Don't use if read only
+					if (hook->flags & OBJECTF_READ_ONLY)
 						work->Actions &= ~SGA_USE;
+
+					// Set flag to signal
+					else if (string_hook_paste(hook, work, work->Code == 'V'))
+						signal = 1;
+					else
+					{
+						// Don't use
+						work->Actions &= ~SGA_USE;
+						work->Actions |= SGA_BEEP;
+					}
 					break;
 
 				// Something else
@@ -435,12 +450,7 @@ ULONG ASM string_edit_hook(REG(a0, HookData *hook), REG(a2, struct SGWork *work)
 				CopyMem(work->StringInfo->UndoBuffer, work->PrevBuffer, work->StringInfo->MaxChars);
 
 				// Copy to work buffer
-				strcpy(work->WorkBuffer, work->PrevBuffer);
-
-				// Fix settings
-				work->NumChars = strlen(work->WorkBuffer);
-				work->BufferPos = work->NumChars;
-				work->Actions |= SGA_REDISPLAY;
+				string_hook_set_text(work, (char *)work->PrevBuffer);
 
 				// Set flag to signal
 				signal = 1;
@@ -469,62 +479,25 @@ ULONG ASM string_edit_hook(REG(a0, HookData *hook), REG(a2, struct SGWork *work)
 				work->Code = 0x45;
 				break;
 
-			// Filter path characters
-			case '/':
-			case ':':
+			// Some key
+			default:
 
-				// Is filter set?
-				if (hook->flags & OBJECTF_PATH_FILTER)
+				// Not a character for this field, or no room in the half of a secure field?
+				if (string_edit_refused(hook->flags, work->Code) ||
+					(hook->flags & OBJECTF_SECURE && work->NumChars >= string_hook_size(hook, work)))
 				{
+					// Fail
 					work->Actions &= ~SGA_USE;
 					work->Actions |= SGA_BEEP;
 					break;
 				}
 
-			// Some key
-			default:
-
-				// Integer gadget?
-				if (hook->flags & OBJECTF_INTEGER)
-				{
-					// If this isn't a number or a sign, fail
-					if ((work->Code < '0' || work->Code > '9') && work->Code != '-' && work->Code != '+')
-					{
-						// Fail
-						work->Actions &= ~SGA_USE;
-						work->Actions |= SGA_BEEP;
-						break;
-					}
-				}
-
 				// Hiding string?
 				if (hook->flags & OBJECTF_SECURE)
-				{
-					short len;
-					char *ptr;
-
-					// Get maximum length of string, and string pointer
-					len = work->StringInfo->MaxChars >> 1;
-					ptr = work->PrevBuffer + len;
-
-					// Check length
-					if (work->NumChars >= len)
-					{
-						// Buffer full
-						work->Actions &= ~SGA_USE;
-						work->Actions |= SGA_BEEP;
-						break;
-					}
-
-					// Add character to 'real' string
-					ptr[work->StringInfo->BufferPos] = work->Code;
-
-					// Null-terminate real string
-					ptr[work->NumChars] = 0;
-
-					// Insert asterisk into work buffer
-					work->WorkBuffer[work->StringInfo->BufferPos] = '*';
-				}
+					string_hook_secure_edit(work,
+											string_hook_text(hook, work),
+											work->StringInfo->BufferPos,
+											work->BufferPos - work->StringInfo->BufferPos);
 
 				// Set flag for signal
 				signal = 1;
@@ -532,73 +505,23 @@ ULONG ASM string_edit_hook(REG(a0, HookData *hook), REG(a2, struct SGWork *work)
 			}
 			break;
 
-		// Character deleted backwards
+		// Character deleted backwards or forwards
 		case EO_DELBACKWARD:
-
-			// Read-only?
-			if (hook->flags & OBJECTF_READ_ONLY)
-			{
-				work->Actions &= ~SGA_USE;
-			}
-
-			// Otherwise
-			else
-			{
-				short len;
-				char *ptr;
-
-				// Set flag for signal
-				signal = 1;
-
-				// Ignore if not in secure mode
-				if (!(hook->flags & OBJECTF_SECURE))
-					break;
-
-				// Ignore if cursor at beginning of string
-				if (work->StringInfo->BufferPos == 0)
-					break;
-
-				// Get maximum length of string, and string pointer
-				len = work->StringInfo->MaxChars >> 1;
-				ptr = work->PrevBuffer + len;
-
-				// Perform delete in real string
-				// Source and destination overlap: memmove, not strcpy
-				memmove(ptr + work->BufferPos,
-						ptr + work->StringInfo->BufferPos,
-						strlen(ptr + work->StringInfo->BufferPos) + 1);
-			}
-			break;
-
-		// Character deleted forwards
 		case EO_DELFORWARD:
 
 			// Read-only?
 			if (hook->flags & OBJECTF_READ_ONLY)
 			{
 				work->Actions &= ~SGA_USE;
+				break;
 			}
 
-			// Otherwise
-			else
-			{
-				short len;
-				char *ptr;
+			// Perform delete in real string
+			if (hook->flags & OBJECTF_SECURE)
+				string_hook_secure_edit(work, string_hook_text(hook, work), work->BufferPos, 0);
 
-				// Set flag for signal
-				signal = 1;
-
-				// Ignore if not in secure mode
-				if (!(hook->flags & OBJECTF_SECURE))
-					break;
-
-				// Get maximum length of string, and string pointer
-				len = work->StringInfo->MaxChars >> 1;
-				ptr = work->PrevBuffer + len;
-
-				// Perform delete in real string
-				strcpy(ptr + work->BufferPos, ptr + work->BufferPos + 1);
-			}
+			// Set flag for signal
+			signal = 1;
 			break;
 
 		// Raw key press
@@ -646,8 +569,8 @@ ULONG ASM string_edit_hook(REG(a0, HookData *hook), REG(a2, struct SGWork *work)
 					// Normal one character left
 					else
 #ifdef DOPUS_AXRT
-						buffer_pos = UTF8Previous(work->PrevBuffer, buffer_pos);
-					buffer_pos = string_hook_boundary(work, buffer_pos);
+						buffer_pos = UTF8Previous(text, buffer_pos);
+					buffer_pos = string_hook_boundary(text, work, buffer_pos);
 #else
 						--buffer_pos;
 #endif
@@ -700,8 +623,8 @@ ULONG ASM string_edit_hook(REG(a0, HookData *hook), REG(a2, struct SGWork *work)
 					// Normal one character right
 					else
 #ifdef DOPUS_AXRT
-						buffer_pos += UTF8Char(work->PrevBuffer + buffer_pos, work->StringInfo->NumChars - buffer_pos);
-					buffer_pos = string_hook_boundary(work, buffer_pos);
+						buffer_pos += UTF8Char(text + buffer_pos, work->StringInfo->NumChars - buffer_pos);
+					buffer_pos = string_hook_boundary(text, work, buffer_pos);
 #else
 						++buffer_pos;
 #endif
@@ -751,13 +674,10 @@ ULONG ASM string_edit_hook(REG(a0, HookData *hook), REG(a2, struct SGWork *work)
 				}
 
 				// Valid node?
-				if (node && node->node.ln_Succ && node->node.ln_Pred)
+				if (node && node->node.ln_Succ && node->node.ln_Pred && node->node.ln_Name)
 				{
 					// Copy string
-					strcpy(work->WorkBuffer, node->node.ln_Name);
-					work->NumChars = strlen(work->WorkBuffer);
-					work->BufferPos = work->NumChars;
-					work->Actions |= SGA_REDISPLAY;
+					string_hook_set_text(work, node->node.ln_Name);
 
 					// Store node
 					hook->history->current = node;

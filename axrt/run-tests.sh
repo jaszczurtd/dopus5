@@ -630,6 +630,29 @@ frames_host() {
     record "frames: without a close gadget the frame does not close the window" $r
 }
 
+# hold_pl_layout: the pl layout of X for a probe that types; no_keys is 1
+# when the server did not take it (pl_layout). Xvfb resets its keymap when
+# its last client leaves, so xprop holds the display while the layout is
+# set. release_pl_layout gives the display its own layout again
+hold_pl_layout() {
+    # xprop is connected once it prints its first line
+    stdbuf -oL xprop -root -spy > "$work/keyboard-holder" 2>&1 &
+    holder=$!
+    for _ in $(seq 50); do
+        [[ -s $work/keyboard-holder ]] && break
+        sleep 0.1
+    done
+    layout=$(setxkbmap -query | awk '$1 == "layout:" { print $2 }')
+    setxkbmap -layout pl
+    no_keys=1; pl_layout && no_keys=
+}
+release_pl_layout() {
+    setxkbmap -layout "${layout:-us}"
+    kill "$holder" 2> /dev/null
+    wait "$holder" 2> /dev/null
+    rm -f "$work/keyboard-holder"
+}
+
 if want probes; then
     echo "== probes"
     # T: is the /tmp of the host; Execute's temporary scripts (Startup-Sequence
@@ -654,11 +677,16 @@ if want probes; then
             head -c 102400 /dev/zero > "$TEST_WORK/large.bin"
             printf 'expected\n' > "$TEST_WORK/small.txt"
             bsdtar -cf "$run/sample.tar" -C "$TEST_WORK" large.bin small.txt
+        elif [[ $name == requester ]]; then
+            hold_pl_layout
+            probe_prefix=(env REQUESTER_NO_KEYS="$no_keys")
+            [[ -z $no_keys ]] || echo "SKIP probe requester, the keys: the X server did not take the pl layout"
         fi
         (cd "$run" && LD_LIBRARY_PATH=$run/lib META_DIR=ROOT:${TEST_WORK#/}/meta \
             ICON_A=ROOT:${TEST_WORK#/}/icons/a ICON_B=ROOT:${TEST_WORK#/}/icons/b PICTURES_DIR=ROOT:${PICTURES#/} \
             DOPUS_DIR=ROOT:${run#/}/DOpus5 \
             "${probe_prefix[@]}" timeout 180 "$work/probes/$name") > "$logs/probe-$name.log" 2>&1 < /dev/null
+        [[ $name == requester ]] && release_pl_layout
         grep -q "^result: PASS" "$logs/probe-$name.log"
         status=$?
         record "probe $name" $status
@@ -755,24 +783,12 @@ if want probes; then
     fi
     # The keyboard of the X layout: probes/keyboard.c gets a, AltGr+a and
     # Shift+AltGr+a of the pl layout in a string gadget, and X gets the title
-    # of its window as UTF-8, a byte outside UTF-8 as U+FFFD. Xvfb resets
-    # its keymap when its last client leaves, so xprop holds the display
-    # while the layout is set. A server that does not take the layout
-    # (pl_layout) gets no keys: then only the title counts. The display has
-    # its own layout again afterwards
+    # of its window as UTF-8, a byte outside UTF-8 as U+FFFD. A server that
+    # does not take the layout gets no keys: then only the title counts
     if [[ -x $work/probes/keyboard ]]; then
         log=$logs/probe-keyboard.log
-        # xprop is connected once it prints its first line
-        stdbuf -oL xprop -root -spy > "$work/keyboard-holder" 2>&1 &
-        holder=$!
-        for _ in $(seq 50); do
-            [[ -s $work/keyboard-holder ]] && break
-            sleep 0.1
-        done
-        layout=$(setxkbmap -query | awk '$1 == "layout:" { print $2 }')
         rm -f "$work/keyboard-done"
-        setxkbmap -layout pl
-        no_keys=1; pl_layout && no_keys=
+        hold_pl_layout
         (cd "$run" && LD_LIBRARY_PATH=$run/lib KEYBOARD_DONE=ROOT:${work#/}/keyboard-done \
             KEYBOARD_NO_KEYS=$no_keys timeout 120 "$work/probes/keyboard") > "$log" 2>&1 < /dev/null &
         pid=$!
@@ -794,10 +810,7 @@ if want probes; then
         touch "$work/keyboard-done"
         wait "$pid"
         rm -f "$work/keyboard-done"
-        setxkbmap -layout "${layout:-us}"
-        kill "$holder" 2> /dev/null
-        wait "$holder" 2> /dev/null
-        rm -f "$work/keyboard-holder"
+        release_pl_layout
         echo "$titles" >> "$log"
         status=1
         grep -q "^result: PASS" "$log" &&

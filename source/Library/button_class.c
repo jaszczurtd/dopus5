@@ -69,8 +69,7 @@ static short string_paste_text(char *text, short capacity, ULONG flags, ULONG co
 	{
 		unsigned char ch = text[size];
 
-		if (ch < ' ' || ch == 127 || ((flags & OBJECTF_PATH_FILTER) && (ch == '/' || ch == ':')) ||
-			((flags & OBJECTF_INTEGER) && (ch < '0' || ch > '9') && ch != '-' && ch != '+'))
+		if (ch < ' ' || ch == 127 || string_edit_refused(flags, ch))
 			break;
 		if ((flags & OBJECTF_UPPERCASE) && ch >= 'a' && ch <= 'z')
 			text[size] = ch - 'a' + 'A';
@@ -102,6 +101,33 @@ static void string_paste_selection(StringData *data, struct SGWork *work, short 
 		}
 		FreeVec(text);
 	}
+}
+
+// The character of a key pressed over a selection. Returns its size, 0 for a
+// key that deletes, or -1 if the field does not take it
+static short string_typed_text(struct SGWork *work, ULONG flags, char text[4])
+{
+	short start = work->StringInfo->BufferPos, size = 1;
+
+	if (work->Code == 8 || work->Code == 127)
+		return 0;
+
+	text[0] = work->Code;
+	if (string_edit_refused(flags, text[0]))
+		return -1;
+	if ((flags & OBJECTF_UPPERCASE) && text[0] >= 'a' && text[0] <= 'z')
+		text[0] -= 'a' - 'A';
+
+	// Code is only the first byte of a character beyond ASCII; Intuition has
+	// put all of it at the cursor, unless the field is full
+	if (work->Code >= 128)
+	{
+		size = work->BufferPos - start;
+		if (size < 1 || size > 4)
+			return -1;
+		memcpy(text, work->WorkBuffer + start, size);
+	}
+	return size;
 }
 
 static IPTR string_selection_edit(struct Hook *hook, struct SGWork *work, ULONG *command)
@@ -169,18 +195,15 @@ static IPTR string_selection_edit(struct Hook *hook, struct SGWork *work, ULONG 
 	if (end > start && !(flags & OBJECTF_READ_ONLY) && !(qualifiers & (IEQUALIFIER_CONTROL | amiga)) &&
 		(work->Code == 8 || work->Code == 127 || (work->Code >= 32 && work->Code <= 255)))
 	{
-		char ch = work->Code;
-		short size = (work->Code == 8 || work->Code == 127) ? 0 : 1;
+		char text[4];
+		short size = string_typed_text(work, flags, text);
 
-		if (size && (((flags & OBJECTF_PATH_FILTER) && (ch == '/' || ch == ':')) ||
-					 ((flags & OBJECTF_INTEGER) && (ch < '0' || ch > '9') && ch != '-' && ch != '+')))
+		if (size < 0)
 		{
 			work->Actions = SGA_REDISPLAY | SGA_BEEP;
 			return 1;
 		}
-		if ((flags & OBJECTF_UPPERCASE) && ch >= 'a' && ch <= 'z')
-			ch -= 'a' - 'A';
-		string_replace_selection(work, start, end, &ch, size);
+		string_replace_selection(work, start, end, text, size);
 		if (original)
 			string_edit_notify(original, work);
 		return 1;

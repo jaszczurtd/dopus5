@@ -180,10 +180,11 @@ long LIBFUNC L_ReadBuf(REG(a0, APTR file), REG(a1, char *data), REG(d0, long siz
 	}
 
 	// Error?
-	else if (((BufFile *)file)->buffer_fill == -1 && !read_size)
+	else if (((BufFile *)file)->buffer_fill == -1)
 	{
 		((BufFile *)file)->buffer_fill = 0;
-		return -1;
+		if (!read_size)
+			return -1;
 	}
 
 	return read_size;
@@ -197,6 +198,10 @@ long LIBFUNC L_WriteBuf(REG(a0, APTR file), REG(a1, const char *data), REG(d0, l
 	// Size==-1 means do strlen
 	if (size == -1)
 		size = strlen(data);
+
+	// Invalid size?
+	if (size < 1)
+		return (size < 0) ? -1 : 0;
 
 	// Is write request bigger than total buffer size?
 	if (size > ((BufFile *)file)->buffer_size)

@@ -151,6 +151,16 @@ void buffer_copy(DirBuffer *source, DirBuffer *dest, Lister *dest_lister)
 	}
 }
 
+// Free a buffer that no lister shows, unless a task is still working on it
+static void buffer_free_unshown(DirBuffer *buffer)
+{
+	if (!buffer->buf_CurrentLister && AttemptSemaphore(&buffer->semaphore))
+	{
+		ReleaseSemaphore(&buffer->semaphore);
+		lister_free_buffer(buffer);
+	}
+}
+
 // Clears the contents of all unshown buffers
 void buffers_clear(BOOL check_max)
 {
@@ -167,20 +177,10 @@ void buffers_clear(BOOL check_max)
 		// Save next pointer
 		next = (DirBuffer *)buffer->node.ln_Succ;
 
-		// If this isn't currently displayed
-		if (!buffer->buf_CurrentLister)
-		{
-			// Are we only checking against maximum?
-			if (!check_max || (GUI->buffer_count > environment->env->settings.max_buffer_count ||
-							   (environment->env->settings.dir_flags & DIRFLAGS_DISABLE_CACHING)))
-			{
-				// Free buffer
-				lister_free_buffer(buffer);
-			}
-		}
-		/*
-		else if (!check_max) D(bug("** buffer locked - can't free\n"));
-		*/
+		// Are we only checking against maximum?
+		if (!check_max || GUI->buffer_count > environment->env->settings.max_buffer_count ||
+			(environment->env->settings.dir_flags & DIRFLAGS_DISABLE_CACHING))
+			buffer_free_unshown(buffer);
 
 		// Get next pointer
 		buffer = next;
@@ -350,12 +350,7 @@ void buffer_mem_handler(ULONG flags)
 		// Save next pointer
 		next = (DirBuffer *)buffer->node.ln_Succ;
 
-		// If this isn't currently displayed
-		if (!buffer->buf_CurrentLister)
-		{
-			// Free buffer
-			lister_free_buffer(buffer);
-		}
+		buffer_free_unshown(buffer);
 
 		// Get next pointer
 		buffer = next;

@@ -491,9 +491,8 @@ static char *conjugate(char *found, struct eliza_data *data)
 
 	/* Extract the end of the input string */
 	tail_ptr = strstri(data->input_string_buffer, found) + strlen(found);
-	strcpy(tail, " ");
-	strcat(tail, tail_ptr);
-	strcat(tail, " ");
+	StrCombine(tail, " ", tail_ptr, sizeof(tail));
+	StrConcat(tail, " ", sizeof(tail));
 
 	/* swap first and second person phrases */
 	for (string_pos = 0; string_pos < strlen(tail); string_pos++)

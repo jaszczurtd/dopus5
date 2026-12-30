@@ -1,3 +1,20 @@
+[dopus5 next] Keep long texts within their limits
+Program, library and FTP module change; version bump deferred.
+
+- Long paths, names, versions and pasted texts are cut where they could
+  run past the end of a buffer (#290).
+- A requester puts its buttons in several rows when the screen is too
+  narrow for one. It used to stay closed and answer as if cancelled.
+- The password field of the FTP connect window takes passwords of up to
+  129 characters.
+- On Linux the hidden fields that Opus shows without the GTK dialogs keep
+  characters beyond ASCII whole when you type, delete or paste in the
+  middle of the text.
+- A time with am or pm is accepted, such as 3:15pm. On Linux and AROS it
+  was refused.
+- A directory list kept in memory is not freed while Opus still works
+  with it.
+
 [dopus5 next] Keep the shortcuts of icon groups on little-endian systems
 Program change; version bump deferred.
 

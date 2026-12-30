@@ -75,15 +75,19 @@ failing GUI step leaves a screenshot in `logs/shots`.
   undelivered IPC commands and replies of zero (`ipc.c`), removal of one
   of two subscriptions while a sender waits (`notify.c`), copies of path
   lists (`pathlist.c`), 64-bit numbers in formatted text
-  (`numberformat.c`), inaccessible and missing directories (`cleanup.c`)
-  and extraction after an interrupted archive read (`xadreader.c`).
+  (`numberformat.c`), inaccessible and missing directories (`cleanup.c`),
+  extraction after an interrupted archive read (`xadreader.c`) and the
+  text, memory, list and edit functions of dopus5.library with full
+  buffers and sizes out of range (`limits.c`).
   `run-tests.sh` builds every `.c` file there as a probe; shared code lives
-  in `probe.h`. It runs `keyboard.c` itself: with the `pl` layout of X,
-  keys typed into a string gadget must give `aąĄ`, and the title of its
-  window must reach X in UTF-8. Xvfb resets its keymap when its last
-  client leaves, so a client holds the display while the layout changes.
-  On a server that does not take the layout, the probe checks only the
-  title and prints a SKIP for the keys.
+  in `probe.h`. Two of them type with the `pl` layout of X. `keyboard.c`,
+  which `run-tests.sh` runs itself, must get `aąĄ` in a string gadget, and
+  the title of its window must reach X in UTF-8. `requester.c` opens the
+  Intuition requester that is used without the GTK dialogs, clicks each of
+  its buttons and types into its fields. Xvfb resets its keymap when its
+  last client leaves, so a client holds the display while the layout
+  changes. On a server that does not take the layout, the probes leave out
+  the keys and print a SKIP.
   The part also builds and runs the host tests, plain Linux programs that
   check the `*_host.c` code in fixtures: starting programs (`launch-host.c`), the
   desktop's applications (`apps-host.c`), sound playback (`play-host.c`),

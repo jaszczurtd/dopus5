@@ -44,6 +44,7 @@ typedef struct
 	short gadget_count;
 	short max_gadget_width;
 	short max_text_width;
+	short button_rows;
 	short text_lines;
 	short fine_pos, start_pos, width, gad_space, gad_fine_space;
 	short object_count;

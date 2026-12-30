@@ -1657,6 +1657,9 @@ struct DiskObject *LIBFUNC L_CopyDiskObject(REG(a0, struct DiskObject *icon),
 	copy->doc_DiskObject.do_DrawerData = 0;
 	copy->doc_DiskObject.do_ToolWindow = 0;
 
+	// To signify that this is a copy, we point SpecialInfo at ourselves
+	copy->doc_DiskObject.do_Gadget.SpecialInfo = (APTR)copy;
+
 	// Copying things?
 	if (flags & DOCF_COPYALL)
 	{
@@ -1730,7 +1733,7 @@ struct DiskObject *LIBFUNC L_CopyDiskObject(REG(a0, struct DiskObject *icon),
 			// Failed
 			else
 			{
-				L_FreeMemH(copy);
+				L_FreeDiskObjectCopy((struct DiskObject *)copy, libbase);
 				return 0;
 			}
 		}
@@ -1766,9 +1769,6 @@ struct DiskObject *LIBFUNC L_CopyDiskObject(REG(a0, struct DiskObject *icon),
 			}
 		}
 	}
-
-	// To signify that this is a copy, we point SpecialInfo at ourselves
-	copy->doc_DiskObject.do_Gadget.SpecialInfo = (APTR)copy;
 
 	return (struct DiskObject *)copy;
 }

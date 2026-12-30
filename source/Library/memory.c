@@ -23,6 +23,23 @@ For more information on Directory Opus for Windows please see:
 
 #include "dopuslib.h"
 
+// Size of the puddles of a pool with the headers of the allocations in them.
+// Returns 0 when there can be no pool of these sizes
+static ULONG memh_puddle_size(ULONG puddle_size, ULONG thresh_size)
+{
+	const ULONG header = 3 * sizeof(IPTR), limit = ~(ULONG)0;
+	ULONG thresh_count;
+
+	if (!puddle_size || !thresh_size)
+		return 0;
+
+	// Calculate number of "thresholds" in the puddle size
+	thresh_count = UDivMod32(puddle_size, thresh_size);
+	if (thresh_size > limit - header || thresh_count > (limit - puddle_size) / header)
+		return 0;
+	return puddle_size + header * thresh_count;
+}
+
 /*
 	Create a memory handle
 
@@ -47,20 +64,9 @@ void *LIBFUNC L_NewMemHandle(REG(d0, ULONG puddle_size), REG(d1, ULONG thresh_si
 	// Initialise check value
 	handle->check_val = (IPTR)handle;
 
-	// Want pooling?
-	if (puddle_size > 0)
-	{
-		long thresh_count;
-
-		// Calculate number of "thresholds" in the puddle size
-		thresh_count = UDivMod32(puddle_size, thresh_size);
-
-		// Increment thresh size by size of allocation headers
+	// Want pooling? Make room for the allocation headers
+	if ((puddle_size = memh_puddle_size(puddle_size, thresh_size)) > 0)
 		thresh_size += 3 * sizeof(IPTR);
-
-		// Increment puddle size by size of allocation headers
-		puddle_size += 3 * sizeof(IPTR) * thresh_count;
-	}
 
 	// Initialise handle
 	NewList((struct List *)&handle->memory_list);
@@ -98,6 +104,10 @@ void LIBFUNC L_FreeMemHandle(REG(a0, MemHandle *handle))
 	// Valid handle?
 	if (handle)
 	{
+		// The handle is no longer valid, and clearing it must not create a new pool
+		handle->check_val = 0;
+		handle->puddle_size = 0;
+
 		// Did the handle have a memory pool?
 		if (handle->pool_header)
 		{
@@ -201,6 +211,10 @@ void *LIBFUNC L_AllocMemH(REG(a0, MemHandle *handle), REG(d0, ULONG size))
 {
 	register IPTR *mem;
 
+	// No room for rounding up and the headers?
+	if (size > ~(ULONG)0 - (3 * sizeof(IPTR) + sizeof(struct MinNode)))
+		return 0;
+
 	// Get size to allocate (size rounded up plus 2 longwords)
 	size = (size + sizeof(IPTR) - 1) & ~(sizeof(IPTR) - 1);
 	size += 2 * sizeof(IPTR);
@@ -229,15 +243,7 @@ void *LIBFUNC L_AllocMemH(REG(a0, MemHandle *handle), REG(d0, ULONG size))
 
 				// Need to clear?
 				if (handle->flags & MEMHF_CLEAR)
-				{
-					register UBYTE *clr;
-					register ULONG clrsize;
-
-					// Clear memory
-					clr = (UBYTE *)mem;
-					for (clrsize = 0; clrsize < size; clrsize++)
-						clr[clrsize] = 0;
-				}
+					memset(mem, 0, size);
 			}
 		}
 

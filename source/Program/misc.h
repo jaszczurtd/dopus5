@@ -150,7 +150,7 @@ struct Window *WhichWindow(struct Screen *screen, short x, short y, unsigned sho
 #define WWF_NO_LOCK (1 << 1)
 
 BOOL isdevice(char *path);
-void final_path(char *path, char *buf);
+void final_path(char *path, char *buf, short buf_size);
 
 char *function_label(Cfg_ButtonFunction *func);
 void build_version_string(char *buf, short ver, short rev, long days, short format);

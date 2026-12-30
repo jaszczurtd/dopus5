@@ -40,9 +40,15 @@ void MakeReselect(ReselectionData *data, DirBuffer *buffer, ULONG flags)
 	// Free existing reselection list
 	ClearMemHandle(data->memory);
 	NewList((struct List *)&data->files);
+	data->buffer = 0;
+	data->top_name = 0;
 
 	// Invalid buffer, or a custom list?
 	if (!buffer || list_is_custom(buffer))
+		return;
+
+	// Allocate memory pool
+	if (!data->memory && !(data->memory = NewMemHandle(2048, 300, MEMF_CLEAR)))
 		return;
 
 	// Store buffer settings
@@ -50,10 +56,6 @@ void MakeReselect(ReselectionData *data, DirBuffer *buffer, ULONG flags)
 	data->v_offset = buffer->buf_VertOffset;
 	data->h_offset = buffer->buf_HorizOffset;
 	data->flags = flags;
-
-	// Allocate memory pool
-	if (!data->memory && !(data->memory = NewMemHandle(2048, 300, MEMF_CLEAR)))
-		return;
 
 	// The index of the entry at the top row (buf_VertOffset counts rows)
 	lister_entry_at_line(buffer, buffer->buf_VertOffset, 0, &top_index);
@@ -121,8 +123,6 @@ void MakeReselect(ReselectionData *data, DirBuffer *buffer, ULONG flags)
 	// Did we get a top entry?
 	if (top_entry && (data->top_name = AllocMemH(data->memory, strlen(top_entry->de_Node.dn_Name) + 1)))
 		strcpy(data->top_name, top_entry->de_Node.dn_Name);
-	else
-		data->top_name = 0;
 }
 
 // Reselect entries from a selection list
@@ -133,8 +133,8 @@ void DoReselect(ReselectionData *data, Lister *lister, BOOL no_move)
 	DirEntry *entry;
 	ReselectionFile *file;
 
-	// Check we have a valid buffer
-	if (!(buffer = data->buffer) || lister->cur_buffer != buffer)
+	// Check we have a valid lister and buffer
+	if (!lister || !(buffer = data->buffer) || lister->cur_buffer != buffer)
 		return;
 
 	// Go through directory

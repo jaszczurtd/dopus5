@@ -595,7 +595,7 @@ void function_filechange_do(FunctionHandle *handle, BOOL strip)
 						BPTR lock;
 
 						// Build path
-						strncpy(buf, buffer->buf_Path, 512);
+						stccpy(buf, buffer->buf_Path, sizeof(buf));
 						// Try to lock file
 						if (AddPart(buf, FC_NAME(change), sizeof(buf)) && (lock = Lock(buf, ACCESS_READ)))
 						{

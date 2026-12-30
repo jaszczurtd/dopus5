@@ -171,7 +171,10 @@ void LIBFUNC L_FreeCachedDiskObject(REG(a0, struct DiskObject *icon), REG(a6, st
 
 						// Free original icon
 						if (image->ilbm)
+						{
 							L_FreeDiskObjectCopy((struct DiskObject *)image->ilbm, libbase);
+							image->ilbm = 0;
+						}
 
 						// Free entry
 						free_image(image);
@@ -187,6 +190,33 @@ void LIBFUNC L_FreeCachedDiskObject(REG(a0, struct DiskObject *icon), REG(a6, st
 
 	// Free as an icon copy
 	L_FreeDiskObjectCopy(icon, libbase);
+}
+
+// Add the image of an icon to the image list. Returns 0 if it has none, or without memory
+static Image_Data *cache_icon_image(struct DiskObject *icon, unsigned long *checksum, struct MyLibrary *libbase)
+{
+	struct Image *im = (struct Image *)icon->do_Gadget.GadgetRender;
+	Image_Data *image;
+
+	if (!im || !(image = new_image(im->Width, im->Height, im->Depth)))
+		return 0;
+
+	if (!(image->ilbm = (ILBMHandle *)L_CopyDiskObject(icon, 0, libbase)))
+	{
+		free_image(image);
+		return 0;
+	}
+
+	// Fill out image structure
+	image->flags |= IMAGEF_ICON;
+
+	// Save checksums
+	image->checksum[0] = checksum[0];
+	image->checksum[1] = checksum[1];
+
+	// Add to list
+	AddTail(&image_list, &image->node);
+	return image;
 }
 
 struct DiskObject *LIBFUNC L_GetCachedDiskObject(REG(a0, char *name),
@@ -318,33 +348,12 @@ struct DiskObject *LIBFUNC L_GetCachedDiskObject(REG(a0, char *name),
 	}
 
 	// Don't have it in the list?
-	if (!image->node.ln_Succ)
+	if (!image->node.ln_Succ && !(image = cache_icon_image(icon, checksum, libbase)))
 	{
-		struct Image *im;
+		// Failed
+		L_FreeSemaphore(&image_lock);
 
-		// Get image pointer
-		im = (struct Image *)icon->do_Gadget.GadgetRender;
-
-		// Add entry to image list
-		if (!(image = new_image(im->Width, im->Height, im->Depth)) ||
-			!(image->ilbm = (ILBMHandle *)L_CopyDiskObject(icon, 0, libbase)))
-		{
-			// Failed
-			free_image(image);
-			L_FreeSemaphore(&image_lock);
-
-			return icon;
-		}
-
-		// Fill out image structure
-		image->flags |= IMAGEF_ICON;
-
-		// Save checksums
-		image->checksum[0] = checksum[0];
-		image->checksum[1] = checksum[1];
-
-		// Add to list
-		AddTail(&image_list, &image->node);
+		return icon;
 	}
 
 	// Get a copy of this icon

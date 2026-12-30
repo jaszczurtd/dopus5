@@ -26,6 +26,11 @@ For more information on Directory Opus for Windows please see:
 #include "dopus.h"
 #include "replace.h"
 
+// Text of the requester, a part of it and a date
+#define REPLACE_TEXT_SIZE 1024
+#define REPLACE_PART_SIZE 512
+#define REPLACE_DATE_SIZE 32
+
 #define VERSION_BUFFER_SIZE 4096
 #define VERSION_BUFFER_OVERLAP 128
 
@@ -93,11 +98,11 @@ long SmartAskReplace(struct Window *parent,
 	get_trunc_filename(file_new->fib_FileName, new_name);
 
 	// Allocate memory
-	if (!(buf = AllocVec(768, MEMF_CLEAR)))
+	if (!(buf = AllocVec(REPLACE_TEXT_SIZE + REPLACE_PART_SIZE + 2 * REPLACE_DATE_SIZE, MEMF_CLEAR)))
 		return 0;
-	datebuf[0] = buf + 447;
-	datebuf[1] = buf + 479;
-	buf2 = buf + 512;
+	buf2 = buf + REPLACE_TEXT_SIZE;
+	datebuf[0] = buf2 + REPLACE_PART_SIZE;
+	datebuf[1] = datebuf[0] + REPLACE_DATE_SIZE;
 
 	// Build date strings
 	date_build_string(&file_new->fib_Date, datebuf[0], 0);
@@ -211,7 +216,7 @@ long SmartAskReplace(struct Window *parent,
 		if (!(environment->env->settings.replace_flags & REPLACEF_VERBOSE_REPLACE) &&
 			!(date_test == TEST_SAME && size_test == TEST_SAME && version_test == TEST_SAME))
 		{
-			char verbuf[2][32];
+			char verbuf[2][64];
 
 			// Build version strings
 			if (got_version & 1)
@@ -248,7 +253,7 @@ long SmartAskReplace(struct Window *parent,
 
 			// Everything the same?
 			if (date_test == TEST_SAME && size_test == TEST_SAME && version_test == TEST_SAME)
-				strcat(buf, GetString(&locale, MSG_REPLACE_SAME));
+				StrConcat(buf, GetString(&locale, MSG_REPLACE_SAME), REPLACE_TEXT_SIZE);
 
 			// Otherwise
 			else
@@ -270,7 +275,7 @@ long SmartAskReplace(struct Window *parent,
 						buf2, GetString(&locale, MSG_REPLACE_SIZE_SMALLER), file_old->fib_Size - file_new->fib_Size);
 
 				// Add to string
-				memmove(buf + strlen(buf), buf2, strlen(buf2) + 1); // buf2 follows buf
+				StrConcat(buf, buf2, REPLACE_TEXT_SIZE);
 
 				// Same date?
 				if (date_test == TEST_SAME)
@@ -285,7 +290,7 @@ long SmartAskReplace(struct Window *parent,
 					lsprintf(buf2, GetString(&locale, MSG_REPLACE_DATE_OLDER), datebuf[0]);
 
 				// Add to string
-				memmove(buf + strlen(buf), buf2, strlen(buf2) + 1); // buf2 follows buf
+				StrConcat(buf, buf2, REPLACE_TEXT_SIZE);
 
 				// Got version info?
 				if (got_version == 3)
@@ -315,7 +320,7 @@ long SmartAskReplace(struct Window *parent,
 								 patch[0]);
 
 					// Add to string
-					memmove(buf + strlen(buf), buf2, strlen(buf2) + 1); // buf2 follows buf
+					StrConcat(buf, buf2, REPLACE_TEXT_SIZE);
 				}
 
 				// Take off last newline

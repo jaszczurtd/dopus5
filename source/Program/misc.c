@@ -259,25 +259,24 @@ long prot_from_string(char *buf)
 // Get network protection value from a string
 long netprot_from_string(char *buf)
 {
+	static const char keys[] = "rwedrwed";
+	static const long bits[] = {FIBF_GRP_READ,
+								FIBF_GRP_WRITE,
+								FIBF_GRP_EXECUTE,
+								FIBF_GRP_DELETE,
+								FIBF_OTR_READ,
+								FIBF_OTR_WRITE,
+								FIBF_OTR_EXECUTE,
+								FIBF_OTR_DELETE};
 	long protection = 0;
+	short a;
 
-	// Manual conversion
-	if (buf[0] == 'r')
-		protection |= FIBF_GRP_READ;
-	if (buf[1] == 'w')
-		protection |= FIBF_GRP_WRITE;
-	if (buf[2] == 'e')
-		protection |= FIBF_GRP_EXECUTE;
-	if (buf[3] == 'd')
-		protection |= FIBF_GRP_DELETE;
-	if (buf[4] == 'r')
-		protection |= FIBF_OTR_READ;
-	if (buf[5] == 'w')
-		protection |= FIBF_OTR_WRITE;
-	if (buf[6] == 'e')
-		protection |= FIBF_OTR_EXECUTE;
-	if (buf[7] == 'd')
-		protection |= FIBF_OTR_DELETE;
+	// Each bit has its place in the string, which may end early
+	for (a = 0; keys[a] && buf[a]; a++)
+	{
+		if (buf[a] == keys[a])
+			protection |= bits[a];
+	}
 
 	return protection;
 }
@@ -698,8 +697,8 @@ BOOL isdevice(char *path)
 	return 0;
 }
 
-// Get final path from a pathname
-void final_path(char *path, char *buf)
+// Get final path from a pathname, cut to the size of the buffer
+void final_path(char *path, char *buf, short buf_size)
 {
 	char *ptr, *end_ptr;
 	short len;
@@ -750,7 +749,13 @@ void final_path(char *path, char *buf)
 
 	// Copy into buffer
 	len = end_ptr - ptr + 1;
-	strncpy(buf, ptr, len);
+	if (len >= buf_size)
+#ifdef DOPUS_AXRT
+		len = UTF8Cut(ptr, buf_size - 1);
+#else
+		len = buf_size - 1;
+#endif
+	CopyMem(ptr, buf, len);
 	buf[len] = 0;
 }
 
@@ -854,11 +859,26 @@ char *sufcmp(char *name, char *suffix)
 	return 0;
 }
 
+// Open a module from the directory of the program, else from DOpus5:Modules
+static struct Library *open_module_file(char *name, short ver)
+{
+	static char *dirs[] = {"PROGDIR:Modules/", "DOpus5:Modules/"};
+	struct Library *lib = NULL;
+	char buf[256];
+	short a;
+
+	for (a = 0; a < 2 && !lib; a++)
+	{
+		if (StrCombine(buf, dirs[a], name, sizeof(buf)))
+			lib = OpenLibrary(buf, ver);
+	}
+	return lib;
+}
+
 // Open a module
 struct Library *OpenModule(char *name)
 {
 	struct Library *lib = NULL;
-	char buf[256];
 	short a, ver = 0, known_module = 0;
 
 	// See if this is one of our modules
@@ -873,20 +893,7 @@ struct Library *OpenModule(char *name)
 	// Prefer an already-resident module instance, so modules with global
 	// state do not silently split between path aliases.
 	if (!known_module || !(lib = OpenLibrary(name, ver)))
-	{
-		// Build name in program modules directory
-		strcpy(buf, "PROGDIR:Modules/");
-		strcat(buf, name);
-
-		// Open library
-		if (!(lib = OpenLibrary(buf, ver)))
-		{
-			// Fall back to the DOpus5: assign
-			strcpy(buf, "DOpus5:Modules/");
-			strcat(buf, name);
-			lib = OpenLibrary(buf, ver);
-		}
-	}
+		lib = open_module_file(name, ver);
 
 #ifdef __AROS__
 	if (!lib && known_module && ver && stricmp(name, "ftp.module") == 0)
@@ -894,17 +901,7 @@ struct Library *OpenModule(char *name)
 		// AROS can fail the versioned open for ftp.module even though the module is usable.
 		// The FTP worker keeps itself resident with an unversioned open, so mirror that here.
 		if (!(lib = OpenLibrary(name, 0)))
-		{
-			strcpy(buf, "PROGDIR:Modules/");
-			strcat(buf, name);
-
-			if (!(lib = OpenLibrary(buf, 0)))
-			{
-				strcpy(buf, "DOpus5:Modules/");
-				strcat(buf, name);
-				lib = OpenLibrary(buf, 0);
-			}
-		}
+			lib = open_module_file(name, 0);
 	}
 #endif
 

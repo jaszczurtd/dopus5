@@ -37,34 +37,29 @@ void LIBFUNC L_DivideU64(REG(a0, UQUAD *num), REG(d0, ULONG div), REG(a1, UQUAD 
 // Convert unsigned integer to a string
 void LIBFUNC L_ItoaU64(REG(a0, UQUAD *num), REG(a1, char *str), REG(d0, int str_size), REG(d1, char sep))
 {
-	char *result;
 	char *s;
-	int pos = 1;
+	int digits;
 	UQUAD number = *num;
 	UQUAD remainder;
 
-	s = &str[str_size - 1];
-	(*s--) = '\0';
+	if (!str || str_size < 1)
+		return;
 
-	do
+	// Write the digits backwards from the end of the buffer
+	s = &str[str_size - 1];
+	*s = '\0';
+	for (digits = 0; s > str && (number > 0 || digits == 0); digits++)
 	{
-		result = s;
+		// The separator goes between groups: none before the first digit
+		if (sep && digits > 0 && digits % 3 == 0 && s > str + 1)
+			*--s = sep;
 		L_DivideU64(&number, 10, &remainder, &number);
-		(*s--) = '0' + (remainder % 10);
-		if (sep && (pos % 3) == 0)
-			(*s--) = sep;
-		pos++;
-	} while (number > 0);
+		*--s = '0' + remainder;
+	}
 
 	// Move the digits and the terminating zero to the start of the buffer;
 	// nothing after the zero belongs to the buffer any more
-	if (str < result)
-	{
-		int len = (int)(str + str_size - result);
-
-		for (pos = 0; pos < len; pos++)
-			str[pos] = result[pos];
-	}
+	memmove(str, s, &str[str_size] - s);
 }
 
 // Do division (fake float) into a string
@@ -79,11 +74,13 @@ void LIBFUNC L_DivideToString64(REG(a0, char *string),
 	// ULONG remainder;
 	UQUAD remainder;
 
+	if (!string || str_size < 1)
+		return;
+
 	// Zero?
 	if (div == 0)
 	{
-		string[0] = '0';
-		string[1] = 0;
+		stccpy(string, "0", str_size);
 		return;
 	}
 
@@ -153,17 +150,13 @@ void LIBFUNC L_BytesToString64(REG(a0, UQUAD *bytes),
 	ULONG div = 0;
 	char *size_str = "K";
 
+	if (!string || str_size < 1)
+		return;
+
 	// Less than a kilobyte?
 	if (numbytes < 1024)
 	{
-		// Nothing?
-		if (numbytes < 1024)
-			strncpy(string, "0K", str_size);
-		else
-		{
-			L_ItoaU64(&numbytes, string, str_size, sep);
-			strncat(string, "b", str_size);
-		}
+		stccpy(string, "0K", str_size);
 		return;
 	}
 
@@ -172,7 +165,7 @@ void LIBFUNC L_BytesToString64(REG(a0, UQUAD *bytes),
 
 	// Petabyte-plus? (genuinely absurd, bail out)
 	if (numbytes > (UQUAD)1024 * 1024 * 1024 * 1024)
-		strncpy(string, "HUGE", str_size);
+		stccpy(string, "HUGE", str_size);
 
 	// Terabyte range?
 	else if (numbytes > 1073741824)
@@ -199,7 +192,7 @@ void LIBFUNC L_BytesToString64(REG(a0, UQUAD *bytes),
 	else
 	{
 		L_ItoaU64(&numbytes, string, str_size, sep);
-		strncat(string, "K", str_size);
+		L_StrConcat(string, "K", str_size);
 	}
 
 	// Need to do a division?
@@ -209,7 +202,7 @@ void LIBFUNC L_BytesToString64(REG(a0, UQUAD *bytes),
 		L_DivideToString64(string, str_size, &numbytes, div, places, sep);
 
 		// Tack on character
-		strncat(string, size_str, str_size);
+		L_StrConcat(string, size_str, str_size);
 	}
 }
 

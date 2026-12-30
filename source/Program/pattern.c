@@ -245,7 +245,7 @@ void GetPattern(PatternData *pattern, struct Screen *screen, ULONG border_col)
 		((struct Process *)FindTask(0))->pr_WindowPtr = GUI->window;
 
 		// Check for random pictures, and then load picture
-		if (pattern_check_random(pattern, name) &&
+		if (pattern_check_random(pattern, name, sizeof(name)) &&
 			(pattern->object = NewDTObject(name,
 										   DTA_GroupID,
 										   GID_PICTURE,
@@ -788,7 +788,7 @@ void safe_RectFill(struct RastPort *rp, short x0, short y0, short x1, short y1)
 }
 
 // Check for random pictures
-BOOL pattern_check_random(PatternData *data, char *name)
+BOOL pattern_check_random(PatternData *data, char *name, short name_size)
 {
 	D_S(struct FileInfoBlock, fib)
 	D_S(struct AnchorPath, anchor)
@@ -805,7 +805,7 @@ BOOL pattern_check_random(PatternData *data, char *name)
 	// If supplied picture is a file (or doesn't exist), use the name as given
 	else if (!GetFileInfo(data->data, fib) || fib->fib_DirEntryType < 0)
 	{
-		strcpy(name, data->data);
+		stccpy(name, data->data, name_size);
 		data->random = 0;
 		return 1;
 	}
@@ -814,9 +814,9 @@ BOOL pattern_check_random(PatternData *data, char *name)
 	data->random = 1;
 
 	// Build name to search directory
-	strcpy(buf, data->data);
+	stccpy(buf, data->data, sizeof(buf));
 	if (!wild)
-		AddPart(buf, "*", 300);
+		AddPart(buf, "*", sizeof(buf));
 
 	// Build list of matching files
 	anchor->ap_BreakBits = 0;
@@ -852,7 +852,7 @@ BOOL pattern_check_random(PatternData *data, char *name)
 	lsprintf(buf, "DOpus5:System/rnd.%ld", data->prefs.wbp_Which);
 	if ((file = OpenBuf(buf, MODE_OLDFILE, 512)))
 	{
-		ReadBufLine(file, buf + 64, 256);
+		ReadBufLine(file, buf + 64, sizeof(buf) - 64 - 1);
 		CloseBuf(file);
 	}
 	else
@@ -876,10 +876,10 @@ BOOL pattern_check_random(PatternData *data, char *name)
 	if (node)
 	{
 		// Save name of picture so it won't be used next time
-		strcpy(buf + 64, data->data);
+		stccpy(buf + 64, data->data, sizeof(buf) - 64);
 		if (wild && (ptr = FilePart(buf + 64)))
 			*ptr = 0;
-		AddPart(buf + 64, node->node.ln_Name, 256);
+		AddPart(buf + 64, node->node.ln_Name, sizeof(buf) - 64);
 		if ((file = OpenBuf(buf, MODE_NEWFILE, 512)))
 		{
 			WriteBuf(file, buf + 64, strlen(buf + 64) + 1);
@@ -887,7 +887,7 @@ BOOL pattern_check_random(PatternData *data, char *name)
 		}
 
 		// Return name
-		strcpy(name, buf + 64);
+		stccpy(name, buf + 64, name_size);
 	}
 
 	Att_RemList(list, 0);

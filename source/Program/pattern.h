@@ -91,7 +91,7 @@ void ASM SAVEDS PatternBackfill(REG(a0, PatternInstance *), REG(a2, struct RastP
 
 #define MOD(x, y) ((x) < 0 ? (y) - ((-(x)) % (y)) : (x) % (y))
 
-BOOL pattern_check_random(PatternData *, char *);
+BOOL pattern_check_random(PatternData *, char *, short);
 
 #ifndef __amigaos3__
 	#pragma pack()

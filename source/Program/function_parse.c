@@ -1897,7 +1897,7 @@ void function_build_default(FunctionHandle *handle, char *def_string, char *buff
 	for (str_pos = 0, buf_pos = 0; str_pos < len && buf_pos < capacity - 1; str_pos++)
 	{
 		// [] sequence?
-		if (def_string[str_pos] == '[' && def_string[str_pos + 2] == ']')
+		if (def_string[str_pos] == '[' && str_pos + 2 < len && def_string[str_pos + 2] == ']')
 		{
 			BOOL valid = 1;
 			char *ptr;
