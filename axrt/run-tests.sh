@@ -1554,9 +1554,11 @@ fi
 # the start, as at a logout right after the login: DOpus must quit every time
 # (a process in an ASL requester did not read its quit message; a lister used
 # to drop a message that came after its quit, and a function then waited for
-# the answer forever)
+# the answer forever; the ARexx process waited for the answer to a command
+# without a RexxMast to take it)
 if want quit; then
     echo "== quit with requesters open"
+    build_xwdlines || record "quit: xwdlines build" 1
     log=$logs/dopus-quit-requesters.log
     if start_dopus "$log" "${mount_ns[@]}" ./DOpus5/DirectoryOpus; then
         gui_test "$log" gui-quit.sh

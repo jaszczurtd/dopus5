@@ -1091,9 +1091,9 @@ void backdrop_calc_virtual_size(BackdropInfo *info, struct Rectangle *rect)
 void backdrop_scroll(BackdropInfo *info, short dx, short dy)
 {
 	short old_x, old_y;
+	BOOL moved = FALSE;
 
-	// Lock backdrop list, then window (the order every drawing path takes them in)
-	lock_listlock(&info->objects, 0);
+	// Lock window
 	GetSemaphore(&info->window_lock, SEMF_EXCLUSIVE, 0);
 
 	// Window open?
@@ -1155,16 +1155,14 @@ void backdrop_scroll(BackdropInfo *info, short dx, short dy)
 			}
 
 			// Need to scroll?
-			if (old_x != info->offset_x || old_y != info->offset_y)
-			{
-				backdrop_pos_slider(info, SLIDER_HORZ | SLIDER_VERT);
-			}
+			moved = (old_x != info->offset_x || old_y != info->offset_y);
 		}
 	}
 
-	// Unlock window and list
+	// Unlock window; scrolling locks the backdrop list before it
 	FreeSemaphore(&info->window_lock);
-	unlock_listlock(&info->objects);
+	if (moved)
+		backdrop_pos_slider(info, SLIDER_HORZ | SLIDER_VERT);
 }
 
 // Position from sliders

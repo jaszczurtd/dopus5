@@ -39,23 +39,37 @@ static int launch(IPCData **ipc)
 	return IPC_Launch(&workers, ipc, "ipc probe", (IPTR)reply_zero, STACK_DEFAULT, 0, (struct Library *)DOSBase);
 }
 
-static void no_reply_signal(void)
+static int take_signals(BYTE *signals)
 {
-	BYTE signals[32];
-	int count = 0, started;
-	IPCData *ipc;
+	int count = 0;
 
 	while (count < 32 && (signals[count] = AllocSignal(-1)) >= 0)
 		count++;
-	started = launch(&ipc);
+	return count;
+}
+
+static void free_signals(BYTE *signals, int count)
+{
 	while (count)
 		FreeSignal(signals[--count]);
+}
+
+static void no_reply_signal(void)
+{
+	BYTE signals[32];
+	int count = take_signals(signals), started;
+	IPCData *ipc;
+
+	started = launch(&ipc);
+	free_signals(signals, count);
 	check("without a reply port the parent starts no worker", !started && !ipc && IsListEmpty(&workers.list));
 }
 
 static void unsent(void)
 {
 	IPCData ipc = {0};
+	BYTE signals[32];
+	int count;
 	IPTR result;
 
 	ipc.command_port = CreateMsgPort();
@@ -64,6 +78,11 @@ static void unsent(void)
 		check("command port", 0);
 		return;
 	}
+	count = take_signals(signals);
+	result = IPC_Command(&ipc, IPC_ACTIVATE, 0, NULL, NULL, REPLY_NO_PORT_IPC);
+	free_signals(signals, count);
+	check("without a reply port a command that wants one is not sent",
+		  !result && IsListEmpty(&ipc.command_port->mp_MsgList));
 	ipc.flags = IPCF_INVALID;
 	AddTail(&workers.list, (struct Node *)&ipc.node);
 	result = IPC_SafeCommand(&ipc, IPC_ACTIVATE, 0, NULL, NULL, REPLY_NO_PORT, &workers);

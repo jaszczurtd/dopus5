@@ -72,7 +72,10 @@ failing GUI step leaves a screenshot in `logs/shots`.
   the start watchdog, UTF-8 text with bytes outside it (`utf8text.c`),
   comparisons and AmigaDOS patterns without case (`utf8compare.c`),
   dopus5.library after a failed open or launcher setup (`libopen.c`),
-  undelivered IPC commands and replies of zero (`ipc.c`), removal of one
+  undelivered IPC commands and replies of zero (`ipc.c`), programs that end
+  before the launcher has started them completely (`launch.c`), the patched
+  DOS functions (`dospatch.c`, which turns them on for itself, as DOpus
+  leaves them out on Linux), removal of one
   of two subscriptions while a sender waits (`notify.c`), copies of path
   lists (`pathlist.c`), 64-bit numbers in formatted text
   (`numberformat.c`), inaccessible and missing directories (`cleanup.c`),
@@ -125,7 +128,8 @@ failing GUI step leaves a screenshot in `logs/shots`.
   set-ID and sticky bits (`mode-host.c`).
 - **gui**: the GUI tests below, driven with `xdotool` on a fresh run
   directory. At the end `SIGTERM` must make DOpus quit with status 0.
-- **quit**: `gui-quit.sh` leaves three file requesters open and `SIGTERM`
+- **quit**: `gui-quit.sh` sends a file to an ARexx script, which nobody
+  takes without RexxMast, and leaves three file requesters open. `SIGTERM`
   must end DOpus within 30 s; then DOpus starts again and again and gets
   `SIGTERM` at a random moment of its first 2.5 s, as at a logout right after
   login. `gui-quit-dialog.sh` quits with a GTK dialog open.

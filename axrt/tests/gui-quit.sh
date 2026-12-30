@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Leave the file choosers of the Environment editor, Copy and the
 # button bank open, and the path field of the lister in an edit, for the
-# SIGTERM run-tests.sh sends next.
+# SIGTERM run-tests.sh sends next. An ARexx command that nobody took comes
+# before them.
 # shellcheck source=lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
@@ -18,10 +19,23 @@ settings_menu() { # settings_menu <x> <y> [<x> <y>]: an item, or one of a submen
     xd mouseup 3
 }
 
+# A file of DOpus5:System/CopyTo with the script bit (t on Linux) is an ARexx
+# script. No RexxMast runs here to take the command, and DOpus must not wait
+# for its answer when it quits
+send_to_script() {
+    local targets=$RUN_DIR/DOpus5/System/CopyTo sent
+    mkdir -p "$targets" && echo '/* never runs */' > "$targets/send" && chmod +t "$targets/send" || return 1
+    copy_to_by_menu; sent=$?
+    pause 1
+    rm -r "$targets"
+    return "$sent"
+}
+
 # Prepare the source before a chooser can cover the lister.
 Q=$TEST_WORK/quit; rm -rf "$Q"; mkdir -p "$Q"; echo a > "$Q/a.txt"
 source_ready=1
 if goto_dir left "$Q"; then
+    send_to_script; step "Copy in the menu of a file sends it to an ARexx script" $? "($copy_items items)"
     click_row "$ROW1"
     source_ready=0
 fi

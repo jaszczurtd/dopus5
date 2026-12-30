@@ -346,6 +346,44 @@ popup_item() {
     return 1
 }
 
+# copy_to_by_menu: Copy in the pop-up menu of the first row of the left lister,
+# then the item of its submenu before to Desktop and to other...: RAM:, or the
+# last entry of DOpus5:System/CopyTo. Sets copy_items to the number of items.
+# Go straight to Copy: Open With only has a submenu after an application has
+# been chosen.
+copy_items=0
+copy_to_by_menu() {
+    local before menu sub="" n top bottom X Y WIDTH HEIGHT
+    local -a items=()
+    local shot=$TEST_WORK/copy-to.xwd
+    before=$(windows_now)
+    xd mousemove "$LIST_X" "$ROW1"; pause 0.3; xd mousedown 3
+    if wait_until "$(scaled 5)" row_popup_shown_after "$before"; then
+        menu=$(new_windows "$before" | head -n 1)
+        before=$(windows_now)
+        wait_stable "$(scaled 5)" 1 xwd_sum -id "$menu" &&
+            xd mousemove --window "$menu" 48 134 &&
+            wait_until "$(scaled 5)" row_popup_shown_after "$before" &&
+            sub=$(new_windows "$before" | head -n 1)
+    fi
+    # the items are the lines of text in the left half of the submenu, away
+    # from its edges and shadow
+    if [[ -n $sub ]] && wait_stable "$(scaled 5)" 1 xwd_sum -id "$sub" && xwd -id "$sub" -silent > "$shot"; then
+        eval "$(window_shell "$sub")"
+        mapfile -t items < <("$XWDLINES" "$shot" 8 4 $((WIDTH / 2 - 8)) $((HEIGHT - 10)) pos | awk '$2 - $1 >= 4')
+        copy_items=${#items[@]}
+        n=$((copy_items - 3))
+        if ((n >= 0)); then
+            read -r top bottom <<< "${items[n]}"
+            xd mousemove $((X + 40)) $((Y + (top + bottom) / 2)); pause 0.6
+            xd mouseup 3
+            return 0
+        fi
+    fi
+    xd mousemove 640 790; pause 0.3; xd mouseup 3
+    return 1
+}
+
 # paste_clipboard_item <popup|menu>: choose Paste (from clipboard) from the
 # background menu of the left lister or the User Menu of the screen.
 paste_clipboard_item() (

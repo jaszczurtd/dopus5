@@ -1,3 +1,14 @@
+[dopus5 next] Quit after an ARexx command and wait for short programs
+Program and library change; version bump deferred.
+
+- Opus quits again after an ARexx command was sent while RexxMast was not
+  running, as on Linux. It waited for an answer that never came (#291).
+- A program Opus waits for may end at once. That could crash Opus or
+  leave the function waiting for good.
+- Scrolling and redrawing an icon window holds fewer locks at a time.
+- With the DOS patches on, deleting a file that can't be deleted no
+  longer loses memory.
+
 [dopus5 next] Keep long texts within their limits
 Program, library and FTP module change; version bump deferred.
 

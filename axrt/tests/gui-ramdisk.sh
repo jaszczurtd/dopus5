@@ -34,43 +34,10 @@ step "a file copied to RAM Disk: is in the host directory" $r "$(ls "$R" 2>/dev/
 # The places are those of the account (HOME: is its home directory, not the
 # HOME of the tests): HOME and at least two XDG directories, so Copy has
 # more items than RAM:, DF0:, Desktop and other... of the classic menu. The
-# test copies to RAM: only. Go straight to Copy. Open With only has a
-# submenu after an application has been chosen.
-shot=$TEST_WORK/ramdisk.xwd
-copy_items=0
-copy_to_ram_by_menu() {
-    local before menu sub="" n top bottom X Y WIDTH HEIGHT
-    local -a items=()
-    before=$(windows_now)
-    xd mousemove "$LIST_X" "$ROW1"; pause 0.3; xd mousedown 3
-    if wait_until "$(scaled 5)" row_popup_shown_after "$before"; then
-        menu=$(new_windows "$before" | head -n 1)
-        before=$(windows_now)
-        wait_stable "$(scaled 5)" 1 xwd_sum -id "$menu" &&
-            xd mousemove --window "$menu" 48 134 &&
-            wait_until "$(scaled 5)" row_popup_shown_after "$before" &&
-            sub=$(new_windows "$before" | head -n 1)
-    fi
-    # the items are the lines of text in the left half of the submenu, away
-    # from its edges and shadow
-    if [[ -n $sub ]] && wait_stable "$(scaled 5)" 1 xwd_sum -id "$sub" && xwd -id "$sub" -silent > "$shot"; then
-        eval "$(window_shell "$sub")"
-        mapfile -t items < <("$XWDLINES" "$shot" 8 4 $((WIDTH / 2 - 8)) $((HEIGHT - 10)) pos | awk '$2 - $1 >= 4')
-        copy_items=${#items[@]}
-        n=$((copy_items - 3))
-        if ((n >= 0)); then
-            read -r top bottom <<< "${items[n]}"
-            xd mousemove $((X + 40)) $((Y + (top + bottom) / 2)); pause 0.6
-            xd mouseup 3
-            return 0
-        fi
-    fi
-    xd mousemove 640 790; pause 0.3; xd mouseup 3
-    return 1
-}
+# test copies to RAM: only.
 rm -f "$AXRT_RAM_DIR/r-note.txt"
 in_ram() { cmp -s "$M/r-note.txt" "$AXRT_RAM_DIR/r-note.txt"; }
-r=1; copy_to_ram_by_menu && wait_until "$(scaled 30)" in_ram && r=0
+r=1; copy_to_by_menu && wait_until "$(scaled 30)" in_ram && r=0
 pause 1
 places=1; ((copy_items >= 7)) && places=0
 step "Copy in the menu of a file lists the places of the device list" $places "($copy_items items)"

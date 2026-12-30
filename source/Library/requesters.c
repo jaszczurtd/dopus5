@@ -161,6 +161,7 @@ struct IntuiMessage *LIBFUNC L_CheckRefreshMsg(REG(a0, struct Window *window), R
 		return 0;
 
 	// Go through messages
+	Forbid();
 	for (msg = (struct IntuiMessage *)window->UserPort->mp_MsgList.lh_Head; msg->ExecMessage.mn_Node.ln_Succ;
 		 msg = (struct IntuiMessage *)msg->ExecMessage.mn_Node.ln_Succ)
 	{
@@ -168,7 +169,6 @@ struct IntuiMessage *LIBFUNC L_CheckRefreshMsg(REG(a0, struct Window *window), R
 		if (msg->Class & mask)
 		{
 			// Remove it
-			Forbid();
 			Remove((struct Node *)msg);
 			Permit();
 
@@ -176,6 +176,7 @@ struct IntuiMessage *LIBFUNC L_CheckRefreshMsg(REG(a0, struct Window *window), R
 			return msg;
 		}
 	}
+	Permit();
 
 	return 0;
 }

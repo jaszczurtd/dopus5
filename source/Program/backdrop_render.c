@@ -431,6 +431,14 @@ void backdrop_scroll_objects(BackdropInfo *info, short off_x, short off_y)
 		// Automatic refresh
 		else
 		{
+			// Enable multi-tasking; the refresh turns it off itself. The window stays locked, so
+			// the lister can't close it while another process refreshes it here
+#ifdef LOCKLAYER_OK
+			UnlockScreenLayer(info->window->WScreen);
+#else
+			Permit();
+#endif
+
 			// Lister?
 			if (info->lister)
 				lister_refresh_callback(IDCMP_REFRESHWINDOW, info->window, info->lister);
@@ -446,13 +454,6 @@ void backdrop_scroll_objects(BackdropInfo *info, short off_x, short off_y)
 				// Handle refresh
 				backdrop_idcmp(info, &msg, 0);
 			}
-
-			// Enable multi-tasking
-#ifdef LOCKLAYER_OK
-			UnlockScreenLayer(info->window->WScreen);
-#else
-			Permit();
-#endif
 		}
 	}
 
@@ -465,6 +466,7 @@ void backdrop_scroll_objects(BackdropInfo *info, short off_x, short off_y)
 void backdrop_show_objects(BackdropInfo *info, UWORD flags)
 {
 	BackdropObject *object;
+	BOOL recalc = FALSE;
 
 	// Lock backdrop list
 	lock_listlock(&info->objects, 0);
@@ -475,6 +477,8 @@ void backdrop_show_objects(BackdropInfo *info, UWORD flags)
 	// Window open?
 	if (info->window)
 	{
+		recalc = ((flags & BDSF_RECALC) != 0);
+
 		// Are we in a refresh?
 		if (flags & BDSF_IN_REFRESH)
 		{
@@ -618,10 +622,6 @@ void backdrop_show_objects(BackdropInfo *info, UWORD flags)
 		// Remove clip region
 		else if (!(flags & BDSF_NO_CLIP) && info->clip_region)
 			InstallClipRegion(info->window->WLayer, 0);
-
-		// Update virtual size
-		if (flags & BDSF_RECALC)
-			backdrop_calc_virtual(info);
 	}
 
 	// Unlock window
@@ -629,6 +629,10 @@ void backdrop_show_objects(BackdropInfo *info, UWORD flags)
 
 	// Unlock backdrop list
 	unlock_listlock(&info->objects);
+
+	// Update virtual size; this can scroll and draw again, so not with the locks held
+	if (recalc)
+		backdrop_calc_virtual(info);
 }
 
 // Render an object to the main window

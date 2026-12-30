@@ -73,6 +73,53 @@ IPC_StartupCode(rexx_init, ULONG *, foo, static)
 	return 0;
 }
 
+// Take the public port down. What is still queued goes back to its senders
+static void rexx_free_port(struct MsgPort *port)
+{
+	Forbid();
+	RemPort(port);
+	flush_port(port);
+	Permit();
+	DeleteMsgPort(port);
+}
+
+// The process has no ports or timer to work with
+static void rexx_start_failed(IPCData *ipc)
+{
+	if (!ipc)
+		return;
+	rexx_free_port((struct MsgPort *)IPCDATA(ipc));
+
+	// IPC_Launch() has shown us to the other processes
+	Forbid();
+	if (GUI->rexx_proc == ipc)
+		GUI->rexx_proc = 0;
+	Permit();
+	IPC_Free(ipc);
+}
+
+// Reply to the messages of the app port, and handle them unless we are quitting
+static void rexx_do_app_messages(BOOL quitting)
+{
+	struct AppMessage *amsg;
+
+	while ((amsg = (struct AppMessage *)GetMsg(GUI->rexx_app_port)))
+	{
+		// Intuimessage reply? Just free it
+		if (amsg->am_Message.mn_Node.ln_Type == NT_REPLYMSG &&
+			amsg->am_Message.mn_Length == sizeof(struct IntuiMessage))
+		{
+			FreeVec(amsg);
+			continue;
+		}
+
+		// A real message
+		if (!quitting)
+			rexx_handle_appmsg(amsg);
+		ReplyAppMessage((DOpusAppMessage *)amsg);
+	}
+}
+
 // REXX process
 IPC_EntryCode(rexx_proc)
 {
@@ -81,7 +128,6 @@ IPC_EntryCode(rexx_proc)
 	IPCMessage *imsg;
 	struct RexxMsg *rmsg;
 	RexxSyncMessage *smsg;
-	struct AppMessage *amsg;
 	DOpusNotify *nmsg;
 	long message_count = 0;	 // Count of outstanding messages
 	struct MinList msg_list;
@@ -98,7 +144,9 @@ IPC_EntryCode(rexx_proc)
 		FreeTimer(timer);
 		DeleteMsgPort(notify_port);
 		DeleteMsgPort(GUI->rexx_app_port);
+		GUI->rexx_app_port = 0;
 		DeleteMsgPort(reply_port);
+		rexx_start_failed(ipc);
 		return;
 	}
 
@@ -182,26 +230,7 @@ IPC_EntryCode(rexx_proc)
 		}
 
 		// App messages?
-		while ((amsg = (struct AppMessage *)GetMsg(GUI->rexx_app_port)))
-		{
-			// Intuimessage reply?
-			if (amsg->am_Message.mn_Node.ln_Type == NT_REPLYMSG &&
-				amsg->am_Message.mn_Length == sizeof(struct IntuiMessage))
-			{
-				// Just free the reply
-				FreeVec(amsg);
-			}
-
-			// A real message
-			else
-			{
-				// Handle it
-				rexx_handle_appmsg(amsg);
-
-				// Reply to it
-				ReplyAppMessage((DOpusAppMessage *)amsg);
-			}
-		}
+		rexx_do_app_messages(FALSE);
 
 		// Notification messages
 		while ((nmsg = (DOpusNotify *)GetMsg(notify_port)))
@@ -354,15 +383,13 @@ IPC_EntryCode(rexx_proc)
 	function_free(handle);
 
 	// Flush ports
-	Forbid();
-	RemPort(rexx_port);
-	flush_port(rexx_port);
-	Permit();
-	DeleteMsgPort(rexx_port);
+	rexx_free_port(rexx_port);
 	DeleteMsgPort(reply_port);
 	flush_port(notify_port);
 	DeleteMsgPort(notify_port);
+	rexx_do_app_messages(TRUE);
 	DeleteMsgPort(GUI->rexx_app_port);
+	GUI->rexx_app_port = 0;
 
 	// Send goodbye message
 	IPC_Goodbye(ipc, &main_ipc, 0);
@@ -783,9 +810,12 @@ BOOL rexx_send_msg(struct MinList *list, IPCMessage **imsg, struct MsgPort *port
 	}
 	Permit();
 
-	// Need to free message if not sent
+	// Not sent? No reply will come, so don't let anyone wait for one
 	if (!rexx)
+	{
 		FreeRexxMsgEx(msg);
+		return 0;
+	}
 
 	// Wait for reply?
 	if ((*imsg)->flags)

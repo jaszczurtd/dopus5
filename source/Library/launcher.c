@@ -286,11 +286,38 @@ BOOL doslist_check_double(struct LibData *, struct List *, char *);
 
 void do_mufs_logout(struct LoginPkt *);
 
+// Count a running program (with launch_lock held). The first one bumps the open count of the
+// library, so we can't be flushed
+static void launch_count_up(struct LibData *data, char *name UNUSED)
+{
+	if (++data->launch_count != 1)
+		return;
+
+	++DOpusBase->libBase.lib_OpenCnt;
+#warning D(bug) printf there cause crash on os3 build (and on real, and on emulation on os3/mos). TODO: invistigate and make a proper one
+#ifndef __amigaos3__
+	D(bug("lib_OpenCnt bumped to %d by '%s'\n", DOpusBase->libBase.lib_OpenCnt, name));
+#endif
+}
+
+// A program is gone (with launch_lock held); TRUE if it was the last one
+static BOOL launch_count_down(struct LibData *data, char *name UNUSED)
+{
+	if (--data->launch_count != 0)
+		return FALSE;
+
+	--DOpusBase->libBase.lib_OpenCnt;
+#ifndef __amigaos3__
+	D(bug("lib_OpenCnt decreased to %d by '%s'\n", DOpusBase->libBase.lib_OpenCnt, name));
+#endif
+	return TRUE;
+}
+
 // Launch exit code
 ENTRANCE_2(static void ASM, launch_exit_code, d0, LONG, return_code, d1, LaunchPacket *, packet)
 {
 	struct LibData *data;
-	char *name UNUSED = packet->name;  // Only used for debug output
+	BOOL last;
 
 	// Get library data pointer
 	data = packet->data;
@@ -299,30 +326,78 @@ ENTRANCE_2(static void ASM, launch_exit_code, d0, LONG, return_code, d1, LaunchP
 	if (packet->exit_reply)
 		IPC_Reply(packet->exit_reply);
 
-	// Free launch packet
-	free_launch_packet(data, packet);
-
 	// Lock launch list
 	GetSemaphore(&data->launch_lock, SEMF_EXCLUSIVE, 0);
 
-	// Decrement launch count, check for zero count
-	if (--data->launch_count == 0)
-	{
-		// Decrement library open count
-		--DOpusBase->libBase.lib_OpenCnt;
-#warning D(bug) printf there cause crash on os3 build (and on real, and on emulation on os3/mos). TODO: invistigate and make a proper one
-#ifndef __amigaos3__
-		D(bug("lib_OpenCnt decreased to %d by '%s'\n", DOpusBase->libBase.lib_OpenCnt, name));
-#endif
+	// Decrement launch count, free launch packet
+	last = launch_count_down(data, packet->name);
+	free_launch_packet(data, packet);
 
-		// Signal to check for pending quit
+	// Signal to check for pending quit
+	if (last)
 		Signal((struct Task *)data->launch_proc->proc, IPCSIG_QUIT);
-	}
 
 	// Unlock launch list
 	FreeSemaphore(&data->launch_lock);
 }
 ENTRANCE_END
+
+// Launch a DOS command. TRUE if the message and its packet belong to the program now: one
+// that is waited for can end before SystemTags() returns, and then launch_exit_code() has
+// replied to the message and freed the packet. So everything it needs is set up before
+static BOOL launch_dos(struct LibData *data, LaunchPacket *packet, IPCMessage *msg)
+{
+	BPTR in = packet->in, out = packet->out;
+	BOOL wait = (packet->wait != 0);
+
+	// The program closes the input and output
+	packet->in = 0;
+	packet->out = 0;
+	msg->command = 1;
+
+	if (wait)
+	{
+		packet->exit_reply = msg;
+		GetSemaphore(&data->launch_lock, SEMF_EXCLUSIVE, 0);
+		launch_count_up(data, packet->name);
+		FreeSemaphore(&data->launch_lock);
+	}
+
+	// Launch program
+	if (SystemTags(packet->name,
+				   SYS_Input,
+				   in,
+				   SYS_Output,
+				   out,
+				   SYS_Asynch,
+				   TRUE,
+				   SYS_UserShell,
+				   TRUE,
+				   NP_Cli,
+				   TRUE,
+				   NP_StackSize,
+				   packet->stack,
+				   NP_WindowPtr,
+				   0,
+				   (wait) ? NP_ExitCode : TAG_IGNORE,
+				   &launch_exit_code,
+				   NP_ExitData,
+				   packet,
+				   TAG_DONE) != -1)
+		return wait;
+
+	// Failed; nobody has the packet
+	if (wait)
+	{
+		GetSemaphore(&data->launch_lock, SEMF_EXCLUSIVE, 0);
+		launch_count_down(data, packet->name);
+		FreeSemaphore(&data->launch_lock);
+	}
+	packet->in = in;
+	packet->out = out;
+	msg->command = 0;
+	return FALSE;
+}
 
 void check_app_list(struct LibData *data, BOOL purge)
 {
@@ -559,8 +634,6 @@ void SAVEDS launcher_proc(void)
 				// Does this match?
 				if (startup == &proc->startup)
 				{
-					char *procname UNUSED = proc->name;  // Only used for debug output
-
 					// Remove from the list
 					Remove((struct Node *)proc);
 
@@ -599,21 +672,9 @@ void SAVEDS launcher_proc(void)
 						IPC_Command(proc->notify_ipc, IPC_GOT_GOODBYE, 0, proc->proc, 0, 0);
 					}
 
-					// Do process cleanup
+					// Decrement count, do process cleanup and break out
+					launch_count_down(data, proc->name);
 					launch_cleanup(data, proc);
-
-					// Decrement count and break out
-					--data->launch_count;
-
-					// Zero count? Decrement library open count
-					if (data->launch_count == 0)
-					{
-						--DOpusBase->libBase.lib_OpenCnt;
-#warning D(bug) printf there cause crash on os3 build (and on real, and on emulation on os3/mos). TODO: invistigate and make a proper one
-#ifndef __amigaos3__
-						D(bug("lib_OpenCnt decreased to %d by '%s'\n", DOpusBase->libBase.lib_OpenCnt, procname));
-#endif
-					}
 					break;
 				}
 			}
@@ -686,68 +747,8 @@ void SAVEDS launcher_proc(void)
 				// DOS launch?
 				if (packet->type == LAUNCH_DOS)
 				{
-					// Launch program
-					if (SystemTags(packet->name,
-								   SYS_Input,
-								   packet->in,
-								   SYS_Output,
-								   packet->out,
-								   SYS_Asynch,
-								   TRUE,
-								   SYS_UserShell,
-								   TRUE,
-								   NP_Cli,
-								   TRUE,
-								   NP_StackSize,
-								   packet->stack,
-								   NP_WindowPtr,
-								   0,
-								   (packet->wait) ? NP_ExitCode : TAG_IGNORE,
-								   &launch_exit_code,
-								   NP_ExitData,
-								   packet,
-								   TAG_DONE) != -1)
-					{
-						// Clear input/output pointers
-						packet->in = 0;
-						packet->out = 0;
-
-						// Set success
-						msg->command = 1;
-
-						// Wait for reply?
-						if (packet->wait)
-						{
-							// Lock launch list
-							GetSemaphore(&data->launch_lock, SEMF_EXCLUSIVE, 0);
-
-							// Increment count
-							++data->launch_count;
-
-							// First program? Increment open count so we can't be flushed
-							if (data->launch_count == 1)
-							{
-								++DOpusBase->libBase.lib_OpenCnt;
-#warning D(bug) printf there cause crash on os3 build (and on real, and on emulation on os3/mos). TODO: invistigate and make a proper one
-#ifndef __amigaos3__
-								D(bug("lib_OpenCnt bumped to %d by '%s'\n",
-									  DOpusBase->libBase.lib_OpenCnt,
-									  packet->name));
-#endif
-							}
-
-							// Unlock launch list
-							FreeSemaphore(&data->launch_lock);
-
-							// Save reply message
-							packet->exit_reply = msg;
-							msg = 0;
-						}
-					}
-
-					// Failed
-					else
-						msg->command = 0;
+					if (launch_dos(data, packet, msg))
+						msg = 0;
 				}
 
 				// Workbench launch
@@ -763,17 +764,7 @@ void SAVEDS launcher_proc(void)
 						msg->command = 1;
 
 						// Increment count
-						++data->launch_count;
-
-						// First program? Increment open count so we can't be flushed
-						if (data->launch_count == 1)
-						{
-							++DOpusBase->libBase.lib_OpenCnt;
-#warning D(bug) printf there cause crash on os3 build (and on real, and on emulation on os3/mos). TODO: invistigate and make a proper one
-#ifndef __amigaos3__
-							D(bug("lib_OpenCnt bumped to %d by '%s'\n", DOpusBase->libBase.lib_OpenCnt, packet->name));
-#endif
-						}
+						launch_count_up(data, packet->name);
 
 						// Wait for reply?
 						if (packet->wait && !packet->notify_ipc)

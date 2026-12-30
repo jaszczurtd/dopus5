@@ -636,35 +636,6 @@ iconopen_packet *get_icon_packet(BackdropInfo *info, BackdropObject *object, cha
 	return packet;
 }
 
-// Check for refresh message
-struct IntuiMessage *check_refresh_msg(struct Window *window, ULONG mask)
-{
-	struct IntuiMessage *msg;
-
-	// Valid window?
-	if (!window)
-		return 0;
-
-	// Go through messages
-	for (msg = (struct IntuiMessage *)window->UserPort->mp_MsgList.lh_Head; msg->ExecMessage.mn_Node.ln_Succ;
-		 msg = (struct IntuiMessage *)msg->ExecMessage.mn_Node.ln_Succ)
-	{
-		// Refresh?
-		if (msg->Class & mask)
-		{
-			// Remove it
-			Forbid();
-			Remove((struct Node *)msg);
-			Permit();
-
-			// Return the message
-			return msg;
-		}
-	}
-
-	return 0;
-}
-
 // Find window from coordinates
 struct Window *WhichWindow(struct Screen *screen, short x, short y, unsigned short flags)
 {

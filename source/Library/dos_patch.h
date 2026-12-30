@@ -39,6 +39,7 @@ struct FileHandleWrapper
 
 #define FHWF_WRITTEN (1 << 0)  // File has been written to
 
+struct FileHandleWrapper *lookup_filehandle(BPTR file, struct LibData *data);
 struct FileHandleWrapper *find_filehandle(BPTR file, struct LibData *data);
 
 #ifndef __amigaos3__

@@ -1199,8 +1199,6 @@ IPC_EntryCode(misc_proc)
 #endif
 				CloseLibrary(ModuleBase);
 			}
-			else
-				CloseLibrary(ModuleBase);  // In case library opens & interface doesn't
 		}
 		break;
 

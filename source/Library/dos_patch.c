@@ -151,6 +151,7 @@ PATCHED_1(long, LIBFUNC L_PatchedDeleteFile, d1, char *, name)
 		// Failed?
 		if (!res)
 		{
+			FreeVec(buf);
 			atomic_dec(&usecount[WB_PATCH_DELETEFILE]);
 			return 0;
 		}
@@ -841,9 +842,11 @@ PATCHED_1(BOOL, LIBFUNC L_PatchedClose, d1, BPTR, file)
 		// Get data pointer
 		data = (struct LibData *)libbase->ml_UserData;
 
-		// If this is the 'last' file, clear pointer
+		// If this is the 'last' file, clear pointer (under the lock that Write() sets it with)
+		ObtainSemaphore(&data->file_list.lock);
 		if (data->last_file == file)
 			data->last_file = 0;
+		ReleaseSemaphore(&data->file_list.lock);
 
 		// Is file not interactive (ie a filesystem)?
 		if (!IsInteractive(file))
@@ -972,18 +975,15 @@ PATCHED_3(LONG, LIBFUNC L_PatchedWrite, d1, BPTR, file, d2, void *, wdata, d3, L
 		// Different to the last file we saw?
 		if (data->last_file != file)
 		{
-			// See if we have a wrapper
-			if ((handle = find_filehandle(file, data)))
-			{
-				// Set 'written' flag
-				handle->fhw_Flags |= FHWF_WRITTEN;
+			ObtainSemaphore(&data->file_list.lock);
 
-				// Unlock the list
-				ReleaseSemaphore(&data->file_list.lock);
-			}
+			// See if we have a wrapper, and set 'written' flag
+			if ((handle = lookup_filehandle(file, data)))
+				handle->fhw_Flags |= FHWF_WRITTEN;
 
 			// Remember this file
 			data->last_file = file;
+			ReleaseSemaphore(&data->file_list.lock);
 		}
 
 		// Write data
@@ -1088,13 +1088,10 @@ struct FileInfoBlock *dospatch_fib(BPTR lock, struct MyLibrary *libbase, BOOL re
 	return fib;
 }
 
-// Find FileHandle in tracking list
-struct FileHandleWrapper *find_filehandle(BPTR file, struct LibData *data)
+// Find FileHandle in tracking list; the caller has locked it
+struct FileHandleWrapper *lookup_filehandle(BPTR file, struct LibData *data)
 {
 	struct FileHandleWrapper *handle;
-
-	// Lock list
-	ObtainSemaphore(&data->file_list.lock);
 
 	// Go through list
 	for (handle = (struct FileHandleWrapper *)data->file_list.list.lh_Head; handle->fhw_Node.mln_Succ;
@@ -1110,13 +1107,19 @@ struct FileHandleWrapper *find_filehandle(BPTR file, struct LibData *data)
 				Remove((struct Node *)handle);
 				AddHead(&data->file_list.list, (struct Node *)handle);
 			}
-
-			// Return the handle (leave the list locked)
 			return handle;
 		}
 	}
-
-	// Not found
-	ReleaseSemaphore(&data->file_list.lock);
 	return 0;
+}
+
+// Lock tracking list and find FileHandle in it. The list stays locked if it is there
+struct FileHandleWrapper *find_filehandle(BPTR file, struct LibData *data)
+{
+	struct FileHandleWrapper *handle;
+
+	ObtainSemaphore(&data->file_list.lock);
+	if (!(handle = lookup_filehandle(file, data)))
+		ReleaseSemaphore(&data->file_list.lock);
+	return handle;
 }

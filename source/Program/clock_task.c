@@ -141,6 +141,15 @@ static void clock_append_screen_title_clock(struct RastPort *rp, short clock_x, 
 		stccpy(GUI->screen_title + title_len, titlebuf, TITLE_SIZE - title_len);
 	}
 }
+#elif defined(CLOCK_USE_SCREENTITLE)
+// Show the screen title in the active window; no window need be active
+static void clock_set_active_title(void)
+{
+	struct Window *window = IntuitionBase->ActiveWindow;
+
+	if (window)
+		SetWindowTitles(window, (char *)-1, (char *)GUI->screen_title);
+}
 #endif
 
 struct ClockFormatBuffer
@@ -1154,7 +1163,7 @@ IPC_EntryCode(clock_proc)
 										last_title_window = active_window;
 									}
 #else
-									SetWindowTitles(IntuitionBase->ActiveWindow, (char *)-1, (char *)GUI->screen_title);
+									clock_set_active_title();
 #endif
 #endif
 

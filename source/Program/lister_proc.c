@@ -2184,7 +2184,7 @@ IPC_EntryCode(lister_code)
 
 				// Check for refresh
 				case LISTER_CHECK_REFRESH:
-					if ((imsg = check_refresh_msg(lister->window, IDCMP_REFRESHWINDOW)))
+					if ((imsg = CheckRefreshMsg(lister->window, IDCMP_REFRESHWINDOW)))
 					{
 						lister_process_msg(lister, imsg);
 						ReplyMsg((struct Message *)imsg);

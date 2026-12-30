@@ -1060,7 +1060,7 @@ void LIBFUNC L_UnlockAppList(REG(a6, struct MyLibrary *libbase))
 	wb_data = &((struct LibData *)libbase->ml_UserData)->wb_data;
 
 	// Check it's locked; count down while we still hold the list
-	if (wb_data->lock_count > 0)
+	if (DOPUS_ATOMIC_LOAD(wb_data->lock_count) > 0)
 	{
 		// Decrement lock count
 		DOPUS_ATOMIC_ADD(wb_data->lock_count, -1);

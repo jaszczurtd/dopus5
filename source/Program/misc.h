@@ -134,8 +134,6 @@ typedef struct
 
 iconopen_packet *get_icon_packet(struct _BackdropInfo *, struct _BackdropObject *, char *, UWORD);
 
-struct IntuiMessage *check_refresh_msg(struct Window *window, ULONG mask);
-
 #ifndef __amigaos3__
 	#pragma pack(2)
 #endif

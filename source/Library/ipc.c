@@ -499,8 +499,13 @@ IPTR LIBFUNC L_IPC_Command(REG(a0, IPCData *ipc),
 	// Want reply, no port supplied?
 	if (reply == REPLY_NO_PORT_IPC)
 	{
-		// Create message port
-		port = CreateMsgPort();
+		// Create message port. Without one the command is not sent: its sender would take
+		// the result of an unanswered command for an answer
+		if (!(port = CreateMsgPort()))
+		{
+			L_FreeMemH(msg);
+			return 0;
+		}
 
 		// Use as reply port
 		msg->msg.mn_ReplyPort = port;
@@ -618,8 +623,7 @@ IPTR LIBFUNC L_IPC_Command(REG(a0, IPCData *ipc),
 		L_FreeMemH(msg);
 
 		// Free port if we created one
-		if (port)
-			DeleteMsgPort(port);
+		DeleteMsgPort(port);
 	}
 
 	return result;
