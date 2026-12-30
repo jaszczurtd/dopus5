@@ -323,9 +323,12 @@ struct Gadget *LIBFUNC L_AddScrollBars(REG(a0, struct Window *window),
 			return 0;
 		DoMethod((Object *)gadget, OM_ADDTAIL, list);
 
+		// Without arrows the bar is the last object of the window
+		if (!arrows)
+			return gadget;
+
 		// Left arrow
-		if (arrows &&
-			!(gadget = (struct Gadget *)NewObject(0,
+		if (!(gadget = (struct Gadget *)NewObject(0,
 												  "buttongclass",
 												  GA_ID,
 												  GAD_HORIZ_ARROW_LEFT,
@@ -351,35 +354,34 @@ struct Gadget *LIBFUNC L_AddScrollBars(REG(a0, struct Window *window),
 												  ICTARGET_IDCMP,
 												  TAG_END)))
 			return 0;
-		if (arrows)
-			DoMethod((Object *)gadget, OM_ADDTAIL, list);
+		DoMethod((Object *)gadget, OM_ADDTAIL, list);
 
 		// Right arrow
-		if (arrows && !(gadget = (struct Gadget *)NewObject(0,
-															"buttongclass",
-															GA_ID,
-															GAD_HORIZ_ARROW_RIGHT,
-															GA_Image,
-															image[2],
-															GA_Previous,
-															gadget,
-															GA_RelRight,
-															-(window->BorderRight + image[0]->Width - 1),
-															GA_RelBottom,
-															-(window->BorderBottom - 1),
-															GA_Width,
-															image[2]->Width,
-															GA_Height,
-															window->BorderBottom,
-															GA_Immediate,
-															TRUE,
-															GA_RelVerify,
-															TRUE,
-															GA_BottomBorder,
-															TRUE,
-															(flags & SCROLL_NOIDCMP) ? TAG_IGNORE : ICA_TARGET,
-															ICTARGET_IDCMP,
-															TAG_END)))
+		if (!(gadget = (struct Gadget *)NewObject(0,
+												  "buttongclass",
+												  GA_ID,
+												  GAD_HORIZ_ARROW_RIGHT,
+												  GA_Image,
+												  image[2],
+												  GA_Previous,
+												  gadget,
+												  GA_RelRight,
+												  -(window->BorderRight + image[0]->Width - 1),
+												  GA_RelBottom,
+												  -(window->BorderBottom - 1),
+												  GA_Width,
+												  image[2]->Width,
+												  GA_Height,
+												  window->BorderBottom,
+												  GA_Immediate,
+												  TRUE,
+												  GA_RelVerify,
+												  TRUE,
+												  GA_BottomBorder,
+												  TRUE,
+												  (flags & SCROLL_NOIDCMP) ? TAG_IGNORE : ICA_TARGET,
+												  ICTARGET_IDCMP,
+												  TAG_END)))
 			return 0;
 		DoMethod((Object *)gadget, OM_ADDTAIL, list);
 	}

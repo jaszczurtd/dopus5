@@ -2118,18 +2118,13 @@ BOOL lister_edit_key_string(Lister *lister, unsigned char key, UWORD qual)
 // field whole. FALSE for other keys and fields.
 static BOOL lister_edit_key_text(Lister *lister, struct IntuiMessage *msg)
 {
-	struct InputEvent event = {0};
 	char sequence[8];
-	LONG bytes;
+	short bytes;
 
 	if (lister->edit_type == DISPLAY_PROTECT || lister->edit_type == DISPLAY_NETPROT ||
 		(msg->Qualifier & (IEQUALIFIER_LCOMMAND | IEQUALIFIER_RCOMMAND)))
 		return FALSE;
-	event.ie_Class = IECLASS_RAWKEY;
-	event.ie_Code = msg->Code;
-	event.ie_Qualifier = msg->Qualifier;
-	bytes = RawKeyConvert(&event, sequence, sizeof(sequence), 0);
-	if (bytes < 2 || UTF8Sequence(sequence, bytes) != (ULONG)bytes)
+	if (!(bytes = key_utf8_sequence(msg, sequence, sizeof(sequence))))
 		return FALSE;
 	if (lister->edit_length + bytes > lister->edit_max_length)
 	{

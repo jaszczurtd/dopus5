@@ -52,7 +52,8 @@ For more information on Directory Opus for Windows please see:
 	#endif
 #endif
 
-static int lister_configured_wheel_scroll_lines(void)
+// Lines a notch of the mouse wheel scrolls
+int lister_configured_wheel_scroll_lines(void)
 {
 	int scroll_line = environment->env->env_wheel_scroll_lines;
 
@@ -391,6 +392,12 @@ static char lister_control_key(struct IntuiMessage *msg)
 	return tolower((unsigned char)plain);
 }
 #endif
+
+// In an icon view, typing selects an icon by name. TRUE if the key was used.
+static BOOL lister_type_select(Lister *lister, struct IntuiMessage *msg)
+{
+	return lister->flags & LISTERF_VIEW_ICONS && backdrop_type_select(lister->backdrop_info, msg, 1);
+}
 
 void lister_process_msg(Lister *lister, struct IntuiMessage *msg)
 {
@@ -939,7 +946,7 @@ void lister_process_msg(Lister *lister, struct IntuiMessage *msg)
 
 			// Default
 			default:
-				ok = 1;
+				ok = !lister_type_select(lister, msg);
 				break;
 			}
 

@@ -143,6 +143,11 @@ typedef struct _BackdropInfo
 	ULONG drag_mic;	 // Drag start micros
 
 	struct Region *temp_region;
+
+	char type_buffer[32];  // Start of a name typed so far
+	ULONG type_sec;		   // Time of the last key typed
+	ULONG type_mic;
+	BackdropObject *type_object;  // Icon selected by typing its name
 #ifdef DOPUS_AXRT
 	short lister_sort;	// Arrange By order for unpinned directory icons
 	UBYTE *lister_icon_names;  // Name filter while scanning, protected by objects.lock
@@ -332,6 +337,9 @@ void backdrop_check_pos(BackdropInfo *);
 void backdrop_info(BackdropInfo *, BOOL, BackdropObject *);
 void backdrop_snapshot(BackdropInfo *, BOOL, BOOL, BackdropObject *);
 void backdrop_select_all(BackdropInfo *, short);
+BOOL backdrop_type_select(BackdropInfo *, struct IntuiMessage *, BOOL);
+BOOL backdrop_typed_function(BackdropInfo *, struct IntuiMessage *);
+void backdrop_type_forget(BackdropInfo *);
 BOOL backdrop_cleanup(BackdropInfo *, short, UWORD);
 BOOL backdrop_resize_to_fit(BackdropInfo *);
 void backdrop_check_change(BackdropInfo *, BackdropObject *);

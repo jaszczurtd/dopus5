@@ -1180,8 +1180,8 @@ if want probes; then
     # automount points, by the mount table
     host_probe places-host
 
-    # the text of SimpleRequest(): numbers read as whole IPTRs on AROS, and a
-    # buffer that holds what the format and its arguments give
+    # the text of SimpleRequest(): a buffer that holds what the format and its
+    # arguments give
     host_probe simplerequest-host
 
     # the Trash of the desktop and the free share it keeps
@@ -1470,6 +1470,7 @@ if want gui; then
         gui_test "$log" gui-rename.sh
         gui_test "$log" gui-stress.sh
         gui_test "$log" gui-mimeicons.sh
+        gui_test "$log" gui-iconkeys.sh
         gui_test "$log" gui-copy-stress.sh "$copy_rounds"
         gui_test "$log" gui-devlist.sh
         gui_test "$log" gui-open.sh

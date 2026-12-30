@@ -23,6 +23,144 @@ For more information on Directory Opus for Windows please see:
 
 #include "dopus.h"
 
+// Pixels one line of mouse wheel movement scrolls an icon window
+#define ICON_WHEEL_LINE 16
+
+// Scroll one direction of an icon window by some notches of the mouse wheel
+static void backdrop_wheel_scroll(BackdropInfo *info, short which, long notches, UWORD qualifier)
+{
+	struct Gadget *scroller;
+	IPTR oldpos, pos;
+	long newpos, step;
+
+	scroller = (which == SLIDER_VERT) ? info->vert_scroller : info->horiz_scroller;
+	if (!notches || !scroller)
+		return;
+
+	// Current position and size of a page
+	if (which == SLIDER_VERT)
+	{
+		newpos = info->offset_y - info->area.MinY;
+		step = info->size.MaxY - info->size.MinY + 1;
+	}
+	else
+	{
+		newpos = info->offset_x - info->area.MinX;
+		step = info->size.MaxX - info->size.MinX + 1;
+	}
+
+	// Control goes to an end, shift moves a page, as in a list of names
+	if (qualifier & IEQUALIFIER_CONTROL)
+		newpos = (notches < 0) ? 0 : 0xfffffff;
+	else
+	{
+		if (!(qualifier & IEQUAL_ANYSHIFT))
+			step = lister_configured_wheel_scroll_lines() * ICON_WHEEL_LINE;
+
+		newpos += notches * step;
+		if (newpos < 0)
+			newpos = 0;
+	}
+
+	// Let the scroller limit the position
+	GetAttr(PGA_Top, (Object *)scroller, &oldpos);
+	SetGadgetAttrs(scroller, info->window, 0, PGA_Top, newpos, TAG_END);
+	GetAttr(PGA_Top, (Object *)scroller, &pos);
+
+	if (pos != oldpos)
+		backdrop_pos_slider(info, which);
+}
+
+#ifdef IDCMP_EXTENDEDMOUSE
+// Mouse wheel movement of an icon window; FALSE if it is not for the icons
+static BOOL backdrop_wheel_message(BackdropInfo *info, struct IntuiMessage *msg)
+{
+	struct IntuiWheelData *iwd = (struct IntuiWheelData *)msg->IAddress;
+
+	// Only icon windows have something to scroll
+	if (!DOPUS_NATIVE_WHEEL_SUPPORTED() || msg->Code != IMSGCODE_INTUIWHEELDATA || !info->vert_scroller)
+		return 0;
+
+	// As with keys, nothing moves under a drag or in a title-barred lister
+	if (!(info->flags & (BDIF_RUBBERBAND | BDIF_DRAGGING)) &&
+		!(info->lister && info->lister->more_flags & LISTERF_TITLEBARRED))
+	{
+		backdrop_wheel_scroll(info, SLIDER_VERT, iwd->WheelY, msg->Qualifier);
+		backdrop_wheel_scroll(info, SLIDER_HORZ, iwd->WheelX, msg->Qualifier);
+	}
+	return 1;
+}
+#endif
+
+// A notch of the mouse wheel that comes as a key; FALSE if it is not for the icons
+static BOOL backdrop_wheel_key(BackdropInfo *info, struct IntuiMessage *msg)
+{
+	short horiz = (msg->Code == RAWKEY_WHEEL_LEFT || msg->Code == RAWKEY_WHEEL_RIGHT);
+	short back = (msg->Code == RAWKEY_WHEEL_UP || msg->Code == RAWKEY_WHEEL_LEFT);
+
+	// A function assigned to the wheel keeps it: the lister or the desktop runs it
+	if (!info->vert_scroller || backdrop_typed_function(info, msg))
+		return 0;
+
+	backdrop_wheel_scroll(info, horiz ? SLIDER_HORZ : SLIDER_VERT, back ? -1 : 1, msg->Qualifier);
+	return 1;
+}
+
+// A key while a name may be being typed. TRUE if the name took it: it gets
+// space, punctuation and backspace too.
+static BOOL backdrop_typing_key(BackdropInfo *info, struct IntuiMessage *msg)
+{
+	if (backdrop_type_select(info, msg, 0))
+		return 1;
+
+	// Return, tab, escape and the cursor keys end it
+	if ((msg->Code >= 0x42 && msg->Code <= 0x45) || (msg->Code >= CURSORUP && msg->Code <= CURSORLEFT))
+		info->type_buffer[0] = 0;
+
+	// Escape also forgets the icon that Return would open
+	if (msg->Code == 0x45)
+		info->type_object = 0;
+	return 0;
+}
+
+// Return opens the icon under the cursor of the keyboard selection, or the
+// one selected by typing its name. FALSE if there is none.
+static BOOL backdrop_return_key(BackdropInfo *info, struct IntuiMessage *msg)
+{
+	BackdropObject *object;
+	BOOL cursor = (info->flags & BDIF_KEY_SELECTION) != 0, opened = 0;
+
+	// Return may have a function of its own
+	if (!cursor && (!info->type_object || backdrop_typed_function(info, msg)))
+		return 0;
+
+	lock_listlock(&info->objects, 0);
+
+	// The icon may be gone or deselected since
+	object = find_backdrop_object(info, cursor ? info->current_sel_object : info->type_object);
+	if (object && (cursor || object->state))
+	{
+		info->last_sel_object = object;
+		backdrop_object_open(info, object, msg->Qualifier, 1, 0, 0);
+		info->last_sel_object = 0;
+		opened = 1;
+	}
+
+	// The keyboard selection ends with it
+	if (cursor && opened)
+	{
+		info->current_sel_object = 0;
+		info->flags &= ~BDIF_KEY_SELECTION;
+		object->flags &= ~BDOF_SELECTED;
+		backdrop_render_object(info, object, BRENDERF_CLIP);
+	}
+	if (!cursor)
+		info->type_object = 0;
+
+	unlock_listlock(&info->objects);
+	return cursor || opened;
+}
+
 // Handle backdrop icon idcmp stuff
 BOOL backdrop_idcmp(BackdropInfo *info, struct IntuiMessage *msg, unsigned short flags)
 {
@@ -266,6 +404,13 @@ BOOL backdrop_idcmp(BackdropInfo *info, struct IntuiMessage *msg, unsigned short
 		info->last_button = msg->Code & ~IECODE_UP_PREFIX;
 		break;
 
+#ifdef IDCMP_EXTENDEDMOUSE
+	// Mouse wheel
+	case IDCMP_EXTENDEDMOUSE:
+		handled = backdrop_wheel_message(info, msg);
+		break;
+#endif
+
 	// Key press
 	case IDCMP_RAWKEY:
 
@@ -282,23 +427,23 @@ BOOL backdrop_idcmp(BackdropInfo *info, struct IntuiMessage *msg, unsigned short
 		if (info->lister && info->lister->more_flags & LISTERF_TITLEBARRED)
 			break;
 
+		// A name being typed?
+		if (backdrop_typing_key(info, msg))
+			break;
+
 		// Not handled by default
 		handled = 0;
 
 		// Look at key
 		switch (msg->Code)
 		{
-#ifdef DOPUS_AXRT
-		// AxRuntime delivers mouse wheel notches as raw keys.
+		// Mouse wheel
 		case RAWKEY_WHEEL_UP:
 		case RAWKEY_WHEEL_DOWN:
-			if (info->lister)
-			{
-				backdrop_scroll(info, 0, (msg->Code == RAWKEY_WHEEL_UP) ? -1 : 1);
-				handled = 1;
-			}
+		case RAWKEY_WHEEL_LEFT:
+		case RAWKEY_WHEEL_RIGHT:
+			handled = backdrop_wheel_key(info, msg);
 			break;
-#endif
 
 		// Space toggles icon selection
 		case 0x40:
@@ -435,36 +580,7 @@ BOOL backdrop_idcmp(BackdropInfo *info, struct IntuiMessage *msg, unsigned short
 
 		// Return opens an icon
 		case 0x44:
-
-			// In selection mode?
-			if (!busy && info->flags & BDIF_KEY_SELECTION)
-			{
-				BackdropObject *object;
-
-				// Lock backdrop list
-				lock_listlock(&info->objects, 0);
-
-				// See if current selection is still valid
-				if ((object = find_backdrop_object(info, info->current_sel_object)))
-				{
-					// Open object
-					info->last_sel_object = object;
-					backdrop_object_open(info, object, msg->Qualifier, 1, 0, 0);
-
-					// Clear selection pointers
-					info->current_sel_object = 0;
-					info->last_sel_object = 0;
-					info->flags &= ~BDIF_KEY_SELECTION;
-
-					// Deselect object
-					object->flags &= ~BDOF_SELECTED;
-					backdrop_render_object(info, object, BRENDERF_CLIP);
-				}
-
-				// Unlock backdrop list
-				unlock_listlock(&info->objects);
-				handled = 1;
-			}
+			handled = !busy && backdrop_return_key(info, msg);
 			break;
 
 		// Page up/Page down

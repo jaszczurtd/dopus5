@@ -8,7 +8,8 @@
 # the new letters. Protect on the selected file opens the GTK window of
 # Linux permissions (Library/linux_dialog_mode.h): on the page Special,
 # Set user ID set and OK add it; on All users, Write set for all adds it for
-# owner, group and others, and the set-ID bit stays.
+# owner, group and others, and the set-ID bit stays. DateStamp sets the date
+# of the file from a line longer than its parser has room for.
 # shellcheck source=lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 A=$TEST_WORK/access
@@ -100,4 +101,10 @@ step "Protect: Write set for all users adds it for each, the set-ID bit stays" $
 
 has_dialog && focus_gtk_window "$(dialog_window)" && xd key Escape
 click "$BUTTON_NONE"; pause 0.5
+
+# DATE of DateStamp takes the rest of its line, however long that is
+remote_cmd "DateStamp NAME $(aros_path "$A/file/Plain") DATE 01-Jan-01 12:34:56 $(printf '%0300d' 0)"
+dated() { [[ $(date -r "$A/file/Plain" '+%F %T') == "2001-01-01 12:34:56" ]]; }
+wait_until "$(scaled 10)" dated && alive
+step "DateStamp takes a date followed by 300 more characters" $? "($(date -r "$A/file/Plain" '+%F %T'))"
 finish gui-access

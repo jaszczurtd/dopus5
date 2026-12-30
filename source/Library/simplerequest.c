@@ -476,22 +476,10 @@ void _simplereq_close(simplereq_data *data)
 // block that fits it; 0 without memory
 static char *simple_message(char *message, APTR params)
 {
-	char *format = message, *text;
-#ifdef __AROS__
-	// The arguments are one IPTR each (SimpleRequestTags()), but RawDoFmt()
-	// reads a number at the size its conversion names: on 64-bit AROS every
-	// argument after the first number would come from the wrong place
-	if (!(format = AllocVec(strlen(message) * 2 + 1, 0)))
-		return 0;
-	simple_format_iptr(message, format);
-#endif
+	char *text;
 
-	if ((text = AllocVec(simple_format_room(format, params), MEMF_CLEAR)))
-		LSprintf(text, format, params);
-
-#ifdef __AROS__
-	FreeVec(format);
-#endif
+	if ((text = AllocVec(simple_format_room(message, params), MEMF_CLEAR)))
+		LSprintf(text, message, params);
 	return text;
 }
 

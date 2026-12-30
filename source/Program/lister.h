@@ -1145,6 +1145,7 @@ short lister_scroll_gadgets(Lister *);
 BOOL lister_scroll_fills_border(Lister *);
 
 UWORD lister_listerpopup(Lister *, UWORD);
+int lister_configured_wheel_scroll_lines(void);
 #ifdef DOPUS_AXRT
 // Right button on a path field: its menu (Select All, Copy, Copy Path).
 // FALSE when the pointer is over no path field

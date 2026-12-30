@@ -38,6 +38,9 @@ BOOL backdrop_handle_button(BackdropInfo *info, struct IntuiMessage *msg, unsign
 		BackdropObject *object, *sel_object = 0;
 		short count = 0;
 
+		// A click ends the typing of a name
+		backdrop_type_forget(info);
+
 		// Stop dragging anything
 		backdrop_stop_drag(info);
 

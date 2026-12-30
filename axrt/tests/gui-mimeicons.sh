@@ -147,6 +147,16 @@ for mode in ICON ACTION; do
     fi
     # Keep the actual scroll position visible in the failure screenshot.
     step "$mode: the wheel shows the last icon and returns to the first" "$r" "($detail)"
+    r=1
+    detail="last icon not visible"
+    if ((opened)); then
+        xd keydown ctrl click 5
+        wait_until "$(scaled 10)" wheel_end_visible application-x-executable image-x-generic &&
+            detail="first icon not visible" && xd click 4 &&
+            wait_until "$(scaled 10)" wheel_end_visible image-x-generic application-x-executable && r=0
+        xd keyup ctrl
+    fi
+    step "$mode: with Ctrl one notch of the wheel goes to an end, as in a list of names" "$r" "($detail)"
     if ((opened)); then
         xd mousemove $((wx + 16)) $((wy + 16)) click 1; pause 2
     fi

@@ -227,6 +227,23 @@ IPC_StartupCode(backdrop_group_init, GroupData *, group, static)
 	return 1;
 }
 
+// A key in the window of a group that its icons did not take; TRUE closes the group
+static BOOL group_key(GroupData *group, struct IntuiMessage *msg)
+{
+	// Help?
+	if (msg->Code == 0x5f && !(msg->Qualifier & VALID_QUALIFIERS))
+		help_get_help(msg->MouseX + group->window->LeftEdge, msg->MouseY + group->window->TopEdge, msg->Qualifier);
+
+	// Close?
+	else if (msg->Code == 0x45 && msg->Qualifier & IEQUAL_ANYSHIFT)
+		return 1;
+
+	// Typing a name selects an icon
+	else
+		backdrop_type_select(group->info, msg, 1);
+	return 0;
+}
+
 // Group handler
 IPC_EntryCode(backdrop_group_handler, static)
 {
@@ -544,10 +561,16 @@ IPC_EntryCode(backdrop_group_handler, static)
 				while ((imsg = (struct IntuiMessage *)GetMsg(group->window->UserPort)))
 				{
 					struct IntuiMessage msg_copy;
+#ifdef IDCMP_EXTENDEDMOUSE
+					struct IntuiWheelData wheel_data;
+#endif
 					struct MenuItem *item;
 
 					// Copy message
 					msg_copy = *imsg;
+#ifdef IDCMP_EXTENDEDMOUSE
+					keep_wheel_data(&msg_copy, &wheel_data);
+#endif
 
 					// Menu verify?
 					if (imsg->Class == IDCMP_MENUVERIFY)
@@ -598,18 +621,7 @@ IPC_EntryCode(backdrop_group_handler, static)
 
 					// Key press
 					case IDCMP_RAWKEY:
-
-						// Help?
-						if (msg_copy.Code == 0x5f && !(msg_copy.Qualifier & VALID_QUALIFIERS))
-						{
-							help_get_help(msg_copy.MouseX + group->window->LeftEdge,
-										  msg_copy.MouseY + group->window->TopEdge,
-										  msg_copy.Qualifier);
-						}
-
-						// Close?
-						else if (msg_copy.Code == 0x45 && msg_copy.Qualifier & IEQUAL_ANYSHIFT)
-							quit_flag = 1;
+						quit_flag |= group_key(group, &msg_copy);
 						break;
 
 					// Button pressed
@@ -772,6 +784,9 @@ BOOL backdrop_show_group(GroupData *group)
 										 IDCMP_ACTIVEWINDOW | IDCMP_CLOSEWINDOW | IDCMP_GADGETDOWN | IDCMP_GADGETUP |
 											 IDCMP_INACTIVEWINDOW | IDCMP_MENUHELP | IDCMP_MENUPICK | IDCMP_MENUVERIFY |
 											 IDCMP_MOUSEBUTTONS | IDCMP_MOUSEMOVE | IDCMP_NEWSIZE | IDCMP_RAWKEY |
+#ifdef IDCMP_EXTENDEDMOUSE
+											 (DOPUS_NATIVE_WHEEL_SUPPORTED() ? IDCMP_EXTENDEDMOUSE : 0) |
+#endif
 											 IDCMP_REFRESHWINDOW,
 										 WA_Activate,
 										 TRUE,

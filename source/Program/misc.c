@@ -267,6 +267,35 @@ void get_screen_data(DOpusScreenData *data)
 		data->screen = 0;
 }
 
+#ifdef IDCMP_EXTENDEDMOUSE
+// The wheel data of a message is only valid until its reply: gives the copy
+// msg of a message a copy of the data in wheel
+void keep_wheel_data(struct IntuiMessage *msg, struct IntuiWheelData *wheel)
+{
+	if (msg->Class == IDCMP_EXTENDEDMOUSE && msg->Code == IMSGCODE_INTUIWHEELDATA)
+	{
+		*wheel = *(struct IntuiWheelData *)msg->IAddress;
+		msg->IAddress = wheel;
+	}
+}
+#endif
+
+#ifdef DOPUS_AXRT
+// The UTF-8 sequence in text (size bytes) of a key whose character is beyond
+// ASCII; returns its length, 0 for other keys
+short key_utf8_sequence(struct IntuiMessage *msg, char *text, short size)
+{
+	struct InputEvent event = {0};
+	LONG bytes;
+
+	event.ie_Class = IECLASS_RAWKEY;
+	event.ie_Code = msg->Code;
+	event.ie_Qualifier = msg->Qualifier;
+	bytes = RawKeyConvert(&event, text, size, 0);
+	return (bytes >= 2 && UTF8Sequence(text, bytes) == (ULONG)bytes) ? bytes : 0;
+}
+#endif
+
 // Locale print-f
 static IPTR ASM printf_hook(REG(a0, struct Hook *hook), REG(a2, APTR dummy), REG(a1, IPTR ch))
 {
@@ -282,6 +311,10 @@ static IPTR ASM printf_hook(REG(a0, struct Hook *hook), REG(a2, APTR dummy), REG
 void STDARGS SAVEDS v_loc_printf(char *buffer, char *string, APTR data)
 {
 	struct Hook hook;
+	char *format = string;
+#ifdef DOPUS_FORMAT_IPTR
+	char local[DOPUS_FORMAT_LOCAL];
+#endif
 
 // Fill out hook
 #if defined(__AROS__) || defined(__MORPHOS__)
@@ -291,7 +324,21 @@ void STDARGS SAVEDS v_loc_printf(char *buffer, char *string, APTR data)
 	hook.h_Entry = (ULONG(*)())printf_hook;
 #endif
 	hook.h_Data = (APTR)buffer;
-	FormatString(locale.li_Locale, string, data, &hook);
+
+#ifdef DOPUS_FORMAT_IPTR
+	if (!(format = dopus_format_iptr(local, string)))
+	{
+		*buffer = 0;
+		return;
+	}
+#endif
+
+	FormatString(locale.li_Locale, format, data, &hook);
+
+#ifdef DOPUS_FORMAT_IPTR
+	if (format != local)
+		FreeVec(format);
+#endif
 }
 
 // Get disk info

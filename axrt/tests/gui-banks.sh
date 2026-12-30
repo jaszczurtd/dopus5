@@ -244,6 +244,7 @@ for list in "User Menus|New Entry|130" "File Types|Edit File Type|114"; do
     wait_until "$(scaled 10)" no_list "$title"
 done
 
+listers=$(lister_ids)
 native_bank=$B/native-bank
 destination=$B/native-bank-destination
 mkdir -p "$destination"
@@ -519,25 +520,6 @@ if dopus_cmd "+Configure" && focused "List Format" &&
 fi
 step "Configure opens the GTK lister format editor and accepts Use" $r
 
-new_group_menu() (
-    local before parent child WINDOW X Y WIDTH HEIGHT
-    before=$(windows_now)
-    screen_menu 111
-    trap 'xd mouseup 3' EXIT
-    for parent in $(new_windows "$before"); do
-        eval "$(window_shell "$parent")"
-        ((HEIGHT > 200)) && break
-    done
-    [[ -n $parent ]] && ((HEIGHT > 200)) || return 1
-    before=$(windows_now)
-    xd mousemove $((X + WIDTH / 2)) $((Y + 10))
-    child_menu() { [[ -n $(new_windows "$before") ]]; }
-    wait_until "$(scaled 8)" child_menu || return 1
-    child=$(new_windows "$before" | head -n 1)
-    eval "$(window_shell "$child")"
-    xd mousemove $((X + WIDTH / 2)) $((Y + 10 + 2 * 18)); pause 0.4
-)
-
 r=1 stage="new group requester"
 # GUI and Memcheck share the Groups directory. Each drop must create a new shortcut.
 group_name="Native icon group $$"
@@ -566,4 +548,67 @@ if focused "$group_name"; then
 fi
 
 linux_frames "$frames_value"
+
+# A group without the frames of the desktop is a window of DOpus with icons.
+# Its shortcuts are files: GRP, the path and the position (none for the first
+# two, far below the window for the last), read when the group opens.
+group_name="Typed group $$"
+shortcuts=$RUN_DIR/DOpus5/Groups/$group_name
+group_window() { win=$(find_title "$group_name"); }
+no_group_window() { ! group_window; }
+group_opens() { wait_until "$(scaled 15)" group_window && eval "$(window_shell "$win")"; }
+close_group() {
+    xd mousemove $((X + 16)) $((Y + 10)) click 1
+    wait_until "$(scaled 10)" no_group_window
+}
+# wheel <button>: ten notches over the icons
+wheel() { xd mousemove $((X + WIDTH / 2)) $((Y + HEIGHT / 2)) click --repeat 10 --delay 60 "$1"; }
+icon_drawer "$B/Amber" image-x-generic
+icon_drawer "$B/Apple" application-x-executable
+icon_drawer "$B/Zebra" drive-harddisk
+
+r=1 stage="new group"
+# the lister that a button of the bank opened lies over the icon
+close_new_listers "$listers"
+wait_screen "$(scaled 20)" 1
+screen_part 0 0 700 50 > "$B/no-group.pnm"
+if new_group_menu && wait_until "$(scaled 15)" new_dialog && focus_gtk_window "$(dialog_window)"; then
+    xd type "$group_name"
+    xd key Return
+    stage="its window"
+    if group_opens && close_group; then
+        printf '\0PRG%s\n' "$(aros_path "$B/Amber")" > "$shortcuts/Amber"
+        printf '\0PRG%s\n' "$(aros_path "$B/Apple")" > "$shortcuts/Apple"
+        printf '\0PRG%s\n\x0a\0\xd0\x07\0\0\0\0' "$(aros_path "$B/Zebra")" > "$shortcuts/Zebra"
+        stage="its icon on the desktop"
+        screen_part 0 0 700 50 > "$B/group.pnm"
+        if read -r x y <<< "$(changed_centre "$B/group.pnm" "$B/no-group.pnm")" && [[ -n $y ]]; then
+            xd mousemove "$x" "$y" click --repeat 2 --delay 120 1
+            group_opens && xd windowfocus "$win" && r=0
+        fi
+    fi
+fi
+step "a group opens from its icon as a window of DOpus" $r "(stopped at: $stage)"
+if [[ $r == 0 ]]; then
+    name_keys a
+    selects_icon image-x-generic "a letter selects the first icon of a group with that initial"
+    name_keys a
+    selects_icon application-x-executable "the same letter again selects the next one in the group"
+    wheel 5
+    r=1; wait_until "$(scaled 8)" selected_icon_is "" && r=0
+    step "the wheel scrolls the icons of a group" $r
+    wheel 4
+    selects_icon application-x-executable "and back"
+    name_keys z
+    selects_icon drive-harddisk "an icon outside the window scrolls into it when selected by its name"
+    xd key Return
+    r=1; wait_until "$(scaled 10)" find_title '.*\.\.Zebra' > /dev/null && r=0
+    step "Return opens the icon selected in the group" $r
+    if [[ $r == 0 ]]; then
+        eval "$(window_shell "$(find_title '.*\.\.Zebra')")"
+        xd mousemove $((X + 16)) $((Y + 16)) click 1; pause 1
+        eval "$(window_shell "$win")"
+    fi
+    close_group
+fi
 finish gui-banks

@@ -63,6 +63,12 @@ char *get_our_pubscreen(void);
 char *strstri(const char *, const char *);
 struct Node *next_node(struct List *, struct Node *, int);
 struct IntuiMessage *get_imsg(struct Window *);
+#ifdef IDCMP_EXTENDEDMOUSE
+void keep_wheel_data(struct IntuiMessage *, struct IntuiWheelData *);
+#endif
+#ifdef DOPUS_AXRT
+short key_utf8_sequence(struct IntuiMessage *, char *, short);
+#endif
 void lock_listlock(struct ListLock *list, BOOL exclusive);
 void unlock_listlock(struct ListLock *list);
 int request_file(struct Window *parent,

@@ -270,6 +270,46 @@ screen_menu_on_selection() {
     [[ -n ${2:-} ]] || return 0
     xd mousemove "$2" "$3"; sleep 0.3; xd mouseup 3
 }
+# new_group_menu: the item New Group of the menu Icons, under the pointer when
+# the function returns: the button goes up at its end
+new_group_menu() (
+    local before parent child WINDOW X Y WIDTH HEIGHT
+    before=$(windows_now)
+    screen_menu 111
+    trap 'xd mouseup 3' EXIT
+    for parent in $(new_windows "$before"); do
+        eval "$(window_shell "$parent")"
+        ((HEIGHT > 200)) && break
+    done
+    [[ -n $parent ]] && ((HEIGHT > 200)) || return 1
+    before=$(windows_now)
+    xd mousemove $((X + WIDTH / 2)) $((Y + 10))
+    child_menu() { [[ -n $(new_windows "$before") ]]; }
+    wait_until "$(scaled 8)" child_menu || return 1
+    child=$(new_windows "$before" | head -n 1)
+    eval "$(window_shell "$child")"
+    xd mousemove $((X + WIDTH / 2)) $((Y + 10 + 2 * 18)); pause 0.4
+)
+
+# icon_drawer <directory> <theme icon>: a drawer with the picture of that icon,
+# of one colour in the theme of the tests
+icon_drawer() { mkdir "$1" && cp "${XDG_DATA_DIRS%%:*}"/icons/hicolor/48x48/*/"$2.png" "$1.info"; }
+# selected_icons: the theme icons shown selected in the window $win;
+# selects_icon <icon> <step>: waits until it is only that one
+selected_icons() {
+    local shot=$TEST_WORK/selected.xwd
+    xwd -silent -id "$win" > "$shot" &&
+        python3 "$(dirname "${BASH_SOURCE[0]}")/theme.py" count "$shot" |
+        awk '$1 ~ /@selected$/ && $2 >= 1000 { sub(/@selected$/, "", $1); printf "%s ", $1 }'
+}
+selected_icon_is() { [[ $(selected_icons) == "$1" ]]; }
+selects_icon() {
+    local r=1
+    wait_until "$(scaled 8)" selected_icon_is "$1 " && r=0
+    step "$2" $r "(selected: $(selected_icons))"
+}
+# name_keys <key...>: keys of one name, after a pause that ends the last one
+name_keys() { pause 2; xd key --delay 60 "$@"; }
 # Is the rendered colour halfway between foreground and background?
 half_ink() {
     local i d

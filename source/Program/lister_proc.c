@@ -694,10 +694,16 @@ IPC_EntryCode(lister_code)
 			while ((imsg = (struct IntuiMessage *)GetMsg(lister->window->UserPort)))
 			{
 				struct IntuiMessage msg_copy;
+#ifdef IDCMP_EXTENDEDMOUSE
+				struct IntuiWheelData wheel_data;
+#endif
 				BOOL drag_flag = 0;
 
 				// Copy message
 				msg_copy = *imsg;
+#ifdef IDCMP_EXTENDEDMOUSE
+				keep_wheel_data(&msg_copy, &wheel_data);
+#endif
 
 				// Menu verify?
 				if (imsg->Class == IDCMP_MENUVERIFY)

@@ -239,6 +239,12 @@
 #ifndef RAWKEY_WHEEL_DOWN
 	#define RAWKEY_WHEEL_DOWN 0x7b
 #endif
+#ifndef RAWKEY_WHEEL_LEFT
+	#define RAWKEY_WHEEL_LEFT 0x7c
+#endif
+#ifndef RAWKEY_WHEEL_RIGHT
+	#define RAWKEY_WHEEL_RIGHT 0x7d
+#endif
 
 #define DOPUS_NATIVE_WHEEL_MIN_VERSION 47
 #define DOPUS_NATIVE_WHEEL_SUPPORTED() \
@@ -332,22 +338,90 @@ int stccpy(char *p, const char *q, int n);
 			static ULONG StuffChar = 0x16c04e75;                   \
 			RawDoFmt(string, data, (void(*)) & StuffChar, buffer); \
 		})
-#elif defined(__AROS__)
-	/* RawDoFmt() reads a memory stream at the size each conversion names
-	   (UWORD by default, ULONG for %l), so one IPTR per argument shifts every
-	   argument after the first number on 64-bit AROS. NewRawDoFmt() takes the
-	   arguments as a va_list and fetches each one at its own size. */
-	#include <exec/rawfmt.h>
-	#define lsprintf(buf, fmt, ...) \
-		NewRawDoFmt((CONST_STRPTR)(IPTR)(fmt), RAWFMTFUNC_STRING, (APTR)(buf), ##__VA_ARGS__)
-	#define LSprintf(buffer, string, data) RawDoFmt(string, (RAWARG)data, NULL, buffer)
+#elif defined(__AROS__) && defined(__LP64__)
+	#define DOPUS_FORMAT_IPTR
+
+	/* The argument arrays built here and by our callers hold one IPTR per
+	 * argument, but the AROS formatters read only 32 bits for "%ld", "%lu", "%lx"
+	 * and "%lc". On 64-bit systems every argument after such a number would then be
+	 * taken from the wrong place. The AROS 'i' size reads a whole IPTR, so use
+	 * it for all numbers and characters.
+	 *
+	 * Returns 'local' if the new format fits in there, otherwise a buffer to
+	 * FreeVec() (requester texts can be longer than the stack), or 0. */
+	#define DOPUS_FORMAT_LOCAL 256
+
+static __attribute__((unused)) char *dopus_format_iptr(char *local, const char *fmt)
+{
+	const char *ptr;
+	char *start = local, *out;
+	unsigned long size = 1;
+
+	// Each conversion can grow by one character
+	for (ptr = fmt; *ptr; ptr++)
+		size += (*ptr == '%') ? 2 : 1;
+
+	if (size > DOPUS_FORMAT_LOCAL && !(start = AllocVec(size, 0)))
+		return 0;
+
+	out = start;
+	while (*fmt)
+	{
+		if ((*out++ = *fmt++) != '%')
+			continue;
+
+		// Flags, widths and argument positions
+		while (*fmt && strchr("-.$0123456789", *fmt))
+			*out++ = *fmt++;
+
+		// Size
+		while (*fmt == 'l' || *fmt == 'i')
+			++fmt;
+		if (*fmt && strchr("cdDuUxX", *fmt))
+			*out++ = 'i';
+
+		// Type; also steps over the second half of "%%"
+		if (*fmt)
+			*out++ = *fmt++;
+	}
+	*out = 0;
+
+	return start;
+}
+
+static __attribute__((unused)) void dopus_rawfmt_iptr(char *buf, const char *fmt, const void *args)
+{
+	char local[DOPUS_FORMAT_LOCAL], *iptr_fmt;
+
+	if (!(iptr_fmt = dopus_format_iptr(local, fmt)))
+	{
+		*buf = 0;
+		return;
+	}
+
+	RawDoFmt(iptr_fmt, (RAWARG)args, NULL, buf);
+
+	if (iptr_fmt != local)
+		FreeVec(iptr_fmt);
+}
+
+	#define lsprintf(buf, fmt, ...)                                                   \
+		({                                                                            \
+			IPTR vargs[] = {DOPUS_VARIADIC_IPTR(__VA_ARGS__)};                        \
+			dopus_rawfmt_iptr((char *)(IPTR)(buf), (const char *)(IPTR)(fmt), vargs); \
+		})
+	#define LSprintf(buffer, string, data) dopus_rawfmt_iptr((char *)(buffer), (const char *)(string), (data))
 #else
 	#define lsprintf(buf, fmt, ...)                               \
 		({                                                        \
 			IPTR vargs[] = {DOPUS_VARIADIC_IPTR(__VA_ARGS__)};    \
 			RawDoFmt((STRPTR)(IPTR)fmt, (APTR)&vargs, NULL, (APTR)buf); \
 		})
-	#define LSprintf(buffer, string, data) RawDoFmt(string, data, NULL, buffer)
+	#ifdef __AROS__
+		#define LSprintf(buffer, string, data) RawDoFmt(string, (RAWARG)data, NULL, buffer)
+	#else
+		#define LSprintf(buffer, string, data) RawDoFmt(string, data, NULL, buffer)
+	#endif
 #endif
 
 #endif /* DOPUS_COMMON_H */

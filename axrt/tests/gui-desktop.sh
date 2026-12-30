@@ -50,6 +50,17 @@ if [[ -n $req ]]; then
     xd windowfocus "$req"; pause 0.5; xd key Escape; pause 1
 fi
 
+# A click beside the icon takes its selection away; typing the start of the
+# name selects it again, and Return opens it as the double-click does
+rm -f "$TEST_WORK/xdg-open.log"
+r=1
+if [[ -n $ix ]]; then
+    xd mousemove $((ix + 100)) "$iy" click 1; pause 1
+    xd type --delay 60 "dopus-d"; pause 0.3; xd key Return
+    wait_until "$(scaled 15)" opened && r=0
+fi
+step "typing the start of a name on the desktop selects its icon, and Return opens it" $r
+
 # Delete (button 5 of the Vertical bank) on the selected icon: no source
 # lister, so the requester has the screen as its parent and opens at the
 # pointer, as a dialog of the desktop (before, such requesters stayed

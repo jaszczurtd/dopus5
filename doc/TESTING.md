@@ -74,7 +74,8 @@ failing GUI step leaves a screenshot in `logs/shots`.
   dopus5.library after a failed open or launcher setup (`libopen.c`),
   undelivered IPC commands and replies of zero (`ipc.c`), removal of one
   of two subscriptions while a sender waits (`notify.c`), copies of path
-  lists (`pathlist.c`), inaccessible and missing directories (`cleanup.c`)
+  lists (`pathlist.c`), 64-bit numbers in formatted text
+  (`numberformat.c`), inaccessible and missing directories (`cleanup.c`)
   and extraction after an interrupted archive read (`xadreader.c`).
   `run-tests.sh` builds every `.c` file there as a probe; shared code lives
   in `probe.h`. It runs `keyboard.c` itself: with the `pl` layout of X,
@@ -103,7 +104,7 @@ failing GUI step leaves a screenshot in `logs/shots`.
   (`select-host.c`), the places of GTK bookmarks, GVfs and Recent
   (`places-desktop-host.c`), the places on network shares and automount
   points that DOpus does not look into (`places-host.c`), the text of a
-  simple requester, with whole-IPTR numbers and room for its arguments
+  simple requester, with room for its arguments
   (`simplerequest-host.c`), the Trash, the
   free space it keeps, the age of the files it keeps, the trashes that hold
   items, the trashes of network shares, which only the thread looks into,
@@ -148,7 +149,7 @@ and add the test that precedes the one you check.
 | --- | --- |
 | `startup` | desktop visibility during the first drive icon lookup, the tiled background and drive icons (runs on its own) |
 | `lister-session` | open listers come back after a restart (runs on its own) |
-| `scrollbars` | scroll bars of a GTK theme in the lister borders (starts through `run-dopus`) |
+| `scrollbars` | scroll bars of a GTK theme in the lister borders and in an icon group (starts through `run-dopus`) |
 | `lister-look` | the look GTK drawn by DOpus with `DOPUS_GTK_LISTER=opus`, with a light and a dark theme: row height, clicks on the middle, the first and the last line of a row, the space before an entry (in both lists of a dual lister), the mark of the keyboard selection, the status text after a resize, the preview separator; the colours of rows, field titles, path field and scroll bar; a change of the theme and of Look of listers while DOpus runs, also in the view by icon and the dual lister (starts through `run-dopus`) |
 | `update` | the check for a new version against a fake GitHub: the request, one bubble per release closed after 30 s, a click opening the release page, the ETag and 304 after a restart, an hour between checks, the Environment option (starts DOpus itself) |
 | `priority` | DOpus, its threads and helpers in a scope of the user's systemd with the highest CPU weight, from a shared cgroup and from a scope of its own; a program of the user in a scope of its own (starts through `run-dopus`; skipped without the user's systemd) |
@@ -157,12 +158,13 @@ and add the test that precedes the one you check.
 | `dialog` | requesters as GTK dialogs over their lister |
 | `rename` | renaming with and without the `.info` file |
 | `stress` | scrolling 400 files, a lister moved over another |
-| `mimeicons` | previews and theme icons in icon listers |
+| `mimeicons` | previews and theme icons in icon listers, the mouse wheel there, also with Ctrl |
+| `iconkeys` | a lister in icon mode: selecting an icon by typing its name (the same letter again, spaces, Backspace, Polish letters) and opening it with Return |
 | `copy-stress` | a background copy of 968 files while shell commands change both directories |
 | `devlist` | the device list shows the places of a Linux file manager and the capacity of volumes |
 | `open` | double-click, Open With, Copy Path, the path field with Linux paths (`/`, `~`, `..`, history), Wine, pop-up menus above a panel |
 | `ramdisk` | `RAM Disk:` as a host directory shared with Linux programs |
-| `desktop` | the XDG desktop directory on the DOpus desktop; the view of a lister opened from a desktop folder: names, the choice of the Environment, and the view Save Layout stored for the directory |
+| `desktop` | the XDG desktop directory on the DOpus desktop; a file there opened by typing its name; the view of a lister opened from a desktop folder: names, the choice of the Environment, and the view Save Layout stored for the directory |
 | `themeicons` | icon theme images on the desktop for objects without an icon |
 | `media` | a medium mounted under `/mnt`: hidden from the Environment, its Information and GTK icon editor with the image of the desktop, its menu and Eject (needs user and mount namespaces) |
 | `label` | a new name for a medium under `/media/<user>/` through UDisks2, Volume to read for a disk under `/mnt` (needs user and mount namespaces) |
@@ -184,7 +186,7 @@ and add the test that precedes the one you check.
 | `sort` | directories kept A to Z while the files sort by date, also after a reread, a new entry and in the List Format editor; hidden entries above, below or mixed with the others, also in a reversed list and for a new file |
 | `colours` | colours of files: set and cleared on one and several files, after a reread, a restart, Rename, Move and Delete, in a second lister and from the pop-up menu |
 | `info` | Get sizes and the Information dialog, the space of a disk as a pie, Cancel, Save and reopen in the GTK editor for Amiga icons |
-| `access` | Linux permissions in the Access column: in-place edits with digits, `s`, `t`, Escape and Backspace, and the Protect window (Special, All users) |
+| `access` | Linux permissions in the Access column: in-place edits with digits, `s`, `t`, Escape and Backspace, and the Protect window (Special, All users); a date with a long rest of the line in DateStamp |
 | `shell` | shell lines made from AmigaDOS instructions, with names quoted for the shell (also names with `:`) |
 | `shell-batches` | selections split over several shell commands |
 | `filereq` | the GTK file chooser |
@@ -196,7 +198,7 @@ and add the test that precedes the one you check.
 | `gtk` | GTK listers, row selection by click (also on the first and the last line of a row), sweep and frame, sorting, history after repeated visits, Parent and cancelled clicks on the left edge, Copy Path after the helper changes or the lister closes, file clipboard menus, cut icon opacity, keys, menus, requesters, file colours, wrapped names and editing, visible picture and folder previews, individual EXE icons in the list, PNG icons in Windows executables, wrapped file types, Trash buttons, drag between lists, return to a DOpus window for icons and without the helper, then the looks Mixed and Amiga |
 | `places` | the Device List editor, directories with `:` in their names, GTK bookmarks and updating Recent on entry |
 | `environment` | the GTK Environment editor, saving and reloading the preview setting, Terminal page, colours and fonts switch, the three looks of listers, Set... of Default Format, the codes of Status Text, Test of a sound |
-| `banks` | the GTK editors of banks and file types |
+| `banks` | the GTK editors of banks and file types; an icon group as a GTK panel and as a window of DOpus, with typed names and the mouse wheel |
 | `ftp` | the FTP bank and its GTK windows |
 | `scripts` | the GTK Scripts editor |
 | `clipboard` | Cut, Copy, Paste (from clipboard), selection opacity, file URIs and images (`tests/clipboard-peer.c`) |

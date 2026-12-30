@@ -126,7 +126,7 @@ char *LIBFUNC L_ParseDateStrings(REG(a0, char *string),
 		*range = 0;
 
 	// Copy string and get length
-	strcpy(work_buffer, string);
+	stccpy(work_buffer, string, sizeof(work_buffer));
 	str_len = strlen(work_buffer);
 
 	// Strip leading spaces

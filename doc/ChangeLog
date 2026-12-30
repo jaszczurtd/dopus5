@@ -1,3 +1,44 @@
+[dopus5 next] Close icon groups with scroll bars without arrows
+Library change on Linux only; version bump deferred.
+
+- With a GTK theme whose scroll bars have no arrows, closing an icon group
+  in the Amiga look freed the horizontal bar twice and Linux Opus ended.
+
+[dopus5 next] Scroll icon windows with the mouse wheel
+Program change; version bump deferred.
+
+- The mouse wheel scrolls icon windows and program groups. As in a list
+  of names, Shift moves a page and Control goes to an end.
+
+[dopus5 next] Select icons by typing their name
+Program change; version bump deferred.
+
+- Typing the start of a name selects that icon on the desktop, in icon
+  views and in program groups, as on Workbench. The same first letter
+  again steps through the matches, Backspace takes a letter back and
+  Return opens the icon.
+
+[dopus5 next] Keep hidden drives hidden after a remount
+Library change; version bump deferred.
+
+- A drive ticked in the hidden drives list stays hidden when its handler
+  restarts under the same device name, for example when an SMB share is
+  remounted. Its icon used to come back on the desktop.
+  The media of a Linux desktop have no handlers and were not affected.
+
+[dopus5 next] Keep all 64 bits of numbers in formatted text
+Program, library and module change on 64-bit AROS only; version bump
+deferred.
+
+- The lister handles that functions and the lister events pass to ARexx
+  scripts are complete. Their upper 32 bits were missing.
+
+[dopus5 next] Long dates in DateStamp
+Library change; version bump deferred.
+
+- A date of 80 characters or more in the DATE argument of DateStamp no
+  longer writes past the end of a buffer. It is cut.
+
 [dopus5 next] Report missing system libraries at startup
 Program and library change; version bump deferred.
 

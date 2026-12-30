@@ -30,32 +30,6 @@ static inline int simple_format_number(char type)
 	return type && strchr("cdDuUxX", type) != 0;
 }
 
-// simple_format_iptr: the copy of format in out that reads every number as
-// a whole IPTR (size modifier i), for arguments of one IPTR each, as
-// SimpleRequestTags() passes them. out holds twice the length of format and
-// one byte more.
-static inline void simple_format_iptr(const char *format, char *out)
-{
-	while (*format)
-	{
-		if ((*out++ = *format++) != '%')
-			continue;
-
-		// Flags, width and limit as they are
-		while (*format && strchr("-0123456789.", *format))
-			*out++ = *format++;
-
-		// The size of a number as i
-		if (*format == 'l' || *format == 'i')
-			format++;
-		if (simple_format_number(*format))
-			*out++ = 'i';
-		if (*format)
-			*out++ = *format++;
-	}
-	*out = 0;
-}
-
 // simple_format_spec: past the flags, width and limit of the conversion at
 // *format (after its %), with the width in *width; returns the size
 // modifier ('l', 'i' or 0), which *format then follows
@@ -79,9 +53,9 @@ static inline char simple_format_spec(const char **format, unsigned long *width)
 }
 
 // simple_format_arg: the most characters the conversion type with that size
-// gives, taking its argument from *args as RawDoFmt() reads it: a pointer
-// for %s, %b and %p, for a number an IPTR with size i, 4 bytes with size l
-// and 2 without. Without arguments (args 0) nothing is taken.
+// gives, taking its argument from *args as LSprintf() reads it: a pointer
+// for %s, %b and %p; for a number an IPTR, on a 32-bit system 2 bytes
+// without a size. Without arguments (args 0) nothing is taken.
 static inline unsigned long simple_format_arg(char type, char size, const unsigned char **args)
 {
 	const char *text = 0;
@@ -99,7 +73,7 @@ static inline unsigned long simple_format_arg(char type, char size, const unsign
 		most = 2 * sizeof(void *);
 	else if (simple_format_number(type))
 	{
-		step = (size == 'i') ? sizeof(void *) : ((size == 'l') ? 4 : 2);
+		step = (size || sizeof(void *) > 4) ? sizeof(void *) : 2;
 		most = 21;
 	}
 	else

@@ -378,6 +378,18 @@ hides it.
   `ffmpegthumbnailer`) and text files their first characters; the desktop's
   **Never** preview setting turns this off. **View As > Name** returns to
   the list.
+- Type the start of a name to select an icon in a lister in icon mode, on
+  the desktop or in an icon group of the **Amiga** look. Type the same first
+  letter again to go to the next icon with it, Backspace to take a character
+  back, and Return to open the icon. After a pause of a second and a half,
+  the next letter starts a new name. A key with a function assigned to it
+  still runs that function, and `/`, `.`, `*` and the other command keys of
+  a lister work as before. Letters such as ą or ł continue a name even when
+  their AltGr shortcut has a function: at the start of a name AltGr+a of the
+  `pl` layout selects **All**.
+- The mouse wheel scrolls icons by the number of lines the Environment sets.
+  With Shift it moves by a page and with Ctrl to the first or last icon, as
+  in a list of names.
 - A lister follows changes that Linux programs make in its directory.
   While a program writes to a file, for example a video encoder, the
   lister updates the size and date of the files in view about once

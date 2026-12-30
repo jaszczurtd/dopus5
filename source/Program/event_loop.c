@@ -56,6 +56,34 @@ static void show_thumbnails(ULONG where, TimerHandle *desktop_timer)
 }
 #endif
 
+// A key in the desktop window that its icons did not take
+static void desktop_key(struct IntuiMessage *msg, TimerHandle *desktop_timer)
+{
+	Cfg_Function *function;
+
+	// Help?
+	if (msg->Code == 0x5f && !(msg->Qualifier & VALID_QUALIFIERS))
+		help_get_help(msg->MouseX + GUI->window->LeftEdge, msg->MouseY + GUI->window->TopEdge, msg->Qualifier);
+
+	// Can we match a function key?
+	else if ((function = match_function_key(msg->Code, msg->Qualifier, 0, 0, WINDOW_BACKDROP, 0)))
+		function_launch_quick(FUNCTION_RUN_FUNCTION, function, 0);
+
+	// Refresh desktop?
+	else if (msg->Code == 0x54)
+	{
+		// Update the desktop folder
+		misc_startup("dopus_desktop_update", MENU_UPDATE_DESKTOP, GUI->window, 0, TRUE);
+
+		// Stop desktop timer
+		StopTimer(desktop_timer);
+	}
+
+	// Typing a name selects a desktop icon
+	else
+		backdrop_type_select(GUI->backdrop, msg, 1);
+}
+
 // Main event loop
 void event_loop()
 {
@@ -877,37 +905,9 @@ void event_loop()
 						break;
 
 					// Key press
-					case IDCMP_RAWKEY: {
-						Cfg_Function *function;
-
-						// Help?
-						if (msg_copy.Code == 0x5f && !(msg_copy.Qualifier & VALID_QUALIFIERS))
-						{
-							help_get_help(msg_copy.MouseX + GUI->window->LeftEdge,
-										  msg_copy.MouseY + GUI->window->TopEdge,
-										  msg_copy.Qualifier);
-							break;
-						}
-
-						// Can we match a function key?
-						if ((function =
-								 match_function_key(msg_copy.Code, msg_copy.Qualifier, 0, 0, WINDOW_BACKDROP, 0)))
-						{
-							// Run function
-							function_launch_quick(FUNCTION_RUN_FUNCTION, function, 0);
-						}
-
-						// Refresh desktop?
-						else if (msg_copy.Code == 0x54)
-						{
-							// Update the desktop folder
-							misc_startup("dopus_desktop_update", MENU_UPDATE_DESKTOP, GUI->window, 0, TRUE);
-
-							// Stop desktop timer
-							StopTimer(desktop_timer);
-						}
-					}
-					break;
+					case IDCMP_RAWKEY:
+						desktop_key(&msg_copy, desktop_timer);
+						break;
 					}
 
 				// Reply to message if not already replied

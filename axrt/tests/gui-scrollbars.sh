@@ -8,8 +8,8 @@
 # pressed colour while held, scrolls when dragged, a click on the bar pages,
 # and the knob takes its backdrop colour in an inactive window. A dual
 # lister has the same bar between its panels (Program/lister_dual.c), drawn
-# by the window decorator as the bars in the borders. Standalone: it starts
-# DOpus itself.
+# by the window decorator as the bars in the borders. An icon group with such
+# bars closes. Standalone: it starts DOpus itself.
 # gui-scrollbars.sh <run directory>
 set -uo pipefail
 tests=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -155,6 +155,24 @@ step "in an inactive window the knob takes the backdrop colour of the theme" $r 
 screen_menu 70 80 116
 gone_all() { [[ -z $(lister_window left) && -z $(lister_window right) ]]; }
 wait_until "$(scaled 20)" gone_all
+
+# Without arrows the horizontal bar is the last object of the window; it was in
+# the list of objects twice (Library/boopsi.c) and closing the window freed it
+# twice. A lister adds its path field after it, an icon group nothing.
+group_name="Scroll bars"
+group_window() { win=$(xd search --onlyvisible --name "^$group_name\$" 2> /dev/null | head -n 1); [[ -n $win ]]; }
+no_group_window() { ! group_window; }
+r=1
+if new_group_menu && wait_until "$(scaled 15)" new_dialog && focus_gtk_window "$(dialog_window)"; then
+    xd type "$group_name"
+    xd key Return
+    if wait_until "$(scaled 15)" group_window && pause 1 && eval "$(window_shell "$win")"; then
+        xd mousemove $((X + 16)) $((Y + 10)) click 1
+        wait_until "$(scaled 10)" no_group_window && pause 2 && alive && r=0
+    fi
+fi
+step "closing an icon group whose scroll bars have no arrows" $r
+
 before=$(windows_now)
 screen_menu 70 80 196
 opened() { [[ -n $(new_windows "$before") ]]; }
@@ -202,4 +220,5 @@ if ((r == 0)); then
         "($brows rows from row $btop; window $X,$Y ${WIDTH}x$HEIGHT, desktop clicked at $px,$py)"
 fi
 stop
+rm -rf -- "$bundle/DOpus5/Groups/$group_name" "$bundle/DOpus5/Groups/$group_name.info"
 exit $((fails > 0))
