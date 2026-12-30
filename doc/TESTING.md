@@ -73,17 +73,20 @@ failing GUI step leaves a screenshot in `logs/shots`.
   comparisons and AmigaDOS patterns without case (`utf8compare.c`),
   dopus5.library after a failed open or launcher setup (`libopen.c`),
   undelivered IPC commands and replies of zero (`ipc.c`), programs that end
-  before the launcher has started them completely (`launch.c`), the patched
-  DOS functions (`dospatch.c`, which turns them on for itself, as DOpus
-  leaves them out on Linux), removal of one
-  of two subscriptions while a sender waits (`notify.c`), copies of path
+  before the launcher has started them completely and programs that the
+  launcher does not take (`launch.c`), the patched DOS functions
+  (`dospatch.c`, which turns them on for itself, as DOpus leaves them out on
+  Linux), buffered files with long lines and on a full disk, and disk access
+  to devices that are no disks (`fileio.c`), removal of one of two
+  subscriptions while a sender waits (`notify.c`), copies of path
   lists (`pathlist.c`), 64-bit numbers in formatted text
   (`numberformat.c`), inaccessible and missing directories (`cleanup.c`),
   extraction after an interrupted archive read (`xadreader.c`) and the
   text, memory, list and edit functions of dopus5.library with full
   buffers and sizes out of range (`limits.c`).
   `run-tests.sh` builds every `.c` file there as a probe; shared code lives
-  in `probe.h`. Two of them type with the `pl` layout of X. `keyboard.c`,
+  in `probe.h` and `probe-memory.h`, which counts the memory a call keeps.
+  Two of them type with the `pl` layout of X. `keyboard.c`,
   which `run-tests.sh` runs itself, must get `aąĄ` in a string gadget, and
   the title of its window must reach X in UTF-8. `requester.c` opens the
   Intuition requester that is used without the GTK dialogs, clicks each of
@@ -94,6 +97,7 @@ failing GUI step leaves a screenshot in `logs/shots`.
   The part also builds and runs the host tests, plain Linux programs that
   check the `*_host.c` code in fixtures: starting programs (`launch-host.c`), the
   desktop's applications (`apps-host.c`), sound playback (`play-host.c`),
+  links copied as links and two paths of one file (`copy-host.c`),
   the colours of files kept by path (`file-colours-host.c`), Linux paths in
   the path field of a lister (`path-text-host.c`), the check for a new
   version (`update-host.c`), start at login
@@ -187,6 +191,7 @@ and add the test that precedes the one you check.
 | `wrap` | long names broken into rows |
 | `longnames` | Linux names beyond 107 characters; UTF-8 names with the `pl` layout: AltGr+a in an in-place edit and in the path field, sorting without case, Copy Path to a clipboard without `STRING`. An X server that ignores the layout skips the AltGr steps |
 | `copy-tree` | Copy of directory trees with Linux names: case, AmigaDOS pattern characters, long and deep names, UTF-8 and Latin-1, links, 3000 files, names with `:` |
+| `copy-safe` | Copy and Move of a link onto the file it leads to, drawers whose names differ only in case, a file of `/sys`, the memory a large file takes, a copy and a script of a button bank that do not fit on the disk (needs user and mount namespaces) |
 | `hidden` | hidden files and their opacity, Ctrl+H and `Set HIDDEN` |
 | `select` | Select by size and kind, Today, Yesterday and Tomorrow in the date column, Back and Forward of a lister |
 | `checksum` | the Checksums window: the sums, Compare and Copy |

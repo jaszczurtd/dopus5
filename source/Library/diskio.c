@@ -55,13 +55,22 @@ DiskHandle *LIBFUNC L_OpenDisk(REG(a0, char *disk), REG(a1, struct MsgPort *port
 	// Add colon back on
 	strcat(handle->dh_name, ":");
 
-	// Get pointer to startup message and geometry
+	// Get pointer to startup message and geometry; devices like RAM: and CON: have none
 	handle->dh_startup = (struct FileSysStartupMsg *)BADDR(dl->dol_misc.dol_handler.dol_Startup);
-	handle->dh_geo = (struct DosEnvec *)BADDR(handle->dh_startup->fssm_Environ);
+	if (dl->dol_Task && handle->dh_startup && TypeOfMem(handle->dh_startup))
+		handle->dh_geo = (struct DosEnvec *)BADDR(handle->dh_startup->fssm_Environ);
+
+	// Not a disk?
+	if (!handle->dh_geo || !TypeOfMem(handle->dh_geo))
+	{
+		UnLockDosList(LDF_DEVICES | LDF_READ);
+		FreeVec(handle);
+		return 0;
+	}
 
 	// Shortcuts to root block and blocksize
-	blocks = handle->dh_geo->de_BlocksPerTrack * handle->dh_geo->de_Surfaces *
-			 (handle->dh_geo->de_HighCyl - handle->dh_geo->de_LowCyl + 1);
+	blocks = (unsigned long)((UQUAD)handle->dh_geo->de_BlocksPerTrack * (UQUAD)handle->dh_geo->de_Surfaces *
+							 (UQUAD)(handle->dh_geo->de_HighCyl - handle->dh_geo->de_LowCyl + 1));
 	handle->dh_root = (blocks - 1 + handle->dh_geo->de_Reserved) >> 1;
 	handle->dh_blocksize = handle->dh_geo->de_SizeBlock << 2;
 

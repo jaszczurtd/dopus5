@@ -32,10 +32,16 @@ short function_check_same_path(char *source_path, char *dest_path)
 {
 	BPTR lock1, lock2;
 	short ret;
+#ifdef DOPUS_AXRT
+	int same = linux_same_object(source_path, dest_path, TRUE);
 
+	if (same > 0)
+		return LOCK_SAME;
+#else
 	// Compare the strings first
 	if (stricmp(source_path, dest_path) == 0)
 		return LOCK_SAME;
+#endif
 
 	// Lock paths
 	if (!(lock1 = Lock(source_path, ACCESS_READ)) || !(lock2 = Lock(dest_path, ACCESS_READ)))
@@ -46,6 +52,10 @@ short function_check_same_path(char *source_path, char *dest_path)
 
 	// Compare locks
 	ret = SameLock(lock1, lock2);
+#ifdef DOPUS_AXRT
+	if (ret == LOCK_SAME && !same)
+		ret = LOCK_SAME_VOLUME;
+#endif
 
 	// Unlock locks
 	UnLock(lock1);
@@ -109,19 +119,80 @@ static BOOL keep_both_name(char *destination)
 	return found;
 }
 
+// Refuse to copy a file onto itself: the destination is deleted first, and it
+// would be the only copy. 1 when destination is another file, 0 to skip the
+// file and -1 to abort
+static int check_not_source(FunctionHandle *handle, FunctionEntry *entry, char *destination, short *confirm_flags)
+{
+	char name[35];
+	int ret;
+
+	// A drawer can be merged with itself; its files come here one by one
+	if (entry->type > 0 && !(entry->flags & (FUNCENTF_LINK | FUNCENTF_ICON)))
+		return 1;
+
+	if (!function_build_source(handle, entry, handle->work_buffer))
+		return 0;
+
+#ifdef DOPUS_AXRT
+	if (linux_same_object(handle->work_buffer, destination, FALSE) < 1)
+		return 1;
+#else
+	if (function_check_same_path(handle->work_buffer, destination) != LOCK_SAME)
+		return 1;
+#endif
+
+	// Nothing to ask about an icon: its file was asked about
+	if (entry->flags & FUNCENTF_ICON || *confirm_flags & (COPYF_SKIP_ALL | COPYF_SKIP_SAME))
+		return 0;
+
+	// Put up requester
+	get_trunc_filename(FilePart(destination), name);
+	lsprintf(handle->work_buffer, "%s\n\n%s", (IPTR)name, (IPTR)GetString(&locale, MSG_CANT_OVERCOPY_FILES));
+	ret = function_request(handle,
+						   handle->work_buffer,
+						   0,
+						   GetString(&locale, MSG_SKIP),
+						   GetString(&locale, MSG_SKIP_ALL),
+						   GetString(&locale, MSG_ABORT),
+						   0);
+
+	// Skip all?
+	if (ret == 2)
+		*confirm_flags |= COPYF_SKIP_SAME;
+
+	return (ret) ? 0 : -1;
+}
+
+// Delete a destination file: 1 when it is gone, 0 to skip the file and -1 to abort
+static int delete_destination(FunctionHandle *handle, char *destination)
+{
+	int ret;
+
+	while (!(DeleteFile(destination)))
+	{
+		// Display error requester
+		if ((ret = function_error(handle, handle->d_info->fib_FileName, MSG_DELETING, IoErr())) != 1)
+			return ret;
+	}
+
+	return 1;
+}
+
 // Check that a destination file is ok to write to
 int check_file_destination(FunctionHandle *handle, FunctionEntry *entry, char *destination, short *confirm_flags)
 {
 	BPTR lock, dest_lock = 0;
 	short confirm, source_type = entry->type;
 	char name[35];
+	int other;
+
+	// Not the source itself? If entry is an icon, it's ok then
+	if ((other = check_not_source(handle, entry, destination, confirm_flags)) < 1 || entry->flags & FUNCENTF_ICON)
+		return other;
 
 	// Get confirm flags
 	confirm = *confirm_flags;
-
-	// If entry is an icon, it's ok
-	if (entry->flags & FUNCENTF_ICON)
-		return 1;
 
 	// If destination doesn't exist it's ok
 #ifdef DOPUS_AXRT
@@ -322,18 +393,8 @@ int check_file_destination(FunctionHandle *handle, FunctionEntry *entry, char *d
 		SetProtection(destination, handle->d_info->fib_Protection & (~FIBF_DELETE));
 	}
 
-	// Delete destination file
-	while (!(DeleteFile(destination)))
-	{
-		short ret;
-
-		// Display error requester
-		if ((ret = function_error(handle, handle->d_info->fib_FileName, MSG_DELETING, IoErr())) != 1)
-			return ret;
-	}
-
-	// Okay to proceed
-	return 1;
+	// Delete destination file; okay to proceed then
+	return delete_destination(handle, destination);
 }
 
 // Handle an error

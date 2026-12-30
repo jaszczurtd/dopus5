@@ -37,6 +37,7 @@ For more information on Directory Opus for Windows please see:
 
 #define COPY_INITIAL_BUFFER 8192
 #define COPY_MIN_BUFFER 2048
+#define COPY_MAX_BUFFER (1024 * 1024)
 #define COPY_LOW_THRESH 500000
 #define COPY_HIGH_THRESH 1000000
 
@@ -111,6 +112,14 @@ typedef struct
 #endif
 
 void copy_icon_position(FunctionHandle *handle, char *name, struct DiskObject *icon);
+
+// Whether an entry is a device or volume, not something on one
+static BOOL copy_entry_is_device(FunctionEntry *entry)
+{
+	size_t len = strlen(entry->name);
+
+	return len && entry->name[len - 1] == ':';
+}
 
 // COPY, etc internal function
 // A hard link to the locked source, or (soft) a symbolic link; FALSE with
@@ -432,7 +441,7 @@ DOPUS_FUNC(function_copy)
 		BOOL file_ok = 1;
 
 		// Is source a device (in drag'n'drop operation)?
-		if (!(entry->flags & FUNCENTF_EXITED) && entry->name[strlen(entry->name) - 1] == ':' && dragdrop)
+		if (!(entry->flags & FUNCENTF_EXITED) && copy_entry_is_device(entry) && dragdrop)
 		{
 			BPTR lock;
 
@@ -754,7 +763,7 @@ DOPUS_FUNC(function_copy)
 		else
 		{
 			// Exited a device (in drag'n'drop operation)?
-			if (entry->name[strlen(entry->name) - 1] == ':' && dragdrop)
+			if (copy_entry_is_device(entry) && dragdrop)
 			{
 				// Get destination path
 				if ((path = function_path_current(&handle->dest_paths)))
@@ -1017,9 +1026,9 @@ DOPUS_FUNC(function_copy)
 									{
 										// Examine it
 #ifdef USE_64BIT
-										ExamineLock64(lock, (FileInfoBlock64 *)handle->d_info);
+										ExamineLock64(dest, (FileInfoBlock64 *)handle->d_info);
 #else
-										Examine(lock, handle->d_info);
+										Examine(dest, handle->d_info);
 #endif
 										UnLock(dest);
 
@@ -1247,7 +1256,7 @@ DOPUS_FUNC(function_copy)
 			// Loop while unsuccessful
 			while (!suc)
 			{
-				short err_code;
+				LONG err_code;
 
 				// Delete file (or icon)
 				if (icon)
@@ -1361,6 +1370,38 @@ DOPUS_FUNC(function_copy)
 	FreeVec(source_file);
 
 	return ret;
+}
+
+// Write a whole block, with the original function if top level, otherwise with
+// the patched one. After a short write the next one tells the reason
+static BOOL copy_write(BPTR file, char *buffer, LONG size, ULONG copy_flags)
+{
+	LONG written;
+
+	for (; size > 0; buffer += written, size -= written)
+	{
+		written = (copy_flags & COPY_TOP_LEVEL) ? OriginalWrite(file, buffer, size) : Write(file, buffer, size);
+		if (written < 1)
+			return FALSE;
+	}
+	return TRUE;
+}
+
+// Information on the copy of a file
+static BOOL copy_examine(char *file, struct FileInfoBlock *info)
+{
+	BPTR lock;
+	BOOL ok;
+
+	if (!(lock = Lock(file, ACCESS_READ)))
+		return FALSE;
+#ifdef USE_64BIT
+	ok = ExamineLock64(lock, (FileInfoBlock64 *)info) != 0;
+#else
+	ok = Examine(lock, info) != 0;
+#endif
+	UnLock(lock);
+	return ok;
 }
 
 // Copy a file, with optional encryption
@@ -1498,18 +1539,7 @@ int function_copy_file(struct FileInfoBlock *s_info,
 			// Success?
 			if (ret_code == COPY_OK)
 			{
-				// Lock destination file
-				if ((lock = Lock(dest_file, ACCESS_READ)))
-				{
-					// Examine file
-#ifdef USE_64BIT
-					if (ExamineLock64(lock, (FileInfoBlock64 *)d_info))
-#else
-					if (Examine(lock, d_info))
-#endif
-						got_dest_info = 1;
-					UnLock(lock);
-				}
+				got_dest_info = copy_examine(dest_file, d_info);
 			}
 
 			// Mark as done
@@ -1633,7 +1663,7 @@ int function_copy_file(struct FileInfoBlock *s_info,
 				// Loop while data remains to process
 				while (file_size > 0)
 				{
-					LONG read_size, write_size, old_buffersize, size;
+					LONG read_size, old_buffersize, size;
 					struct timeval start, end;
 					BOOL new_buf = 0;
 
@@ -1663,7 +1693,7 @@ int function_copy_file(struct FileInfoBlock *s_info,
 					}
 
 					// Or a larger one
-					else if (copytime < COPY_LOW_THRESH)
+					else if (copytime < COPY_LOW_THRESH && buffer_size < COPY_MAX_BUFFER)
 					{
 						// Double buffer size
 						buffer_size <<= 1;
@@ -1696,13 +1726,14 @@ int function_copy_file(struct FileInfoBlock *s_info,
 
 					// Read data
 					if ((size = Read(in_file, file_buffer, read_size)) < 1)
-						break;
-
-					// Did we get back less than we asked for?
-					if (size < read_size)
 					{
-						// Reduce file size by the difference
-						file_size -= read_size - size;
+#ifdef DOPUS_AXRT
+						// The end before the size of the file, usual in /sys:
+						// the copy is complete, as with cp
+						if (!size)
+							file_size = 0;
+#endif
+						break;
 					}
 
 					// Save read size
@@ -1752,16 +1783,8 @@ int function_copy_file(struct FileInfoBlock *s_info,
 						}
 					}
 
-					// If top level, write with original function
-					if (copy_flags & COPY_TOP_LEVEL)
-						write_size = OriginalWrite(out_file, file_buffer, read_size);
-
-					// Otherwise, use patched function
-					else
-						write_size = Write(out_file, file_buffer, read_size);
-
-					// Failed?
-					if (write_size < read_size)
+					// Write data
+					if (!copy_write(out_file, file_buffer, read_size, copy_flags))
 						break;
 
 					// Get current time
@@ -1772,15 +1795,15 @@ int function_copy_file(struct FileInfoBlock *s_info,
 					copytime = (end.tv_secs * 1000000) + end.tv_micro;
 
 					// Subtract from remaining size
-					file_size -= write_size;
+					file_size -= read_size;
 #ifdef DOPUS_AXRT
 					// The bytes of the whole operation
-					handle->bytes_done += write_size;
+					handle->bytes_done += read_size;
 #endif
 
 					// Add to total
-					//					total_size+=write_size;
-					total_size += (write_size >> 1);
+					//					total_size+=read_size;
+					total_size += (read_size >> 1);
 
 					// Update file progress
 #ifdef USE_64BIT
@@ -1806,26 +1829,18 @@ int function_copy_file(struct FileInfoBlock *s_info,
 		// Get destination file information
 		if (out_file)
 		{
-			// Close out file; if top level, use original function
-			if (copy_flags & COPY_TOP_LEVEL)
-				OriginalClose(out_file);
+			// Close out file; if top level, use original function, otherwise
+			// allow patched function to be used
+			LONG closed = (copy_flags & COPY_TOP_LEVEL) ? OriginalClose(out_file) : Close(out_file);
 
-			// Otherwise, allow patched function to be used
-			else
-				Close(out_file);
-
-			// Re-lock out-file
-			if ((lock = Lock(dest_file, ACCESS_READ)))
+			// The last data may fail to be written only now
+			if (!closed && ret_code == COPY_OK)
 			{
-				// Examine file
-#ifdef USE_64BIT
-				if (ExamineLock64(lock, (FileInfoBlock64 *)d_info))
-#else
-				if (Examine(lock, d_info))
-#endif
-					got_dest_info = 1;
-				UnLock(lock);
+				*err_code = IoErr();
+				ret_code = COPY_FAILED;
 			}
+
+			got_dest_info = copy_examine(dest_file, d_info);
 		}
 
 		// Free buffer memory

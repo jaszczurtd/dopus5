@@ -654,7 +654,8 @@ wakes her again and `quit` closes the console.
   names longer than 107 bytes and names with `:` (see
   [Volumes and places](#volumes-and-places)). A symbolic link copies as a
   link to the same target, as `cp -a` does, and Copy does not go into a
-  linked directory.
+  linked directory. A file is not copied onto itself, also when the link leads
+  to the file in the destination: DOpus asks to skip it.
 - `MakeLink SOFT` and `MakeLinkAs SOFT` make a symbolic link instead of a
   hard link.
 - **Checksums** in the User Menu (the command `Checksum`) shows the MD5,

@@ -247,23 +247,22 @@ LONG MatchNext64Plus(struct AnchorPath *panchor, ULONG blocksize)
 
 	error = MatchNext(panchor);
 #if !defined(__MORPHOS__) && !defined(__AROS__)
-	((FileInfoBlock64 *)&panchor->ap_Info)->fib_Size64 = (UQUAD)panchor->ap_Info.fib_Size;
+	if (!error)
+		((FileInfoBlock64 *)&panchor->ap_Info)->fib_Size64 = (UQUAD)(ULONG)panchor->ap_Info.fib_Size;
 #endif
 
 #ifdef __amigaos4__
 	if (blocksize == 0)
 		blocksize = 512;
-	if (!error && panchor->ap_Info.fib_DirEntryType < 0 &&
+	if (!error && panchor->ap_Info.fib_DirEntryType < 0 && panchor->ap_Current &&
 		!(panchor->ap_Info.fib_NumBlocks < (4194304 / (blocksize / 512))))
 	{
 		BPTR flock;
 		struct ExamineData *exdata;
 		char buf[512];
 
-		NameFromLock(panchor->ap_Current->an_Lock, buf, sizeof(buf));
-		AddPart(buf, panchor->ap_Info.fib_FileName, sizeof(buf));
-
-		if ((flock = Lock(buf, ACCESS_READ)))
+		if (NameFromLock(panchor->ap_Current->an_Lock, buf, sizeof(buf)) &&
+			AddPart(buf, panchor->ap_Info.fib_FileName, sizeof(buf)) && (flock = Lock(buf, ACCESS_READ)))
 		{
 			if ((exdata = ExamineObjectTags(EX_FileLockInput, flock, TAG_END)))
 			{
@@ -279,6 +278,18 @@ LONG MatchNext64Plus(struct AnchorPath *panchor, ULONG blocksize)
 }
 
 /*********************************************************/
+
+// Blocks a file takes on the destination: its data and their file lists
+UQUAD function_file_blocks(FunctionHandle *handle, UQUAD size)
+{
+	long entries = (long)(handle->dest_block_size >> 2) - 56;
+	UQUAD blocks;
+
+	if (!handle->dest_data_block_size || entries < 1)
+		return 0;
+	blocks = (size + handle->dest_data_block_size - 1) / handle->dest_data_block_size;
+	return blocks + (blocks + entries - 1) / entries;
+}
 
 static int function_check_filter(FunctionHandle *handle);
 static FunctionEntry *function_new_entry_on_list(FunctionHandle *handle, struct List *list, char *name, BOOL icon);
@@ -1300,30 +1311,9 @@ FunctionEntry *function_get_entry(FunctionHandle *handle)
 							++handle->recurse_count;
 							handle->recurse_bytes += GETFIBSIZE(&handle->anchor->ap_Info);
 
-							// Calculate block size?
-							if (handle->dest_block_size)
-							{
-								long fileListEntries;
-								long dataBlocks;
-								long fileLists;
-								long totalBlocks;
-
-								// Calculate block size of file
-								fileListEntries = (handle->dest_block_size >> 2) - 56;
-								dataBlocks = (long)
-#ifdef USE_64BIT
-									((GETFIBSIZE(&handle->anchor->ap_Info) + (UQUAD)handle->dest_data_block_size - 1) /
-									 (UQUAD)handle->dest_data_block_size);
-#else
-												 (handle->anchor->ap_Info.fib_Size + handle->dest_data_block_size - 1) /
-											 handle->dest_data_block_size;
-#endif
-								fileLists = (dataBlocks + fileListEntries - 1) / fileListEntries;
-								totalBlocks = dataBlocks + fileLists;
-
-								// Increment count
-								handle->dest_recurse_blocks += totalBlocks;
-							}
+							// Increment count of blocks
+							handle->dest_recurse_blocks +=
+								function_file_blocks(handle, GETFIBSIZE(&handle->anchor->ap_Info));
 						}
 					}
 
@@ -1376,11 +1366,11 @@ FunctionEntry *function_get_entry(FunctionHandle *handle)
 					{
 						char *ptr;
 
-						// Strip new filename
+						// Strip new filename, not a ':' before it
 						ptr = FilePart(handle->anchor_path);
 						if (ptr)
 						{
-							if (ptr > handle->anchor_path)
+							if (ptr > handle->anchor_path && ptr[-1] == '/')
 								ptr--;
 							*ptr = 0;
 						}
@@ -1890,7 +1880,7 @@ ExternalEntry *new_external_entry(FunctionHandle *handle, char *path)
 	short len;
 
 	// Allocate new entry
-	if (!(entry = AllocMemH(handle->memory, sizeof(ExternalEntry) + (len = strlen(path)))))
+	if (!path || !(entry = AllocMemH(handle->memory, sizeof(ExternalEntry) + (len = strlen(path)))))
 		return 0;
 
 	// Copy path
@@ -1901,6 +1891,11 @@ ExternalEntry *new_external_entry(FunctionHandle *handle, char *path)
 	if (function_invalid_dos_path(path))
 		entry->flags |= FUNCENTF_INVALID_NAME;
 #endif
+
+	// Without a name it still counts as an argument: the command must not
+	// take the selected files for want of one
+	if (!len)
+		return entry;
 
 	// Get pointer to end of path
 	ptr = entry->path + len - 1;

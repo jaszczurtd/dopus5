@@ -396,7 +396,7 @@ LONG GetDiskInfo(char *device, struct InfoData *info)
 	}
 	else
 #endif
-		res = DoPkt(proc->dvp_Port, ACTION_DISK_INFO, (SIPTR)MKBADDR(info), 0, 0, 0, 0);
+		res = (proc->dvp_Port) ? DoPkt(proc->dvp_Port, ACTION_DISK_INFO, (SIPTR)MKBADDR(info), 0, 0, 0, 0) : 0;
 
 	// Clear "in use" flag to indicate formatting by default
 	info->id_InUse = 0;

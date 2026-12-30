@@ -1536,8 +1536,9 @@ void lister_update_name(Lister *lister)
 			return;
 		}
 
-		// Get disk info
-		GetDiskInfo(buffer->buf_Path, info);
+		// Get disk info; without it the sizes are 0
+		if (!GetDiskInfo(buffer->buf_Path, info))
+			memset(info, 0, sizeof(struct InfoData));
 
 		// If the filesystem reports id_NumBlocksUsed > id_NumBlocks
 		// (seen on amiberry directory-mounts with inconsistent host

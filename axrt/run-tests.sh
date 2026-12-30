@@ -1512,6 +1512,7 @@ if want gui; then
         gui_test "$log" gui-access.sh
         gui_test "$log" gui-longnames.sh
         gui_test "$log" gui-copy-tree.sh
+        gui_test "$log" gui-copy-safe.sh
         gui_test "$log" gui-shell.sh
         gui_test "$log" gui-shell-batches.sh
         gui_test "$log" gui-filereq.sh

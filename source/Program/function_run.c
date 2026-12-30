@@ -236,7 +236,7 @@ short function_run(FunctionHandle *handle)
 		}
 
 		// Close the script file (will run function if successful)
-		function_close_script(handle, run_okay);
+		run_okay = function_close_script(handle, run_okay);
 
 		// Done with this path
 		function_path_end(handle, &handle->source_paths, 1);
@@ -276,7 +276,7 @@ static int function_run_instruction(FunctionHandle *handle, InstructionParsed *i
 		// Is this the end of a section?
 		if (instruction->command->function == FUNC_ENDFUNCTION)
 		{
-			function_close_script(handle, 1);
+			ret = function_close_script(handle, 1);
 		}
 
 		// Otherwise, normal internal command

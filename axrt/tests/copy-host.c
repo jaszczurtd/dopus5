@@ -3,7 +3,9 @@
    in case is there), a symbolic link (also one that leads nowhere or to
    itself) or another object. A link copies as a link with its target as it
    is: relative, leading nowhere, to itself, to a directory; a name that is
-   taken stays as it is. Prints "result: PASS" when every check passes. */
+   taken stays as it is. A name is the source itself also as a hard link,
+   through a linked directory or as what a linked source leads to, but not as
+   a link to it. Prints "result: PASS" when every check passes. */
 #define _DEFAULT_SOURCE
 #include <errno.h>
 #include <limits.h>
@@ -51,6 +53,25 @@ static const char *target(const char *name)
 	return buf;
 }
 
+/* Copy deletes the destination first: is it the source? */
+static void same_object(void)
+{
+	check(mkdir(at("tree"), 0700) == 0 && put("tree/one", "1") && put("tree/One", "1") &&
+			  symlink("tree", at("tree-link")) == 0 && link(at("tree/one"), at("hard")) == 0 &&
+			  symlink("tree/one", at("one-link")) == 0 && symlink("tree/one", at("one-link2")) == 0,
+		  "the tree for the same object is made");
+	check(copyhost_same(at("tree/one"), at("tree/one"), 0) == 1, "a file is itself");
+	check(copyhost_same(at("tree/one"), at("tree-link/one"), 0) == 1, "also in a directory reached through a link");
+	check(copyhost_same(at("tree/one"), at("hard"), 0) == 1, "and as a hard link");
+	check(copyhost_same(at("tree/one"), at("tree/One"), 0) == 0, "a name in another case is another file");
+	check(copyhost_same(at("tree/one"), at("one-link"), 0) == 0, "a link to the source can be replaced");
+	check(copyhost_same(at("one-link"), at("tree/one"), 0) == 1, "what a linked source leads to cannot");
+	check(copyhost_same(at("one-link"), at("one-link2"), 0) == 0, "two links to one file are two objects");
+	check(copyhost_same(at("tree"), at("tree-link"), 1) == 1, "a followed link is the directory it leads to");
+	check(copyhost_same(at("tree"), at("tree-link"), 0) == 0, "a link that is not followed is itself");
+	check(copyhost_same(at("tree/one"), at("gone"), 0) == -1, "a missing name cannot be told");
+}
+
 int main(void)
 {
 	static const char *const links[][2] = {
@@ -94,6 +115,8 @@ int main(void)
 			  copyhost_kind(at("sub/not-a-link")) == COPYHOST_NONE,
 		  "a file is not a link to copy");
 	check(copyhost_copy_link(at("gone"), at("sub/gone")) == ENOENT, "a link that is not there");
+
+	same_object();
 
 	if (!failed)
 	{

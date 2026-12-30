@@ -44,6 +44,26 @@ static long getsizes_count_entries(FunctionHandle *handle, FunctionEntry *entry)
 	return count;
 }
 
+// The disk of a path; FALSE when it does not tell its block size: info is that
+// of an FFS disk then
+static BOOL getsizes_disk(char *path, struct InfoData *info)
+{
+	BPTR lock;
+	BOOL ok = FALSE;
+
+	if (*path && (lock = Lock(path, ACCESS_READ)))
+	{
+		ok = Info(lock, info) && info->id_BytesPerBlock > 0;
+		UnLock(lock);
+	}
+	if (!ok)
+	{
+		info->id_BytesPerBlock = 512;
+		info->id_DiskType = ID_FFS_DISK;
+	}
+	return ok;
+}
+
 // GETSIZES, CHECKFIT, CLEARSIZES
 DOPUS_FUNC(function_getsizes)
 {
@@ -61,8 +81,6 @@ DOPUS_FUNC(function_getsizes)
 	short clear = 0;
 	Lister *lister;
 	DirBuffer *buffer = 0;
-	BPTR slock;
-	char *source;
 	D_S(struct InfoData, sinfo)
 
 	// Get current lister (none when the source is icons on the desktop)
@@ -71,19 +89,8 @@ DOPUS_FUNC(function_getsizes)
 
 	// Get source block size: of the directory of the lister, otherwise of
 	// the source path
-	source = (buffer) ? buffer->buf_Path : handle->source_path;
-	if (*source && (slock = Lock(source, ACCESS_READ)))
-	{
-		// Get info
-		Info(slock, sinfo);
-		UnLock(slock);
-		// Source block size
-		handle->source_block_size = sinfo->id_BytesPerBlock;
-	}
-	else
-	{
-		handle->source_block_size = 512;
-	}
+	getsizes_disk((buffer) ? buffer->buf_Path : handle->source_path, sinfo);
+	handle->source_block_size = sinfo->id_BytesPerBlock;
 
 	// Clear sizes?
 	if (command->function == FUNC_UNBYTE)
@@ -125,7 +132,6 @@ DOPUS_FUNC(function_getsizes)
 		// Got a destination path (for checkfit)?
 		if (path && command->function == FUNC_CHECKFIT)
 		{
-			BPTR lock;
 			D_S(struct InfoData, info)
 
 			// RAM?
@@ -142,25 +148,12 @@ DOPUS_FUNC(function_getsizes)
 			}
 
 			// Get disk information
-			else if ((lock = Lock(path->path, ACCESS_READ)))
+			else if (getsizes_disk(path->path, info))
 			{
-				// Get info
-				Info(lock, info);
-				UnLock(lock);
-
 				// Number of blocks free
-				{
-					ULONG num_blocks = (ULONG)info->id_NumBlocks;
-					ULONG used_blocks = (ULONG)info->id_NumBlocksUsed;
-					dest_blocks = (used_blocks < num_blocks) ? (num_blocks - used_blocks) : 0;
-				}
-			}
-
-			// Couldn't lock; assume FFS
-			else
-			{
-				info->id_BytesPerBlock = 512;
-				info->id_DiskType = ID_FFS_DISK;
+				ULONG num_blocks = (ULONG)info->id_NumBlocks;
+				ULONG used_blocks = (ULONG)info->id_NumBlocksUsed;
+				dest_blocks = (used_blocks < num_blocks) ? (num_blocks - used_blocks) : 0;
 			}
 
 			// Get block size
@@ -273,26 +266,8 @@ DOPUS_FUNC(function_getsizes)
 					// Or a top-level file
 					else if (entry->type < 0 && !(entry->flags & FUNCENTF_ICON_ACTION))
 					{
-						long fileListEntries;
-#ifdef USE_64BIT
-						UQUAD dataBlocks;
-						UQUAD fileLists;
-						UQUAD totalBlocks;
-#else
-						long dataBlocks;
-						long fileLists;
-						long totalBlocks;
-#endif
-
-						// Calculate block size of file
-						fileListEntries = (handle->dest_block_size >> 2) - 56;
-						dataBlocks =
-							(dirent->de_Size + handle->dest_data_block_size - 1) / handle->dest_data_block_size;
-						fileLists = (dataBlocks + fileListEntries - 1) / fileListEntries;
-						totalBlocks = dataBlocks + fileLists;
-
 						// Increment count
-						total_blocks += totalBlocks;
+						total_blocks += function_file_blocks(handle, dirent->de_Size);
 					}
 				}
 			}

@@ -107,12 +107,9 @@ long LIBFUNC L_ReadBuf(REG(a0, APTR file), REG(a1, char *data), REG(d0, long siz
 	if (size < 1)
 		return (size < 0) ? -1 : 0;
 
-	// Is there any write data in the buffer?
-	if (((BufFile *)file)->write_total > 0)
-	{
-		// Flush file
-		L_FlushBuf(file);
-	}
+	// Is there any write data in the buffer? Flush file
+	if (((BufFile *)file)->write_total > 0 && L_FlushBuf(file) < 0)
+		return -1;
 
 	// Is there any data in the buffer?
 	if (((BufFile *)file)->buffer_pos < ((BufFile *)file)->buffer_fill)
@@ -123,8 +120,7 @@ long LIBFUNC L_ReadBuf(REG(a0, APTR file), REG(a1, char *data), REG(d0, long siz
 			read_size = size;
 
 		// Copy data from buffer
-		if (read_size > 0)
-			memcpy(data, ((BufFile *)file)->buffer + ((BufFile *)file)->buffer_pos, read_size);
+		memcpy(data, ((BufFile *)file)->buffer + ((BufFile *)file)->buffer_pos, read_size);
 
 		// Bump buffer pointer
 		((BufFile *)file)->buffer_pos += read_size;
@@ -190,6 +186,24 @@ long LIBFUNC L_ReadBuf(REG(a0, APTR file), REG(a1, char *data), REG(d0, long siz
 	return read_size;
 }
 
+// Write all of the data: after a short write the next one tells the reason
+static long write_all(BufFile *file, const char *data, long size)
+{
+	long total = 0, written;
+
+	while (total < size)
+	{
+		if ((written = Write(file->file, (APTR)(data + total), size - total)) < 1)
+			return -1;
+
+		// Update file position
+		file->file_pos += written;
+		total += written;
+	}
+
+	return total;
+}
+
 // Write data to a buffered file
 long LIBFUNC L_WriteBuf(REG(a0, APTR file), REG(a1, const char *data), REG(d0, long size))
 {
@@ -218,15 +232,7 @@ long LIBFUNC L_WriteBuf(REG(a0, APTR file), REG(a1, const char *data), REG(d0, l
 		}
 
 		// Write data straight to disk
-		write_size = Write(((BufFile *)file)->file, (APTR)data, size);
-
-		// Success?
-		if (write_size > 0)
-		{
-			// Update file position
-			((BufFile *)file)->file_pos += write_size;
-		}
-		return write_size;
+		return write_all((BufFile *)file, data, size);
 	}
 
 	// Copy as much of write request as possible to the buffer
@@ -243,10 +249,9 @@ long LIBFUNC L_WriteBuf(REG(a0, APTR file), REG(a1, const char *data), REG(d0, l
 	// Is buffer full?
 	if (((BufFile *)file)->write_total >= ((BufFile *)file)->buffer_size)
 	{
-		long error;
-
 		// Flush buffer
-		error = L_FlushBuf(file);
+		if (L_FlushBuf(file) < 0)
+			return -1;
 
 		// Do we still have data left to write?
 		if (write_size < size)
@@ -257,10 +262,6 @@ long LIBFUNC L_WriteBuf(REG(a0, APTR file), REG(a1, const char *data), REG(d0, l
 			// Bump buffer position
 			((BufFile *)file)->write_total += size - write_size;
 		}
-
-		// Error?
-		if (error < 0)
-			size = error;
 	}
 
 	return size;
@@ -275,11 +276,7 @@ long LIBFUNC L_FlushBuf(REG(a0, APTR file))
 	if (((BufFile *)file)->write_total > 0)
 	{
 		// Write data to disk
-		total = Write(((BufFile *)file)->file, ((BufFile *)file)->buffer, ((BufFile *)file)->write_total);
-
-		// Update file position
-		if (total > 0)
-			((BufFile *)file)->file_pos += total;
+		total = write_all((BufFile *)file, ((BufFile *)file)->buffer, ((BufFile *)file)->write_total);
 	}
 
 	// Reset buffer positions
@@ -317,7 +314,8 @@ long LIBFUNC L_SeekBuf(REG(a0, APTR file), REG(d0, long offset), REG(d1, long mo
 	if (((BufFile *)file)->write_total > 0)
 	{
 		// Flush buffer
-		L_FlushBuf(file);
+		if (L_FlushBuf(file) < 0)
+			return -1;
 
 		// Seek to the new position
 		new_pos = Seek(((BufFile *)file)->file, offset, mode);
@@ -406,8 +404,8 @@ long LIBFUNC L_ReadBufLine(REG(a0, APTR file), REG(a1, char *data), REG(d0, long
 	// Initialise line buffer
 	*data = 0;
 
-	// Read into line buffer
-	while (read_size < size)
+	// Read to the end of the line; what does not fit in the buffer is dropped
+	while (1)
 	{
 		char ch;
 
@@ -424,11 +422,14 @@ long LIBFUNC L_ReadBufLine(REG(a0, APTR file), REG(a1, char *data), REG(d0, long
 			break;
 
 		// Store character in line
-		*(data++) = ch;
-		*data = 0;
+		if (read_size < size - 1)
+		{
+			*(data++) = ch;
+			*data = 0;
 
-		// Increment read size
-		++read_size;
+			// Increment read size
+			++read_size;
+		}
 	}
 
 	// Return length

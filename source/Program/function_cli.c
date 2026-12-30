@@ -485,6 +485,8 @@ void print_string(char *str)
 // Open CLI
 BOOL cli_open(CLIData *data)
 {
+	struct FileHandle *fh;
+
 	// Initialise
 	data->old_output = Output();
 	data->old_input = Input();
@@ -499,7 +501,9 @@ BOOL cli_open(CLIData *data)
 	SelectOutput(data->output);
 
 	// Make this the console handler
-	SetConsoleTask(((struct FileHandle *)BADDR(data->output))->fh_Type);
+	fh = (struct FileHandle *)BADDR(data->output);
+	if (fh->fh_Type)
+		SetConsoleTask(fh->fh_Type);
 
 	// Duplicate output channel for input
 	if (!(data->input = Open("console:", MODE_OLDFILE)))

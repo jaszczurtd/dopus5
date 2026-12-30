@@ -22,6 +22,13 @@ enum {
 };
 int copyhost_kind(const char *path);
 
+/* Whether dest is source itself, by the same path or another one (a hard
+   link, a directory reached through a link or mounted twice). A link at the
+   end of source counts as itself and as what it leads to; one at the end of
+   dest as what it leads to only with follow. 1, 0, or -1 when one of them
+   is not there or cannot be told */
+int copyhost_same(const char *source, const char *dest, int follow);
+
 /* Makes dest a symbolic link with the target of the link source as it is:
    relative, leading nowhere or to itself. Returns 0 or an errno (EEXIST:
    dest is there). */

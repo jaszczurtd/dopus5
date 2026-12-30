@@ -4,7 +4,8 @@
    must not touch it any more, and the caller must still get its reply. The
    probe makes that certain with a System() of its own, which returns once its
    program is gone.
-   A program that can't be started gives 0, and the open count of the library,
+   A packet that the launcher does not take is freed by its sender. A program
+   that can't be started gives 0, and the open count of the library,
    which running programs hold, comes back every time. */
 #include <aros/libcall.h>
 #include <proto/exec.h>
@@ -16,6 +17,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
+#include "probe-memory.h"
 
 #define WAIT_TICKS (10 * 50)
 #define PROGRAM_NAME "launch probe program"
@@ -136,6 +138,33 @@ static int replied(void)
 	return ticks < WAIT_TICKS;
 }
 
+// refused: launches while the launcher takes no commands, as when it ends
+static void refused(short wait)
+{
+	struct Task *launcher = FindTask((STRPTR) "DO_LAUNCHER");
+	IPCData *ipc = launcher ? (IPCData *)launcher->tc_UserData : NULL;
+	int result = -1, left = -1;
+
+	if (ipc)
+	{
+		ipc->flags |= IPCF_INVALID;
+		kept_start();
+		result = CLI_Launch((char *)"refused",
+							(struct Screen *)-1,
+							0,
+							Open((STRPTR) "NIL:", MODE_OLDFILE),
+							Open((STRPTR) "NIL:", MODE_NEWFILE),
+							wait,
+							0) ||
+				 WB_Launch((char *)"refused", (struct Screen *)-1, wait);
+		left = kept_stop();
+		ipc->flags &= ~IPCF_INVALID;
+	}
+	printf("%s: result %d, %d blocks left\n", wait ? "with wait" : "without wait", result, left);
+	check("a program the launcher does not take gives 0", !result);
+	check("and its packet is freed with the files in it", !left);
+}
+
 static int run(void)
 {
 	APTR system = SetFunction((struct Library *)DOSBase, -101 * LIB_VECTSIZE, AROS_SLIB_ENTRY(no_shell, Dos, 101));
@@ -146,6 +175,9 @@ static int run(void)
 	check("the open count of the library comes back", count_is(base_count));
 	if (!done)
 		return 0;
+
+	refused(0);
+	refused(1);
 
 	SetFunction((struct Library *)DOSBase, -101 * LIB_VECTSIZE, AROS_SLIB_ENTRY(ends_first, Dos, 101));
 	done = launch("ends first") && replied();

@@ -25,6 +25,20 @@ int copyhost_kind(const char *path)
 	return (errno == ENOENT || errno == ENOTDIR) ? COPYHOST_NONE : COPYHOST_UNKNOWN;
 }
 
+static int same_inode(const struct stat *a, const struct stat *b)
+{
+	return a->st_dev == b->st_dev && a->st_ino == b->st_ino;
+}
+
+int copyhost_same(const char *source, const char *dest, int follow)
+{
+	struct stat from, to;
+
+	if (lstat(source, &from) || (follow ? stat(dest, &to) : lstat(dest, &to)))
+		return -1;
+	return same_inode(&from, &to) || (S_ISLNK(from.st_mode) && !stat(source, &from) && same_inode(&from, &to));
+}
+
 int copyhost_copy_link(const char *source, const char *dest)
 {
 	/* The caller runs on the small stack of an AxRT task */

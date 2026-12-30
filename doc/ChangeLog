@@ -1,3 +1,20 @@
+[dopus5 next] Never copy a file onto itself and report failed writes
+Program and library change; version bump deferred.
+
+- Copy and Move leave a file alone when the source is that same file, such
+  as a link copied over the file it leads to, and say so. Replace used to
+  delete the only copy (#293).
+- A function whose script does not fit on the disk runs none of it, and
+  Opus says why. It used to run the part that had been written.
+- When the disk is full, the error of Copy says so instead of "unknown
+  error".
+- Copy takes at most 1 MB of memory for the data of a file. On fast disks
+  it used to take more and more for a large file.
+- On Linux two drawers whose names differ only in case are no longer taken
+  for the same one.
+- Check Fit is right for disks with blocks of 64 KB and more, such as
+  network shares. It used to say that files don't fit.
+
 [dopus5 next] Quit after an ARexx command and wait for short programs
 Program and library change; version bump deferred.
 

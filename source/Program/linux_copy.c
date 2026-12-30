@@ -33,24 +33,46 @@ int linux_name_kind(const char *name)
 	return kind;
 }
 
-BOOL linux_copy_link(const char *source, const char *dest)
+// The host paths of two names, that of dest DOPUS_PATH_SIZE bytes after that
+// of source; 0 with IoErr() on failure. Free with FreeVec()
+static char *host_names(const char *source, const char *dest)
 {
 	char *host = AllocVec(DOPUS_PATH_SIZE * 2, MEMF_ANY);
-	int err = -1;
 
-	if (host)
-	{
-		char *host_dest = host + DOPUS_PATH_SIZE;
-
-		if (linux_host_name(source, host, DOPUS_PATH_SIZE) && linux_host_name(dest, host_dest, DOPUS_PATH_SIZE))
-			err = copyhost_copy_link(host, host_dest);
-		else
-			SetIoErr(ERROR_OBJECT_NOT_FOUND);
-		FreeVec(host);
-	}
-	else
+	if (!host)
 		SetIoErr(ERROR_NO_FREE_STORE);
-	if (err > 0)
+	else if (!linux_host_name(source, host, DOPUS_PATH_SIZE) ||
+			 !linux_host_name(dest, host + DOPUS_PATH_SIZE, DOPUS_PATH_SIZE))
+	{
+		FreeVec(host);
+		host = 0;
+		SetIoErr(ERROR_OBJECT_NOT_FOUND);
+	}
+	return host;
+}
+
+int linux_same_object(const char *source, const char *dest, BOOL follow)
+{
+	char *host = host_names(source, dest);
+	int same;
+
+	if (!host)
+		return -1;
+	same = copyhost_same(host, host + DOPUS_PATH_SIZE, follow);
+	FreeVec(host);
+	return same;
+}
+
+BOOL linux_copy_link(const char *source, const char *dest)
+{
+	char *host = host_names(source, dest);
+	int err;
+
+	if (!host)
+		return FALSE;
+	err = copyhost_copy_link(host, host + DOPUS_PATH_SIZE);
+	FreeVec(host);
+	if (err)
 		SetIoErr(linux_host_error(err));
 	return !err;
 }

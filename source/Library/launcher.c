@@ -98,6 +98,8 @@ struct LoginPkt
 	#pragma pack()
 #endif
 
+void free_launch_packet(struct LibData *data, LaunchPacket *packet);
+
 BOOL LIBFUNC L_WB_LaunchNew(REG(a0, char *), REG(a1, struct Screen *), REG(d0, short), REG(d1, long), REG(a2, char *));
 BOOL LIBFUNC L_WB_LaunchNotify(REG(a0, char *),
 							   REG(a1, struct Screen *),
@@ -107,6 +109,23 @@ BOOL LIBFUNC L_WB_LaunchNotify(REG(a0, char *),
 							   REG(a3, struct Process **),
 							   REG(a4, IPCData *),
 							   REG(d2, ULONG));
+
+// Send a launch packet to the launcher, which frees it. A packet it never got
+// is freed here; without wait, that is what a result of 0 means.
+static BOOL send_launch_packet(LaunchPacket *packet, short wait)
+{
+	BOOL result = 0;
+
+	if (!launcher_ipc || !launcher_ipc->command_port || (launcher_ipc->flags & IPCF_INVALID))
+		wait = 0;
+	else
+		result = (BOOL)L_IPC_Command(launcher_ipc, IPC_LAUNCH, 0, packet, 0, (wait) ? REPLY_NO_PORT_IPC : 0);
+
+	if (!result && !wait)
+		free_launch_packet(0, packet);
+
+	return result;
+}
 
 BOOL LIBFUNC L_WB_Launch(REG(a0, char *name), REG(a1, struct Screen *errors), REG(d0, short wait))
 {
@@ -132,7 +151,6 @@ BOOL LIBFUNC L_WB_LaunchNotify(REG(a0, char *name),
 							   REG(d2, ULONG flags))
 {
 	LaunchPacket *packet;
-	BOOL result;
 	short len;
 
 	// Calculate size
@@ -163,9 +181,7 @@ BOOL LIBFUNC L_WB_LaunchNotify(REG(a0, char *name),
 	}
 
 	// Send command to launch process
-	result = (BOOL)L_IPC_Command(launcher_ipc, IPC_LAUNCH, 0, packet, 0, (wait) ? REPLY_NO_PORT_IPC : 0);
-
-	return result;
+	return send_launch_packet(packet, wait);
 }
 
 BOOL LIBFUNC L_CLI_Launch(REG(a0, char *name),
@@ -177,7 +193,6 @@ BOOL LIBFUNC L_CLI_Launch(REG(a0, char *name),
 						  REG(d4, long stack))
 {
 	LaunchPacket *packet;
-	BOOL result;
 
 	// Use stack parameter?
 	if (wait & LAUNCHF_USE_STACK)
@@ -214,9 +229,7 @@ BOOL LIBFUNC L_CLI_Launch(REG(a0, char *name),
 	packet->stack = stack;
 
 	// Send command to launch process
-	result = (BOOL)L_IPC_Command(launcher_ipc, IPC_LAUNCH, 0, packet, 0, (wait) ? REPLY_NO_PORT_IPC : 0);
-
-	return result;
+	return send_launch_packet(packet, wait);
 }
 
 void LIBFUNC L_MUFSLogin(REG(a0, struct Window *window), REG(a1, char *name), REG(a2, char *password))
@@ -262,7 +275,6 @@ void launch_cleanup(struct LibData *, LaunchProc *);
 void launch_setarg(LaunchProc *, short, BPTR, char *);
 char *launcher_parse(char *, char *, short);
 BPTR launcher_get_parent(struct LibData *, char *);
-void free_launch_packet(struct LibData *data, LaunchPacket *packet);
 static ErrorNode *launch_error(struct LibData *data, LaunchPacket *packet, short msg, short buttons, APTR args);
 
 #define v_launch_error(data, packet, msg, buttons, ...)          \

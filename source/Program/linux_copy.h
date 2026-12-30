@@ -19,6 +19,12 @@ modify it under the terms of the AROS Public License version 1.1.
 // such names apart, so only COPYHOST_NONE means the name is free
 int linux_name_kind(const char *name);
 
+// Whether two DOpus names lead to the same object of the host
+// (copyhost_same()): 1, 0, or -1 when it cannot be told. SameLock() compares
+// the paths without regard to case: it takes Makefile and makefile for one
+// and misses a drawer reached through a link
+int linux_same_object(const char *source, const char *dest, BOOL follow);
+
 // Makes dest (a DOpus name) a soft link with the target of the soft link
 // source, as cp -a does: the target is not followed, so a relative link, a
 // link that leads nowhere and one to itself copy as they are. FALSE with

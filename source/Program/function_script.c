@@ -27,6 +27,7 @@ For more information on Directory Opus for Windows please see:
 	#include "linux_launch_host.h"
 #endif
 
+static BOOL function_launch_script(FunctionHandle *handle);
 static void function_script_finished(FunctionHandle *handle);
 #ifdef DOPUS_AXRT
 static void function_run_shell(FunctionHandle *handle, int run_okay);
@@ -44,11 +45,36 @@ static void function_new_key(FunctionHandle *handle)
 	handle->temp_key += secs;
 }
 
-// A line of the AmigaDOS script
-static void function_script_line(FunctionHandle *handle, char *line)
+// A script could not be opened or written: with a part of its lines missing
+// it does not run. Keeps the first reason
+static void function_script_failed(FunctionHandle *handle)
 {
-	WriteBuf(handle->script_file, line, -1);
-	WriteBuf(handle->script_file, "\n", 1);
+	if (!handle->script_error && !(handle->script_error = IoErr()))
+		handle->script_error = ERROR_DISK_FULL;
+}
+
+// Write text to a script
+static void function_script_write(FunctionHandle *handle, APTR file, const char *text)
+{
+	if (WriteBuf(file, (char *)text, -1) < 0)
+		function_script_failed(handle);
+}
+
+// A line of the AmigaDOS script
+static void function_script_line(FunctionHandle *handle, const char *line)
+{
+	function_script_write(handle, handle->script_file, line);
+	function_script_write(handle, handle->script_file, "\n");
+}
+
+// Close a script; FALSE if there is none
+static BOOL function_script_end(FunctionHandle *handle, APTR file)
+{
+	if (!file)
+		return FALSE;
+	if (CloseBuf(file) < 0)
+		function_script_failed(handle);
+	return TRUE;
 }
 
 // Open script file
@@ -77,7 +103,10 @@ int function_open_script(FunctionHandle *handle)
 
 	// If we failed to create script file, return
 	if (!handle->script_file)
+	{
+		function_script_failed(handle);
 		return 0;
+	}
 
 	// Make sure script bit is set
 	SetProtection(handle->script_name, FIBF_SCRIPT);
@@ -93,8 +122,8 @@ int function_open_script(FunctionHandle *handle)
 	// Directory to CD to?
 	if (drawer && *drawer)
 	{
-		WriteBuf(handle->script_file, "cd \"", -1);
-		WriteBuf(handle->script_file, (char *)drawer, -1);
+		function_script_write(handle, handle->script_file, "cd \"");
+		function_script_write(handle, handle->script_file, drawer);
 		function_script_line(handle, "\"");
 	}
 
@@ -133,14 +162,18 @@ static int function_open_shell(FunctionHandle *handle)
 	function_new_key(handle);
 	lsprintf(handle->shell_name, "T:dopus-%lx-sh", handle->temp_key);
 	if (!(line = AllocVec(SHELL_LINE_MAX + 1 + 1024, MEMF_CLEAR)))
+	{
+		handle->script_error = ERROR_NO_FREE_STORE;
 		return 0;
+	}
 	if (!(handle->shell_file = OpenBuf(handle->shell_name, MODE_NEWFILE, 2048)))
 	{
+		function_script_failed(handle);
 		FreeVec(line);
 		return 0;
 	}
 	host = line + SHELL_LINE_MAX + 1;
-	WriteBuf(handle->shell_file, "rm -f -- \"$0\"\n", -1);
+	function_script_write(handle, handle->shell_file, "rm -f -- \"$0\"\n");
 
 	// (a quoted host path takes at most four times its length)
 	path = function_shell_dir(handle);
@@ -152,7 +185,7 @@ static int function_open_shell(FunctionHandle *handle)
 			strcat(line, " || exit 1\n");
 		else
 			strcpy(line, "exit 1\n");
-		WriteBuf(handle->shell_file, line, -1);
+		function_script_write(handle, handle->shell_file, line);
 	}
 	if ((flags & FUNCF_OUTPUT_FILE) && !(flags & FUNCF_RUN_ASYNC))
 	{
@@ -167,7 +200,7 @@ static int function_open_shell(FunctionHandle *handle)
 		}
 		else
 			strcpy(line, "exit 1\n");
-		WriteBuf(handle->shell_file, line, -1);
+		function_script_write(handle, handle->shell_file, line);
 	}
 	FreeVec(line);
 	return 1;
@@ -186,7 +219,7 @@ static char const *const script_type_intro[] = {
 	"rx ",		 // INST_AREXX
 };
 
-// Write a line to the script file
+// Write a line to the script file; 0 when the script failed
 int function_write_script(FunctionHandle *handle, char *script_line, short type)
 {
 #ifdef DOPUS_AXRT
@@ -195,9 +228,9 @@ int function_write_script(FunctionHandle *handle, char *script_line, short type)
 	{
 		if (!(function_open_shell(handle)))
 			return 0;
-		WriteBuf(handle->shell_file, script_line, -1);
-		WriteBuf(handle->shell_file, "\n", 1);
-		return 1;
+		function_script_write(handle, handle->shell_file, script_line);
+		function_script_write(handle, handle->shell_file, "\n");
+		return !handle->script_error;
 	}
 #endif
 
@@ -213,9 +246,9 @@ int function_write_script(FunctionHandle *handle, char *script_line, short type)
 		{
 			// Async workbench
 			script_line += 4;
-			WriteBuf(handle->script_file, "run >nil: <nil: ", -1);
+			function_script_write(handle, handle->script_file, "run >nil: <nil: ");
 		}
-		WriteBuf(handle->script_file, script_type_intro[type], -1);
+		function_script_write(handle, handle->script_file, script_type_intro[type]);
 	}
 
 	/*
@@ -225,151 +258,174 @@ int function_write_script(FunctionHandle *handle, char *script_line, short type)
 	*/
 
 	// Write line to script file
-	WriteBuf(handle->script_file, script_line, -1);
+	function_script_line(handle, script_line);
 
-	// Write newline
-	WriteBuf(handle->script_file, "\n", 1);
-
-	return 1;
+	return !handle->script_error;
 }
 
-// Close script file and run function
-void function_close_script(FunctionHandle *handle, int run_okay)
+// Close script files and run function. When a script is not complete none of
+// them runs and the result is 0, otherwise run_okay
+int function_close_script(FunctionHandle *handle, int run_okay)
 {
-	// Is script file open?
-	if (handle->script_file)
+	BOOL script;
+
+	// Click to close?
+	if (run_okay && handle->script_file && handle->func_parameters.flags & FUNCF_WAIT_CLOSE)
 	{
-		BPTR output = 0, input;
-
-		// Was function successful?
-		if (run_okay)
-		{
-			// Click to close?
-			if (handle->func_parameters.flags & FUNCF_WAIT_CLOSE)
-			{
-				// Write command
-				function_script_line(handle, "echo \"\"");
-				lsprintf(handle->temp_buffer, "echo \"%s\" noline", GetString(&locale, MSG_PRESS_MOUSE_BUTTON));
-				function_script_line(handle, handle->temp_buffer);
-			}
-		}
-
-		// Close script
-		CloseBuf(handle->script_file);
-		handle->script_file = 0;
-
-		// Run function?
-		if (run_okay)
-		{
-			short need_window = 0;
-
-			// Open an output file?
-			if (handle->func_parameters.flags & FUNCF_OUTPUT_FILE)
-			{
-				// If async, change to window
-				if (handle->func_parameters.flags & FUNCF_RUN_ASYNC)
-					need_window = 1;
-
-				// Otherwise
-				else
-				{
-					// Build output filename
-					lsprintf(handle->temp_name, "t:dopus-%lx-out", handle->temp_key);
-
-					// Open output file
-					if (!(output = Open(handle->temp_name, MODE_NEWFILE)))
-					{
-						// Will change to output window if this fails
-						handle->temp_name[0] = 0;
-						need_window = 1;
-					}
-				}
-			}
-
-			// Open an output window?
-			if (handle->func_parameters.flags & FUNCF_OUTPUT_WINDOW || need_window == 1)
-			{
-				// Copy handle
-				strcpy(handle->work_buffer, handle->output_handle);
-
-				// Close button?
-				if (handle->func_parameters.flags & FUNCF_WAIT_CLOSE)
-				{
-					char *ptr;
-
-					// If there's a /SCREEN option, we must insert before it
-					if ((ptr = strstri(handle->work_buffer, "/SCREEN ")))
-					{
-						// Copy remainder of string to temporary buffer
-						strcpy(handle->work_buffer + 512, ptr);
-
-						// Copy close string
-						strcpy(ptr, "/CLOSE/WAIT");
-
-						// Copy /SCREEN back onto end of string
-						strcat(ptr, handle->work_buffer + 512);
-					}
-
-					// Otherwise, just tack it on to the end
-					else
-						strcat(handle->work_buffer, "/CLOSE/WAIT");
-				}
-
-				// Open window
-				output = Open(handle->work_buffer, MODE_OLDFILE);
-			}
-
-			// No output, get nil
-			if (!output)
-				output = Open("nil:", MODE_OLDFILE);
-
-			// Build command to run script
-			lsprintf(handle->temp_buffer, "execute %s\n", handle->script_name);
-
-			// See if output handle is interactive
-			if (IsInteractive(output))
-			{
-				// Run script file with input/output channels
-				input = output;
-				output = 0;
-			}
-
-			// Otherwise, run with output and nil: input
-			else
-				input = Open("nil:", MODE_OLDFILE);
-
-			// Launch script
-			if (CLI_Launch(handle->temp_buffer,
-						   (struct Screen *)-1,
-						   0,
-						   input,
-						   output,
-						   (!(handle->func_parameters.flags & FUNCF_RUN_ASYNC)) | LAUNCHF_USE_STACK,
-						   environment->env->default_stack))
-			{
-				// Not run async?
-				if (!(handle->func_parameters.flags & FUNCF_RUN_ASYNC))
-				{
-					// Delete script file
-					DeleteFile(handle->script_name);
-					function_script_finished(handle);
-				}
-			}
-		}
+		// Write command
+		function_script_line(handle, "echo \"\"");
+		lsprintf(handle->temp_buffer, "echo \"%s\" noline", GetString(&locale, MSG_PRESS_MOUSE_BUTTON));
+		function_script_line(handle, handle->temp_buffer);
 	}
 
+	script = function_script_end(handle, handle->script_file);
+	handle->script_file = 0;
 #ifdef DOPUS_AXRT
-	// Then the script of the Linux shell. After a command line that could not
-	// be built (a name without a host path, or too long) none of it runs:
-	// part of the selection would be done without a word
-	if (handle->shell_file)
-		function_run_shell(handle, run_okay && !handle->shell_refused);
+	// After a command line that could not be built (a name without a host
+	// path, or too long) nothing runs either: part of the selection would be
+	// done without a word
+	BOOL shell = function_script_end(handle, handle->shell_file);
+	handle->shell_file = 0;
+
 	if (handle->shell_refused)
 	{
 		handle->shell_refused = FALSE;
+		run_okay = 0;
 		DisplayBeep(GUI->screen_pointer);
 	}
 #endif
+	if (handle->script_error)
+	{
+		function_error_text(handle, handle->script_error);
+		handle->script_error = 0;
+		run_okay = 0;
+		DisplayBeep(GUI->screen_pointer);
+	}
+
+	// Run function? If not, its files go
+	if (script && !(run_okay && function_launch_script(handle)))
+	{
+		DeleteFile(handle->script_name);
+		if (handle->temp_name[0])
+			DeleteFile(handle->temp_name);
+		handle->temp_name[0] = 0;
+	}
+
+#ifdef DOPUS_AXRT
+	// Then the script of the Linux shell
+	if (shell)
+		function_run_shell(handle, run_okay);
+#endif
+	return run_okay;
+}
+
+// The output of the AmigaDOS script: a file, a window, or 0 for none
+static BPTR function_script_output(FunctionHandle *handle)
+{
+	BPTR output = 0;
+	short need_window = 0;
+
+	// Open an output file?
+	if (handle->func_parameters.flags & FUNCF_OUTPUT_FILE)
+	{
+		// If async, change to window
+		if (handle->func_parameters.flags & FUNCF_RUN_ASYNC)
+			need_window = 1;
+
+		// Otherwise
+		else
+		{
+			// Build output filename
+			lsprintf(handle->temp_name, "t:dopus-%lx-out", handle->temp_key);
+
+			// Open output file
+			if (!(output = Open(handle->temp_name, MODE_NEWFILE)))
+			{
+				// Will change to output window if this fails
+				handle->temp_name[0] = 0;
+				need_window = 1;
+			}
+		}
+	}
+
+	// Open an output window?
+	if (handle->func_parameters.flags & FUNCF_OUTPUT_WINDOW || need_window == 1)
+	{
+		// Copy handle
+		strcpy(handle->work_buffer, handle->output_handle);
+
+		// Close button?
+		if (handle->func_parameters.flags & FUNCF_WAIT_CLOSE)
+		{
+			char *ptr;
+
+			// If there's a /SCREEN option, we must insert before it
+			if ((ptr = strstri(handle->work_buffer, "/SCREEN ")))
+			{
+				// Copy remainder of string to temporary buffer
+				strcpy(handle->work_buffer + 512, ptr);
+
+				// Copy close string
+				strcpy(ptr, "/CLOSE/WAIT");
+
+				// Copy /SCREEN back onto end of string
+				strcat(ptr, handle->work_buffer + 512);
+			}
+
+			// Otherwise, just tack it on to the end
+			else
+				strcat(handle->work_buffer, "/CLOSE/WAIT");
+		}
+
+		// Open window
+		output = Open(handle->work_buffer, MODE_OLDFILE);
+	}
+
+	return output;
+}
+
+// Run the AmigaDOS script; FALSE if it could not be launched
+static BOOL function_launch_script(FunctionHandle *handle)
+{
+	BPTR output, input;
+
+	// No output, get nil
+	if (!(output = function_script_output(handle)))
+		output = Open("nil:", MODE_OLDFILE);
+
+	// Build command to run script
+	lsprintf(handle->temp_buffer, "execute %s\n", handle->script_name);
+
+	// See if output handle is interactive
+	if (IsInteractive(output))
+	{
+		// Run script file with input/output channels
+		input = output;
+		output = 0;
+	}
+
+	// Otherwise, run with output and nil: input
+	else
+		input = Open("nil:", MODE_OLDFILE);
+
+	// Launch script
+	if (!CLI_Launch(handle->temp_buffer,
+					(struct Screen *)-1,
+					0,
+					input,
+					output,
+					(!(handle->func_parameters.flags & FUNCF_RUN_ASYNC)) | LAUNCHF_USE_STACK,
+					environment->env->default_stack))
+		return FALSE;
+
+	// Not run async?
+	if (!(handle->func_parameters.flags & FUNCF_RUN_ASYNC))
+	{
+		// Delete script file
+		DeleteFile(handle->script_name);
+		function_script_finished(handle);
+	}
+	return TRUE;
 }
 
 // A script of the function has ended: the listers to read again, and its
@@ -446,8 +502,6 @@ static void function_run_shell(FunctionHandle *handle, int run_okay)
 	BOOL terminal, wait, keep_open;
 	int err = 1;
 
-	CloseBuf(handle->shell_file);
-	handle->shell_file = 0;
 	if (run_okay && (buf = AllocVec(DOPUS_PATH_SIZE * 5 + 64, MEMF_CLEAR)))
 	{
 		script = buf;

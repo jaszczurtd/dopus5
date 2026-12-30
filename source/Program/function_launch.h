@@ -324,6 +324,7 @@ typedef struct _FunctionHandle
 
 	APTR script_file;		// External script file
 	char script_name[80];	// Script file name
+	LONG script_error;		// Why a script is not complete, 0 while it is
 #ifdef DOPUS_AXRT
 	APTR shell_file;	  // Script of the Linux shell (AmigaDOS instructions)
 	char shell_name[80];  // Its file name
@@ -337,9 +338,9 @@ typedef struct _FunctionHandle
 	Lister *source_lister;	// Source lister
 	Lister *dest_lister;	// Dest lister
 
-	unsigned short source_block_size;	  // Source block size
-	unsigned short dest_block_size;		  // Destination block size
-	unsigned short dest_data_block_size;  // Destination data block size
+	ULONG source_block_size;			  // Source block size
+	ULONG dest_block_size;				  // Destination block size
+	ULONG dest_data_block_size;			  // Destination data block size
 	unsigned long dest_recurse_blocks;	  // Number of blocks for destination
 
 	FuncArgs *funcargs;	 // Parsed function arguments
@@ -481,6 +482,7 @@ typedef struct _FunctionReturn
 #define COPYF_RENAME (1 << 3)
 #define COPYF_ICON_COPY (1 << 4)
 #define COPYF_REPLACE_OLDER (1 << 5)  // Replace If Newer for all: only older files replaced
+#define COPYF_SKIP_SAME (1 << 6)	  // Skip files copied onto themselves without asking
 
 #define PARSE_MORE_FILES 1
 #define PARSE_END 0
@@ -567,12 +569,13 @@ REF_CALLBACK_PROTO(IPTR,
 int function_external_command(FunctionHandle *, InstructionParsed *);
 int function_open_script(FunctionHandle *);
 int function_write_script(FunctionHandle *, char *, short);
-void function_close_script(FunctionHandle *, int);
+int function_close_script(FunctionHandle *, int);
 #ifdef DOPUS_AXRT
 char *function_shell_dir(FunctionHandle *);
 #endif
 
 short function_check_same_path(char *, char *);
+UQUAD function_file_blocks(FunctionHandle *handle, UQUAD size);
 int check_file_destination(FunctionHandle *handle, FunctionEntry *entry, char *destination, short *confirm_each);
 int function_error(FunctionHandle *handle, char *name, int action_msg, int error_code);
 BOOL function_check_dirs(FunctionHandle *);

@@ -216,6 +216,31 @@ static void save_selection(Lister *lister, ULONG side, ReselectionData *reselect
 		IPC_Command(lister->ipc, LISTER_MAKE_RESELECT, RESELF_SAVE_FILETYPES, reselect, 0, REPLY_NO_PORT);
 }
 
+// The type of the disk of lock, 0 if unknown. Its volume's date goes to stamp,
+// which stamp_ptr then points to
+static ULONG read_disk_type(BPTR lock, struct DateStamp *stamp, struct DateStamp **stamp_ptr)
+{
+	D_S(struct InfoData, info)
+	struct DosList *doslist;
+	ULONG disktype = 0;
+
+	if (!Info(lock, info))
+		return 0;
+
+	// Get dos list pointer and hence disk datestamp
+	if ((doslist = (struct DosList *)BADDR(info->id_VolumeNode)))
+	{
+		// Get date stamp
+		*stamp = doslist->dol_misc.dol_volume.dol_VolumeDate;
+		*stamp_ptr = stamp;
+
+		// Get disk type
+		disktype = doslist->dol_misc.dol_volume.dol_DiskType;
+	}
+
+	return (disktype) ? disktype : (ULONG)info->id_DiskType;
+}
+
 // Sets up and reads a new directory. side is the 1-based dual panel to read
 // into, 0 for a normal lister or the active panel.
 // Called from FUNCTION PROCESS
@@ -226,7 +251,6 @@ void function_read_directory(FunctionHandle *handle, Lister *lister, ULONG side,
 	short ret;
 	BOOL same = 0, noread = 0;
 	struct DateStamp stamp, *stamp_ptr = 0;
-	D_S(struct InfoData, info)
 	ListFormat oldformat;
 	char *ptr;
 	DirBuffer *buffer;
@@ -271,8 +295,6 @@ void function_read_directory(FunctionHandle *handle, Lister *lister, ULONG side,
 	// Lock path to read
 	if ((lock = Lock(source_path, ACCESS_READ)))
 	{
-		struct DosList *doslist;
-
 		// Get full paths
 #ifdef DOPUS_AXRT
 		if (!NameFromLock(lock, PATH_FULL_NAME, PATH_FULL_LEN) ||
@@ -298,22 +320,7 @@ void function_read_directory(FunctionHandle *handle, Lister *lister, ULONG side,
 #endif
 
 		// Get disk information
-		Info(lock, info);
-
-		// Get dos list pointer and hence disk datestamp
-		if ((doslist = (struct DosList *)BADDR(info->id_VolumeNode)))
-		{
-			// Get date stamp
-			stamp = doslist->dol_misc.dol_volume.dol_VolumeDate;
-			stamp_ptr = &stamp;
-
-			// Get disk type
-			disktype = doslist->dol_misc.dol_volume.dol_DiskType;
-		}
-
-		// No disktype?
-		if (!disktype)
-			disktype = info->id_DiskType;
+		disktype = read_disk_type(lock, &stamp, &stamp_ptr);
 	}
 
 	// Couldn't lock
@@ -854,6 +861,12 @@ static int read_dir(DirBuffer *buffer,
 	return 1;
 }
 
+// Ask the filesystem for the user or group with this ID
+static LONG network_query(struct DevProc *proc, LONG action, UWORD id, APTR info)
+{
+	return (info && proc && proc->dvp_Port) ? DoPkt(proc->dvp_Port, action, id, (IPTR)info, 0, 0, 0) : 0;
+}
+
 // Get network information for a file
 void network_get_info(NetworkInfo *network,
 					  DirBuffer *buffer,
@@ -879,8 +892,7 @@ void network_get_info(NetworkInfo *network,
 			stccpy(network->owner, buffer->owner_name, sizeof(network->owner));
 
 		// Try sending packet
-		else if (buffer->user_info &&
-				 (DoPkt(proc->dvp_Port, ACTION_UID_TO_USERINFO, owner, (IPTR)buffer->user_info, 0, 0, 0)))
+		else if (network_query(proc, ACTION_UID_TO_USERINFO, owner, buffer->user_info))
 		{
 			// Store owner for next time
 			buffer->last_owner = owner;
@@ -928,8 +940,7 @@ void network_get_info(NetworkInfo *network,
 			stccpy(network->group, buffer->group_name, sizeof(network->group));
 
 		// Try sending packet
-		else if (buffer->group_info &&
-				 (DoPkt(proc->dvp_Port, ACTION_GID_TO_GROUPINFO, group, (IPTR)buffer->group_info, 0, 0, 0)))
+		else if (network_query(proc, ACTION_GID_TO_GROUPINFO, group, buffer->group_info))
 		{
 			// Store owner for next time
 			buffer->last_group = group;

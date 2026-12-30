@@ -10,17 +10,15 @@
 #include <proto/dopus5.h>
 #include <stdio.h>
 #include <string.h>
+#include "probe-memory.h"
 
 #define FAILED_DELETES 100
 #define WAIT_TICKS (10 * 50)
 #define VEC_ADDPORT 59
-#define VEC_ALLOCVEC 114
-#define VEC_FREEVEC 115
 
 struct Library *DOpusBase;
 static struct Task *main_task;
-static APTR alloc_vec, free_vec;
-static int fails, kept;
+static int fails;
 
 static void check(const char *what, int ok, long value)
 {
@@ -29,50 +27,16 @@ static void check(const char *what, int ok, long value)
 		fails++;
 }
 
-// The vectors of the probe count what its own task keeps
-AROS_LH2(APTR,
-		 counted_alloc,
-		 AROS_LHA(IPTR, size, D0),
-		 AROS_LHA(ULONG, flags, D1),
-		 struct ExecBase *,
-		 base,
-		 VEC_ALLOCVEC,
-		 Exec)
-{
-	AROS_LIBFUNC_INIT
-	APTR memory =
-		AROS_CALL2(APTR, alloc_vec, AROS_LCA(IPTR, size, D0), AROS_LCA(ULONG, flags, D1), struct ExecBase *, base);
-
-	if (memory && FindTask(NULL) == main_task)
-		kept++;
-	return memory;
-	AROS_LIBFUNC_EXIT
-}
-
-AROS_LH1(void, counted_free, AROS_LHA(APTR, memory, A1), struct ExecBase *, base, VEC_FREEVEC, Exec)
-{
-	AROS_LIBFUNC_INIT
-	if (memory && FindTask(NULL) == main_task)
-		kept--;
-	AROS_CALL1NR(void, free_vec, AROS_LCA(APTR, memory, A1), struct ExecBase *, base);
-	AROS_LIBFUNC_EXIT
-}
-
 static void failed_deletes(const char *dir)
 {
-	int n, deleted = 0;
+	int n, left, deleted = 0;
 
-	// Other tasks can enter either vector before SetFunction returns.
-	alloc_vec = __AROS_GETVECADDR(SysBase, VEC_ALLOCVEC);
-	free_vec = __AROS_GETVECADDR(SysBase, VEC_FREEVEC);
-	SetFunction(&SysBase->LibNode, -VEC_ALLOCVEC * LIB_VECTSIZE, AROS_SLIB_ENTRY(counted_alloc, Exec, VEC_ALLOCVEC));
-	SetFunction(&SysBase->LibNode, -VEC_FREEVEC * LIB_VECTSIZE, AROS_SLIB_ENTRY(counted_free, Exec, VEC_FREEVEC));
+	kept_start();
 	for (n = 0; n < FAILED_DELETES; n++)
 		deleted += DeleteFile((STRPTR)dir) != 0;
-	SetFunction(&SysBase->LibNode, -VEC_FREEVEC * LIB_VECTSIZE, free_vec);
-	SetFunction(&SysBase->LibNode, -VEC_ALLOCVEC * LIB_VECTSIZE, alloc_vec);
+	left = kept_stop();
 	check("a drawer with files in it is not deleted", !deleted, deleted);
-	check("the failed deletes keep no memory", !kept, kept);
+	check("the failed deletes keep no memory", !left, left);
 }
 
 // closed: takes the messages from the port; the number of DNF_DOS_CLOSE among
