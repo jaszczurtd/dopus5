@@ -6,8 +6,9 @@
  * Serves the directory on 127.0.0.1 to any user, in passive (EPSV, PASV) and
  * active mode (PORT), one process per connection. Each reply comes <delay> ms
  * late, as over a network. It logs every command, and
- * "done <command> <bytes> bytes <milliseconds> ms" after a transfer. Prints
- * "port <n>" once it listens and runs until it is killed.
+ * "done <command> <bytes> bytes <milliseconds> ms" after a transfer. The
+ * commands of the data connection that the file <log>.refuse names get an
+ * error. Prints "port <n>" once it listens and runs until it is killed.
  */
 #define _GNU_SOURCE
 #include <arpa/inet.h>
@@ -36,6 +37,7 @@ struct session
 };
 
 static const char *root;
+static char refuse_path[PATH_MAX];
 static FILE *log_file;
 static int delay;
 
@@ -287,10 +289,25 @@ static void simple_command(struct session *s, const char *command)
 	reply(s, "502 Not here");
 }
 
+static int refused(const char *command)
+{
+	char name[8];
+	FILE *names = fopen(refuse_path, "re");
+	int found = 0;
+
+	while (names && !found && fscanf(names, "%7s", name) == 1)
+		found = !strcmp(name, command);
+	if (names)
+		fclose(names);
+	return found;
+}
+
 // Commands of the data connection; 0 for another one
 static int data_command(struct session *s, const char *command, const char *arg)
 {
-	if (!strcmp(command, "EPSV") || !strcmp(command, "PASV"))
+	if (refused(command))
+		reply(s, "425 No data connection");
+	else if (!strcmp(command, "EPSV") || !strcmp(command, "PASV"))
 		passive(s, *command == 'E');
 	else if (!strcmp(command, "PORT"))
 		active(s, arg);
@@ -361,6 +378,7 @@ int main(int argc, char **argv)
 	}
 	if (argc == 4)
 		delay = atoi(argv[3]);
+	snprintf(refuse_path, sizeof(refuse_path), "%s.refuse", argv[2]);
 	setvbuf(log_file, NULL, _IOLBF, 0);
 	signal(SIGCHLD, SIG_IGN);
 	signal(SIGPIPE, SIG_IGN);

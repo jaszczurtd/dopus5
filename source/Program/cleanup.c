@@ -27,6 +27,7 @@ For more information on Directory Opus for Windows please see:
 #ifdef DOPUS_AXRT
 	#include "linux_mime.h"
 	#include "linux_session.h"
+	#include "linux_wake.h"
 	#include "linux_file_colours.h"
 	#include "linux_tray.h"
 	#include "linux_remote.h"
@@ -249,6 +250,7 @@ void quit(BOOL script)
 
 	// The task waiting for session signals
 	session_cleanup();
+	linux_wake_cleanup();
 #endif
 
 	// Free environment

@@ -35,7 +35,11 @@ send_to_script() {
 Q=$TEST_WORK/quit; rm -rf "$Q"; mkdir -p "$Q"; echo a > "$Q/a.txt"
 source_ready=1
 if goto_dir left "$Q"; then
+    # the title comes before the files: a lister that still reads them, or
+    # runs the command, takes no click
+    wait_screen "$(scaled 20)" 1
     send_to_script; step "Copy in the menu of a file sends it to an ARexx script" $? "($copy_items items)"
+    wait_screen "$(scaled 20)" 1
     click_row "$ROW1"
     source_ready=0
 fi

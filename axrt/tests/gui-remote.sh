@@ -23,7 +23,14 @@ LIST=$XDG_CONFIG_HOME/mimeapps.list
 ENTRY=${DOPUS_AUTOSTART_ENTRY##*/}
 COPY=$XDG_DATA_HOME/applications/$ENTRY
 
-dopus_count() { pgrep -u "$(id -u)" -x DirectoryOpus | wc -l; }
+# the processes of DOpus on the display of this run
+dopus_count() {
+    local p n=0
+    for p in $(pgrep -u "$(id -u)" -x DirectoryOpus); do
+        grep -qzxF "DISPLAY=$DISPLAY" "/proc/$p/environ" 2>/dev/null && n=$((n + 1))
+    done
+    echo "$n"
+}
 count_before=$(dopus_count)
 # opened <suffix>: a lister opened since $before names that drawer; its
 # window in $opened_window

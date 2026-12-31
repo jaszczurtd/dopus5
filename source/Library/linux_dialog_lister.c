@@ -891,7 +891,7 @@ static void add_column(ListerWindow *lw, const char *text)
 		name_column(lw, column);
 	else
 	{
-		GtkCellRenderer *cell = gtk_cell_renderer_text_new();
+		GtkCellRenderer *cell = dialog_name_cell_new();
 
 		g_object_set(cell,
 					 "xalign",
@@ -1235,7 +1235,7 @@ static gboolean row_values(ListerWindow *lw, GtkTreeIter *row, unsigned int inde
 					   COL_NAME,
 					   name,
 					   -1);
-	for (int field = 0; field < LISTER_FIELDS; ++field)
+	for (unsigned int field = 0; field < lw->fields; ++field)
 	{
 		char *value = next_field(&line);
 

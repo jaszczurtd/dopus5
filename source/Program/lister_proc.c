@@ -753,8 +753,7 @@ IPC_EntryCode(lister_code)
 #endif
 
 				// Are we dragging an icon?
-				if ((lister->flags & LISTERF_VIEW_ICONS) &&
-					(DOPUS_ATOMIC_LOAD(lister->backdrop_info->flags) & BDIF_DRAGGING))
+				if ((lister->flags & LISTERF_VIEW_ICONS) && (lister->backdrop_info->flags & BDIF_DRAGGING))
 					drag_flag = 1;
 
 				// Clear 'no active' flag on button click, a bit kludgy
@@ -788,8 +787,7 @@ IPC_EntryCode(lister_code)
 					ReplyMsg((struct Message *)imsg);
 
 				// Dragging something now?
-				if ((lister->flags & LISTERF_VIEW_ICONS) &&
-					(DOPUS_ATOMIC_LOAD(lister->backdrop_info->flags) & BDIF_DRAGGING))
+				if ((lister->flags & LISTERF_VIEW_ICONS) && (lister->backdrop_info->flags & BDIF_DRAGGING))
 				{
 					// If we weren't before, start timer
 					if (!drag_flag)

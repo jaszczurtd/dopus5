@@ -601,7 +601,7 @@ typedef struct ListerWindow
 	struct ListerView *view;
 	char view_info[100];  // The text select_show_info() built last
 	BOOL view_failed;	  // No such lister for this window: it opens in the frame of the desktop
-	BOOL view_hidden;	  // The window opened hidden, for its view
+	BOOL view_hidden;	  // The window opened hidden, for its view: its list, titles and frame are not drawn
 	struct PreviewRowIcons *row_icons;	// Independent of the selection preview
 #endif
 } Lister;

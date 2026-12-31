@@ -505,7 +505,7 @@ static char *conjugate(char *found, struct eliza_data *data)
 			if (strnicmp(wordin[word], tail_ptr, strlen(wordin[word])) == 0)
 			{
 				// A tail that would grow too long keeps the rest as it is
-				if (!exchange_words(tail, string_pos, strlen(wordin[word]), wordout[word]))
+				if (!exchange_words(tail, string_pos, strlen(wordin[word]), (char *)wordout[word]))
 					return tail;
 				string_pos = string_pos + strlen(wordout[word]) - 2;
 				break;

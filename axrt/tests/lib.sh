@@ -586,6 +586,24 @@ close_bank() {
     wait_until "$(scaled 10)" no_test_bank_window "$2"
 }
 
+# bank_button <n>: clicks button n (from 0: All, None, Copy ... Delete is 5)
+# of the Vertical bank. As a GTK panel (Library/linux_dialog_panel.c) the bank
+# has a header of 16 pixels, and its 27 buttons share the room below. The
+# height of the font need not divide it evenly: the first ones then get a
+# pixel more
+bank_button() {
+    local panel room row X Y WIDTH HEIGHT WINDOW
+    panel=$(named_dialog '^Vertical$')
+    if [[ -n $panel ]] && xprop -id "$panel" WM_WINDOW_ROLE | grep -q '"dopus-button-bank"'; then
+        eval "$(window_shell "$panel")"
+        room=$((HEIGHT - 16)) row=$(((HEIGHT - 16) / 27))
+        xd mousemove "$((X + WIDTH / 2))" \
+            "$((Y + 16 + $1 * row + ($1 < room % 27 ? $1 : room % 27) + row / 2))" click 1
+    else
+        click "754 $((68 + 12 * $1))"
+    fi
+}
+
 # right_lister: a second lister on the right when there is none (a double
 # click on the screen background opens one)
 right_lister() {
@@ -596,12 +614,14 @@ right_lister() {
 }
 
 # make_source <lister window>: that lister the source (a click in its name
-# field)
+# field). It comes to the front first: a window manager raises a lister that
+# is clicked, and that one may then lie over the name field
 make_source() {
     # WINDOW comes from window_shell, SCREEN stays unused
     # shellcheck disable=SC2034
     local WINDOW X Y WIDTH HEIGHT SCREEN
     eval "$(window_shell "$1")" || return 1
+    xd windowraise "$1"; pause 0.5
     xd mousemove $((X + 150)) $((Y + 39)) click 1; pause 0.6
 }
 

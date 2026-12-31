@@ -3,7 +3,8 @@
 
 #ifdef DOPUS_AXRT
 	/* Linux: the priority of every lister, busy or not, of the function that
-	   locks it (its locker) and of the processes they start (IPC_Launch()),
+	   locks it (its locker), of the processes they start (IPC_Launch()) and
+	   of the one that tells them of news from their helpers (linux_wake.c),
 	   whatever the Environment says; DOpus gives no other process as much.
 	   The highest below input.device (20), which feeds the listers their
 	   input. AxRT queues the waiters of Forbid() by priority, and a priority

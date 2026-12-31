@@ -222,7 +222,7 @@ struct RexxMsg *LIBFUNC L_CreateRexxMsgEx(REG(a0, struct MsgPort *port),
 		return 0;
 
 	// Create message
-	if (!(msg = CreateRexxMsg(port, extension, host)))
+	if (!(msg = CreateRexxMsg(port, (APTR)extension, (APTR)host)))
 		return 0;
 
 	// Allocate list

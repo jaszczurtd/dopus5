@@ -11,7 +11,8 @@ the overview below helps you pick the right one.
 `axrt/run-tests.sh` tests an existing build, from `build-all.sh` or the
 incremental make ([Build and packages](BUILD.md)). `build-all.sh --test`
 installs the extra packages (`xvfb`, `xdotool`, `x11-apps`, `x11-utils`,
-`procps`, `shared-mime-info`, `librsvg2-common`, `elfutils`) and runs the
+`procps`, `shared-mime-info`, `librsvg2-common`, `elfutils`,
+`libxdamage-dev`, `libxtst-dev`) and runs the
 tests after the build;
 `DOPUS_GUI_TESTS` limits it to a list of GUI tests.
 
@@ -83,6 +84,8 @@ failing GUI step leaves a screenshot in `logs/shots`.
   (`numberformat.c`), inaccessible and missing directories (`cleanup.c`),
   extraction after an interrupted archive read (`xadreader.c`), the
   progress of FTP transfers with a clock of the test (`ftpprogress.c`),
+  messages for errors of an FTP server and PASV addresses (`ftperrors.c`),
+  the process that wakes a lister when its helper sent something (`wake.c`),
   `WaitSelect()` with timeouts and signals (`waitselect.c`) and the text,
   memory, list and edit functions of dopus5.library with full buffers and
   sizes out of range (`limits.c`).
@@ -129,7 +132,8 @@ failing GUI step leaves a screenshot in `logs/shots`.
   (`remote-host.c`), checksums (`checksum-host.c`) and the
   speed, time left and total size of the progress window
   (`progress-host.c`), the names with `:` that DOpus hands to the GTK
-  helper and takes back from it (`dialog-host.c`), and the Linux
+  helper and takes back from it (`dialog-host.c`), the heights of rows in a
+  GTK lister (`namecell-host.c`), and the Linux
   permissions of the Access column and the Protect windows, with their
   set-ID and sticky bits (`mode-host.c`).
 - **gui**: the GUI tests below, driven with `xdotool` on a fresh run
@@ -174,7 +178,7 @@ and add the test that precedes the one you check.
 | `stress` | scrolling 400 files, a lister moved over another |
 | `mimeicons` | previews and theme icons in icon listers, the mouse wheel there, also with Ctrl |
 | `iconkeys` | a lister in icon mode: selecting an icon by typing its name (the same letter again, spaces, Backspace, Polish letters) and opening it with Return |
-| `autosnapshot` | Auto snapshot icon windows: off by default; a moved or resized icon window stored when it closes, is iconified, shows another directory or changes to names, and opened there again; nothing written for an untouched or zoomed window or the change to Icon Action; a dragged icon stored in its `.info` with its picture unchanged or, on the desktop, in the position list, never in a new `.info` and not from the Cache List; the places of other directories, also of one whose name differs only in case, and one record for an icon of a program with a long name |
+| `autosnapshot` | Auto snapshot icon windows: off by default; a moved or resized icon window stored when it closes, is iconified (a double-click on its icon opens it again), shows another directory or changes to names, and opened there again; nothing written for an untouched or zoomed window or the change to Icon Action; a dragged icon stored in its `.info` with its picture unchanged or, on the desktop, in the position list, never in a new `.info` and not from the Cache List; the places of other directories, also of one whose name differs only in case, and one record for an icon of a program with a long name |
 | `copy-stress` | a background copy of 968 files while shell commands change both directories |
 | `devlist` | the device list shows the places of a Linux file manager and the capacity of volumes |
 | `open` | double-click, Open With, Copy Path, the path field with Linux paths (`/`, `~`, `..`, history), Wine, pop-up menus above a panel |
@@ -208,16 +212,17 @@ and add the test that precedes the one you check.
 | `filereq` | the GTK file chooser |
 | `drag` | drag and drop with Linux programs (`tests/xdnd-peer.c`), directories of another lister opened by a resting drag |
 | `hotkey` | a global hotkey while another program has the focus |
+| `focus` | the lister with the X focus is active and takes the keys, also when the focus comes while a title is held or a path field is open |
 | `dialog-input` | keys and text in the GTK helper, values shown as text, the disk pie, the name of a disk through UDisks2 |
 | `windows` | listers among other X11 windows, which stay in front when a tooltip, a menu or another lister closes behind them (only with `--wm`) |
 | `frames` | the look Mixed: window frames of the desktop; icon windows in them stored by Auto snapshot only when the user moved them, never maximised (only with `--wm`) |
-| `gtk` | GTK listers, row selection by click (also on the first and the last line of a row), sweep and frame, sorting, history after repeated visits, Parent and cancelled clicks on the left edge, Copy Path after the helper changes or the lister closes, file clipboard menus, cut icon opacity, keys, menus, requesters, file colours, wrapped names and editing, visible picture and folder previews, individual EXE icons in the list, PNG icons in Windows executables, wrapped file types, Trash buttons, drag between lists, return to a DOpus window for icons and without the helper, then the looks Mixed and Amiga |
+| `gtk` | GTK listers, row selection by click (also on the first and the last line of a row), the time DOpus takes to answer a click (`tests/click-latency.c`), clicks that draw nothing in its hidden window, a click while DOpus sorts the list, sweep and frame, sorting, history after repeated visits, Parent and cancelled clicks on the left edge, Copy Path after the helper changes or the lister closes, file clipboard menus, cut icon opacity, keys, menus, requesters, file colours, wrapped names and editing, visible picture and folder previews, individual EXE icons in the list, PNG icons in Windows executables, wrapped file types, Trash buttons, drag between lists, return to a DOpus window for icons and without the helper, then the looks Mixed and Amiga |
 | `places` | the Device List editor, directories with `:` in their names, GTK bookmarks and updating Recent on entry |
 | `environment` | the GTK Environment editor, saving and reloading the preview setting, Terminal page, colours and fonts switch, the three looks of listers, Set... of Default Format, the codes of Status Text, Test of a sound, the option Auto snapshot in environments saved by earlier versions, on AROS and since then |
 | `banks` | the GTK editors of banks and file types; an icon group as a GTK panel and as a window of DOpus, with typed names, the mouse wheel and a dragged icon stored while the window of the group keeps its place |
 | `ftp` | the FTP bank and its GTK windows |
-| `ftp-transfer` | Copy of a 48 MB file from and to an FTP server (`tests/ftp-server.c`) whose replies come 50 ms late, `FTPQuit`, also for a lister of the root directory of the server |
-| `scripts` | the GTK Scripts editor |
+| `ftp-transfer` | Copy of a 48 MB file from and to an FTP server (`tests/ftp-server.c`) whose replies come 50 ms late, Try Again after a refused data connection in both directions, Move of a directory with an empty file both ways, also when Skip leaves that file out, `FTPQuit`, also for a lister of the root directory of the server, the saved options in the first connection |
+| `scripts` | the GTK Scripts editor; the Function Editor of `EditCommand`, also the Intuition one, which opens again after an environment is loaded |
 | `clipboard` | Cut, Copy, Paste (from clipboard), selection opacity, file URIs and images (`tests/clipboard-peer.c`) |
 | `dual` | a dual lister opened without listers, a Linux path typed into a panel and shown in both path fields, a directory made in its other panel going in by name, the Empty Trash button of the Trash view in a panel, and that view showing a file the other panel deletes |
 | `tray` | the icon in the tray of a panel that comes up later and again: its picture and menu, New Lister, Environment..., About..., Quit... with Cancel, a click on the icon with listers (behind another window with `--wm`) and with none (runs last) |

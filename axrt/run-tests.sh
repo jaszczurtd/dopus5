@@ -428,10 +428,13 @@ build_probe() {
     if [[ $1 == xadreader ]]; then
         local xad=$repo/source/Modules/xadopus
         extra=(-DDOPUS_AXRT -DARCH=x86_64 -I"$xad" -I"$repo/source/Include" -I"$repo/source" "$xad/XADopus_linux.c" -larchive)
-    elif [[ $1 == ftpprogress ]]; then
-        # holds one source of the module, whose other functions are missing
+    elif [[ $1 == ftpprogress || $1 == ftperrors ]]; then
+        # hold sources of the module, whose other functions are missing
         extra=(-DDOPUS_AXRT -DARCH=x86_64 -Wno-cpp -I"$repo/source/Include" -I"$repo/source/Modules/ftp/init" -I"$repo/source"
-            "-Wl,-z,lazy,--unresolved-symbols=ignore-all")
+            -fno-strict-aliasing "-Wl,-z,lazy,--unresolved-symbols=ignore-all")
+    elif [[ $1 == wake ]]; then
+        extra=(-DDOPUS_AXRT -DARCH=x86_64 -Wno-cpp -I"$repo/source/Include" -I"$repo/source"
+            "$repo/source/Program/linux_wake.c" "$repo/source/Program/linux_wake_host.c")
     fi
     gcc -specs="$sdk/lib/axrt.specs" -I"$sdk/include" -idirafter "$repo/source/Include" -fPIC -O2 -g -Wall -Wno-pointer-sign "$tests/probes/$1.c" \
         "${extra[@]}" "$sdk/lib/axrt.ld" -L"$sdk/lib" -shared -o "$work/probes/$1" > "$logs/probe-$1-build.log" 2>&1
@@ -467,6 +470,17 @@ frames_start() {
 }
 frames_end() { frames_step 9; wait "$frames_pid"; rm -f "$work"/frames-step*; }
 frame_sum() { xwd -silent -id "$1" 2>/dev/null | xwdtopnm 2>/dev/null | pnmcut -top 0 -height "$2" 2>/dev/null | md5sum; }
+# frames_midway <xwininfo line> <value>: that number of the window during a
+# drag, as soon as it is larger than the value or after 5 s
+frames_midway() {
+    local i now=
+    for ((i = 0; i < 50; i++)); do
+        now=$(xwininfo -id "$frames_window" 2>/dev/null | sed -n "s/^ *$1: *//p")
+        ((${now:-0} > $2)) && break
+        sleep 0.1
+    done
+    echo "$now"
+}
 # frame_extents <window>: _NET_FRAME_EXTENTS of a window as "l, r, t, b",
 # nothing without the property
 frame_extents() { xprop -id "$1" _NET_FRAME_EXTENTS 2>/dev/null | sed -n 's/.*= //p'; }
@@ -519,8 +533,8 @@ frames_host() {
         r=1; [[ $box == "box 60 60 300 160" ]] && r=0
         record "frames: a quick click on the drag bar of Intuition moves nothing ($box)" $r
         xdotool mousemove 210 66 mousedown 1; sleep 0.4
-        xdotool mousemove 230 76; sleep 0.4; xdotool mousemove 250 86; sleep 0.6
-        mid=$(xwininfo -id "$frames_window" 2>/dev/null | awk '/Absolute upper-left X:/ { print $4 }')
+        xdotool mousemove 230 76; sleep 0.4; xdotool mousemove 250 86
+        mid=$(frames_midway 'Absolute upper-left X' 60)
         xdotool mousemove 290 106; sleep 0.4; xdotool mouseup 1
         sleep 1.5
         frames_step 2; sleep 1
@@ -535,8 +549,8 @@ frames_host() {
         record "frames: no outline of the drag left on the screen (sum of the pixels left of the window ${left:-?})" $r
         # the size gadget, bottom right corner: 50 wider, 30 higher
         xdotool mousemove $((140 + 300 - 5)) $((100 + 160 - 5)) mousedown 1; sleep 0.4
-        xdotool mousemove $((140 + 300 + 15)) $((100 + 160 + 10)); sleep 0.6
-        midw=$(xwininfo -id "$frames_window" 2>/dev/null | awk '/^  Width:/ { print $2 }')
+        xdotool mousemove $((140 + 300 + 15)) $((100 + 160 + 10))
+        midw=$(frames_midway Width 300)
         xdotool mousemove $((140 + 300 + 45)) $((100 + 160 + 25)); sleep 0.4; xdotool mouseup 1
         r=1; frames_wait "$log" '^event newsize 350 190' 10 && [[ ${midw:-300} -gt 300 ]] && r=0
         record "frames: the size gadget of Intuition resizes the window with the window manager, during the drag (width ${midw:-?} midway)" $r
@@ -1222,6 +1236,10 @@ if want probes; then
     host_probe progress-host "$repo/source/Library/linux_dialog_rate.c" "$repo/source/Program/linux_size_host.c" \
         $(pkg-config --cflags --libs glib-2.0)
 
+    # the heights of rows in a lister of GTK widgets
+    # shellcheck disable=SC2046 # the flags of pkg-config are separate words
+    host_probe namecell-host "$repo/source/Library/linux_dialog_namecell.c" $(pkg-config --cflags --libs gtk+-3.0)
+
     # the names that DOpus hands to the GTK helper and takes back: a ':' of
     # a Linux name (U+F03A in AmigaDOS) in titles, text fields, the progress
     # window and the answers of forms
@@ -1398,6 +1416,10 @@ if want gui; then
     export DAMAGE_WATCH=$work/damage-watch
     gcc -O2 -Wall -o "$DAMAGE_WATCH" "$tests/damage-watch.c" -lXdamage -lX11 > "$logs/damage-watch-build.log" 2>&1 ||
         record "gui: damage-watch build" 1
+    # the time from a click to its answer on the screen (gui-gtk.sh)
+    export CLICK_LATENCY=$work/click-latency
+    gcc -O2 -Wall -Wextra -o "$CLICK_LATENCY" "$tests/click-latency.c" -lXtst -lXdamage -lX11 \
+        > "$logs/click-latency-build.log" 2>&1 || record "gui: click-latency build" 1
     if [[ $sanitize == thread ]]; then
         # Keep libtsan first in the test launcher's preload list.
         read -r -a glib_flags <<< "$(pkg-config --cflags --libs glib-2.0)"
@@ -1462,12 +1484,15 @@ if want gui; then
     fi
     # the frame of the window manager: needs the window manager
     [[ -n $wm ]] && frames_host
-    # a colour of a file from before the start (Set Colour), which
-    # gui-colours.sh finds in the list; the file is there, as a lister that
-    # reads a directory above it (gui-themeicons.sh) forgets the colours of
-    # what is missing
-    mkdir -p "$TEST_WORK/colours/drawer" && echo x > "$TEST_WORK/colours/drawer/zfile"
-    printf '0000AA %s\n' "$TEST_WORK/colours/drawer/zfile" > "$run/DOpus5/System/file-colours"
+    # colours of files from before the start (Set Colour), which
+    # gui-colours.sh and gui-gtk.sh find in the list; the files are there, as
+    # a lister that reads a directory above them (gui-themeicons.sh) forgets
+    # the colours of what is missing
+    mkdir -p "$TEST_WORK/colours/drawer" "$TEST_WORK/gtk-colours"
+    for f in "$TEST_WORK/colours/drawer/zfile" "$TEST_WORK/gtk-colours/zfile"; do
+        echo x > "$f"
+        printf '0000AA %s\n' "$f"
+    done > "$run/DOpus5/System/file-colours"
     # The Trash icon of the desktop has a snapshot in the top right corner
     # (a DPOS chunk of the position list, Program/position.c: x 1200, y 7,
     # label and name "Trash"). The tests find the disks in a strip of two
@@ -1526,6 +1551,7 @@ if want gui; then
         gui_test "$log" gui-filereq.sh
         gui_test "$log" gui-drag.sh
         gui_test "$log" gui-hotkey.sh
+        gui_test "$log" gui-focus.sh
         gui_test "$log" gui-dialog-input.sh "$run/DOpus5/dopus-dialog"
         # windows next to a Linux program: needs the window manager
         [[ -n $wm ]] && gui_test "$log" gui-windows.sh

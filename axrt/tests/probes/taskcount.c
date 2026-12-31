@@ -35,6 +35,23 @@ static long host_task_count(void)
 	return (p = strstr(buf, "\nThreads:")) ? atoi(p + 9) : 0;
 }
 
+/* The count once it stays the same for half a second: threads of the
+   starting runtime may still end */
+static long settled_task_count(void)
+{
+	long count = host_task_count(), now;
+	int same = 0;
+
+	for (int tries = 0; same < 5 && tries < 100; tries++)
+	{
+		Delay(5);
+		now = host_task_count();
+		same = now == count ? same + 1 : 0;
+		count = now;
+	}
+	return count;
+}
+
 static volatile int stop;
 
 static void idle_task(void)
@@ -50,20 +67,18 @@ int main(void)
 	int i;
 
 	setvbuf(stdout, NULL, _IOLBF, 0);
-	before = host_task_count();
+	before = settled_task_count();
 	snprintf(detail, sizeof(detail), "%ld", before);
 	result("count read", before > 1, detail);
 
 	for (i = 0; i < 5; i++)
 		NewCreateTask(TASKTAG_PC, (IPTR)idle_task, TASKTAG_NAME, (IPTR)"count-idle", TAG_END);
-	Delay(10);
-	during = host_task_count();
+	during = settled_task_count();
 	snprintf(detail, sizeof(detail), "%ld -> %ld", before, during);
 	result("five more tasks", during == before + 5, detail);
 
 	__atomic_store_n(&stop, 1, __ATOMIC_RELEASE);
-	Delay(25);
-	after = host_task_count();
+	after = settled_task_count();
 	snprintf(detail, sizeof(detail), "%ld -> %ld", during, after);
 	result("tasks ended", after == before, detail);
 

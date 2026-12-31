@@ -743,6 +743,12 @@ void lister_set_title(Lister *lister)
 	if (!lister_valid_window(lister))
 		return;
 
+#ifdef DOPUS_AXRT
+	// The view shows the title (linux_lister_view.c)
+	if (lister->view_hidden)
+		return;
+#endif
+
 	// Is window refreshing?
 	if (DOPUS_ATOMIC_LOAD(lister->window->Flags) & WFLG_WINDOWREFRESH)
 	{
@@ -843,6 +849,16 @@ static void show_sort_arrow(struct RastPort *rp, const struct Rectangle *rect, B
 	}
 }
 
+#ifdef DOPUS_AXRT
+// Where the column titles end: redrawing them leaves the preview button untouched
+static short lister_title_right(Lister *lister)
+{
+	if (lister->preview_tab_left && lister->preview_tab_left <= lister->title_area.rect.MaxX)
+		return lister->preview_tab_left - 1;
+	return lister->title_area.rect.MaxX;
+}
+#endif
+
 // Show title
 void lister_show_title(Lister *lister, BOOL show)
 {
@@ -859,9 +875,9 @@ void lister_show_title(Lister *lister, BOOL show)
 		return;
 
 #ifdef DOPUS_AXRT
-	// Redrawing the column titles leaves the preview button untouched.
-	if (lister->preview_tab_left && lister->preview_tab_left <= right)
-		right = lister->preview_tab_left - 1;
+	if (lister->view_hidden)
+		return;
+	right = lister_title_right(lister);
 #endif
 
 	// Cache rastport

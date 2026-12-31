@@ -350,6 +350,10 @@ static void role_clip_stress(void)
 			result("a clip is written", 0, 0);
 			break;
 		}
+		/* Read at once, a clip is hardly ever one of the other program (6 of
+		   300, and sometimes none): every tenth round leaves it the time */
+		if (i % 10 == 9)
+			Delay(1);
 		got = clip_read(text, sizeof(text), detail, sizeof(detail));
 		if (got == 0)
 		{

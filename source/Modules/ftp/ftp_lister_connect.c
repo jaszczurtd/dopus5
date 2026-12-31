@@ -516,7 +516,11 @@ static int connect_cwd(struct ftp_node *ftpnode,
 
 /********************************/
 
-static char *lister_server_error_text(struct opusftp_globals *og, struct ftp_node *node)
+//
+//	The last error of the server, without its number unless debugging.
+//	Errors of TLS have no number. NULL if there is no error.
+//
+char *lister_server_error_text(struct opusftp_globals *og, struct ftp_node *node)
 {
 	char *errmsg;
 

@@ -489,6 +489,8 @@ int dialoghost_console_text(DialogHost *dialog, const char *text);
 
 /* Waits up to timeout_ms for news from the helper; returns DIALOGHOST_* */
 int dialoghost_poll(DialogHost *d, int timeout_ms, int *value);
+/* The descriptor its lines come in on, -1 without one */
+int dialoghost_fd(const DialogHost *d);
 
 /* Brings the dialog to the front and activates it */
 void dialoghost_activate(DialogHost *d);

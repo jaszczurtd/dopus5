@@ -1555,7 +1555,7 @@ void lister_doubleclick(struct ftp_node *node, IPCMessage *msg)
 	unsigned int actual;  // Length actually read
 	BOOL cwdok = FALSE;	  // TRUE if 'CWD' worked (means its a directory)
 	int reply;			  // FTP reply code
-	BOOL abort;			  // passed to get(), (ignored)
+	BOOL abort = FALSE;	  // passed to get(), (ignored)
 	struct update_info ui = {0};
 	ULONG cwd_flags = CWD_RELATIVE;
 	int rexx_result = 0;
@@ -1950,7 +1950,7 @@ BOOL lister_xferindex(struct ftp_node *ftpnode, char *localname, char *remotenam
 {
 	IPTR handle;		  // Handle of the lister
 	unsigned int actual;  // Length actually read
-	BOOL abort;			  // passed to get(), (ignored)
+	BOOL abort = FALSE;	  // passed to get(), (ignored)
 	struct update_info ui = {0};
 	BOOL retval = TRUE;
 

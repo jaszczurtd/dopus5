@@ -7,20 +7,32 @@
 #include "linux_file_colours.h"
 #include "linux_trash_view.h"
 #include "linux_lister_view.h"
+#include "linux_wake.h"
+#include "linux_wake_host.h"
 #include "linux_xdnd.h"
 #include "../Library/linux_dialog.h"
 #include "../Library/linux_dialog_host.h"
 #include "../Library/linux_filechooser_protocol.h"
 
-enum { VIEW_TICK_MICROS = 40000, VIEW_EVENTS_MAX = 256, VIEW_MENU_WAIT_MS = 250, VIEW_OWN_COLUMNS = 4 };
+enum { VIEW_EVENTS_MAX = 256, VIEW_MENU_WAIT_MS = 250, VIEW_OWN_COLUMNS = 4 };
 
-// A helper that takes nothing for this many ticks (5 seconds) is taken for
-// gone; the lines of a menu wait that long at once, as the user waits for it
-enum { VIEW_STALL_TICKS = 125, VIEW_MENU_SEND_MS = 5000 };
+// The lister looks at once when its view sent something or it had other work
+// to do, and once more VIEW_SOON_MS later. What other tasks change without a
+// word to the lister shows at the next tick, which comes later while nothing
+// changes for VIEW_IDLE_MS.
+enum { VIEW_SOON_MS = 10, VIEW_TICK_MS = 40, VIEW_IDLE_TICK_MS = 100, VIEW_IDLE_MS = 2000 };
 
-// After all rows went out anew, they go so again only this many ticks
-// later for each row: a list that changes all the time stays usable
-#define VIEW_ROWS_REST(rows) ((rows) / 500)
+// A helper that takes nothing for this long is taken for gone; the lines of
+// a menu wait that long at once, as the user waits for it
+enum { VIEW_STALL_MS = 5000 };
+
+// After all rows of a directory went out anew, they go so again only this
+// many milliseconds later: a list that changes all the time stays usable
+#define VIEW_ROWS_REST_MS(rows) ((rows) / 500 * 40)
+
+// While a directory is read, the rows before it stay that long at most: a
+// list that is there sooner takes their place without a blink
+enum { VIEW_BLANK_MS = 100 };
 
 struct ViewDrop
 {
@@ -33,18 +45,24 @@ typedef struct ListerView
 {
 	struct DialogHost *host;
 	struct TimerHandle *timer;
+	struct LinuxWake wake;
 	char *text;	 // Lines for the helper, not yet sent
 	ULONG used, size;
 	ULONG queued;			 // Of them, the bytes ready to go as they are
-	ULONG tick, moved_tick;	 // The ticks so far, and the one the helper took bytes at last
+	unsigned long moved_ms;	 // When the helper took bytes at last,
+	unsigned long news_ms;	 // it got something new
+	unsigned long rows_ms;	 // and it got all rows
+	unsigned long full_ms;	 // When the lister had rows at last
+	BOOL looked;			 // The lister looked at once: again at the next tick only
 	BOOL failed;			 // The helper is gone, or memory ran out
 	BOOL shown;				 // The helper has its first state
 	BOOL busy;				 // The state of the lister it knows
 	ULONG revision;			 // Of the rows it shows
+	BOOL anew;				 // All rows go out again, also without a change
 	ULONG *row_hashes;		 // What each row shows there
 	ULONG row_count, row_space;
-	ULONG rows_rest;  // Ticks until all rows may go out anew
-	ULONG shape_hash, select_hash, columns_hash, status_hash, title_hash, path_hash, tools_hash, history_hash;
+	ULONG shape_hash, place_hash, select_hash, columns_hash, status_hash, title_hash, path_hash, tools_hash,
+		history_hash;
 	struct ViewDrop *drop;	// Files being dropped, the last one first
 	int drop_count, drop_row;
 } ListerView;
@@ -104,7 +122,7 @@ static void view_number(ListerView *view, long number, const char *end)
 }
 
 // Sends the lines that are ready, as far as the helper takes them within
-// wait_ms; the rest stays for the next tick. Are they all out?
+// wait_ms; the rest stays until it takes more. Are they all out?
 static BOOL view_drain(ListerView *view, int wait_ms)
 {
 	long sent = 0;
@@ -118,8 +136,8 @@ static BOOL view_drain(ListerView *view, int wait_ms)
 		view->queued -= sent;
 	}
 	if (sent > 0 || !view->queued)
-		view->moved_tick = view->tick;
-	if (sent < 0 || view->tick - view->moved_tick > VIEW_STALL_TICKS)
+		view->moved_ms = wakehost_now_ms();
+	if (sent < 0 || wakehost_now_ms() - view->moved_ms > VIEW_STALL_MS)
 		view->failed = TRUE;
 	if (view->failed)
 		view->used = view->queued = 0;
@@ -410,13 +428,17 @@ static ULONG view_row_hash(DirEntry *entry, ULONG flags)
 	return hash_text(hash, ENTRY_ACCESS(entry));
 }
 
+// The directory of the list
+static ULONG view_place_hash(DirBuffer *buffer)
+{
+	return hash_text(HASH_VALUE(HASH_START, buffer), buffer->buf_Path);
+}
+
 // What holds for the list as a whole
 static ULONG view_list_hash(DirBuffer *buffer)
 {
-	ULONG hash = HASH_VALUE(HASH_START, buffer);
+	ULONG hash = HASH_VALUE(view_place_hash(buffer), environment->env->env_hidden_opacity);
 
-	hash = hash_text(hash, buffer->buf_Path);
-	hash = HASH_VALUE(hash, environment->env->env_hidden_opacity);
 	hash = HASH_VALUE(hash, environment->env->env_flags);
 	hash = HASH_VALUE(hash, environment->env->env_lister_flags);
 	hash = HASH_VALUE(hash, environment->env->env_name_rows);
@@ -603,6 +625,13 @@ static void view_send_changes(Lister *lister, DirBuffer *buffer, ListerView *vie
 	}
 }
 
+// Did all rows of this directory go out just now?
+static BOOL view_rows_rest(DirBuffer *buffer, ListerView *view)
+{
+	return view->place_hash == view_place_hash(buffer) &&
+		   wakehost_now_ms() - view->rows_ms < VIEW_ROWS_REST_MS(view->row_count);
+}
+
 // Every row anew, with its selection
 static void view_send_rows(Lister *lister, DirBuffer *buffer, ListerView *view)
 {
@@ -629,7 +658,8 @@ static void view_send_rows(Lister *lister, DirBuffer *buffer, ListerView *view)
 		view_send_row(lister, buffer, entry, view, -1, flags);
 	}
 	view->row_count = index;
-	view->rows_rest = VIEW_ROWS_REST(index);
+	view->rows_ms = wakehost_now_ms();
+	view->place_hash = view_place_hash(buffer);
 	view_text(view, "panel-rows-end\n");
 }
 
@@ -662,6 +692,14 @@ static void view_send_selection(DirBuffer *buffer, ListerView *view)
 	view_text(view, "\n");
 }
 
+// Is the list empty only because a directory is just being read?
+static BOOL view_blank(Lister *lister, ListerView *view, ULONG count)
+{
+	if (count || !(lister->flags & LISTERF_BUSY))
+		view->full_ms = wakehost_now_ms();
+	return wakehost_now_ms() - view->full_ms < VIEW_BLANK_MS && !count && (lister->flags & LISTERF_BUSY);
+}
+
 // The list: its columns; all its rows when their names or their order
 // changed, otherwise the rows that show something else; its selection when
 // only that changed. A buffer a function is changing waits
@@ -671,15 +709,19 @@ static void view_send_list(Lister *lister, ListerView *view)
 	struct ViewScan scan;
 	ULONG start = view->used;
 
-	if (view->rows_rest)
-		--view->rows_rest;
 	if (!GetSemaphore(&buffer->semaphore, SEMF_SHARED | SEMF_ATTEMPT, 0))
 		return;
 	view_scan(buffer, view, &scan);
-	if (view_send_columns(buffer, view) || scan.shape != view->shape_hash || scan.count != view->row_count)
+	if (view_blank(lister, view, scan.count))
+	{
+		buffer_unlock(buffer);
+		return;
+	}
+	if (view_send_columns(buffer, view) || view->anew || scan.shape != view->shape_hash ||
+		scan.count != view->row_count)
 	{
 		// Not yet, after rows that just went out: the columns go with them then
-		if (view->rows_rest || !view_row_space(view, scan.count))
+		if (view_rows_rest(buffer, view) || !view_row_space(view, scan.count))
 		{
 			view->used = start;
 			view->columns_hash = 0;
@@ -687,6 +729,7 @@ static void view_send_list(Lister *lister, ListerView *view)
 			return;
 		}
 		view_send_rows(lister, buffer, view);
+		view->anew = FALSE;
 	}
 	else
 	{
@@ -754,6 +797,8 @@ static void view_send_state(Lister *lister)
 	if (!view->shown)
 		view_text(view, "panel-show\n");
 	view->shown = TRUE;
+	if (view->used > view->queued)
+		view->news_ms = wakehost_now_ms();
 	view_flush(view, 0);
 }
 
@@ -784,7 +829,7 @@ void linux_lister_view_open(Lister *lister)
 	if (view && linux_dialog_program(program, sizeof(program)))
 		view->host = dialoghost_lister(program, &request);
 	if (view && view->host)
-		view->timer = AllocTimer(UNIT_VBLANK, lister->timer_port);
+		view->timer = AllocTimer(UNIT_MICROHZ, lister->timer_port);
 	lister->view = view;
 	if (!view || !view->timer)
 	{
@@ -792,7 +837,9 @@ void linux_lister_view_open(Lister *lister)
 		linux_lister_view_close(lister);
 		return;
 	}
-	StartTimer(view->timer, 0, VIEW_TICK_MICROS);
+	linux_wake_add(&view->wake, dialoghost_fd(view->host), lister->timer_port);
+	view->moved_ms = view->news_ms = wakehost_now_ms();
+	StartTimer(view->timer, 0, VIEW_TICK_MS * 1000);
 }
 
 static void view_free_drop(ListerView *view)
@@ -814,6 +861,7 @@ void linux_lister_view_close(Lister *lister)
 	if (!view)
 		return;
 	lister->view = NULL;
+	linux_wake_remove(&view->wake);
 	dialoghost_stop(view->host);
 	FreeTimer(view->timer);
 	view_free_drop(view);
@@ -911,7 +959,7 @@ UWORD linux_lister_view_popup(Lister *lister, struct Window *window, PopUpMenu *
 	view_menu_items(view, menu, &menu->item_list, 0);
 	view_text(view, "panel-menu-show\n");
 	// The menu comes after the lines that still wait, and now
-	view_flush(view, VIEW_MENU_SEND_MS);
+	view_flush(view, VIEW_STALL_MS);
 	if (view->queued)
 		view->failed = TRUE;
 	return view->failed ? (UWORD)-1 : view_menu_answer(view, menu, sel_item);
@@ -933,6 +981,25 @@ static void view_message(Lister *lister, ULONG class, UWORD code, UWORD qualifie
 	lister->seconds = msg.Seconds;
 	lister->micros = msg.Micros;
 	lister_process_msg(lister, &msg);
+}
+
+// What the list of the lister is now; a function may be changing it
+static void view_scan_now(Lister *lister, struct ViewScan *scan)
+{
+	DirBuffer *buffer = lister->cur_buffer;
+
+	buffer_lock(buffer, FALSE);
+	view_scan(buffer, lister->view, scan);
+	buffer_unlock(buffer);
+}
+
+// Does the lister still have the rows its view shows, in their order?
+static BOOL view_rows_current(Lister *lister)
+{
+	struct ViewScan scan;
+
+	view_scan_now(lister, &scan);
+	return scan.shape == lister->view->shape_hash && scan.count == lister->view->row_count;
 }
 
 static DirEntry *view_entry(Lister *lister, long row)
@@ -971,7 +1038,7 @@ static void view_selected(Lister *lister)
 
 	lister_refresh_display(lister, 0);
 	select_show_info(lister, 1);
-	view_scan(lister->cur_buffer, lister->view, &scan);
+	view_scan_now(lister, &scan);
 	lister->view->select_hash = scan.select;
 }
 
@@ -995,8 +1062,8 @@ static void view_rename(Lister *lister, long row, const char *text)
 	BPTR dir;
 
 	// The list shows the old name until the directory is read again
-	lister->view->shape_hash = 0;
-	if (strtoul(text, &host, 10) != lister->view->revision || *host++ != ' ' || !*host ||
+	lister->view->anew = TRUE;
+	if (strtoul(text, &host, 10) != lister->view->revision || !view_rows_current(lister) || *host++ != ' ' || !*host ||
 		HostNameToAmiga(name, sizeof(name), host) >= sizeof(name) || !view_rename_allowed(lister, buffer, entry) ||
 		!strcmp(name, entry->de_Node.dn_Name) || !(dir = Lock(buffer->buf_Path, ACCESS_READ)))
 		return;
@@ -1015,7 +1082,7 @@ static void view_menu(Lister *lister, long row)
 {
 	DirEntry *entry = row >= 0 ? view_entry(lister, row) : NULL;
 
-	lister->view->shape_hash = 0;
+	lister->view->anew = TRUE;
 	if (!(environment->env->lister_options & LISTEROPTF_POPUP))
 		return;
 	if (!entry)
@@ -1113,7 +1180,8 @@ static void view_part_line(Lister *lister, char kind, unsigned long first, const
 }
 
 // A line of the view about the list. Lines about rows start with the
-// revision of the rows they mean: older ones no longer fit the list
+// revision of the rows they mean: older ones no longer fit the list, and
+// neither do those that came before the view got the rows of now
 static void view_line(Lister *lister, const char *line)
 {
 	ListerView *view = lister->view;
@@ -1122,7 +1190,8 @@ static void view_line(Lister *lister, const char *line)
 	unsigned long first = strtoul(line + 1, &text, 10);
 	BOOL rows = strchr("sSam", line[0]) != NULL;
 
-	if (lister->flags & (LISTERF_LOCK | LISTERF_BUSY) || (rows && first != view->revision))
+	if (lister->flags & (LISTERF_LOCK | LISTERF_BUSY) ||
+		(rows && (first != view->revision || !view_rows_current(lister))))
 	{
 		// The view shows the selection of the lister again
 		view->select_hash = 0;
@@ -1202,7 +1271,8 @@ static void view_drop_run(Lister *lister)
 	DOpusAppMessage *msg = NULL;
 	short arg;
 
-	if (view->drop_count > 0 && !(lister->flags & LISTERF_LOCK))
+	// Not into another directory than the row had
+	if (view->drop_count > 0 && !(lister->flags & LISTERF_LOCK) && (view->drop_row <= 0 || view_rows_current(lister)))
 		msg = AllocAppMessage(global_memory_pool, GUI->appmsg_port, view->drop_count);
 	// The list holds the last file first
 	arg = msg ? msg->da_Msg.am_NumArgs : 0;
@@ -1250,11 +1320,13 @@ static void view_path(Lister *lister, const char *path)
 	view_message(lister, IDCMP_GADGETUP, 0, 0, lister->path_field);
 }
 
-static void view_events(Lister *lister)
+// Was there any?
+static BOOL view_events(Lister *lister)
 {
 	char line[CHOOSER_PATH_BYTES];
+	int count;
 
-	for (int i = 0; i < VIEW_EVENTS_MAX && lister->view && lister->window; ++i)
+	for (count = 0; count < VIEW_EVENTS_MAX && lister->view && lister->window; ++count)
 	{
 		int value = 0;
 		int event = dialoghost_read(lister->view->host, 0, &value, line, sizeof(line));
@@ -1264,10 +1336,10 @@ static void view_events(Lister *lister)
 		switch (event)
 		{
 		case DIALOGHOST_NONE:
-			return;
+			return count > 0;
 		case DIALOGHOST_GONE:
 			lister->view->failed = TRUE;
-			return;
+			return TRUE;
 		case DIALOGHOST_CODE:
 			view_code(lister, value);
 			break;
@@ -1291,6 +1363,24 @@ static void view_events(Lister *lister)
 			break;
 		}
 	}
+	return count > 0;
+}
+
+// The state of the lister for its view, when it is time for it
+static void view_refresh(Lister *lister, BOOL tick, BOOL acted)
+{
+	ListerView *view = lister->view;
+	// New state only once the helper has the lines before it
+	BOOL drained = view_drain(view, 0);
+	BOOL idle;
+
+	if (view->looked && !tick && !acted)
+		return;
+	if (drained)
+		view_send_state(lister);
+	view->looked = acted || !tick;
+	idle = wakehost_now_ms() - view->news_ms > VIEW_IDLE_MS;
+	StartTimer(view->timer, 0, 1000 * (view->looked ? VIEW_SOON_MS : idle ? VIEW_IDLE_TICK_MS : VIEW_TICK_MS));
 }
 
 // Does the window of the lister have to open again, in another look?
@@ -1306,18 +1396,15 @@ static BOOL view_reopen(Lister *lister)
 
 void linux_lister_view_poll(Lister *lister)
 {
-	ListerView *view = lister->view;
-
 	if (!lister->window || (lister->more_flags & LISTERF_TITLEBARRED))
 		return;
-	if (view && CheckTimer(view->timer))
+	if (lister->view)
 	{
-		StartTimer(view->timer, 0, VIEW_TICK_MICROS);
-		++view->tick;
-		view_events(lister);
-		// New state only once the helper has the lines before it
-		if (lister->view && lister->window && view_drain(lister->view, 0))
-			view_send_state(lister);
+		BOOL tick = CheckTimer(lister->view->timer);
+		BOOL acted = view_events(lister);
+
+		if (lister->view && lister->window)
+			view_refresh(lister, tick, acted);
 	}
 	if (view_reopen(lister))
 	{

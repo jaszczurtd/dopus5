@@ -83,8 +83,8 @@ typedef struct _BackdropInfo
 	struct Gadget *vert_scroller;		 // Scrollers
 	struct Gadget *horiz_scroller;
 
-	struct ListLock objects;  // Buffer pointer
-	unsigned short flags;	  // Flags
+	struct ListLock objects;			// Buffer pointer
+	DOPUS_SHARED unsigned short flags;	// Flags; the lister and its functions change them
 
 	long virt_width;  // Virtual window size
 	long virt_height;

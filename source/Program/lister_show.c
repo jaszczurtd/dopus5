@@ -514,6 +514,19 @@ void display_entry(DirEntry *entry, Lister *lister, int position)
 	}
 }
 
+#ifdef DOPUS_AXRT
+// The date to show in a row, NULL below the last entry; the one being edited
+// there stays as it is
+static char *lister_row_date(Lister *lister, DirEntry *entry, short line, char *date)
+{
+	if (!entry->de_Node.dn_Succ)
+		return NULL;
+	if (line == lister->cursor_line && lister->edit_type == DISPLAY_DATE)
+		return entry->de_DateBuf;
+	return lister_display_date(entry, date);
+}
+#endif
+
 // Draw the text of one row of an entry (sub: the row within the entry)
 static void lister_draw_entry(Lister *lister,
 							  DirEntry *entry,
@@ -536,6 +549,9 @@ static void lister_draw_entry(Lister *lister,
 	char *display_date = entry->de_Node.dn_Succ ? entry->de_DateBuf : NULL;
 #ifdef DOPUS_AXRT
 	char date[LISTER_DATE_SIZE];
+
+	if (lister->view_hidden)
+		return;
 #endif
 
 	if (!partial)
@@ -556,8 +572,8 @@ static void lister_draw_entry(Lister *lister,
 		if (attributes)
 			margin = ABS(shift);
 	}
-	if (display_date && attributes && !(line == lister->cursor_line && lister->edit_type == DISPLAY_DATE))
-		display_date = lister_display_date(entry, date);
+	if (attributes)
+		display_date = lister_row_date(lister, entry, line, date);
 #endif
 
 	// Draw UTF-8 a column at a time so byte offsets cannot split a glyph.

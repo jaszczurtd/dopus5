@@ -1053,6 +1053,11 @@ int dialoghost_poll(DialogHost *d, int timeout_ms, int *value)
 	return dialoghost_read(d, timeout_ms, value, 0, 0);
 }
 
+int dialoghost_fd(const DialogHost *d)
+{
+	return d ? d->fd : -1;
+}
+
 void dialoghost_filter_reply(DialogHost *d, int success)
 {
 	send_all(d->fd, success ? "Y" : "N", 1);

@@ -301,6 +301,7 @@ void lister_getput(struct ftp_node *srcnode, IPCMessage *);
 struct ftp_node *lister_new_connection(struct opusftp_globals *, struct msg_loop_data *, IPCMessage *);
 void lister_disconnect(struct opusftp_globals *, struct msg_loop_data *);
 void lister_reconnect(struct opusftp_globals *, struct msg_loop_data *);
+char *lister_server_error_text(struct opusftp_globals *, struct ftp_node *);
 
 unsigned long lister_options(struct ftp_node *, int type);
 void lister_remove_node(struct opusftp_globals *, struct ftp_node *);

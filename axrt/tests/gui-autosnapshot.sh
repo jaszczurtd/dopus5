@@ -26,15 +26,29 @@ box_is() { [[ $(box "$1") == "$2" ]]; }
 stored_is() { [[ $(stored "$1") == "$2" ]]; }
 no_lister_of() { ! lister_of "$1" > /dev/null; }
 # place <directory> <x> <y> <w> <h>: as the user does, by the title bar and
-# the size gadget; fails when the window does not get there
+# the size gadget; "placed" has the box the window got. A window manager may
+# hold an edge at the one of another window up to 16 pixels away; without one
+# the window has to be exactly there
+hold=0
+xprop -root _NET_SUPPORTING_WM_CHECK 2>/dev/null | grep -q 'window id' && hold=16
+placed_near() { # <directory> <x> <y> <w> <h>
+    local g
+    read -r -a g <<< "$(lister_of "$1")"
+    [[ ${#g[@]} == 5 ]] || return 1
+    placed=${g[*]:1}
+    (($2 - g[1] <= hold && g[1] - $2 <= hold && $3 - g[2] <= hold && g[2] - $3 <= hold)) &&
+        (($2 + $4 - g[1] - g[3] <= hold && g[1] + g[3] - $2 - $4 <= hold)) &&
+        (($3 + $5 - g[2] - g[4] <= hold && g[2] + g[4] - $3 - $5 <= hold))
+}
 place() {
     local g
     read -r -a g <<< "$(lister_of "$1")"
     [[ ${#g[@]} == 5 ]] || return 1
     xd windowraise "${g[0]}"; pause 0.3
     drag_to $((g[1] + 100)) $((g[2] + 10)) $(($2 + 100)) $(($3 + 10))
-    drag_to $(($2 + g[3] - 5)) $(($3 + g[4] - 5)) $(($2 + $4 - 5)) $(($3 + $5 - 5))
-    wait_until "$(scaled 5)" box_is "$1" "$2 $3 $4 $5" && return
+    read -r -a g <<< "$(lister_of "$1")"
+    drag_to $((g[1] + g[3] - 5)) $((g[2] + g[4] - 5)) $(($2 + $4 - 5)) $(($3 + $5 - 5))
+    wait_until "$(scaled 5)" placed_near "$@" && return
     echo "window at $(box "$1"), not at $2 $3 $4 $5"
     return 1
 }
@@ -52,6 +66,11 @@ gadget() {
     pause 1
 }
 close_icons() { gadget "$(lister_of "$1")" close && wait_until "$(scaled 10)" no_lister_of "$1" && pause 0.5; }
+
+# the desktop above the windows, where a new icon appears
+grab() { screen_part 60 0 640 48 > "$TEST_WORK/autosnap-$1.pnm"; }
+strip_changed() { grab now; ! cmp -s "$TEST_WORK/autosnap-now.pnm" "$TEST_WORK/autosnap-$1.pnm"; }
+strip_back() { ! strip_changed "$1"; }
 
 # --- off
 r=1
@@ -97,7 +116,7 @@ step "a window moved in name mode is not stored" $r "(stored: $(stored "$A/first
 # stored writes the whole list
 r=1
 if open_icons "$A/other" && place "$A/other" 210 100 430 350 && close_icons "$A/other" &&
-    wait_until "$(scaled 5)" stored_is "$A/other" "210 100 430 350" && stored_is "$A/first" "${now:-none}"; then
+    wait_until "$(scaled 5)" stored_is "$A/other" "$placed" && stored_is "$A/first" "${now:-none}"; then
     r=0
 fi
 step "nor is it with the window of another directory" $r "(stored: $(stored "$A/first"))"
@@ -140,12 +159,20 @@ step "another directory in the lister stores the window of the first and not of 
 r=1
 if open_icons "$A/first" && place "$A/first" 220 80 430 370; then
     now=$(box "$A/first")
+    wait_screen "$(scaled 10)" 1; grab open
     gadget "$(lister_of "$A/first")" 61
     wait_until "$(scaled 10)" stored_is "$A/first" "$now" && no_lister_of "$A/first" && r=0
 fi
 step "iconify stores the window" $r "(window ${now:-?}, stored: $(stored "$A/first"))"
-dopus_cmd "+Show"
-if wait_until "$(scaled 10)" lister_of "$A/first" > /dev/null; then close_icons "$A/first"; fi
+r=1
+if wait_until "$(scaled 10)" strip_changed open; then
+    pause 1; grab icon
+    read -r x y <<< "$(changed_centre "$TEST_WORK/autosnap-icon.pnm" "$TEST_WORK/autosnap-open.pnm")"
+    [[ -n $y ]] && xd mousemove $((x + 60)) "$y" click --repeat 2 --delay 120 1
+    wait_until "$(scaled 10)" lister_of "$A/first" > /dev/null && close_icons "$A/first" &&
+        wait_until "$(scaled 10)" strip_back open && r=0
+fi
+step "a double-click on its icon opens it again" $r "(icon at ${x:-?},${y:-?})"
 
 r=1; before=$(stamp "$POSITIONS")
 zoomed() { [[ $(box "$A/first") != "$now" ]]; }
@@ -158,15 +185,15 @@ fi
 step "a zoomed window is not stored" $r "(window ${now:-?}, zoomed ${zoom:-no}, stored: $(stored "$A/first"))"
 r=1; now=$(stored "$A/first")
 if open_icons "$A/second" && place "$A/second" 270 90 440 350 && close_icons "$A/second" &&
-    wait_until "$(scaled 5)" stored_is "$A/second" "270 90 440 350" && stored_is "$A/first" "${now:-none}"; then
+    wait_until "$(scaled 5)" stored_is "$A/second" "$placed" && stored_is "$A/first" "${now:-none}"; then
     r=0
 fi
 step "nor is it with the next window that is stored" $r "(before ${now:-none}, now $(stored "$A/first"))"
 
 r=1
-if open_icons "$A/Case" && place "$A/Case" 170 120 400 320 && close_icons "$A/Case" &&
+if open_icons "$A/Case" && place "$A/Case" 170 120 400 320 && case_placed=$placed && close_icons "$A/Case" &&
     open_icons "$A/case" && place "$A/case" 250 110 490 370 && close_icons "$A/case" &&
-    wait_until "$(scaled 5)" stored_is "$A/case" "250 110 490 370" && stored_is "$A/Case" "170 120 400 320"; then
+    wait_until "$(scaled 5)" stored_is "$A/case" "$placed" && stored_is "$A/Case" "$case_placed"; then
     r=0
 fi
 step "directories whose names differ in case have a place each" $r \
@@ -241,9 +268,6 @@ step "an icon dragged in the list of caches leaves the icon file of its director
     "(from ${x:-?} ${y:-?} to ${moved:-?}; $(file -b "$A/icons/Amber.info"))"
 
 # --- icons on the desktop
-grab() { screen_part 60 0 640 48 > "$TEST_WORK/autosnap-$1.pnm"; }
-strip_changed() { grab now; ! cmp -s "$TEST_WORK/autosnap-now.pnm" "$TEST_WORK/autosnap-$1.pnm"; }
-strip_back() { ! strip_changed "$1"; }
 wait_screen "$(scaled 20)" 1
 grab empty
 echo "a file on the desktop" > "$DESK_FILE"

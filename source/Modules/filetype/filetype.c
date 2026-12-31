@@ -2706,7 +2706,7 @@ static int creator_handle_appwindow(creator_data *data)
 
 					if (!exists && (fti = AllocMemH(data->file_list->memory, sizeof(struct filetype_info))))
 					{
-						strncpy(fti->fti_filename, amsg->am_ArgList[a].wa_Name, sizeof(fti->fti_filename) - 1);
+						strncpy(fti->fti_filename, (char *)amsg->am_ArgList[a].wa_Name, sizeof(fti->fti_filename) - 1);
 						fti->fti_filename[sizeof(fti->fti_filename) - 1] = 0;
 						// buffer has the size of fti_path
 						memcpy(fti->fti_path, buffer, sizeof(fti->fti_path));

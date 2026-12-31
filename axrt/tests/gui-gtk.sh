@@ -5,20 +5,20 @@
 # (Library/linux_dialog_lister.c); DOpus keeps its hidden Intuition window
 # and does the work (Program/linux_lister_view.c). The window tells what it
 # shows in its property _DOPUS_LISTER, which the steps read: the rows of a
-# directory, a selection made in the list and one made by DOpus, the order
-# after a click on a column, a directory entered by a double click and by
-# the path field, its parent by BackSpace, the menu of a row, a requester
-# over the lister, the selection of DOpus by the mouse (a click turns a row
-# on and off, the button moved over rows does the same for each, a frame
-# from below the rows), the menus of the status bar, the colours of files,
-# long names in rows, a name edited in the list, the preview of the selected
-# files, the buttons of the Trash view, a file dragged to another lister
-# once the pointer leaves the list to the side, the view by icon in a
-# window of DOpus (where the list was moved to) and the way back, a list
-# that lost its helper, and the window closed from the window manager. The
-# other two looks follow:
-# Mixed gives the listers the frame of the window manager (dopus/LinuxFrames
-# 1), Amiga the frames of Intuition.
+# directory, a selection made in the list and one made by DOpus, clicks that
+# are answered at once and draw nothing in the hidden window, the order after
+# a click on a column, a directory entered by a double click and by the path
+# field, its parent by BackSpace, the menu of a row, a requester over the
+# lister, the selection of DOpus by the mouse (a click turns a row on and
+# off, the button moved over rows does the same for each, a frame from below
+# the rows), the menus of the status bar, the colours of files, long names in
+# rows, a name edited in the list, the preview of the selected files, the
+# buttons of the Trash view, a file dragged to another lister once the
+# pointer leaves the list to the side, the view by icon in a window of DOpus
+# (where the list was moved to) and the way back, a list that lost its
+# helper, and the window closed from the window manager. The other two looks
+# follow: Mixed gives the listers the frame of the window manager
+# (dopus/LinuxFrames 1), Amiga the frames of Intuition.
 # shellcheck source=lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 FRAMES_VAR=$(realpath -m "$TEST_WORK/../run/USERSYS/Prefs/Env-Archive/dopus/LinuxFrames")
@@ -102,13 +102,19 @@ gtk_path() {
     xd key ctrl+a; xd type --delay 30 "$2"; xd key Return; pause 0.8
     release_focus
 }
-# gtk_goto <left|right> <directory>: until the rows are those of ls there
-# and the lister is free again (a busy lister takes nothing done in its list)
+# gtk_goto <left|right> <directory>: until the list shows that directory with
+# the rows of ls there and the lister is free again (a busy lister takes
+# nothing done in its list). One state has to say all three: the rows of the
+# last directory stay until the new ones come, and there may be as many
+gtk_shows() {
+    state "$1" | awk -v path="path $2" -v rows="rows $3" '
+        $0 == path || $0 == rows || $0 == "busy 0" { ++met } END { exit met != 3 }'
+}
 gtk_goto() {
     local id
     id=$(gtk_id "$1") && gtk_path "$id" "$2" &&
-        wait_until "$(scaled 20)" line_is "$id" rows "$(find "$2" -mindepth 1 -maxdepth 1 -not -name '.*' | wc -l)" &&
-        wait_until "$(scaled 20)" line_is "$id" busy 0
+        wait_until "$(scaled 20)" gtk_shows "$id" "${2%/}/" \
+            "$(find "$2" -mindepth 1 -maxdepth 1 -not -name '.*' | wc -l)"
 }
 
 # env_use <key...>: the keys in the Environment editor on Lister Display,
@@ -131,11 +137,12 @@ env_use() {
 # End for GTK; Down from Home is Mixed
 look() { gtk_env_page_keys 1 0 alt+k "$@" alt+u; }
 
-G=$TEST_WORK/gtk; rm -rf "$G"; mkdir -p "$G/src/sub" "$G/dst" "$G/wrap" "$G/view/folder" "$G/edit"
+G=$TEST_WORK/gtk; rm -rf "$G"; mkdir -p "$G/src/sub" "$G/dst" "$G/wrap" "$G/view/folder" "$G/edit" "$G/many"
 echo one > "$G/src/b-one.txt"; echo two > "$G/src/a-two.txt"; echo in > "$G/src/sub/inner.txt"
 LONG="a name long enough to break into several rows of the list $(printf 'word %.0s' 1 2 3 4 5 6 7 8 9 10 11 12)end.txt"
-echo long > "$G/wrap/$LONG"; echo short > "$G/wrap/b.txt"
+echo long > "$G/wrap/$LONG"; echo short > "$G/wrap/b źródło.txt"
 ppmmake '#20c820' 96 48 > "$G/view/lake.ppm"; echo text > "$G/view/notes.txt"
+touch "$G"/many/{001..200}.txt
 echo old > "$G/edit/old.txt"; echo keep > "$G/edit/keep.txt"
 
 r=1
@@ -208,23 +215,39 @@ row_edges sub a-two.txt b-one.txt && r=0
 step "a click on the first or the last line of a row reaches that row" $r \
     "(selected $(state_line "$L" selected), rows $(state "$L" | sed -n 's/^row //p' | tr '\n' '|'))"
 
-# The bank selects in DOpus: the list follows
-bank_all() {
-    local panel X Y WIDTH HEIGHT WINDOW row
-    panel=$(named_dialog '^Vertical$')
-    if [[ -n $panel ]] && xprop -id "$panel" WM_WINDOW_ROLE | grep -q '"dopus-button-bank"'; then
-        eval "$(window_shell "$panel")"
-        row=$((HEIGHT / 27))
-        xd mousemove "$((X + WIDTH / 2))" "$((Y + HEIGHT - (27 - $1) * row + row / 2))" click 1
-    else
-        click "754 $((68 + 12 * $1))"
-    fi
-}
+# DOpus answers a click at once, also after a rest, in which it looks at its
+# list only ten times a second (Program/linux_wake.c): the status text tells
 r=1
-bank_all 0 && wait_until "$(scaled 10)" line_is "$L" selected 3 && r=0
+answer=
+if xy=$(row_xy "$L" a-two.txt); then
+    # shellcheck disable=SC2086 # x and y
+    xd mousemove $xy
+    answer=$("$CLICK_LATENCY" "$L" 0 0 240 28 6 2200) && ((answer <= $(scaled 35))) && r=0
+fi
+step "the status text of the list answers a click on a file within 35 ms" $r "(median ${answer:-?} ms)"
+
+# What nobody sees is not drawn: a click used to draw the rows of the hidden
+# window of DOpus anew, with a thousand calls to the X server, before the
+# lister answered it
+writes() { sed -n 's/^syscw: //p' "/proc/$DOPUS_PID/io"; }
+r=1
+calls=
+if gtk_goto left "$G/many"; then
+    pause 1
+    before=$(writes); sleep 2; idle=$(($(writes) - before))
+    before=$(writes)
+    for name in 002 004 006 008; do click_name "$L" $name.txt; done
+    wait_until "$(scaled 10)" line_is "$L" selected 4 && calls=$(($(writes) - before)) && ((calls < idle * 3 + 200)) && r=0
+fi
+step "clicks on rows draw nothing in the hidden window of DOpus" $r "(calls ${calls:-none} for 4 clicks, ${idle:-none} in 2 s without)"
+gtk_goto left "$G/src"
+
+# The bank selects in DOpus: the list follows
+r=1
+bank_button 0 && wait_until "$(scaled 10)" line_is "$L" selected 3 && r=0
 step "All of the button bank selects every row of the list" $r "(selected $(state_line "$L" selected))"
 r=1
-bank_all 1 && wait_until "$(scaled 10)" line_is "$L" selected 0 && r=0
+bank_button 1 && wait_until "$(scaled 10)" line_is "$L" selected 0 && r=0
 step "None deselects them" $r "(selected $(state_line "$L" selected))"
 
 # The left button moved over rows gives each the state of the first; the
@@ -241,7 +264,7 @@ step "moved over selected rows it deselects them" $r "(selected $(state_line "$L
 
 # From the room below the rows a frame selects the rows it covers
 r=1
-bank_all 1
+bank_button 1
 if wait_until "$(scaled 10)" line_is "$L" selected 0 && from=$(row_xy "$L" b-one.txt) && to=$(row_xy "$L" a-two.txt); then
     read -r fx fy <<< "$from"; read -r tx ty <<< "$to"
     read -r _ _ ph <<< "$(state_line "$L" place)"
@@ -252,7 +275,7 @@ if wait_until "$(scaled 10)" line_is "$L" selected 0 && from=$(row_xy "$L" b-one
         ! selected "$L" sub && r=0
 fi
 step "a frame drawn from below the rows selects the rows it covers" $r "(selected $(state_line "$L" selected))"
-bank_all 1; wait_until "$(scaled 10)" line_is "$L" selected 0
+bank_button 1; wait_until "$(scaled 10)" line_is "$L" selected 0
 
 # A click on the title of the sorted column turns the order round
 name_title() {
@@ -265,6 +288,22 @@ r=1
 name_title && wait_until "$(scaled 10)" names_are "$L" "sub b-one.txt a-two.txt " && [[ $(columns "$L") == 'Name -|'* ]] && r=0
 step "a click on the title of the Name column reverses the order of the names" $r \
     "($(state_names "$L" | tr '\n' ' '), $(columns "$L"))"
+name_title; wait_until "$(scaled 10)" names_are "$L" "sub a-two.txt b-one.txt "
+
+# A click made before the list shows the new order means the file on the
+# screen: DOpus gets both clicks at once here, sorts, and must not select the
+# file that is now in the place of the one clicked
+r=1
+pause 1
+if xy=$(row_xy "$L" a-two.txt); then
+    kill -STOP "$DOPUS_PID"
+    name_title
+    click "$xy"; sleep 0.3
+    kill -CONT "$DOPUS_PID"
+    wait_until "$(scaled 10)" names_are "$L" "sub b-one.txt a-two.txt " && pause 1 && ! selected "$L" b-one.txt && r=0
+fi
+step "a click on a file while DOpus sorts the list selects no other file" $r \
+    "($(state "$L" | sed -n 's/^row //p' | tr '\n' '|'))"
 name_title; wait_until "$(scaled 10)" names_are "$L" "sub a-two.txt b-one.txt "
 
 # The menu of a row is a menu of the desktop; Escape closes it
@@ -292,7 +331,7 @@ step "the right button on a row selects it and opens its menu as a menu of the d
 
 # Delete asks in a dialog that belongs to the window of the list
 r=1
-bank_all 5
+bank_button 5
 if wait_until "$(scaled 20)" new_dialog; then
     pause 1
     req=$(dialog_window)
@@ -433,7 +472,7 @@ step "BackSpace still works after a cancelled click on the left edge" $r "(path 
 # A file with a colour of its own (run-tests.sh gives zfile one) has it in the list
 r=1
 coloured() { state "$L" | grep -A1 '^ink [0-9]* 0000aa 100$' | grep -q '^row [0-9]* zfile$'; }
-gtk_goto left "$TEST_WORK/colours/drawer" && wait_until "$(scaled 10)" coloured && r=0
+gtk_goto left "$TEST_WORK/gtk-colours" && wait_until "$(scaled 10)" coloured && r=0
 step "a file with a colour of DOpus has that colour in the list" $r "($(state "$L" | grep '^ink' | tr '\n' ' '))"
 
 # A long name breaks into rows, up to Name rows of the Environment (Alt+N
@@ -552,7 +591,7 @@ has_preview_button() { part_xy "$L" preview > /dev/null; }
 env_use alt+v alt+u && wait_until "$(scaled 20)" has_preview_button || r=1
 pause 2
 step "Preview selected files turned off in the Environment takes the preview and its button away" $r
-bank_all 1; pause 1
+bank_button 1; pause 1
 
 # The Trash view has its two buttons above the list; Restore Selected Items
 # puts a selected item back (with room on the disk: a full disk empties the
@@ -757,8 +796,9 @@ pasted_directory() { [[ ! -e $clip/in/sub && $(cat "$clip/out/sub/data" 2>/dev/n
 if clip_row_menu "$R" target.txt; then
     full_height=$(clip_menu_height)
     xd key Home Down Down Down Down Down Down Return
+    # The row of a.txt moves up once the lister has seen the directory go
     if wait_until "$(scaled 12)" pasted_directory && wait_until "$(scaled 8)" line_is "$R" busy 0 &&
-        clip_row_menu "$L" a.txt; then
+        wait_until "$(scaled 8)" names_are "$L" "a.txt " && clip_row_menu "$L" a.txt; then
         after_height=$(clip_menu_height)
         [[ -n $empty_height && $empty_height == "$after_height" ]] && ((full_height > empty_height)) && r=0
     fi
@@ -784,8 +824,9 @@ xd windowmove "$L" 230 80; pause 1.5
 if make_gtk_source "$L" && wait_until "$(scaled 10)" line_has "$L" status SRCE; then
     remote_cmd "Set MODE icon"
     gone_gtk_left() { [[ -z $(gtk_lister left) ]]; }
-    wait_until "$(scaled 20)" gone_gtk_left && wait_until "$(scaled 20)" lister_window left > /dev/null &&
-        read -r _ ix iy _ _ <<< "$(lister_window left)" && near "$ix" 230 && near "$iy" 80 && r=0
+    icon_window() { read -r _ ix iy _ _ <<< "$(lister_window left)" && [[ -n $iy ]]; }
+    wait_until "$(scaled 20)" gone_gtk_left && wait_until "$(scaled 20)" icon_window &&
+        near "$ix" 230 && near "$iy" 80 && r=0
 fi
 step "View As Icon shows the lister in a window of DOpus, where the list was moved to" $r "(at ${ix:-} ${iy:-})"
 r=1
@@ -875,5 +916,16 @@ step "Look of listers Amiga: the listers in the frames of Intuition, dopus/Linux
     "(variable $(cat "$FRAMES_VAR" 2>/dev/null))"
 pause 2
 goto_dir left "$TEST_WORK"
+
+# A window of DOpus gets a click as soon as it comes, not at the next of 50
+# vertical blanks a second
+r=1
+answer=
+if read -r -a gw <<< "$(lister_window left)" && [[ -n ${gw[4]:-} ]]; then
+    # the first row: a window manager may have placed the lister elsewhere
+    xd mousemove $((gw[1] + 31)) $((gw[2] + 97))
+    answer=$("$CLICK_LATENCY" "${gw[0]}" 0 0 "${gw[3]}" "${gw[4]}" 10 700) && ((answer <= $(scaled 6))) && r=0
+fi
+step "a lister of DOpus answers a click on a row within 6 ms" $r "(median ${answer:-?} ms)"
 
 finish gui-gtk

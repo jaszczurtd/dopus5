@@ -281,6 +281,7 @@ static int rec_retry_get(struct hook_rec_data *hc,
 {
 	ULONG actual;
 	ULONG options;
+	int error;
 	int reqresult = 1;
 	int retval = 0;
 	char *destname;
@@ -323,7 +324,8 @@ static int rec_retry_get(struct hook_rec_data *hc,
 		D(bug("** GET errno=%ld, actual=%lu\n", (long)hc->hc_source->ep_ftpnode->fn_ftp.fi_errno, (unsigned long)actual));
 
 		// Any errors?
-		switch (hc->hc_source->ep_ftpnode->fn_ftp.fi_errno & FTPERR_XFER_MASK)
+		error = hc->hc_source->ep_ftpnode->fn_ftp.fi_errno & FTPERR_XFER_MASK;
+		switch (error)
 		{
 		case FTPERR_XFER_SRCERR:
 			D(bug("** get src err\n"));
@@ -399,7 +401,7 @@ static int rec_retry_get(struct hook_rec_data *hc,
 		}
 
 		// Completely successful?
-		if (actual == entry->ei_size)
+		if (!error)
 		{
 			retval = 2;
 			// If Move, delete from source
@@ -427,6 +429,7 @@ static int rec_retry_put(struct hook_rec_data *hc, struct entry_info *entry, cha
 {
 	ULONG actual;
 	ULONG options;
+	int error;
 	int reqresult = 1;
 	int retval = 0;
 	char destname[PATHLEN + 1];
@@ -473,7 +476,8 @@ static int rec_retry_put(struct hook_rec_data *hc, struct entry_info *entry, cha
 		D(bug("** PUT errno=%ld, actual=%lu\n", (long)hc->hc_source->ep_ftpnode->fn_ftp.fi_errno, (unsigned long)actual));
 
 		// Any errors?
-		switch (hc->hc_dest->ep_ftpnode->fn_ftp.fi_errno & FTPERR_XFER_MASK)
+		error = hc->hc_dest->ep_ftpnode->fn_ftp.fi_errno & FTPERR_XFER_MASK;
+		switch (error)
 		{
 		case FTPERR_XFER_DSTERR:
 			retval = 0;
@@ -513,7 +517,7 @@ static int rec_retry_put(struct hook_rec_data *hc, struct entry_info *entry, cha
 		}
 
 		// Completely successful?
-		if (actual == entry->ei_size)
+		if (!error)
 		{
 			retval = 2;
 			// If Move, delete from source
@@ -702,7 +706,7 @@ static int rec_retry_getput(struct hook_rec_data *hc, struct entry_info *entry, 
 				break;
 			}
 			// Completely successful?
-			if (actual == entry->ei_size)
+			if (!(fooerrno & FTPERR_XFER_MASK))
 			{
 				retval = 2;
 

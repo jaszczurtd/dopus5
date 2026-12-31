@@ -145,6 +145,8 @@ for mode in ICON ACTION; do
             fi
         fi
     fi
+    # Without the focus the wheel goes to no lister
+    [[ $r == 0 ]] || detail+=", lister $win, focus $(xd getwindowfocus 2>/dev/null)"
     # Keep the actual scroll position visible in the failure screenshot.
     step "$mode: the wheel shows the last icon and returns to the first" "$r" "($detail)"
     r=1

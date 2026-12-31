@@ -173,30 +173,60 @@ if form_ready "Function Editor" && edit_shell "$longline"; then
 fi
 step "Save returns the edited function to the calling command and updates its file" $r
 
-# Reopen the GTK-written command with the classic editor and save it again.
-# The two editors must support the same instruction length.
-classic_save() (
-    local helper="$RUN_DIR/DOpus5/dopus-dialog" box exec_win stamp
+# classic_editor <command...>: opens the command file in the classic editor,
+# which DOpus takes when the helper of the GTK dialogs is missing, and runs
+# the command once its window ("box") stands
+classic_editor() (
+    helper="$RUN_DIR/DOpus5/dopus-dialog"
     screen_menu 15 95 68
     wait_until "$(scaled 15)" execute_window || return 1
-    exec_win=$(execute_window)
-    focus_gtk_window "$exec_win" || return 1
+    focus_gtk_window "$(execute_window)" || return 1
     xd click 1 key ctrl+a BackSpace
     xd type --delay 15 "+EditCommand $(aros_path "$commandfile")"
     mv "$helper" "$helper.classic" || return 1
     trap '[[ ! -e $helper.classic ]] || mv "$helper.classic" "$helper"' EXIT
     xd key Return
     wait_until "$(scaled 15)" named_window '^Function Editor$' || return 1
+    wait_screen "$(scaled 10)" 1
     read -r -a box <<< "$(named_window '^Function Editor$')"
-    mv "$helper.classic" "$helper" || return 1
+    "$@"
+)
+restore_helper() { mv "$helper.classic" "$helper"; }
+
+# The GTK-written command saved again: the two editors must support the same
+# instruction length
+classic_save() {
+    local stamp
+    restore_helper || return 1
     stamp=$(stat -c %y "$commandfile")
     xd mousemove $((box[1] + 45)) $((box[2] + box[4] - 13)) click 1
     answer_dialog Return || return 1
     saved() { [[ $(stat -c %y "$commandfile") != "$stamp" ]] && grep -aFq "$longline" "$commandfile"; }
     wait_until "$(scaled 12)" saved
-)
-r=1; classic_save && r=0
+}
+r=1; classic_editor classic_save && r=0
 step "the Intuition fallback keeps the entire long instruction written by GTK" $r
+
+# LoadEnvironment closes the windows of DOpus and opens them again on its
+# screen. The editor then gets the screen, not a window, as its parent
+classic_reopened() {
+    local before=${box[0]}
+    restore_helper || return 1
+    remote_cmd "LoadEnvironment DOpus5:Environment/default"
+    reopened() {
+        read -r -a box <<< "$(named_window '^Function Editor$')"
+        [[ -n ${box[4]:-} && ${box[0]} != "$before" ]]
+    }
+    wait_until "$(scaled 20)" reopened && alive || return 1
+    wait_screen "$(scaled 10)" 1
+    reopened
+    xd mousemove $((box[1] + box[3] - 45)) $((box[2] + box[4] - 13)) click 1
+    no_editor() { [[ -z $(named_window '^Function Editor$') ]]; }
+    wait_until "$(scaled 10)" no_editor
+}
+r=1; classic_editor classic_reopened && r=0
+alive || r=1
+step "the Intuition fallback opens again after an environment load" $r
 
 # A command loaded from an older bank can contain a label even in an editor
 # without the Label property. Start with the label selected.

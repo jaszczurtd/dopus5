@@ -66,7 +66,8 @@ DEPS=(git gcc g++ make gawk bison flex bzip2 netpbm autoconf automake
 # run-tests.sh: X server, input, keyboard layouts and screenshots, pgrep,
 # the MIME database, SVG icons drawn by the dialog helper
 # (gui-themeicons.sh), a session bus of the run (the tray of gui-tray.sh)
-TEST_DEPS=(xvfb xdotool x11-apps x11-utils x11-xkb-utils procps shared-mime-info librsvg2-common elfutils dbus-daemon gvfs)
+TEST_DEPS=(xvfb xdotool x11-apps x11-utils x11-xkb-utils procps shared-mime-info librsvg2-common elfutils dbus-daemon gvfs
+           libxdamage-dev libxtst-dev)
 
 DOPUS_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 AXRT_DIR=$DOPUS_DIR/third_party/AxRuntime

@@ -4486,6 +4486,8 @@ int main(int argc, char **argv)
 	/* Labels and list updates use the same DOpus font encoding as the
 	   initial request. Decode them for GTK only after framing a full line. */
 	g_io_channel_set_encoding(input, NULL, NULL);
+	/* A lister gets thousands of lines at once */
+	g_io_channel_set_buffer_size(input, 65536);
 	g_io_add_watch(input, G_IO_IN | G_IO_HUP | G_IO_ERR, on_input, 0);
 
 	// Size the message and buttons before placing the still hidden window.

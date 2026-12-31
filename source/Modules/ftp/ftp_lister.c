@@ -891,7 +891,7 @@ void lst_server_reply(struct opusftp_globals *og,
 	}
 
 	// display_msg( og, errnode->fn_ipc, ((Lister *)displaynode->fn_handle)->window, 0, str );
-	lister_request_tags(displaynode, FR_IPC, errnode->fn_ipc, AR_Message, str);
+	lister_request_tags(displaynode, FR_IPC, errnode->fn_ipc, AR_Message, str, TAG_DONE);
 }
 
 /********************************/
@@ -937,21 +937,9 @@ int lst_server_err(struct opusftp_globals *og,
 	// if	(flags & ERRORREQ_RETRYABORT)
 	//	flags = DSPMSG_RETRYABORT;
 
-	// Valid string in buffer?
-	if (*errnode->fn_ftp.fi_serverr)
-	{
-		// Remove \r\n from end of line
-		if ((str = strchr(errnode->fn_ftp.fi_serverr + 4, '\r')))
-			*str = 0;
-
-		// Include error number or message only?
-		str = errnode->fn_ftp.fi_serverr + (og->og_oc.oc_log_debug ? 0 : 4);
-	}
-	else if (default_string)
-		str = GetString(locale, default_string);
-	else
-		// add a real default value to make sure we never get a blank msg
-		str = GetString(locale, MSG_FTP_SERVER_ERROR);
+	// add a real default value to make sure we never get a blank msg
+	if (!(str = lister_server_error_text(og, errnode)))
+		str = GetString(locale, default_string ? default_string : MSG_FTP_SERVER_ERROR);
 
 	return lister_request_tags(displaynode,
 							   FR_IPC,

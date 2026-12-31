@@ -46,13 +46,13 @@ xd mousemove 100 780
 XEV_LOG=$TEST_WORK/hotkey-xev.log
 stdbuf -oL xev -id "$w" -event keyboard > "$XEV_LOG" 2>&1 &
 xevp=$!
-sleep 1
 # presses of R in the log (r: keysym 0x72, with Shift 0x52)
 presses() { grep -c 'keysym 0x\(72\|52\), [rR])' "$XEV_LOG" 2> /dev/null; }
 
-# a plain key goes to xlogo, not to DOpus
-xd key r; pause 2
-r=1; [[ $(presses) -ge 2 && $(listers) == "$before" ]] && r=0
+# a plain key goes to xlogo, not to DOpus. Nothing tells when xev has
+# started: the key again until its log has one
+plain_key() { xd key r; sleep 1; (($(presses) >= 2)); }
+r=1; wait_until "$(scaled 10)" plain_key && pause 2 && [[ $(listers) == "$before" ]] && r=0
 step "a key without Control, Alt or Amiga stays with the program" $r "($(presses) press/release lines)"
 seen=$(presses)
 

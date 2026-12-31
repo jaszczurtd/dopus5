@@ -1,8 +1,13 @@
 /* Directory Opus 5, AxRT (Linux) port.
  *
- * The cell of a name in a lister of GTK widgets. The text cell of GTK breaks
+ * The cell of a text in a lister of GTK widgets. The text cell of GTK breaks
  * a text at a width but into any number of rows; this one stops at a number
  * of rows, as the lister of DOpus does (Environment, Name rows).
+ *
+ * A list asks for the size of each of its rows, also of those out of sight.
+ * A layout of Pango for each text would keep the window from answering for
+ * a second with ten thousand files, so ASCII texts are added up from the
+ * widths of their characters.
  */
 #include "linux_dialog_namecell.h"
 
@@ -18,6 +23,51 @@ typedef struct
 } NameCellClass;
 
 G_DEFINE_TYPE(NameCell, name_cell, GTK_TYPE_CELL_RENDERER_TEXT)
+
+/* ASCII in the font of the list, in units of Pango */
+static struct
+{
+	PangoContext *context;
+	guint serial;
+	int height; /* of a row, in pixels */
+	int widths[128];
+} ascii;
+
+static void measure_ascii(GtkWidget *widget)
+{
+	PangoContext *context = gtk_widget_get_pango_context(widget);
+	guint serial = pango_context_get_serial(context);
+
+	if (ascii.context == context && ascii.serial == serial)
+		return;
+	PangoLayout *layout = gtk_widget_create_pango_layout(widget, NULL);
+	for (int code = ' '; code < 127; ++code)
+	{
+		const char text[] = {(char)code, 0};
+
+		pango_layout_set_text(layout, text, 1);
+		pango_layout_get_size(layout, &ascii.widths[code], NULL);
+	}
+	pango_layout_get_pixel_size(layout, NULL, &ascii.height);
+	g_object_unref(layout);
+	ascii.context = context;
+	ascii.serial = serial;
+}
+
+/* Is the text ASCII that surely takes one row of that width in pixels? */
+static gboolean ascii_fits(const char *text, int width)
+{
+	gint64 used = 0;
+
+	for (; *text; ++text)
+	{
+		if (*text < ' ' || *text > '~')
+			return FALSE;
+		used += ascii.widths[(int)*text];
+	}
+	/* A pair of characters may stand a little further apart */
+	return used + used / 50 <= (gint64)width * PANGO_SCALE;
+}
 
 static gboolean name_wraps(const NameCell *cell)
 {
@@ -65,19 +115,39 @@ static PangoLayout *name_layout(GtkCellRenderer *renderer, GtkWidget *widget, in
 	return layout;
 }
 
+/* The columns have their widths from the lister, whatever a cell asks for */
+static void name_cell_width(GtkCellRenderer *renderer, GtkWidget *widget, int *minimum, int *natural)
+{
+	int xpad;
+
+	(void)widget;
+	gtk_cell_renderer_get_padding(renderer, &xpad, NULL);
+	if (minimum)
+		*minimum = 2 * xpad;
+	if (natural)
+		*natural = 2 * xpad;
+}
+
 static void name_cell_height(GtkCellRenderer *renderer, GtkWidget *widget, int *minimum, int *natural)
 {
-	int height, ypad;
+	const NameCell *cell = (const NameCell *)renderer;
+	gboolean wraps = name_wraps(cell);
+	g_autofree char *text = NULL;
+	int height, xpad, ypad;
 
-	if (!name_wraps((const NameCell *)renderer))
+	g_object_get(renderer, "text", &text, NULL);
+	gtk_cell_renderer_get_padding(renderer, &xpad, &ypad);
+	measure_ascii(widget);
+	if (!text || ascii_fits(text, wraps ? cell->width - 2 * xpad : G_MAXINT))
+		height = ascii.height;
+	else
 	{
-		GTK_CELL_RENDERER_CLASS(name_cell_parent_class)->get_preferred_height(renderer, widget, minimum, natural);
-		return;
+		PangoLayout *layout =
+			wraps ? name_layout(renderer, widget, G_MAXINT) : gtk_widget_create_pango_layout(widget, text);
+
+		pango_layout_get_pixel_size(layout, NULL, &height);
+		g_object_unref(layout);
 	}
-	PangoLayout *layout = name_layout(renderer, widget, G_MAXINT);
-	pango_layout_get_pixel_size(layout, NULL, &height);
-	g_object_unref(layout);
-	gtk_cell_renderer_get_padding(renderer, NULL, &ypad);
 	if (minimum)
 		*minimum = height + 2 * ypad;
 	if (natural)
@@ -150,6 +220,7 @@ static void name_cell_class_init(NameCellClass *class)
 {
 	GtkCellRendererClass *cell = GTK_CELL_RENDERER_CLASS(class);
 
+	cell->get_preferred_width = name_cell_width;
 	cell->get_preferred_height = name_cell_height;
 	cell->get_preferred_height_for_width = name_cell_height_for_width;
 	cell->get_aligned_area = name_cell_area;

@@ -1,3 +1,37 @@
+[dopus5 next] Faster listers on Linux
+Program, library, configuration module and AxRuntime change; version bump
+deferred.
+
+- A lister in the look GTK answers a click, a key and the wheel at once. It
+  used to look for them 25 times a second and to draw its hidden window
+  too.
+- A drawer with many files shows sooner, without an empty list in between.
+- A function never works on a list that changed after the click.
+- A click on the device list or the Cache List while Opus still fills it is
+  safe. In a Dual Lister its rows could end up in the other panel.
+- In all three looks mouse and keys reach Opus at once instead of 50 times
+  a second.
+- A lister becomes active when it gets the focus while the path field or
+  another text field of a different lister is still being edited. It used to
+  stay inactive after Alt+Tab, so keys went to the other lister and the wheel
+  did nothing.
+- The Intuition Function Editor of EditCommand, used without the GTK dialogs,
+  opens again after an environment is loaded. Opus used to crash there.
+
+[dopus5 next] Report failed FTP data connections and use the saved options
+FTP module change; version bump deferred.
+
+- When an FTP server refuses the data connection, Copy says why and offers
+  to try again. It used to end without copying and without a message (#297).
+- An error of an FTP transfer that has no number, such as one of TLS, is
+  shown whole. Its first four characters used to be missing.
+- The first FTPConnect with an ftp:// address uses the saved FTP options.
+  It could start with none of them.
+- On OS3 passive mode connects to the right address.
+- Move of a drawer between FTP and a disk deletes an empty source file only
+  after it was copied, and copies empty files at all. An empty file that
+  Skip left out used to be deleted.
+
 [dopus5 next] Log in to FTP servers on Linux, FTP progress on a timer
 FTP module and AxRuntime change; version bump deferred.
 
