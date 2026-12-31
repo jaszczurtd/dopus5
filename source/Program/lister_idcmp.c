@@ -352,18 +352,17 @@ void lister_name_click(Lister *lister, UWORD qual)
 // function chosen runs on the lister
 void lister_command_popup(Lister *lister, UWORD code, UWORD qualifier)
 {
+	PopUpHandle *menu;
 	PopUpItem *item;
 	UWORD res;
 
-	if (!lister->lister_tool_menu)
-		return;
-
-	// Get menu lock
+	// The menu points into the button bank, which the main process replaces
 	GetSemaphore(&GUI->lister_menu_lock, SEMF_SHARED, 0);
 
 	// Do pop-up menu; the item chosen must not be a sub-item header
-	res = lister_popup_menu(lister, lister->window, &lister->lister_tool_menu->ph_Menu, &item, code);
-	if (res != (UWORD)-1 && item && !(item->flags & POPUPF_SUB))
+	if ((menu = popup_from_bank(GUI->lister_menu, 0)) &&
+		(res = lister_popup_menu(lister, lister->window, &menu->ph_Menu, &item, code)) != (UWORD)-1 && item &&
+		!(item->flags & POPUPF_SUB))
 	{
 		Cfg_Function *function = (Cfg_Function *)item->data;
 
@@ -375,6 +374,7 @@ void lister_command_popup(Lister *lister, UWORD code, UWORD qualifier)
 		else
 			function_launch_quick(FUNCTION_RUN_FUNCTION, function, lister_dual_active_side(lister));
 	}
+	PopUpFreeHandle(menu);
 
 	// Release menu lock
 	FreeSemaphore(&GUI->lister_menu_lock);
@@ -1715,8 +1715,7 @@ void lister_process_msg(Lister *lister, struct IntuiMessage *msg)
 			}
 
 			// Command button? (Lister menu)
-			else if (msg->Code == SELECTDOWN && point_in_element(&lister->command_area, msg->MouseX, msg->MouseY) &&
-					 lister->lister_tool_menu)
+			else if (msg->Code == SELECTDOWN && point_in_element(&lister->command_area, msg->MouseX, msg->MouseY))
 			{
 				lister_command_popup(lister, msg->Code, msg->Qualifier);
 			}

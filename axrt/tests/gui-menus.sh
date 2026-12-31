@@ -250,6 +250,45 @@ listed() { grep -q '|-- /tmp/dopus-tmp\.' "$LP_LOG" 2>/dev/null; }
 r=1; wait_until "$(scaled 10)" listed && r=0
 step "PrintDir hands a listing of the drawer to lp" $r "($(tail -n 1 "$LP_LOG" 2>/dev/null))"
 
+# The Lister menu (the arrow button of the status row) open while Use of the
+# Environment gives the listers new settings: the menu keeps its items. The
+# editor, moved off the lister, waits (SIGSTOP) with the keys of Use until the
+# menu is up. Print Directory is 98 pixels above the end of the menu
+lister_focused() { [[ $(xd getwindowfocus -f 2>/dev/null) == "$left" ]]; }
+lister_menu() {
+    local before
+    eval "$(window_shell "$left")"
+    before=$(windows_now)
+    xd windowactivate "$left" 2>/dev/null || xd windowfocus "$left"
+    wait_until "$(scaled 5)" lister_focused || return 1
+    pause 0.5
+    xd mousemove $((X + WIDTH - 99)) $((Y + 33)) click 1
+    wait_until "$(scaled 8)" opened "$before" || return 1
+    popup=$(new_windows "$before" | head -n 1)
+    pause 0.5
+    eval "$(window_shell "$popup")"
+}
+striped_rows() { gtk_env_open && xd key alt+p && pause 1; }
+: > "$LP_LOG"
+r=1; helper=
+if striped_rows; then
+    helper=$(xprop -id "$(gtk_env_editor)" -notype _NET_WM_PID | sed -n 's/.*= //p')
+    eval "$(window_shell "$left")"
+    xd windowmove "$(gtk_env_editor)" $((X + WIDTH + 20)) 60; pause 0.5
+    kill -STOP "$helper"
+    xd key alt+u
+    lister_menu && r=0
+    kill -CONT "$helper"
+    wait_until "$(scaled 20)" no_env_editor || r=1
+    pause 2
+fi
+((r == 0)) && from_bottom 98 && wait_until "$(scaled 10)" listed || r=1
+wait_until "$(scaled 5)" gone "${popup:-none}" || xd key --delay 1 Escape
+step "the Lister menu keeps its items while Use of the Environment changes the listers" $r \
+    "($(tail -n 1 "$LP_LOG" 2>/dev/null))"
+striped_rows && xd key alt+u && wait_until "$(scaled 20)" no_env_editor
+pause 1
+
 # Format and Diskcopy without a medium: the disk program alone
 dopus_cmd "+Format"
 formatted() { grep -qx '.*|' "$DISKS_LOG" 2>/dev/null; }

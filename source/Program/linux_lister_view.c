@@ -219,6 +219,17 @@ static BOOL view_news(ListerView *view, ULONG start, ULONG *known)
 	return news;
 }
 
+// Is there a Lister menu? The main process replaces its bank under this lock
+static BOOL view_has_commands(void)
+{
+	BOOL has;
+
+	GetSemaphore(&GUI->lister_menu_lock, SEMF_SHARED, 0);
+	has = GUI->lister_menu != 0;
+	FreeSemaphore(&GUI->lister_menu_lock);
+	return has;
+}
+
 // The word of the status and what it stands for (DialogListerState), the
 // padlock of the format with the button of the Lister menu when there is
 // one (DIALOG_STATUS_*), and the text of the status bar
@@ -226,7 +237,7 @@ static void view_send_status(Lister *lister, ListerView *view)
 {
 	char word[LISTER_STATUS_WORD];
 	long lock = ((lister->more_flags & LISTERF_LOCK_FORMAT) ? DIALOG_STATUS_LOCK : 0) |
-				(lister->lister_tool_menu ? DIALOG_STATUS_COMMANDS : 0);
+				(view_has_commands() ? DIALOG_STATUS_COMMANDS : 0);
 	long state = lister_busy_for_function(lister, LISTERF_BUSY) ? DIALOG_LISTER_BUSY
 				 : (lister->flags & LISTERF_SOURCE)				? DIALOG_LISTER_SOURCE
 				 : (lister->flags & LISTERF_DEST)				? DIALOG_LISTER_DEST

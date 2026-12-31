@@ -31,6 +31,17 @@ For more information on Directory Opus for Windows please see:
 	#include <dopus/linux_frames.h>
 #endif
 
+// Match a key against the Lister menu
+static Cfg_Function *match_lister_menu_key(UWORD code, UWORD qual)
+{
+	Cfg_Function *function;
+
+	GetSemaphore(&GUI->lister_menu_lock, SEMF_SHARED, 0);
+	function = match_function_key_list(code, qual, GUI->lister_menu, FALSE);
+	FreeSemaphore(&GUI->lister_menu_lock);
+	return function;
+}
+
 // Match a key press against a function
 // Really should have some locking in here!
 Cfg_Function *match_function_key(UWORD code,
@@ -75,7 +86,7 @@ Cfg_Function *match_function_key(UWORD code,
 		}
 
 		// Check lister menu
-		if ((function = match_function_key_list(code, qual, GUI->lister_menu, FALSE)))
+		if ((function = match_lister_menu_key(code, qual)))
 		{
 			if (match_id)
 				*match_id = KEYMATCH_LISTERMENU;
@@ -170,7 +181,7 @@ Cfg_Function *match_function_key(UWORD code,
 		}
 
 		// Check lister menu
-		if ((function = match_function_key_list(code, qual, GUI->lister_menu, FALSE)))
+		if ((function = match_lister_menu_key(code, qual)))
 			if (match_id)
 				*match_id = KEYMATCH_LISTERMENU;
 	}

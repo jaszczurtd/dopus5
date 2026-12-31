@@ -121,9 +121,6 @@ IPC_StartupCode(lister_init, Lister *, lister, static)
 	if (!(lister->special_buffer = buffer_new()))
 		return 0;
 
-	// Build popup menu
-	lister_build_menu(lister);
-
 	// Initialise flags
 	DOPUS_ATOMIC_OR(lister->flags, LISTERF_FIRST_TIME);
 	lister->flags2 |= LISTERF2_UNAVAILABLE;
@@ -2589,9 +2586,6 @@ void lister_cleanup(Lister *lister, BOOL bye)
 	lister_nav_free(lister);
 #endif
 	Att_RemList(lister->path_history, 0);
-
-	// Free popup menu
-	PopUpFreeHandle(lister->lister_tool_menu);
 
 	// Free toolbar
 	FreeToolBar(lister->toolbar_alloc);

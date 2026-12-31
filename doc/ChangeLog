@@ -1,3 +1,11 @@
+[dopus5 next] Keep the open Lister menu while the settings change
+Program change; version bump deferred.
+
+- The Lister menu of a lister can stay open while Use of the Environment or
+  of the Lister menu editor gives the listers new settings. Its items used
+  to be freed under it, and Opus could crash or run another function.
+- A key of the Lister menu is looked up safely while the menu is replaced.
+
 [dopus5 next] Faster listers on Linux
 Program, library, configuration module and AxRuntime change; version bump
 deferred.

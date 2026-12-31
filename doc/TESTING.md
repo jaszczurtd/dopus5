@@ -192,7 +192,7 @@ and add the test that precedes the one you check.
 | `gone` | directory removal, redundant reads, unnecessary redraws of the status row and collapsed preview button, a growing file size without redrawing the other rows, menu access during continuous writes and the final file size |
 | `execute` | Execute Command, the Terminal button, the `Linux` command, NewShell |
 | `eliza` | the Eliza console |
-| `menus` | file menus after selection and slight pointer movement, clock, Dual Lister, Print and Format, the directory of a lister in the terminal and in VSCode from its background menu, after a separator |
+| `menus` | file menus after selection and slight pointer movement, clock, Dual Lister, Print and Format, the Lister menu open while Use of the Environment changes the listers, the directory of a lister in the terminal and in VSCode from its background menu, after a separator |
 | `resize` | the size gadget and the size in the title |
 | `wrap` | long names broken into rows |
 | `longnames` | Linux names beyond 107 characters; UTF-8 names with the `pl` layout: AltGr+a in an in-place edit and in the path field, sorting without case, Copy Path to a clipboard without `STRING`. An X server that ignores the layout skips the AltGr steps |
