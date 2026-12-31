@@ -81,9 +81,11 @@ failing GUI step leaves a screenshot in `logs/shots`.
   subscriptions while a sender waits (`notify.c`), copies of path
   lists (`pathlist.c`), 64-bit numbers in formatted text
   (`numberformat.c`), inaccessible and missing directories (`cleanup.c`),
-  extraction after an interrupted archive read (`xadreader.c`) and the
-  text, memory, list and edit functions of dopus5.library with full
-  buffers and sizes out of range (`limits.c`).
+  extraction after an interrupted archive read (`xadreader.c`), the
+  progress of FTP transfers with a clock of the test (`ftpprogress.c`),
+  `WaitSelect()` with timeouts and signals (`waitselect.c`) and the text,
+  memory, list and edit functions of dopus5.library with full buffers and
+  sizes out of range (`limits.c`).
   `run-tests.sh` builds every `.c` file there as a probe; shared code lives
   in `probe.h` and `probe-memory.h`, which counts the memory a call keeps.
   Two of them type with the `pl` layout of X. `keyboard.c`,
@@ -214,6 +216,7 @@ and add the test that precedes the one you check.
 | `environment` | the GTK Environment editor, saving and reloading the preview setting, Terminal page, colours and fonts switch, the three looks of listers, Set... of Default Format, the codes of Status Text, Test of a sound, the option Auto snapshot in environments saved by earlier versions, on AROS and since then |
 | `banks` | the GTK editors of banks and file types; an icon group as a GTK panel and as a window of DOpus, with typed names, the mouse wheel and a dragged icon stored while the window of the group keeps its place |
 | `ftp` | the FTP bank and its GTK windows |
+| `ftp-transfer` | Copy of a 48 MB file from and to an FTP server (`tests/ftp-server.c`) whose replies come 50 ms late, `FTPQuit`, also for a lister of the root directory of the server |
 | `scripts` | the GTK Scripts editor |
 | `clipboard` | Cut, Copy, Paste (from clipboard), selection opacity, file URIs and images (`tests/clipboard-peer.c`) |
 | `dual` | a dual lister opened without listers, a Linux path typed into a panel and shown in both path fields, a directory made in its other panel going in by name, the Empty Trash button of the Trash view in a panel, and that view showing a file the other panel deletes |
@@ -224,7 +227,8 @@ Helpers: `lib.sh` holds the shared steps, `windows.sh` finds DOpus windows,
 counts redraws, `tray-watcher.c` plays the tray of a panel on the session
 bus, `udisks-fake.c` plays UDisks2 on the system bus of the run,
 `update-fake.c` plays GitHub's list of releases on 127.0.0.1 and the
-bubbles of the desktop on the session bus, and
+bubbles of the desktop on the session bus, `ftp-server.c` serves
+a directory by FTP on 127.0.0.1, and
 `bank.py`, `lha.py`, `pictures.py`, `theme.py` and `mountns.py` make
 fixtures.
 

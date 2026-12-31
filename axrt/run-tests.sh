@@ -428,6 +428,10 @@ build_probe() {
     if [[ $1 == xadreader ]]; then
         local xad=$repo/source/Modules/xadopus
         extra=(-DDOPUS_AXRT -DARCH=x86_64 -I"$xad" -I"$repo/source/Include" -I"$repo/source" "$xad/XADopus_linux.c" -larchive)
+    elif [[ $1 == ftpprogress ]]; then
+        # holds one source of the module, whose other functions are missing
+        extra=(-DDOPUS_AXRT -DARCH=x86_64 -Wno-cpp -I"$repo/source/Include" -I"$repo/source/Modules/ftp/init" -I"$repo/source"
+            "-Wl,-z,lazy,--unresolved-symbols=ignore-all")
     fi
     gcc -specs="$sdk/lib/axrt.specs" -I"$sdk/include" -idirafter "$repo/source/Include" -fPIC -O2 -g -Wall -Wno-pointer-sign "$tests/probes/$1.c" \
         "${extra[@]}" "$sdk/lib/axrt.ld" -L"$sdk/lib" -shared -o "$work/probes/$1" > "$logs/probe-$1-build.log" 2>&1
@@ -1386,6 +1390,10 @@ if want gui; then
     export UPDATE_FAKE=$work/update-fake
     gcc -O2 -Wall -o "$UPDATE_FAKE" "$tests/update-fake.c" "${gio_flags[@]}" \
         > "$logs/update-fake-build.log" 2>&1 || record "gui: update-fake build" 1
+    # the FTP server of gui-ftp-transfer.sh
+    export FTP_SERVER=$work/ftp-server
+    gcc -O2 -Wall -o "$FTP_SERVER" "$tests/ftp-server.c" \
+        > "$logs/ftp-server-build.log" 2>&1 || record "gui: ftp-server build" 1
     # drawing into a part of a window, also with the same pixels (gui-gone.sh)
     export DAMAGE_WATCH=$work/damage-watch
     gcc -O2 -Wall -o "$DAMAGE_WATCH" "$tests/damage-watch.c" -lXdamage -lX11 > "$logs/damage-watch-build.log" 2>&1 ||
@@ -1531,6 +1539,7 @@ if want gui; then
         gui_test "$log" gui-environment.sh
         gui_test "$log" gui-banks.sh
         gui_test "$log" gui-ftp.sh
+        gui_test "$log" gui-ftp-transfer.sh
         gui_test "$log" gui-scripts.sh
         # closes the listers of the other tests: last
         gui_test "$log" gui-clipboard.sh

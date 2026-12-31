@@ -3,6 +3,8 @@
    image and for a 256x256 image whose compressed data is over 64 KiB. An
    icon.library that writes the address of the image instead of its pixels,
    or reads only 16 bits of the compressed size, gives other pixels or none.
+   GetDiskObject() of an empty name returns, as for a lister of an FTP server
+   that closes at "/".
    META_DIR: a directory to write the icons to. */
 #include <proto/exec.h>
 #include <proto/dos.h>
@@ -106,6 +108,8 @@ int main(void)
 		return 20;
 	ok = round_trip(dir, 48, FALSE);
 	ok = round_trip(dir, 256, TRUE) && ok;
+	FreeDiskObject(GetDiskObject(""));
+	puts("PASS an empty name");
 	printf("result: %s\n", ok ? "PASS" : "FAIL");
 	return ok ? 0 : 10;
 }

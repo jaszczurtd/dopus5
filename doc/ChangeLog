@@ -1,3 +1,17 @@
+[dopus5 next] Log in to FTP servers on Linux, FTP progress on a timer
+FTP module and AxRuntime change; version bump deferred.
+
+- The progress window of an FTP transfer changes at most four times a
+  second. It used to change with every block and slowed down fast
+  transfers (#295).
+- The percentage is right for files larger than 42 MB.
+- On OS3 the elapsed time, the remaining time and the percentage are
+  printed correctly.
+- On Linux the FTP module logs in to servers on the network. It used to
+  give up before it sent the user name.
+- On Linux a lister of the top directory of an FTP server closes without
+  a crash.
+
 [dopus5 next] Never copy a file onto itself and report failed writes
 Program and library change; version bump deferred.
 

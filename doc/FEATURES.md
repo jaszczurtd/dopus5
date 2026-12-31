@@ -116,9 +116,10 @@ The port is a work in progress. The lists below describe its current state.
   affect your actual access. The AmigaOS flags hold, script, pure, archive
   and delete change only through `Protect` with `SET` or `CLEAR`, and
   selecting by protection still uses the eight Amiga flags.
-- The tests cover the GTK windows of the FTP module, but not a connection
-  to a server or file transfers. For audio playback they check which player
-  starts and with what volume, not the sound itself.
+- The tests of the FTP module cover its GTK windows, and logging in and
+  copying one file in each direction with a small FTP server on the same
+  machine. For audio playback the tests check which player starts and with
+  what volume, not the sound itself.
 - An ELF file that is neither an AxRT program nor a Linux program (a shared
   library, for example) does not start.
 
