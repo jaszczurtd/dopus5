@@ -23,6 +23,14 @@ For more information on Directory Opus for Windows please see:
 
 #include "dopus.h"
 
+// Name of a handler; that of the buffer if none is supplied, empty if there is none
+static char *rexx_handler_name(char *handler, DirBuffer *buffer)
+{
+	if (handler && *handler)
+		return handler;
+	return (buffer) ? buffer->buf_CustomHandler : "";
+}
+
 short STDARGS rexx_handler_msg_args(char *handler, DirBuffer *buffer, short flags, IPTR *args)
 {
 	struct RexxMsg *msg;
@@ -33,11 +41,8 @@ short STDARGS rexx_handler_msg_args(char *handler, DirBuffer *buffer, short flag
 	struct MsgPort *port, *reply_port;
 	IPTR *argptr;
 
-	// If no handler supplied, use buffer's handler
-	if ((!handler || !*handler) && buffer)
-		handler = buffer->buf_CustomHandler;
-
 	// If no custom handler or no ARexx, return
+	handler = rexx_handler_name(handler, buffer);
 	if (!*handler || !RexxSysBase)
 		return 0;
 

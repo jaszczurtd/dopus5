@@ -26,6 +26,23 @@ For more information on Directory Opus for Windows please see:
 	#include "../Library/linux_window_host.h"
 #endif
 
+// The least size of a chunk with a record, 0 for a chunk without one
+static long position_min_size(ULONG id)
+{
+	switch (id)
+	{
+	case ID_POSI:
+		return (long)(sizeof(position_rec) - sizeof(struct Node));
+	case ID_LOUT:
+	case ID_ICON:
+#ifdef DOPUS_AXRT
+	case ID_DPOS:
+#endif
+		return (long)(sizeof(leftout_record) - sizeof(struct Node));
+	}
+	return 0;
+}
+
 // Load position list
 void GetPositions(struct ListLock *list, APTR memory, char *name)
 {
@@ -46,21 +63,28 @@ void GetPositions(struct ListLock *list, APTR memory, char *name)
 	while ((id = IFFNextChunk(iff, 0)))
 	{
 		struct Node *entry;
+		long chunk_size;
+		long min_size;
 
 		// Valid chunk?
-		if (id != ID_POSI && id != ID_LOUT && id != ID_ICON && id != ID_STRT
-#ifdef DOPUS_AXRT
-			&& id != ID_DPOS
-#endif
-		)
+		if (!(min_size = position_min_size(id)))
 			continue;
 
-		// Allocate record
-		if (!(entry = AllocMemH(memory, IFFChunkSize(iff) + sizeof(struct Node))))
+		chunk_size = IFFChunkSize(iff);
+		if (chunk_size < min_size || chunk_size >= 0x7fff0000L)
+			continue;
+
+		// Allocate record (extra byte guarantees NUL-terminated name)
+		if (!(entry = AllocMemH(memory, (ULONG)chunk_size + sizeof(struct Node) + 1)))
 			continue;
 
 		// Read chunk data
-		IFFReadChunkBytes(iff, (APTR)(entry + 1), -1);
+		if (IFFReadChunkBytes(iff, (APTR)(entry + 1), chunk_size) != chunk_size)
+		{
+			FreeMemH(entry);
+			continue;
+		}
+		((char *)(entry + 1))[chunk_size] = 0;
 
 		// Set type and name pointer
 		if (id == ID_POSI)
@@ -359,17 +383,21 @@ void SavePositions(struct List *list, char *name)
 	IFFClose(iff);
 }
 
-// The record of an AppIcon; the label in it has room for 31 characters. The
-// caller has the list locked
+// The record of an AppIcon. The label in it was cut twice: to the name of an
+// object, and to the room for 31 characters. The caller has the list locked
 leftout_record *PositionAppIcon(const char *label)
 {
 	struct Node *node;
+	size_t len = sizeof(((leftout_record *)0)->icon_label) - 1;
+
+	if (len > (size_t)GUI->def_filename_length - 1)
+		len = GUI->def_filename_length - 1;
 
 	for (node = GUI->positions.list.lh_Head; node->ln_Succ; node = node->ln_Succ)
 	{
 		leftout_record *left = (leftout_record *)node;
 
-		if (node->ln_Type == PTYPE_APPICON && !strncmp(left->icon_label, label, sizeof(left->icon_label) - 1))
+		if (node->ln_Type == PTYPE_APPICON && !strncmp(left->icon_label, label, len))
 			return left;
 	}
 	return 0;
@@ -486,6 +514,8 @@ short PositionDesktopMode(BackdropObject *object, position_rec *pos, short mode,
 			mode = (pos->flags & POSITIONF_SHOW_ALL) ? LISTERMODE_SHOW_ALL : 0;
 			if (pos->flags & POSITIONF_ICON)
 				mode |= LISTERMODE_ICON | ((pos->flags & POSITIONF_ICON_ACTION) ? LISTERMODE_ICON_ACTION : 0);
+			else if (pos->flags & POSITIONF_DUAL)
+				mode |= LISTERMODE_DUAL;
 		}
 		*position = (mode & LISTERMODE_ICON) ? pos->icon_dims : pos->text_dims;
 	}
@@ -498,6 +528,51 @@ void PositionSaveListers(void)
 	IPC_ListCommand(&GUI->lister_list, LISTER_DO_FUNCTION, 0, MENU_LISTER_SNAPSHOT, FALSE);
 }
 #endif
+
+// Lister mode for the view stored in the icon of a drawer
+static short position_drawer_mode(struct DrawerData *drawer)
+{
+	short mode = LISTERMODE_ICON;
+
+	// Not icon mode? May be a dual lister
+	if (drawer->dd_ViewModes != WBVIEWMODE_ICON && drawer->dd_ViewModes != WBVIEWMODE_DEFAULT)
+		return (drawer->dd_Flags & WBSHOWFLAG_DUAL) ? LISTERMODE_DUAL : 0;
+
+	// Action?
+	if (drawer->dd_Flags & WBSHOWFLAG_ACTION)
+		mode |= LISTERMODE_ICON_ACTION;
+
+	// Show all?
+	if (drawer->dd_Flags & WBSHOWFLAG_SHOWALL)
+		mode |= LISTERMODE_SHOW_ALL;
+	return mode;
+}
+
+// Store the view of a lister in the icon of its drawer
+static void position_set_drawer_view(struct DrawerData *drawer, Lister *lister)
+{
+	// Clear flags
+	drawer->dd_Flags &= ~(WBSHOWFLAG_SHOWALL | WBSHOWFLAG_ACTION | WBSHOWFLAG_DUAL);
+
+	// Currently in text mode?
+	if (!(lister->flags & LISTERF_VIEW_ICONS))
+	{
+		drawer->dd_ViewModes = WBVIEWMODE_NAME;
+		if (lister_dual_one_window(lister))
+			drawer->dd_Flags |= WBSHOWFLAG_DUAL;
+		return;
+	}
+
+	drawer->dd_ViewModes = WBVIEWMODE_ICON;
+
+	// Icon action?
+	if (lister->flags & LISTERF_ICON_ACTION)
+		drawer->dd_Flags |= WBSHOWFLAG_ACTION;
+
+	// Show all?
+	if (lister->flags & LISTERF_SHOW_ALL)
+		drawer->dd_Flags |= WBSHOWFLAG_SHOWALL;
+}
 
 // Get the position for a lister
 position_rec *GetListerPosition(char *path,
@@ -530,23 +605,7 @@ position_rec *GetListerPosition(char *path,
 
 			// Want mode?
 			if (mode)
-			{
-				// Get modes from icon
-				if (icon->do_DrawerData->dd_ViewModes == WBVIEWMODE_ICON ||
-					icon->do_DrawerData->dd_ViewModes == WBVIEWMODE_DEFAULT)
-				{
-					// Icon mode
-					*mode |= LISTERMODE_ICON;
-
-					// Action?
-					if (icon->do_DrawerData->dd_Flags & WBSHOWFLAG_ACTION)
-						*mode |= LISTERMODE_ICON_ACTION;
-
-					// Show all?
-					if (icon->do_DrawerData->dd_Flags & WBSHOWFLAG_SHOWALL)
-						*mode |= LISTERMODE_SHOW_ALL;
-				}
-			}
+				*mode |= position_drawer_mode(icon->do_DrawerData);
 
 			// Got position
 			position = 0;
@@ -606,7 +665,13 @@ position_rec *GetListerPosition(char *path,
 
 				// Text mode
 				else
+				{
 					*position = pos->text_dims;
+
+					// Dual lister?
+					if (mode && pos->flags & POSITIONF_DUAL)
+						*mode |= LISTERMODE_DUAL;
+				}
 
 				// Show all?
 				if (mode && !(flags & GLPF_USE_MODE) && pos->flags & POSITIONF_SHOW_ALL)
@@ -698,15 +763,15 @@ position_rec *GetListerPosition(char *path,
 	return 0;
 }
 
-// The icon of the directory shown in a lister, when it can hold the position
-// of the window; name (512 bytes) gets its name
-static struct DiskObject *position_drawer_icon(Lister *lister, char *name, BOOL *disk)
+// The icon of a directory, when it can hold the position of a window; name
+// (512 bytes) gets its name
+static struct DiskObject *position_path_icon(const char *path, char *name, BOOL *disk)
 {
 	struct DiskObject *icon;
 	char *ptr;
 
-	// Get lister path, strip trailing '/' character
-	strcpy(name, lister->cur_buffer->buf_Path);
+	// Get path, strip trailing '/' character
+	strcpy(name, path);
 	if (*(ptr = name + strlen(name) - 1) == '/')
 		*ptr = 0;
 
@@ -719,6 +784,44 @@ static struct DiskObject *position_drawer_icon(Lister *lister, char *name, BOOL 
 
 	// Can't use an icon without drawer info
 	if ((icon = GetDiskObject(name)) && !icon->do_DrawerData)
+	{
+		FreeDiskObject(icon);
+		icon = 0;
+	}
+	return icon;
+}
+
+static struct DiskObject *position_drawer_icon(Lister *lister, char *name, BOOL *disk)
+{
+	return position_path_icon(lister->cur_buffer->buf_Path, name, disk);
+}
+
+// Is there a position for this very directory in the position list?
+BOOL HaveListerPosition(char *path)
+{
+	position_rec *pos;
+	BOOL found;
+
+	lock_listlock(&GUI->positions, FALSE);
+	found = (BOOL)((pos = position_find(path)) && pos->flags & POSITIONF_POSITION);
+	unlock_listlock(&GUI->positions);
+	return found;
+}
+
+// The icon of a drawer with a Snapshot of a list view in it, for a lister that is
+// not opened from the icon. Most icons have the default view or show icons; those
+// must not turn a name mode lister into an icon window. path is at most 511 long
+struct DiskObject *GetListSnapshotIcon(char *path)
+{
+	struct DiskObject *icon;
+	char name[512 + 4];
+	BOOL disk;
+
+	if (!(environment->env->display_options & DISPOPTF_ICON_POS) || !path[0])
+		return 0;
+
+	if ((icon = position_path_icon(path, name, &disk)) && (icon->do_DrawerData->dd_ViewModes == WBVIEWMODE_DEFAULT ||
+														   icon->do_DrawerData->dd_ViewModes == WBVIEWMODE_ICON))
 	{
 		FreeDiskObject(icon);
 		icon = 0;
@@ -882,30 +985,7 @@ position_rec *PositionUpdate(Lister *lister, short flags)
 							*((struct IBox *)&object->icon->do_DrawerData->dd_NewWindow.LeftEdge) =
 								*position_update_box(lister, flags, &box);
 
-							// Clear flags
-							object->icon->do_DrawerData->dd_Flags &= ~(WBSHOWFLAG_SHOWALL | WBSHOWFLAG_ACTION);
-
-							// Currently in icon mode?
-							if (lister->flags & LISTERF_VIEW_ICONS)
-							{
-								// Set flags
-								object->icon->do_DrawerData->dd_ViewModes = WBVIEWMODE_ICON;
-
-								// Icon action?
-								if (lister->flags & LISTERF_ICON_ACTION)
-									object->icon->do_DrawerData->dd_Flags |= WBSHOWFLAG_ACTION;
-
-								// Show all?
-								if (lister->flags & LISTERF_SHOW_ALL)
-									object->icon->do_DrawerData->dd_Flags |= WBSHOWFLAG_SHOWALL;
-							}
-
-							// Or in text mode
-							else
-							{
-								// Set viewmode
-								object->icon->do_DrawerData->dd_ViewModes = WBVIEWMODE_NAME;
-							}
+							position_set_drawer_view(object->icon->do_DrawerData, lister);
 						}
 						break;
 					}
@@ -1056,6 +1136,12 @@ position_rec *PositionUpdate(Lister *lister, short flags)
 			else
 				pos->flags &= ~POSITIONF_SHOW_ALL;
 
+			// Dual lister?
+			if (lister_dual_one_window(lister))
+				pos->flags |= POSITIONF_DUAL;
+			else
+				pos->flags &= ~POSITIONF_DUAL;
+
 			// Set position flag
 			pos->flags |= POSITIONF_POSITION;
 		}
@@ -1073,30 +1159,7 @@ position_rec *PositionUpdate(Lister *lister, short flags)
 			// Set position in icon
 			CopyMem((char *)dims, (char *)&icon->do_DrawerData->dd_NewWindow.LeftEdge, sizeof(struct IBox));
 
-			// Clear flags
-			icon->do_DrawerData->dd_Flags &= ~(WBSHOWFLAG_SHOWALL | WBSHOWFLAG_ACTION);
-
-			// Currently in icon mode?
-			if (lister->flags & LISTERF_VIEW_ICONS)
-			{
-				// Set flags
-				icon->do_DrawerData->dd_ViewModes = WBVIEWMODE_ICON;
-
-				// Icon action?
-				if (lister->flags & LISTERF_ICON_ACTION)
-					icon->do_DrawerData->dd_Flags |= WBSHOWFLAG_ACTION;
-
-				// Show all?
-				if (lister->flags & LISTERF_SHOW_ALL)
-					icon->do_DrawerData->dd_Flags |= WBSHOWFLAG_SHOWALL;
-			}
-
-			// Or in text mode
-			else
-			{
-				// Set viewmode
-				icon->do_DrawerData->dd_ViewModes = WBVIEWMODE_NAME;
-			}
+			position_set_drawer_view(icon->do_DrawerData, lister);
 
 			// Fix offset
 			icon->do_DrawerData->dd_CurrentX = lister->backdrop_info->offset_x - lister->backdrop_info->area.MinX;
@@ -1374,6 +1437,7 @@ void PositionRemove(Lister *lister, BOOL save)
 void CopyPositions(struct ListLock *source, struct List *dest, APTR memory)
 {
 	struct Node *node, *new;
+	const char *name;
 	short size;
 
 	// Lock list
@@ -1393,8 +1457,9 @@ void CopyPositions(struct ListLock *source, struct List *dest, APTR memory)
 		else
 			size = sizeof(leftout_record);
 
-		// Allocate copy
-		if ((new = AllocMemH(memory, size + 256)))
+		// Allocate copy sized for full name
+		name = (node->ln_Name) ? node->ln_Name : "";
+		if ((new = AllocMemH(memory, size + strlen(name) + 1)))
 		{
 			// Copy data across
 			CopyMem((char *)node, (char *)new, size);
@@ -1406,7 +1471,7 @@ void CopyPositions(struct ListLock *source, struct List *dest, APTR memory)
 				new->ln_Name = ((leftout_record *)new)->name;
 
 			// Copy name
-			strcpy(new->ln_Name, node->ln_Name);
+			strcpy(new->ln_Name, name);
 
 			// Add to new list
 			AddTail(dest, new);

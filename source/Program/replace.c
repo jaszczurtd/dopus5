@@ -467,6 +467,57 @@ static BOOL copy_scan_file_version(char *name, short *version, short *revision, 
 	return ok;
 }
 
+static BOOL version_is_hunk(unsigned short word)
+{
+	return word == VERSION_HEADER_CODE || word == VERSION_HEADER_DATA;
+}
+
+// Read a big-endian long of a file
+static unsigned long version_get_long(const char *data)
+{
+	const unsigned char *bytes = (const unsigned char *)data;
+
+	return ((unsigned long)bytes[0] << 24) | ((unsigned long)bytes[1] << 16) | ((unsigned long)bytes[2] << 8) |
+		   bytes[3];
+}
+
+// Get the length of a hunk in words, from the size after its header. Returns the flag to
+// set: VERSIONF_FAIL if the size is not in the buffer
+static unsigned short version_hunk_length(const char *data, short left, unsigned long *length)
+{
+	if (left < 4)
+		return VERSIONF_FAIL;
+
+	*length = (version_get_long(data) + 1) << 1;
+	return VERSIONF_GOT_HEADER;
+}
+
+// Place in the file of the version string of a struct Resident, whose match word ends at
+// pos. On disk it has 26 bytes with rt_IdString at offset 18. 0 if it is not all in the
+// buffer or points past the largest file
+static unsigned long version_id_pos(const char *buffer, short pos, short size, unsigned long headerstart)
+{
+	unsigned long offset;
+
+	if (pos < 1 || pos + 24 >= size || headerstart < 1)
+		return 0;
+
+	offset = version_get_long(buffer + pos - 1 + 18);
+	if (offset >= 0x7fffffffUL || headerstart >= 0x7fffffffUL - offset)
+		return 0;
+	return offset + headerstart - 1;
+}
+
+// Parse the version string at a place in the file
+static BOOL version_parse_at(BPTR file, unsigned long pos, char *buffer, short *version, short *revision, short *patch)
+{
+	short size;
+
+	Seek(file, pos, OFFSET_BEGINNING);
+	size = Read(file, buffer, 512);
+	return size > 1 && copy_parse_version_text(buffer, size, 1, version, revision, patch);
+}
+
 static BOOL copy_scan_resident_version(char *name, short *version, short *revision, short *patch)
 {
 	char *buffer;
@@ -492,21 +543,10 @@ static BOOL copy_scan_resident_version(char *name, short *version, short *revisi
 
 	limit = 256;
 
-	while ((size = Read(file, buffer, VERSION_BUFFER_SIZE)) > -1)
+	while ((size = Read(file, buffer, VERSION_BUFFER_SIZE)) > 0)
 	{
 		short extra = 0;
-
-		if (size == 0)
-		{
-			if (verflags & VERSIONF_MATCH)
-			{
-				Seek(file, matchpos, OFFSET_BEGINNING);
-				size = Read(file, buffer, 512);
-				if (size > 1)
-					ok = copy_parse_version_text(buffer, size, 1, version, revision, patch);
-			}
-			break;
-		}
+		short read_len = size;
 
 		if (size > VERSION_BUFFER_SIZE - 32)
 		{
@@ -529,23 +569,18 @@ static BOOL copy_scan_resident_version(char *name, short *version, short *revisi
 
 				if (word_read == VERSION_EXECUTABLE && wordcount == 2)
 					verflags |= VERSIONF_GOT_EXE;
-				else if (verflags & VERSIONF_GOT_EXE &&
-						 (word_read == VERSION_HEADER_CODE || word_read == VERSION_HEADER_DATA) && !headerstart)
+				else if (verflags & VERSIONF_GOT_EXE && version_is_hunk(word_read) && !headerstart)
 				{
-					verflags |= VERSIONF_GOT_HEADER;
 					headerstart = ((wordcount - 1) << 1) + 6;
-					CopyMem((char *)(buffer + pos + 1), (char *)&headerlength, sizeof(headerlength));
-					++headerlength;
-					headerlength <<= 1;
+					verflags |= version_hunk_length(buffer + pos + 1, read_len - pos - 1, &headerlength);
 				}
 				else if (verflags & VERSIONF_GOT_EXE && verflags & VERSIONF_GOT_HEADER &&
 						 word_read == VERSION_MATCHWORD)
 				{
-					struct Resident res;
-
-					CopyMem((char *)(buffer + pos - 1), (char *)&res, sizeof(struct Resident));
-					matchpos = ((long)res.rt_IdString) + headerstart - 1;
-					verflags |= VERSIONF_MATCH | VERSIONF_FAIL;
+					// Nothing else to look for, even if the match can't be used
+					if ((matchpos = version_id_pos(buffer, pos, read_len, headerstart)))
+						verflags |= VERSIONF_MATCH;
+					verflags |= VERSIONF_FAIL;
 				}
 				else if (headerstart)
 				{
@@ -564,10 +599,7 @@ static BOOL copy_scan_resident_version(char *name, short *version, short *revisi
 
 		if (verflags & VERSIONF_MATCH)
 		{
-			Seek(file, matchpos, OFFSET_BEGINNING);
-			size = Read(file, buffer, 512);
-			if (size > 1)
-				ok = copy_parse_version_text(buffer, size, 1, version, revision, patch);
+			ok = version_parse_at(file, matchpos, buffer, version, revision, patch);
 			break;
 		}
 

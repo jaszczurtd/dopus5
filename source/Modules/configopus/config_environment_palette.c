@@ -531,6 +531,16 @@ typedef struct
 	UBYTE red, green, blue; /* MUST be UBYTEs so ">> 4" won't sign extend.*/
 } ColorRegister;
 
+// Number of colours in a CMAP chunk, no more than the palette has
+static short palette_colour_count(long size)
+{
+	long count = size / (long)sizeof(ColorRegister);
+
+	if (count < 0)
+		return 0;
+	return (count > 16) ? 16 : count;
+}
+
 // Load an external palette file
 BOOL get_palette_file(config_env_data *data, char *name)
 {
@@ -570,14 +580,10 @@ BOOL get_palette_file(config_env_data *data, char *name)
 			ColorRegister creg[16];
 
 			// Get count
-			num = IFFChunkSize(iff) / sizeof(ColorRegister);
-
-			// Check not too many colours
-			if (num > 16)
-				num = 16;
+			num = palette_colour_count(IFFChunkSize(iff));
 
 			// Read colours
-			if (IFFReadChunkBytes(iff, creg, num * sizeof(ColorRegister)) == num * sizeof(ColorRegister))
+			if (num > 0 && IFFReadChunkBytes(iff, creg, num * sizeof(ColorRegister)) == num * sizeof(ColorRegister))
 			{
 				// Convert colours
 				for (pen = 0; pen < num; pen++)

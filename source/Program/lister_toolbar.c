@@ -711,7 +711,7 @@ void lister_new_toolbar(Lister *lister, char *name, ToolBarInfo *bank)
 		{
 			// Yes, store name verbatim
 			UnLock(lock);
-			strcpy(lister->toolbar_path, name);
+			stccpy(lister->toolbar_path, name, sizeof(lister->toolbar_path));
 		}
 
 		// No, assume it's in the buttons drawer
@@ -743,6 +743,10 @@ void lister_new_toolbar(Lister *lister, char *name, ToolBarInfo *bank)
 	// Free existing custom toolbar
 	FreeToolBar(lister->toolbar_alloc);
 	lister->toolbar_alloc = 0;
+	lister->tool_sel = -1;
+	lister->tool_sel_button = 0;
+	lister->tool_selected = 0;
+	lister->tool_button = 0;
 
 	// Given a toolbar?
 	if (bank)

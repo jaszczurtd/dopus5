@@ -1459,8 +1459,10 @@ void backdrop_image_bitmap(BackdropInfo *info, struct Image *image, UWORD *image
 	short depth, plane = 1;
 	long planesize;
 
-	// Get depth
+	// Get depth (clamped to struct BitMap.Planes[8])
 	depth = info->window->WScreen->RastPort.BitMap->Depth;
+	if (depth > 8)
+		depth = 8;
 
 	// Initialise bitmap
 	InitBitMap(bitmap, depth, image->Width, image->Height);
@@ -1487,7 +1489,7 @@ void backdrop_image_bitmap(BackdropInfo *info, struct Image *image, UWORD *image
 		// More than 2 planes?
 		else if (image->Depth > 2)
 		{
-			for (plane = 2; plane < image->Depth; plane++)
+			for (plane = 2; plane < image->Depth && plane < 8; plane++)
 				bitmap->Planes[plane] = (PLANEPTR)(imagedata + planesize * plane);
 		}
 	}
@@ -1701,7 +1703,7 @@ void backdrop_region_bounds(BackdropInfo *info)
 }
 
 // Erase an icon
-void backdrop_erase_icon(BackdropInfo *info, BackdropObject *object, UWORD flags)
+void backdrop_erase_icon(BackdropInfo *info, BackdropObject *object)
 {
 	// Lock icon list
 	lock_listlock(&info->objects, FALSE);
@@ -1737,10 +1739,6 @@ void backdrop_erase_icon(BackdropInfo *info, BackdropObject *object, UWORD flags
 
 		// Remove clip region
 		InstallClipRegion(info->window->WLayer, 0);
-
-		// Update virtual size
-		if (flags & BDSF_RECALC)
-			backdrop_calc_virtual(info);
 	}
 
 	// Unlock window

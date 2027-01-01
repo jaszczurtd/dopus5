@@ -161,6 +161,41 @@ static BOOL backdrop_return_key(BackdropInfo *info, struct IntuiMessage *msg)
 	return cursor || opened;
 }
 
+// Position of the vertical scroller one page up or down
+static long backdrop_page_pos(BackdropInfo *info, BOOL up)
+{
+	long page = info->size.MaxY - info->size.MinY + 1;
+	long pos = info->offset_y - info->area.MinY;
+
+	pos += (up) ? -page : page;
+	return (pos < 0) ? 0 : pos;
+}
+
+// Move a scroller to a position and scroll the window, unless it hardly moved
+static BOOL backdrop_scroll_to(BackdropInfo *info, struct Gadget *scroller, long newpos, short slider)
+{
+	IPTR oldpos, pos;
+	long diff;
+
+	if (!scroller)
+		return 0;
+
+	// Get old position
+	GetAttr(PGA_Top, (Object *)scroller, &oldpos);
+
+	// Update gadget
+	SetGadgetAttrs(scroller, info->window, 0, PGA_Top, newpos, TAG_END);
+
+	// Get new position
+	GetAttr(PGA_Top, (Object *)scroller, &pos);
+
+	// Change?
+	diff = oldpos - pos;
+	if (diff < -2 || diff > 2)
+		backdrop_pos_slider(info, slider);
+	return 1;
+}
+
 // Handle backdrop icon idcmp stuff
 BOOL backdrop_idcmp(BackdropInfo *info, struct IntuiMessage *msg, unsigned short flags)
 {
@@ -544,6 +579,10 @@ BOOL backdrop_idcmp(BackdropInfo *info, struct IntuiMessage *msg, unsigned short
 						object = (BackdropObject *)info->objects.list.lh_TailPred;
 					else
 						object = (BackdropObject *)info->objects.list.lh_Head;
+
+					// Empty list?
+					if (!object->node.ln_Succ || !object->node.ln_Pred)
+						object = 0;
 				}
 
 				// New object different from last?
@@ -585,69 +624,16 @@ BOOL backdrop_idcmp(BackdropInfo *info, struct IntuiMessage *msg, unsigned short
 
 		// Page up/Page down
 		case PAGEUP:
-		case PAGEDOWN: {
-			IPTR oldpos, pos;
-			long newpos, diff;
-
-			// Get old position
-			GetAttr(PGA_Top, (Object *)info->vert_scroller, &oldpos);
-
-			// Get new position
-			newpos = info->offset_y - info->area.MinY;
-			if (msg->Code == PAGEUP)
-				newpos -= (info->size.MaxY - info->size.MinY) + 1;
-			else
-				newpos += (info->size.MaxY - info->size.MinY) + 1;
-			if (newpos < 0)
-				newpos = 0;
-
-			// Update gadget
-			SetGadgetAttrs(info->vert_scroller, info->window, 0, PGA_Top, newpos, TAG_END);
-
-			// Get new position
-			GetAttr(PGA_Top, (Object *)info->vert_scroller, &pos);
-
-			// Change?
-			diff = oldpos - pos;
-			if (diff < 0)
-				diff = -diff;
-			if (diff > 2)
-			{
-				// Update screen
-				backdrop_pos_slider(info, SLIDER_VERT);
-			}
-			handled = 1;
-		}
-		break;
+		case PAGEDOWN:
+			handled = backdrop_scroll_to(
+				info, info->vert_scroller, backdrop_page_pos(info, msg->Code == PAGEUP), SLIDER_VERT);
+			break;
 
 		// Home/End
 		case HOME:
-		case END: {
-			IPTR oldpos, pos;
-			long diff;
-
-			// Get old position
-			GetAttr(PGA_Top, (Object *)info->horiz_scroller, &oldpos);
-
-			// Update gadget
-			SetGadgetAttrs(
-				info->horiz_scroller, info->window, 0, PGA_Top, (msg->Code == HOME) ? 0 : 0xfffffff, TAG_END);
-
-			// Get new position
-			GetAttr(PGA_Top, (Object *)info->horiz_scroller, &pos);
-
-			// Change?
-			diff = oldpos - pos;
-			if (diff < 0)
-				diff = -diff;
-			if (diff > 2)
-			{
-				// Update screen
-				backdrop_pos_slider(info, SLIDER_HORZ);
-			}
-			handled = 1;
-		}
-		break;
+		case END:
+			handled = backdrop_scroll_to(info, info->horiz_scroller, (msg->Code == HOME) ? 0 : 0xfffffff, SLIDER_HORZ);
+			break;
 		}
 		break;
 

@@ -554,6 +554,23 @@ void LIBFUNC L_FlushImages(void)
 	L_FreeSemaphore(&image_lock);
 }
 
+// Lock an image for drawing. Returns the depth of its planes, 0 if there is nothing to draw
+static short image_lock_planes(Image_Data *image)
+{
+	short depth;
+
+	if (image->width <= 0 || image->height <= 0)
+		return 0;
+
+	L_GetSemaphore(&image->lock, SEMF_SHARED, 0);
+	depth = (image->remap_count) ? image->remap_depth : image->depth;
+	if (depth > 0 && depth <= 8)
+		return depth;
+
+	L_FreeSemaphore(&image->lock);
+	return 0;
+}
+
 // Draw an image
 short LIBFUNC L_RenderImage(REG(a0, struct RastPort *rp),
 							REG(a1, APTR imptr),
@@ -647,30 +664,23 @@ short LIBFUNC L_RenderImage(REG(a0, struct RastPort *rp),
 	if (bitmap.Depth > 8)
 		bitmap.Depth = 8;
 
-	// Get image depth
-	depth = image->depth;
-	mask_depth = depth;
-
 	// Get plane pointers
 	planeptrs = image->planes[state];
 
 	// Calculate plane size
 	planesize = ((image->width + 15) >> 4) * image->height;
 
-	// Get image lock
-	L_GetSemaphore(&image->lock, SEMF_SHARED, 0);
+	// Get image lock and depth (pre-OS3.5 NewIcons keep source depth 0 until remapped)
+	if (!(depth = image_lock_planes(image)))
+		return 0;
+	mask_depth = depth;
 
 	// Image in chip memory? (a remap moves planes under the exclusive lock)
-	if (image->flags & ((state) ? IMAGEF_ALT_CHIP : IMAGEF_CHIP))
-		in_chip = 1;
+	in_chip = (image->flags & ((state) ? IMAGEF_ALT_CHIP : IMAGEF_CHIP)) != 0;
 
 	// Got remap planes?
 	if (image->remap_count)
 	{
-		// Get depth
-		depth = image->remap_depth;
-		mask_depth = depth;
-
 		// Got remapped image?
 		if (image->remap_image[state])
 		{
@@ -1086,6 +1096,40 @@ void LIBFUNC L_GetImageAttrs(REG(a0, APTR imptr), REG(a1, struct TagItem *tags))
 	}
 }
 
+// The planar code handles up to 8 planes
+static BOOL image_size_valid(long width, long height, long depth)
+{
+	return width > 0 && height > 0 && depth > 0 && depth <= 8;
+}
+
+static BOOL icon_image_valid(const struct Image *image)
+{
+	return image && image_size_valid(image->Width, image->Height, image->Depth);
+}
+
+// New image data for an image of an icon
+static Image_Data *new_icon_image(const struct Image *image)
+{
+	return icon_image_valid(image) ? new_image(image->Width, image->Height, image->Depth) : 0;
+}
+
+// Palette of an image which can be remapped
+static ULONG *image_remap_palette(Image_Data *image)
+{
+	return image_size_valid(image->width, image->height, image->depth) ? L_GetImagePalette(image) : 0;
+}
+
+static BOOL ilbm_has_planes(const ILBMHandle *ilbm)
+{
+	return (ilbm->flags & ILBMF_GOT_PLANES) && image_size_valid(ilbm->header.w, ilbm->header.h, ilbm->header.nPlanes);
+}
+
+// Does an animated brush have its second frame?
+static BOOL ilbm_has_frame(const ILBMHandle *ilbm)
+{
+	return (ilbm->flags & ILBMF_IS_ANIM_BRUSH) && ilbm->anim && ilbm->anim->frame_count > 0 && ilbm->anim->current;
+}
+
 // Read an image from disk
 Image_Data *read_image(char *name, OpenImageInfo *info)
 {
@@ -1141,7 +1185,7 @@ Image_Data *read_image(char *name, OpenImageInfo *info)
 						image = obj->do_Gadget.GadgetRender;
 
 						// Allocate fake image data
-						if ((data = new_image(image->Width, image->Height, image->Depth)))
+						if ((data = new_icon_image(image)))
 						{
 							// Store icon pointer
 							data->new_diskobj = (struct NewDiskObject *)obj;
@@ -1217,7 +1261,7 @@ Image_Data *read_image(char *name, OpenImageInfo *info)
 					image = (struct Image *)obj->do_Gadget.GadgetRender;
 
 					// Allocate image data
-					if ((data = new_image(image->Width, image->Height, image->Depth)))
+					if ((data = new_icon_image(image)))
 					{
 						// Calculate plane size
 						planesize = ((image->Width + 15) >> 4) * image->Height;
@@ -1292,9 +1336,9 @@ Image_Data *read_image(char *name, OpenImageInfo *info)
 						  info->oi_Depth,
 						  ILBMF_GET_PLANES | ILBMF_ANIM_ONE_ONLY);
 
-	// Try to read it as ILBM
+	// Try to read it as ILBM (Image_Data supports up to 8 planes)
 	else
-		ilbm = L_ReadILBM(name, ILBMF_GET_PLANES | ILBMF_ANIM_ONE_ONLY);
+		ilbm = L_ReadILBM(name, ILBMF_GET_PLANES | ILBMF_ANIM_ONE_ONLY | ILBMF_NO_24BIT);
 
 #ifdef IMAGE_ARGB
 	// Otherwise a picture of another format, kept as ARGB with a planar copy
@@ -1310,7 +1354,7 @@ Image_Data *read_image(char *name, OpenImageInfo *info)
 	if (ilbm)
 	{
 		// Did we get planes successfully?
-		if (ilbm->flags & ILBMF_GOT_PLANES)
+		if (ilbm_has_planes(ilbm))
 		{
 			// Allocate new image data
 			if ((data = new_image(ilbm->header.w, ilbm->header.h, ilbm->header.nPlanes)))
@@ -1339,7 +1383,7 @@ Image_Data *read_image(char *name, OpenImageInfo *info)
 #endif
 
 				// Do we have an animation frame?
-				if (ilbm->flags & ILBMF_IS_ANIM_BRUSH && ilbm->anim->frame_count > 0)
+				if (ilbm_has_frame(ilbm))
 				{
 					long planesize;
 
@@ -1609,7 +1653,7 @@ static void free_image_planes(Image_Data *image)
 		if (!image->planes[b] || !image->planes[b][0])
 			continue;
 
-		for (a = 0; a < image->depth; a++)
+		for (a = 0; a < image->depth && a < 8; a++)
 		{
 			// For ILBM only free what FreeILBM would leave behind
 			if (b == 1 || !(image->flags & IMAGEF_ILBM))
@@ -1715,6 +1759,9 @@ BOOL copy_icon_image(struct Image *image, Image_Data *data, short state)
 	short plane;
 	long planesize;
 	BOOL in_chip = 0;
+
+	if (!icon_image_valid(image))
+		return FALSE;
 
 	// Calculate plane size
 	planesize = ((image->Width + 15) >> 4) * image->Height;
@@ -2030,7 +2077,7 @@ BOOL LIBFUNC L_RemapImage(REG(a0, Image_Data *image), REG(a1, struct Screen *scr
 	}
 
 	// Must have valid palette
-	if (!(palette = L_GetImagePalette(image)))
+	if (!(palette = image_remap_palette(image)))
 		return 0;
 
 	// Not allowed to remap?
@@ -2095,6 +2142,7 @@ BOOL LIBFUNC L_RemapImage(REG(a0, Image_Data *image), REG(a1, struct Screen *scr
 	{
 		// Unlock image
 		L_FreeSemaphore(&image->lock);
+		FreeVec(pen_lookup);
 		return 1;
 	}
 

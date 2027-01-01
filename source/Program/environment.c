@@ -695,6 +695,12 @@ char *environment_output_device(void)
 #endif
 }
 
+// Tell the library the mouse wheel lines for the lists in configuration windows
+void env_set_wheel_lines(CFG_ENVR *env)
+{
+	SetLibraryFlags(LIBDF_WHEEL_LINES(env->env_wheel_scroll_lines), LIBDF_WHEEL_LINES_MASK);
+}
+
 // Read an environment
 BOOL environment_open(Cfg_Environment *env, char *name, BOOL first, APTR prog)
 {
@@ -1025,6 +1031,8 @@ BOOL environment_open(Cfg_Environment *env, char *name, BOOL first, APTR prog)
 	// Thin borders?
 	SetLibraryFlags((env->env->display_options & DISPOPTF_THIN_BORDERS) ? LIBDF_THIN_BORDERS : 0, LIBDF_THIN_BORDERS);
 
+	env_set_wheel_lines(env->env);
+
 	// Update pathlist environment variable
 	env_update_pathlist();
 
@@ -1124,6 +1132,52 @@ void environment_set_show_hidden(short mode)
 }
 #endif
 
+// Lists in the old default format of the saved environment follow the new one
+static void env_update_lister_formats(Cfg_Lister *cfg, ListFormat *old_format, ListFormat *new_format)
+{
+	if (CompareListFormat(&cfg->lister.format, old_format) == 0)
+		cfg->lister.format = *new_format;
+	if (cfg->lister.flags & DLSTF_DUAL && CompareListFormat(&cfg->dual_format, old_format) == 0)
+		cfg->dual_format = *new_format;
+}
+
+#ifdef __AROS__
+// Room to byte-swap the largest desktop entry
+static CFG_DESK *env_desktop_buffer(Cfg_Environment *env)
+{
+	Cfg_Desktop *desk;
+	long size = sizeof(CFG_DESK);
+
+	for (desk = (Cfg_Desktop *)env->desktop.mlh_Head; desk->node.mln_Succ; desk = (Cfg_Desktop *)desk->node.mln_Succ)
+	{
+		if (desk->data.dt_Size > size)
+			size = desk->data.dt_Size;
+	}
+	return AllocVec(size, 0);
+}
+#endif
+
+// Write a desktop entry, big-endian in the buffer where needed. FALSE on an error
+static BOOL env_write_desktop(APTR iff, Cfg_Desktop *desk, CFG_DESK *buffer)
+{
+	CFG_DESK *data = &desk->data;
+
+#ifdef __AROS__
+	if (desk->data.dt_Size < sizeof(CFG_DESK))
+		return TRUE;
+
+	data = buffer;
+	CopyMem(&desk->data, data, desk->data.dt_Size);
+	data->dt_Type = AROS_WORD2BE(data->dt_Type);
+	data->dt_Size = AROS_WORD2BE(data->dt_Size);
+	data->dt_Flags = AROS_LONG2BE(data->dt_Flags);
+	if (desk->data.dt_Type != DESKTOP_HIDE_BAD && desk->data.dt_Type != DESKTOP_HIDE)
+		data->dt_Data = AROS_LONG2BE(data->dt_Data);
+#endif
+
+	return IFFWriteChunk(iff, data, ID_DESK, desk->data.dt_Size) != 0;
+}
+
 int environment_save(Cfg_Environment *env, char *name, short snapshot, CFG_ENVR *data)
 {
 	APTR iff;
@@ -1131,6 +1185,11 @@ int environment_save(Cfg_Environment *env, char *name, short snapshot, CFG_ENVR 
 	struct OpenEnvironmentData *opendata = 0;
 	BOOL old_env_valid = FALSE;
 	CFG_ENVR *env_be;
+#ifdef __AROS__
+	CFG_DESK *desk_be;
+#else
+	CFG_DESK *desk_be = 0;
+#endif
 
 	// Invalid name?
 	if (!name || !*name)
@@ -1143,6 +1202,15 @@ int environment_save(Cfg_Environment *env, char *name, short snapshot, CFG_ENVR 
 	// The copy that goes to disk (big-endian, eight pens or fewer in palette_count)
 	if (!(env_be = AllocVec(sizeof(CFG_ENVR), MEMF_CLEAR)))
 		return ERROR_NO_FREE_STORE;
+
+#ifdef __AROS__
+	// Get this now, because opening the file for writing discards the saved environment
+	if (!(desk_be = env_desktop_buffer(env)))
+	{
+		FreeVec(env_be);
+		return ERROR_NO_FREE_STORE;
+	}
+#endif
 
 	// Update main window position
 	if (snapshot & ENVSAVE_WINDOW)
@@ -1315,8 +1383,8 @@ int environment_save(Cfg_Environment *env, char *name, short snapshot, CFG_ENVR 
 				OpenListerNode *next = (OpenListerNode *)lister->node.ln_Succ;
 				Cfg_Lister *cfg_lister = (Cfg_Lister *)lister->lister;
 
-				if (old_env_valid && CompareListFormat(&cfg_lister->lister.format, &opendata->env.list_format) == 0)
-					cfg_lister->lister.format = data->list_format;
+				if (old_env_valid)
+					env_update_lister_formats(cfg_lister, &opendata->env.list_format, &data->list_format);
 
 				// Write lister data
 				if (!(SaveListerDef(iff, cfg_lister)))
@@ -1626,23 +1694,7 @@ int environment_save(Cfg_Environment *env, char *name, short snapshot, CFG_ENVR 
 		for (desk = (Cfg_Desktop *)env->desktop.mlh_Head; desk->node.mln_Succ;
 			 desk = (Cfg_Desktop *)desk->node.mln_Succ)
 		{
-#ifdef __AROS__
-			char buffer[64];  // 12 bytes CFG_DESK + 34 bytes device name + 18 bytes extra
-			CFG_DESK *desk_be = (CFG_DESK *)buffer;
-
-			CopyMem(&desk->data, desk_be, desk->data.dt_Size);
-
-			desk_be->dt_Type = AROS_WORD2BE(desk_be->dt_Type);
-			desk_be->dt_Size = AROS_WORD2BE(desk_be->dt_Size);
-			desk_be->dt_Flags = AROS_LONG2BE(desk_be->dt_Flags);
-			if (desk->data.dt_Type != DESKTOP_HIDE_BAD && desk->data.dt_Type != DESKTOP_HIDE)
-				desk_be->dt_Data = AROS_LONG2BE(desk_be->dt_Data);
-
-			if (!(IFFWriteChunk(iff, desk_be, ID_DESK, desk->data.dt_Size)))
-#else
-			// Write chunk
-			if (!(IFFWriteChunk(iff, &desk->data, ID_DESK, desk->data.dt_Size)))
-#endif
+			if (!env_write_desktop(iff, desk, desk_be))
 			{
 				success = IoErr();
 				break;
@@ -1713,6 +1765,9 @@ int environment_save(Cfg_Environment *env, char *name, short snapshot, CFG_ENVR 
 		IFFClose(iff);
 
 	FreeVec(env_be);
+#ifdef __AROS__
+	FreeVec(desk_be);
+#endif
 
 	// Write icon if successful (and enabled)
 	if ((!success) && (GUI->flags & GUIF_SAVE_ICONS))
@@ -1790,7 +1845,7 @@ IPC_EntryCode(environment_proc)
 			drawer = "DOPUSPROFILE:";
 #endif
 		// Get name, either from packet or current env name
-		strcpy(path, (packet->type == -1) ? packet->name : environment->path);
+		stccpy(path, (packet->type == -1) ? packet->name : environment->path, 256);
 
 		// Save layout?
 		if (packet->type == MENU_SAVE_LAYOUT)
@@ -1829,6 +1884,10 @@ IPC_EntryCode(environment_proc)
 				// Read first word
 				if (Read(file, (char *)test, sizeof(test)) == sizeof(test))
 				{
+#ifdef __AROS__
+					test[0] = AROS_BE2WORD(test[0]);
+					test[1] = AROS_BE2WORD(test[1]);
+#endif
 					// Old style configuration?
 					if (test[0] >= NEW_CONFIG_VERSION && test[1] == CONFIG_MAGIC)
 					{
@@ -1897,7 +1956,7 @@ IPC_EntryCode(environment_proc)
 				char edit_path[DOPUS_PATH_SIZE];
 
 				// Configure environment
-				strcpy(edit_path, environment->path);
+				stccpy(edit_path, environment->path, sizeof(edit_path));
 				if ((change = Config_Environment(environment,
 												 GUI->screen_pointer,
 												 GUI->pens,
@@ -1909,8 +1968,8 @@ IPC_EntryCode(environment_proc)
 												 script_list)))
 				{
 					// Save path
-					strcpy(environment->path, edit_path);
-					strcpy(path, edit_path);
+					stccpy(environment->path, edit_path, sizeof(environment->path));
+					stccpy(path, edit_path, 256);
 
 					// Update priority
 					IPC_Command(&main_ipc,
@@ -1994,7 +2053,7 @@ IPC_EntryCode(environment_proc)
 				// Try to save with new name
 				if ((err = environment_save(environment, path, save_layout, 0)) == 0)
 				{
-					strcpy(environment->path, path);
+					stccpy(environment->path, path, sizeof(environment->path));
 					break;
 				}
 

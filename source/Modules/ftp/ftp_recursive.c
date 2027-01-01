@@ -204,6 +204,14 @@ void delete_endpoint(endpoint *ep)
 	}
 }
 
+// Go back to the passive mode setting of the site
+static void use_site_passive(struct ftp_node *node)
+{
+	node->fn_ftp.fi_flags &= ~FTP_PASSIVE;
+	if (node->fn_site.se_env->e_passive)
+		node->fn_ftp.fi_flags |= FTP_PASSIVE;
+}
+
 /**
  }{	Recursive copy functions
  **/
@@ -237,6 +245,35 @@ int rec_retry_dele(endpoint *ep, struct ftp_node *prognode, struct entry_info *e
 		prognode->fn_flags |= LST_ABORT;
 
 	return result;
+}
+
+//
+//	List a source directory. Keep retrying as long as user presses "Try Again"...
+//
+//	Returns the list, or 0 for failure
+//
+static struct rec_entry_list *rec_retry_list(endpoint *ep, struct ftp_node *prognode, char *dirname)
+{
+	struct rec_entry_list *rel = 0;
+	int reqresult = 1;
+
+	while (reqresult == 1)
+	{
+		// Aborted?
+		if (prognode->fn_flags & LST_ABORT)
+			return 0;
+
+		reqresult = -1;
+
+		if (!(rel = ep->ep_list(ep, dirname)) && !(prognode->fn_flags & LST_ABORT))
+			reqresult = ep->ep_errorreq(ep, prognode, ERRORREQ_RETRYABORT);
+	}
+
+	// Aborted?
+	if (reqresult == 0)
+		prognode->fn_flags |= LST_ABORT;
+
+	return rel;
 }
 
 //
@@ -291,9 +328,7 @@ static int rec_retry_get(struct hook_rec_data *hc,
 		return 0;
 
 	// Passive mode required?
-	hc->hc_source->ep_ftpnode->fn_ftp.fi_flags &= ~FTP_PASSIVE;
-	if (hc->hc_source->ep_ftpnode->fn_site.se_env->e_passive)
-		hc->hc_source->ep_ftpnode->fn_ftp.fi_flags |= FTP_PASSIVE;
+	use_site_passive(hc->hc_source->ep_ftpnode);
 
 	while (reqresult == 1)
 	{
@@ -443,9 +478,7 @@ static int rec_retry_put(struct hook_rec_data *hc, struct entry_info *entry, cha
 		return 0;
 
 	// Passive mode required?
-	hc->hc_dest->ep_ftpnode->fn_ftp.fi_flags &= ~FTP_PASSIVE;
-	if (hc->hc_dest->ep_ftpnode->fn_site.se_env->e_passive)
-		hc->hc_dest->ep_ftpnode->fn_ftp.fi_flags |= FTP_PASSIVE;
+	use_site_passive(hc->hc_dest->ep_ftpnode);
 
 	while (reqresult == 1)
 	{
@@ -510,7 +543,7 @@ static int rec_retry_put(struct hook_rec_data *hc, struct entry_info *entry, cha
 			//	hc->hc_dest->ep_setnote( hc->hc_dest, destname, entry->ei_comment );
 
 			// Set source archive bit?
-			if (options & COPY_ARC)
+			if ((options & COPY_ARC) && !hc->hc_dest->ep_ftpnode->fn_ftp.fi_aborted)
 				hc->hc_source->ep_setprot(hc->hc_source, entry->ei_name, FIBF_ARCHIVE);
 
 			break;
@@ -874,9 +907,7 @@ static unsigned int recursive_getput_via_temp(struct hook_rec_data *hc,
 
 	Close(temp_file);
 
-	hc->hc_source->ep_ftpnode->fn_ftp.fi_flags &= ~FTP_PASSIVE;
-	if (hc->hc_source->ep_ftpnode->fn_site.se_env->e_passive)
-		hc->hc_source->ep_ftpnode->fn_ftp.fi_flags |= FTP_PASSIVE;
+	use_site_passive(hc->hc_source->ep_ftpnode);
 
 	recursive_getput_xfer_ui(hc, entry->ei_size);
 
@@ -903,17 +934,17 @@ static unsigned int recursive_getput_via_temp(struct hook_rec_data *hc,
 
 		result = actual ? REC_GETPUT_ERROR_END : REC_GETPUT_ERROR_START;
 	}
+	// Aborted just after the download?
+	else if (hc->hc_prognode->fn_flags & LST_ABORT)
+		result = REC_GETPUT_ABORTED;
 	else
 	{
-		hc->hc_dest->ep_ftpnode->fn_ftp.fi_flags &= ~FTP_PASSIVE;
-		if (hc->hc_dest->ep_ftpnode->fn_site.se_env->e_passive)
-			hc->hc_dest->ep_ftpnode->fn_ftp.fi_flags |= FTP_PASSIVE;
+		use_site_passive(hc->hc_dest->ep_ftpnode);
 
 		recursive_getput_xfer_ui(hc, entry->ei_size);
 
-		lst_addabort(hc->hc_dest->ep_ftpnode,
-					 SIGBREAKF_CTRL_D,
-					 (struct Task *)hc->hc_dest->ep_ftpnode->fn_ipc->proc);
+		// The abort button belongs to the source lister, but the destination lister does the upload
+		lst_addabort(hc->hc_source->ep_ftpnode, SIGBREAKF_CTRL_D, (struct Task *)hc->hc_dest->ep_ftpnode->fn_ipc->proc);
 
 		actual = recursive_getput_file(hc->hc_dest,
 									   FAVOUR_PUT_FILE,
@@ -923,7 +954,7 @@ static unsigned int recursive_getput_via_temp(struct hook_rec_data *hc,
 									   tempname,
 									   resume ? hc->hc_misc_bytes : 0);
 
-		lst_remabort(hc->hc_dest->ep_ftpnode);
+		lst_remabort(hc->hc_source->ep_ftpnode);
 
 		if (hc->hc_dest->ep_ftpnode->fn_ftp.fi_aborted && !hc->hc_dest->ep_ftpnode->fn_ftp.fi_errno)
 			result = REC_GETPUT_ABORTED;
@@ -988,7 +1019,7 @@ int do_normal_rec_copy(struct hook_rec_data *hc,
 {
 	// Get list of entryinfos from file system or FTP server
 	if ((hc->hc_recur_flags & RECURF_NORECUR) ||
-		(l->source_list = hc->hc_source->ep_list(hc->hc_source, entry->ei_name)))
+		(l->source_list = rec_retry_list(hc->hc_source, hc->hc_prognode, entry->ei_name)))
 	{
 		// Make dir on dest
 		if (hc->hc_dest->ep_mkdir(hc->hc_dest, l->destname))
@@ -1134,7 +1165,8 @@ int do_broken_rec_copy(struct hook_rec_data *hc,
 	if (hc->hc_source->ep_cwd(hc->hc_source, entry->ei_name))
 	{
 		// Get list of entryinfos from file system or FTP server
-		if ((hc->hc_recur_flags & RECURF_NORECUR) || (l->source_list = hc->hc_source->ep_list(hc->hc_source, 0)))
+		if ((hc->hc_recur_flags & RECURF_NORECUR) ||
+			(l->source_list = rec_retry_list(hc->hc_source, hc->hc_prognode, 0)))
 		{
 			// Make dir on dest
 			if (hc->hc_dest->ep_mkdir(hc->hc_dest, l->destname))
@@ -1234,10 +1266,8 @@ int do_broken_rec_copy(struct hook_rec_data *hc,
 			if (l->source_list)
 				free_entry_list(l->source_list);
 		}
-		else if (hc->hc_recur_flags & RECURF_NORECUR)
-		{
-			retval = 3;
-		}
+		else
+			retval = 0;
 
 		// CD source back up to original dir
 		hc->hc_source->ep_cdup(hc->hc_source);
@@ -1561,58 +1591,50 @@ static unsigned int recursive_getput(endpoint *source,
 								(*updatefn)(updateinfo, total, 1);
 
 							// Abort detected by either end?
-							// Don't abort if either side has completed though
-							if ((srcselectresult != 1 && dstselectresult != 1 && srcselectresult == -1) ||
-								dstselectresult == -1)
+							if (srcselectresult == -1 || dstselectresult == -1)
 							{
 								D(bug("*** getput() CTRL-D SIGNAL ***\n"));
 								source->ep_ftpnode->fn_ftp.fi_aborted = 1;
+								aborted = 1;
 
-								// Send ABOR
+								// Stop both ends. The destination comes first, or it would
+								// take the end of the data for the end of the file
+								dest->ep_abor(dest);
 								source->ep_abor(source);
 
-								// Get reply to ABOR (426)
-								// Reply to RETR might be arriving first though (225)
-								reply = source->ep_getreply(source, 0);
-
-								if (reply == 225)
-								{
-									D(bug("** ABOR sent but RETR already completed\n"));
-								}
-								else
-								{
-									aborted = 1;
-								}
+								source->ep_getreply(source, GETREPLY_ABOR);
+								dest->ep_getreply(dest, GETREPLY_ABOR);
+								break;
 							}
 						}
 
-						// Get 2nd reply to RETR (226)
-						// Reply to ABOR might be here if it was sent late (225)
-						reply = source->ep_getreply(source, 0);
-
-						if (reply != 225 && reply != 226)
+						if (aborted)
+							bytes = REC_GETPUT_ABORTED;
+						else
 						{
-							source->ep_ftpnode->fn_ftp.fi_errno |= FTPERR_XFER_SRCERR;
-							stccpy(source->ep_ftpnode->fn_ftp.fi_serverr,
-								   source->ep_ftpnode->fn_ftp.fi_iobuf,
-								   IOBUFSIZE + 1);
-							bytes = REC_GETPUT_ERROR_END;
-						}
+							// Get 2nd reply to RETR (226)
+							reply = source->ep_getreply(source, 0);
 
-						// Get 2nd reply to STOR
-						if (dest->ep_getreply(dest, 0) != 226)
-						{
-							dest->ep_ftpnode->fn_ftp.fi_errno |= FTPERR_XFER_DSTERR;
-							stccpy(
-								dest->ep_ftpnode->fn_ftp.fi_serverr, dest->ep_ftpnode->fn_ftp.fi_iobuf, IOBUFSIZE + 1);
-							bytes = REC_GETPUT_ERROR_END;
-						}
+							if (reply != 225 && reply != 226)
+							{
+								source->ep_ftpnode->fn_ftp.fi_errno |= FTPERR_XFER_SRCERR;
+								stccpy(source->ep_ftpnode->fn_ftp.fi_serverr,
+									   source->ep_ftpnode->fn_ftp.fi_iobuf,
+									   IOBUFSIZE + 1);
+								bytes = REC_GETPUT_ERROR_END;
+							}
 
-						if (bytes != REC_GETPUT_ERROR_END)
-						{
-							if (aborted)
-								bytes = REC_GETPUT_ABORTED;
-							else
+							// Get 2nd reply to STOR
+							if (dest->ep_getreply(dest, 0) != 226)
+							{
+								dest->ep_ftpnode->fn_ftp.fi_errno |= FTPERR_XFER_DSTERR;
+								stccpy(dest->ep_ftpnode->fn_ftp.fi_serverr,
+									   dest->ep_ftpnode->fn_ftp.fi_iobuf,
+									   IOBUFSIZE + 1);
+								bytes = REC_GETPUT_ERROR_END;
+							}
+
+							if (bytes != REC_GETPUT_ERROR_END)
 								bytes = REC_GETPUT_OK;
 						}
 
@@ -1682,7 +1704,7 @@ int do_normal_rec_delete(struct hook_rec_data *hc, struct delete_locals *l, stru
 	D(bug("normal delete\n"));
 
 	// Get list of entry_infos from FTP server
-	if ((l->entry_list = hc->hc_source->ep_list(hc->hc_source, entry->ei_name)))
+	if ((l->entry_list = rec_retry_list(hc->hc_source, hc->hc_prognode, entry->ei_name)))
 	{
 		// Directory contains more entries?
 		if (l->entry_list->rl_entry_count)
@@ -1719,15 +1741,15 @@ int do_normal_rec_delete(struct hook_rec_data *hc, struct delete_locals *l, stru
 		}
 
 		// Delete directory itself (if we've been successful so far)
-		if (retval == 2 && !(hc->hc_source->ep_ftpnode->fn_flags & LST_ABORT))
-		{
-			if (!rec_retry_rmd(hc->hc_source, hc->hc_prognode, entry))
-				retval = 0;
-		}
+		if (retval == 2 && !(hc->hc_source->ep_ftpnode->fn_flags & LST_ABORT) &&
+			!rec_retry_rmd(hc->hc_source, hc->hc_prognode, entry))
+			retval = 0;
 
 		// Free entry list
 		free_entry_list(l->entry_list);
 	}
+	else
+		retval = 0;
 
 	return retval;
 }
@@ -1740,7 +1762,7 @@ int do_broken_rec_delete(struct hook_rec_data *hc, struct delete_locals *l, stru
 	if (hc->hc_source->ep_cwd(hc->hc_source, entry->ei_name))
 	{
 		// Get list of entry_infos from FTP server
-		if ((l->entry_list = hc->hc_source->ep_list(hc->hc_source, 0)))
+		if ((l->entry_list = rec_retry_list(hc->hc_source, hc->hc_prognode, 0)))
 		{
 			// Directory contains more entries?
 			if (l->entry_list->rl_entry_count)
@@ -1772,16 +1794,16 @@ int do_broken_rec_delete(struct hook_rec_data *hc, struct delete_locals *l, stru
 			// Free entry list
 			free_entry_list(l->entry_list);
 		}
+		else
+			retval = 0;
 
 		// CD source back up to original dir
 		hc->hc_source->ep_cdup(hc->hc_source);
 
 		// Delete directory itself (if we've been successful so far)
-		if (retval == 2 && !(hc->hc_source->ep_ftpnode->fn_flags & LST_ABORT))
-		{
-			if (!rec_retry_rmd(hc->hc_source, hc->hc_prognode, entry))
-				retval = 0;
-		}
+		if (retval == 2 && !(hc->hc_source->ep_ftpnode->fn_flags & LST_ABORT) &&
+			!rec_retry_rmd(hc->hc_source, hc->hc_prognode, entry))
+			retval = 0;
 	}
 
 	return retval;
@@ -2803,6 +2825,9 @@ struct rec_entry_list *rec_ftp_list(endpoint *ep, char *dirname)
 		if (ep->ep_ftpnode->fn_protocol == FTP_PROTOCOL_SFTP)
 		{
 			list_result = ftp_sftp_list(&ep->ep_ftpnode->fn_sftp, send_dirname, sftp_callback_func, &ui) ? 0 : -1;
+			if (list_result)
+				sprintf(
+					ep->ep_ftpnode->fn_ftp.fi_serverr, "550 %s\r\n", ftp_sftp_error_message(&ep->ep_ftpnode->fn_sftp));
 		}
 		else
 		{
@@ -3459,6 +3484,15 @@ int rec_ftp_getreply(endpoint *ep, ULONG flags)
 
 		// Ask the appropriate lister to do it for us
 		return rec_ask_lister_favour(FAVOUR_GETREPLY, ep, (void *)(IPTR)flags, 0);
+
+	if (flags & GETREPLY_ABOR)
+	{
+		// The abort signal can reach both listers. It must not interrupt reading the replies
+		ep->ep_ftpnode->fn_ftp.fi_abortsignals = 0;
+		SetSignal(0L, SIGBREAKF_CTRL_D);
+
+		return ftp_read_abor_replies(&ep->ep_ftpnode->fn_ftp);
+	}
 
 	return _getreply(&ep->ep_ftpnode->fn_ftp, flags, 0, 0);
 }

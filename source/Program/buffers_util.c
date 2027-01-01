@@ -30,6 +30,10 @@ void buffer_copy(DirBuffer *source, DirBuffer *dest, Lister *dest_lister)
 	DirEntry *entry;
 	DirBuffer *buffer;
 
+	// Nothing to do for missing buffers or self-copy (buffer_freedir would wipe source)
+	if (!source || !dest || source == dest)
+		return;
+
 	// Lock buffer list
 	lock_listlock(&GUI->buffer_list, FALSE);
 
@@ -201,7 +205,8 @@ int check_special_buffer(Lister *lister, BOOL active)
 		if (!lister->old_buffer)
 		{
 			lock_listlock(&GUI->buffer_list, TRUE);
-			lister->old_buffer = lister_new_buffer(lister);
+			if ((lister->old_buffer = lister_new_buffer(lister)))
+				lister->old_buffer->buf_CurrentLister = lister;
 			unlock_listlock(&GUI->buffer_list);
 			if (!lister->old_buffer)
 				return 0;

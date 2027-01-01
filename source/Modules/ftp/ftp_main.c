@@ -1031,6 +1031,32 @@ static int opus_doubleclick(struct opusftp_globals *og, struct RexxMsg *rxmsg, i
 	return retval;
 }
 
+// Did a drop between listers hit a subdirectory?
+static BOOL drop_on_subdir(int argc, char **argv)
+{
+	return argc >= 7 && argv[6] && strstr(argv[6], "subdrop");
+}
+
+/********************************/
+
+// Leave the FTP lister to show a disk
+static int opus_drop_disk(struct ftp_node *node, struct RexxMsg *rxmsg, const char *name)
+{
+	struct quit_msg *qm;
+
+	// Quit commands are freed with FreeVec()
+	if (!(qm = AllocVec(sizeof(struct quit_msg) + strlen("ScanDir") + 1 + strlen(name) + 1, MEMF_ANY)))
+		return 0;
+
+	qm->qm_rxmsg = rxmsg;
+	qm->qm_command = (char *)(qm + 1);
+
+	strcpy(qm->qm_command, "ScanDir ");
+	strcat(qm->qm_command, name);
+	ftp_lister_quit(node->fn_ipc, 1, qm);
+	return 1;
+}
+
 /********************************/
 
 //
@@ -1060,7 +1086,6 @@ static int opus_drop(struct opusftp_globals *og, struct RexxMsg *rxmsg, int argc
 	ULONG flags = XFER_DROP;		  // Flags to put in Xfer message
 	char firstname[FILENAMELEN + 1];  // First file in message
 	struct MsgPort *mp;				  // Used for disk checking
-	struct quit_msg *qm;
 	int retval = 0;
 
 	// Valid?
@@ -1083,7 +1108,7 @@ static int opus_drop(struct opusftp_globals *og, struct RexxMsg *rxmsg, int argc
 		}
 
 		// Drag to subdir?
-		if (strstr(argv[6], "subdrop"))
+		if (drop_on_subdir(argc, argv))
 			flags |= XFER_SUBDIR;
 	}
 
@@ -1091,6 +1116,9 @@ static int opus_drop(struct opusftp_globals *og, struct RexxMsg *rxmsg, int argc
 	else
 	{
 		D(bug("** drop source not lister\n"));
+
+		if (!argv[2] || !*argv[2])
+			return 0;
 
 		// Get first icon name
 		stptok(argv[2] + 1, firstname, FILENAMELEN, "\"\r\n");
@@ -1105,27 +1133,16 @@ static int opus_drop(struct opusftp_globals *og, struct RexxMsg *rxmsg, int argc
 			if ((mp = DeviceProc(firstname)))
 			{
 				D(bug("** drop DeviceProc ok\n"));
-
-				// Quit commands are freed with FreeVec()
-				if ((qm = AllocVec(sizeof(struct quit_msg) + strlen("ScanDir") + 1 + strlen(firstname) + 1, MEMF_ANY)))
-				{
-					qm->qm_rxmsg = rxmsg;
-					qm->qm_command = (char *)(qm + 1);
-
-					// Build and send quit message
-					strcpy(qm->qm_command, "ScanDir ");
-					strcat(qm->qm_command, firstname);
-					ftp_lister_quit(node->fn_ipc, 1, qm);
-					retval = 1;
-				}
-
-				return retval;
+				return opus_drop_disk(node, rxmsg, firstname);
 			}
 		}
 
 		D(bug("** icons dropped from desktop\n"));
 		flags |= XFER_DROP_FROM_DESKTOP;
 	}
+
+	if (argc < 6 || !argv[2] || !argv[5])
+		return 0;
 
 	// Build and send xfer message
 	if ((xm = AllocVec(sizeof(struct xfer_msg) + strlen(argv[2]) + 1 + strlen(argv[5]) + 1, MEMF_CLEAR)))
@@ -1149,6 +1166,60 @@ static int opus_drop(struct opusftp_globals *og, struct RexxMsg *rxmsg, int argc
 
 /********************************/
 
+static void copy_sanitized_cmd_arg(char *dest, size_t dest_size, const char *src)
+{
+	size_t i = 0;
+
+	if (!dest || dest_size == 0)
+		return;
+
+	if (src)
+	{
+		while (*src && i < dest_size - 1)
+		{
+			char ch = *src++;
+
+			if (ch == '"' || ch == '\r' || ch == '\n')
+				ch = ' ';
+			dest[i++] = ch;
+		}
+	}
+	dest[i] = 0;
+}
+
+static void sanitize_cmd_arg_inplace(char *text)
+{
+	if (!text)
+		return;
+
+	while (*text)
+	{
+		if (*text == '"' || *text == '\r' || *text == '\n')
+			*text = ' ';
+		++text;
+	}
+}
+
+static void append_remote_path_part(char *buf, size_t bufsize, const char *base, const char *entry)
+{
+	size_t base_len;
+	const char *sep = "";
+
+	if (!buf || bufsize == 0)
+		return;
+
+	if (!base)
+		base = "";
+	if (!entry)
+		entry = "";
+
+	base_len = strlen(base);
+	if (base_len > 0 && base[base_len - 1] != '/' && base[base_len - 1] != ':')
+		sep = "/";
+
+	snprintf(buf, bufsize, "%s%s%s", base, sep, entry);
+}
+
 //
 //	Leave entries out on the desktop
 //
@@ -1157,47 +1228,58 @@ static void opus_leaveout(struct opusftp_globals *og, struct ftp_node *node, cha
 	char command[1024 + 1];
 	char desktop[PATHLEN + 1];
 	char path[PATHLEN + 1];
+	char safe_name[FILENAMELEN + 1];
+	char safe_site[HOSTNAMELEN + 1];
+	char safe_path[PATHLEN + 1];
+	char urlbuf[USERNAMELEN + PASSWORDLEN + HOSTNAMELEN + PATHLEN + 64];
 	struct entry_info ei = {0};
 	char *name;
 	char *p;
+	size_t desktop_len;
 	DOpusCallbackInfo *infoptr = &og->og_hooks;
 
 	D(bug("opus_leaveout()\n"));
 
+	if (!names || !*names)
+		return;
+
 	DC_CALL1(infoptr, dc_GetDesktop, DC_REGA0, desktop);
 	// og->og_hooks.dc_GetDesktop( desktop );
 
-	strcpy(path, desktop);
+	stccpy(path, desktop, sizeof(path));
+	desktop_len = strlen(path);
+	if (desktop_len >= sizeof(path) - 1)
+		return;
 
-	name = path + strlen(path);
+	name = path + desktop_len;
 
 	// Each entry to leave out
 	for (p = names + 1;; p += 3)
 	{
 		// Next source entry name
-		p = stptok(p, name, FILENAMELEN, "\"\r\n");
+		if (!(p = stptok(p, name, sizeof(path) - desktop_len, "\"\r\n")))
+			break;
 
 		if (entry_info_from_lister(node, name, &ei, 0))
 		{
+			copy_sanitized_cmd_arg(safe_name, sizeof(safe_name), name);
+
 			// Directory?
 			if (ei.ei_type >= 0)
 			{
 				D(bug("  directory\n"));
 
-				strcpy(command, "FTPConnect ");
-
 				if (*node->fn_site.se_name)
 				{
-					sprintf(command + strlen(command),
-							"SITE=\"%s\" DIR=\"%s",
-							node->fn_site.se_name,
-							node->fn_site.se_path);
-					AddPart(command, name, 1024);
-					strcat(command, "\"");
+					copy_sanitized_cmd_arg(safe_site, sizeof(safe_site), node->fn_site.se_name);
+					copy_sanitized_cmd_arg(safe_path, sizeof(safe_path), node->fn_site.se_path);
+					append_remote_path_part(urlbuf, sizeof(urlbuf), safe_path, safe_name);
+					snprintf(command, sizeof(command), "FTPConnect SITE=\"%s\" DIR=\"%s\"", safe_site, urlbuf);
 				}
 				else
 				{
-					build_url_flags(command + strlen(command),
+					urlbuf[0] = 0;
+					build_url_flags(urlbuf,
 									node->fn_site.se_user,
 									node->fn_site.se_pass,
 									node->fn_site.se_host,
@@ -1205,8 +1287,10 @@ static void opus_leaveout(struct opusftp_globals *og, struct ftp_node *node, cha
 									node->fn_site.se_path,
 									0,
 									0);
-
-					AddPart(command, name, 1024);
+					sanitize_cmd_arg_inplace(urlbuf);
+					snprintf(command, sizeof(command), "FTPConnect ");
+					append_remote_path_part(
+						command + strlen(command), sizeof(command) - strlen(command), urlbuf, safe_name);
 				}
 
 				D(bug("    path: '%s'\n", path));
@@ -1220,38 +1304,17 @@ static void opus_leaveout(struct opusftp_globals *og, struct ftp_node *node, cha
 			{
 				D(bug("  file\n"));
 
-				strcpy(command, "DOpus5:ARexx/ftp_file.dopus5 ");
-
-				// Site in address book?
-				/***********************
-				This ONLY works if file is in root or current dir, not if in sub dir.
-				Also, if the user changes the dir in the site or details then it will not work.
-
-
-							if	(node->fn_site.se_name && *node->fn_site.se_name)
-								sprintf( command + strlen(command),
-									"SITE \"%s\" \"%s\"",
-									node->fn_site.se_name,
-									name);
-
-							// Site not in address book
-							else
-				*************/
-
-				{
-					strcat(command, "URL \"");
-
-					build_url_flags(command + strlen(command),
-									node->fn_site.se_user,
-									node->fn_site.se_pass,
-									node->fn_site.se_host,
-									node->fn_site.se_port,
-									node->fn_site.se_path,
-									0,
-									0);
-
-					sprintf(command + strlen(command), "\" \"%s\"", name);
-				}
+				urlbuf[0] = 0;
+				build_url_flags(urlbuf,
+								node->fn_site.se_user,
+								node->fn_site.se_pass,
+								node->fn_site.se_host,
+								node->fn_site.se_port,
+								node->fn_site.se_path,
+								0,
+								0);
+				sanitize_cmd_arg_inplace(urlbuf);
+				snprintf(command, sizeof(command), "DOpus5:ARexx/ftp_file.dopus5 URL \"%s\" \"%s\"", urlbuf, safe_name);
 
 				D(bug("    name: '%s' path '%s'\n", name, node->fn_site.se_path));
 				D(bug("    path: '%s'\n", path));
@@ -1262,7 +1325,7 @@ static void opus_leaveout(struct opusftp_globals *og, struct ftp_node *node, cha
 		}
 
 		// Done all entries?
-		if (*(p + 1) == 0)
+		if (!*p || *(p + 1) == 0 || *(p + 2) == 0)
 			break;
 	}
 
@@ -1312,7 +1375,7 @@ static int opus_dropfrom(struct opusftp_globals *og, struct RexxMsg *rxmsg, int 
 	if ((desthandle = ftp_parse_handle(argv[3])))
 	{
 		// Drag to subdir?
-		if (strstr(argv[6], "subdrop"))
+		if (drop_on_subdir(argc, argv))
 			flags |= XFER_SUBDIR;
 
 		// Destination is also an FTP lister?
@@ -1441,6 +1504,7 @@ static int opus_dropfrom(struct opusftp_globals *og, struct RexxMsg *rxmsg, int 
 				case 2:	 // Create leftout
 					/* flags |= XFER_DROPFROM_CREATE_LEFTOUT; */
 					opus_leaveout(og, node, argv[2]);
+					FreeVec(xm);
 					return retval;
 					break;
 
@@ -3020,7 +3084,11 @@ static void ipc_list_signal(struct ListLock *listerlist, int force)
 		 node = (struct ftp_node *)node->fn_node.ln_Succ)
 	{
 		if (force)
+		{
+			// As with the Abort button, Move must keep the source of an unfinished file
+			node->fn_flags |= LST_ABORT;
 			Signal((struct Task *)node->fn_ipc->proc, SIGBREAKF_CTRL_C | SIGBREAKF_CTRL_D);
+		}
 
 		else if (node->fn_ftp.fi_abortsignals)
 		{
@@ -3276,6 +3344,9 @@ void dopus_ftp(void)
 						if ((quittry < 3 && med.med_status == STATE_START_QUITTING) ||
 							med.med_status == STATE_START_QUITTING_FORCE || med.med_status == STATE_CONTINUE_QUITTING)
 						{
+							// An open requester takes the quit message of its lister
+							DOPUS_ATOMIC_STORE(og->og_quitting, TRUE);
+
 							// Should only send signals if trapped ARexx quit event
 							// or if FTPQuit FORCE is used
 							// or if received CTRL C

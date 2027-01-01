@@ -42,6 +42,34 @@ static BOOL lister_shows_path(Lister *lister, char *path)
 		   !(lister->flags & LISTERF_BUSY);
 }
 
+// Get the position, mode and list format of a directory for a new lister
+static position_rec *read_lister_position(Cfg_Lister *cfg, char *path, Lister *parent, short *mode)
+{
+	char fullpath[512];
+	struct DiskObject *icon = 0;
+	BPTR lock;
+	position_rec *pos;
+
+	// Expand path just in case
+	if ((lock = Lock(path, ACCESS_READ)))
+	{
+		NameFromLock(lock, fullpath, 512);
+		AddPart(fullpath, "", 512);
+		UnLock(lock);
+
+		// The snapshot may be in the drawer's icon
+		icon = GetListSnapshotIcon(fullpath);
+	}
+	else
+		stccpy(fullpath, path, sizeof(fullpath));
+
+	pos = GetListerPosition(
+		fullpath, 0, icon, &cfg->lister.pos[0], mode, &cfg->lister.format, (parent) ? parent->window : 0, parent, 0);
+	if (icon)
+		FreeDiskObject(icon);
+	return pos;
+}
+
 // Create a new lister and read a directory into it
 Lister *read_new_lister(char *path, Lister *parent, UWORD qual)
 {
@@ -84,24 +112,11 @@ Lister *read_new_lister(char *path, Lister *parent, UWORD qual)
 	// Get a new lister definition
 	if ((cfg = NewLister(path)))
 	{
-		char fullpath[512];
-		BPTR lock;
 		short mode;
 		position_rec *pos;
 
-		// Expand path just in case
-		if ((lock = Lock(path, ACCESS_READ)))
-		{
-			NameFromLock(lock, fullpath, 512);
-			AddPart(fullpath, "", 512);
-			UnLock(lock);
-		}
-		else
-			stccpy(fullpath, path, sizeof(fullpath));
-
 		// Get position
-		pos = GetListerPosition(
-			fullpath, 0, 0, &cfg->lister.pos[0], &mode, &cfg->lister.format, (parent) ? parent->window : 0, parent, 0);
+		pos = read_lister_position(cfg, path, parent, &mode);
 
 		// Split display?
 		if (qual & (IEQUALIFIER_LALT | IEQUALIFIER_RALT))
@@ -109,6 +124,8 @@ Lister *read_new_lister(char *path, Lister *parent, UWORD qual)
 			// Fill out lister
 			lister_init_new(cfg, parent);
 		}
+		else
+			lister_init_dual_mode(cfg, mode);
 
 		// Create a new lister
 		if ((new_lister = lister_new(cfg)))

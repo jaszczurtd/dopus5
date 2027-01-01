@@ -26,7 +26,6 @@ For more information on Directory Opus for Windows please see:
 #include <proto/configopus.h>
 #include <proto/module.h>
 
-extern const char *const dopus_modules[];
 const char *const module_exclusions[] = {"configopus.module",
 										 "read.module",
 										 "show.module",
@@ -334,6 +333,54 @@ static void module_add_command(char *name, char *desc, char *template, char *mod
 	}
 }
 
+// Commands of modules that do not open without a library that may be missing (see
+// module_libs[] in misc.c). Keep in step with module_info of the modules.
+static const struct
+{
+	char *module;
+	char *name;
+	UWORD id;
+	ULONG flags;
+} module_failed_commands[] = {
+	{"diskinfo.module", "DiskInfo", 0, FUNCF_NEED_SOURCE | FUNCF_NO_ARGS},
+	{"xadopus.module", "XADOpen", 0, FUNCF_NEED_SOURCE | FUNCF_NEED_FILES | FUNCF_SINGLE_SOURCE},
+	{"xadopus.module", "XADExtract", 1, FUNCF_NEED_SOURCE | FUNCF_NEED_DEST | FUNCF_NEED_FILES | FUNCF_SINGLE_SOURCE},
+	{"xadopus.module", "XADOpenInLister", 2, FUNCF_NEED_SOURCE | FUNCF_NEED_FILES | FUNCF_SINGLE_SOURCE},
+};
+
+// A module did not open, so it cannot tell its commands. Add the known ones: running
+// one opens the module again, which works by then or says what is missing. They are not
+// cached, so the next start asks the module again. FALSE for any other module.
+static BOOL module_add_failed_commands(char *module)
+{
+	BOOL known = FALSE;
+	short a;
+
+	for (a = 0; a < (short)(sizeof(module_failed_commands) / sizeof(module_failed_commands[0])); a++)
+	{
+		if (stricmp(module, module_failed_commands[a].module) == 0)
+		{
+			module_add_command(module_failed_commands[a].name,
+							   "",
+							   0,
+							   module,
+							   module_failed_commands[a].flags,
+							   module_failed_commands[a].id,
+							   0);
+			known = TRUE;
+		}
+	}
+
+	return known;
+}
+
+// A module did not open. If its commands are not known, note that for command_find()
+static void module_failed(ModuleNode *node, char *module)
+{
+	if (!module_add_failed_commands(module) && node)
+		node->flags |= MNF_FAILED;
+}
+
 // Find a module's cache record and note that the module still exists
 static ModuleCacheEntry *module_cache_find(ModuleCache *cache, char *module)
 {
@@ -509,7 +556,8 @@ void update_commands(ULONG flag)
 		init_commands_scan(SCAN_USER);
 }
 
-// Initialises the module and command discovery scan.
+// Initialises the module and command discovery scan. Scans keep their state in the
+// modules list, so there must be only one at a time.
 // See documents/dopus5/ModuleDiscovery.md for details on the discovery workflow.
 void init_commands_scan(short type)
 {
@@ -525,6 +573,7 @@ void init_commands_scan(short type)
 	// Allocate anchor path
 	if (!(anchor = AllocVec(sizeof(struct AnchorPath) + 256, MEMF_CLEAR)))
 		return;
+	ObtainSemaphore(&GUI->scan_lock);
 
 	// Initialise anchor path
 	anchor->ap_Strlen = 256;
@@ -620,6 +669,7 @@ void init_commands_scan(short type)
 					if (CompareDates(&node->date, &anchor->ap_Info.fib_Date) != 0)
 					{
 						// Update datestamp and size, ok to reread
+						node->flags &= ~MNF_FAILED;
 						node->date = anchor->ap_Info.fib_Date;
 						node->size = anchor->ap_Info.fib_Size;
 						if (node->flags & MNF_CACHE)
@@ -691,17 +741,9 @@ void init_commands_scan(short type)
 #ifdef __amigaos4__
 				struct ModuleIFace *IModule = NULL;
 #endif
-				short ver = 0;
-				// See if this is one of our modules
-				for (a = 0; dopus_modules[a]; a++)
-					if (stricmp(anchor->ap_Info.fib_FileName, dopus_modules[a]) == 0)
-					{
-						// Need newest version
-						ver = LIB_VERSION;
-						break;
-					}
+				short ver = module_open_version(anchor->ap_Info.fib_FileName);
 
-					// Try to open library
+				// Try to open library
 #ifdef __amigaos4__
 				if (OpenLibIFace(anchor->ap_Buf, (APTR)&ModuleBase, (APTR)&IModule, ver))
 #else
@@ -818,6 +860,10 @@ void init_commands_scan(short type)
 #endif
 					CloseLibrary(ModuleBase);
 				}
+
+				// Its commands should still say why they do not work
+				else
+					module_failed(node, anchor->ap_Info.fib_FileName);
 			}
 
 			// Find next file in directory
@@ -876,6 +922,7 @@ void init_commands_scan(short type)
 	// Save the module commands if they changed
 	if (cache_changed)
 		module_cache_save();
+	ReleaseSemaphore(&GUI->scan_lock);
 }
 
 // Expunge functions
@@ -902,11 +949,8 @@ void command_expunge(char *name)
 			// Remove from list
 			Remove((struct Node *)cmd);
 
-			// Remove PopUp extensions
+			// Remove PopUp extensions. The entry is not freed (see add_command)
 			remove_popup_ext(cmd->name);
-
-			// Free entry
-			FreeMemH(cmd);
 		}
 	}
 
@@ -1018,15 +1062,10 @@ CommandList *add_command(char *name,
 			command->flags |= FUNCF_PRIVATE;
 		}
 
-		// External module?
-		if (old->flags & FUNCF_EXTERNAL_FUNCTION)
-		{
-			// Free entry
-			FreeMemH(old);
-		}
-
-		// Otherwise, add it to the secondary list
-		else
+		// An external command is not freed: parsed functions keep a pointer to it, and
+		// command_find() can replace it while a function is parsed. A command of
+		// ours goes to the secondary list.
+		if (!(old->flags & FUNCF_EXTERNAL_FUNCTION))
 		{
 			// Lock original command list
 			lock_listlock(&GUI->original_cmd_list, TRUE);
@@ -1124,6 +1163,92 @@ CommandList *function_find_internal(char **name, short original)
 
 	// Not found
 	return 0;
+}
+
+// Have the next scan read the modules again that did not open. FALSE if there are none
+static BOOL modules_retry_failed(void)
+{
+	ModuleNode *node;
+	BOOL failed = FALSE;
+
+	lock_listlock(&GUI->modules_list, TRUE);
+	for (node = (ModuleNode *)GUI->modules_list.list.lh_Head; node->node.ln_Succ;
+		 node = (ModuleNode *)node->node.ln_Succ)
+	{
+		if (node->flags & MNF_FAILED)
+		{
+			node->date.ds_Days = -1;
+			failed = TRUE;
+		}
+	}
+	unlock_listlock(&GUI->modules_list);
+	return failed;
+}
+
+// Name an unknown command and the modules that still do not open, if any
+static void modules_show_failed(const char *name)
+{
+	const size_t size = 512;
+	ModuleNode *node;
+	BOOL failed = FALSE;
+	char *text;
+	size_t len = 0;
+
+	if (!(text = AllocVec(size, MEMF_CLEAR)))
+		return;
+
+	// The command without its arguments; the requester takes its text in double quotes
+	for (; *name && *name != ' ' && len < 40; name++)
+		text[len++] = (*name == '"') ? '\'' : *name;
+	snprintf(text + len,
+			 size - len,
+			 ": %s\n%s%s",
+			 GetString(&locale, MSG_CLI_BAD_CMD),
+			 GetString(&locale, MSG_AN_ERROR_OCCURED),
+			 GetString(&locale, MSG_OPENING));
+	len = strlen(text);
+
+	lock_listlock(&GUI->modules_list, FALSE);
+	for (node = (ModuleNode *)GUI->modules_list.list.lh_Head; node->node.ln_Succ;
+		 node = (ModuleNode *)node->node.ln_Succ)
+	{
+		if (node->flags & MNF_FAILED && len + strlen(node->node.ln_Name) + 5 < size)
+		{
+			len += snprintf(text + len, size - len, (failed) ? ", '%s'" : " '%s'", node->node.ln_Name);
+			failed = TRUE;
+		}
+	}
+	unlock_listlock(&GUI->modules_list);
+
+	if (failed)
+		global_requester(text);
+	FreeVec(text);
+}
+
+// Find a command for a function to run. One that is not known may belong to a module
+// that did not open, so open those again. If the command is still not known, say so
+// and name the modules; what they need is known only to them. Without such a module
+// there is no message.
+CommandList *command_find(char **name, short original)
+{
+	CommandList *command;
+	BOOL failed = FALSE;
+
+	if ((command = function_find_internal(name, original)) || !*name || !**name)
+		return command;
+
+	// Another function may have found it by the time a scan has ended
+	ObtainSemaphore(&GUI->scan_lock);
+	if (!(command = function_find_internal(name, original)) && (failed = modules_retry_failed()))
+	{
+		init_commands_scan(SCAN_MODULES);
+		command = function_find_internal(name, original);
+	}
+	ReleaseSemaphore(&GUI->scan_lock);
+
+	if (!command && failed)
+		modules_show_failed(*name);
+	return command;
 }
 
 // Create a new command
@@ -1318,11 +1443,8 @@ void command_remove(char *name)
 			// Remove from list
 			Remove((struct Node *)cmd);
 
-			// Remove PopUp extensions
+			// Remove PopUp extensions. The entry is not freed (see add_command)
 			remove_popup_ext(cmd->name);
-
-			// Free entry
-			FreeMemH(cmd);
 		}
 	}
 

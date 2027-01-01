@@ -37,6 +37,14 @@ enum {
 	APPARG_LOCKED,
 };
 
+// Usable number of menu items from a script
+static short rexx_menu_count(short count)
+{
+	if (count < 0)
+		return 0;
+	return (count > 1024) ? 1024 : count;
+}
+
 // Add an AppIcon from rexx
 IPTR rexx_add_appicon(char *str, struct RexxMsg *msg)
 {
@@ -174,6 +182,7 @@ IPTR rexx_add_appicon(char *str, struct RexxMsg *msg)
 	}
 
 	// Number of tags needed
+	menu_count = rexx_menu_count(menu_count);
 	count = 7 + menu_count;
 
 	// Allocate tags
@@ -498,7 +507,10 @@ long rexx_set_appicon(char *str, struct RexxMsg *msg)
 
 	// Not found?
 	if (!app->node.ln_Succ)
+	{
+		unlock_listlock(&GUI->rexx_apps);
 		return RXERR_INVALID_HANDLE;
+	}
 
 	// Clear buffers
 	name[0] = 0;
@@ -568,9 +580,12 @@ long rexx_set_appicon(char *str, struct RexxMsg *msg)
 			// Set/clear busy flag
 			ChangeAppIcon(
 				app->app_thing, 0, 0, 0, (busy) ? CAIF_BUSY | CAIF_GHOST | CAIF_SET : CAIF_UNBUSY | CAIF_GHOST);
+			ret = 0;
 		}
 	}
 
+	// Unlock list
+	unlock_listlock(&GUI->rexx_apps);
 	return ret;
 }
 

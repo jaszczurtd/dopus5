@@ -157,15 +157,30 @@ BOOL backdrop_drag_object(BackdropInfo *info, BackdropObject *object)
 	{
 		short row, col, columns = (image->Width + 15) >> 4, drag_columns = (object->drag_info->width + 15) >> 4;
 		UWORD *shadow = (UWORD *)object->drag_info->bob.ImageShadow;
+		UWORD lastbits = (UWORD)(0xffff << (15 - ((image->Width - 1) & 15)));
 
+		// The mask's padding bits beyond the image width can be set, and BOBs
+		// are drawn in whole words, so leave them out
 		for (row = 0; row < image->Height; row++, mask += columns, shadow += drag_columns)
 		{
-			for (col = 0; col < columns; col++)
+			for (col = 0; col < columns - 1; col++)
 				shadow[col] |= mask[col];
+			shadow[col] |= mask[col] & lastbits;
 		}
 	}
 
 	return 1;
+}
+
+// Was a drag that ended at this time shorter than a fifth of a second?
+static BOOL backdrop_drag_was_short(BackdropInfo *info, ULONG sec, ULONG mic)
+{
+	// Clock set back?
+	if (sec < info->drag_sec)
+		return 1;
+
+	sec -= info->drag_sec;
+	return sec <= 1 && sec * 1000000 + mic < info->drag_mic + 200000;
 }
 
 // Stop dragging
@@ -202,7 +217,7 @@ BOOL backdrop_stop_drag(BackdropInfo *info)
 		// Are we dragging?
 		if (GUI->flags & GUIF_DRAGGING)
 		{
-			ULONG sec, mic, mic1, mic2;
+			ULONG sec, mic;
 
 			// Get stop time
 			CurrentTime(&sec, &mic);
@@ -232,12 +247,8 @@ BOOL backdrop_stop_drag(BackdropInfo *info)
 			// Unlock layer
 			UnlockLayers(&info->window->WScreen->LayerInfo);
 
-			// Get drag time deltas
-			mic1 = (sec * 1000000) + mic;
-			mic2 = (info->drag_sec * 1000000) + info->drag_mic;
-
 			// If drag was less than a fifth of a second, nothing moves
-			if (mic1 < mic2 + 200000)
+			if (backdrop_drag_was_short(info, sec, mic))
 				ret = 1;
 		}
 
@@ -375,7 +386,6 @@ void backdrop_drop_object(BackdropInfo *info, BackdropObject *on_object)
 	if (on_object->type == BDO_APP_ICON)
 	{
 		DOpusAppMessage *msg;
-		struct MsgPort *port;
 
 		// Is the icon busy?
 		if (on_object->flags & BDOF_BUSY)
@@ -395,11 +405,8 @@ void backdrop_drop_object(BackdropInfo *info, BackdropObject *on_object)
 		// Set message type
 		msg->da_Msg.am_Type = MTYPE_APPICON;
 
-		// Get AppInfo
-		port = WB_AppWindowData((struct AppWindow *)on_object->misc_data, &msg->da_Msg.am_ID, &msg->da_Msg.am_UserData);
-
 		// Send the message
-		PutMsg(port, (struct Message *)msg);
+		backdrop_send_appmessage((struct AppWindow *)on_object->misc_data, msg);
 		FreeVec(buf);
 		return;
 	}
@@ -425,6 +432,7 @@ void backdrop_drop_object(BackdropInfo *info, BackdropObject *on_object)
 	}
 
 	// Go through backdrop list
+	buf[0] = 0;
 	for (object = (BackdropObject *)info->objects.list.lh_Head; object->node.ln_Succ;
 		 object = (BackdropObject *)object->node.ln_Succ)
 	{
@@ -450,7 +458,7 @@ void backdrop_drop_object(BackdropInfo *info, BackdropObject *on_object)
 	}
 
 	// Didn't get anything?
-	if (!object->node.ln_Succ)
+	if (!buf[0])
 	{
 		DisplayBeep(info->window->WScreen);
 		FreeVec(buf);

@@ -44,6 +44,7 @@ extern struct Interrupt buffer_mem_interrupt;
 DirBuffer *buffer_new(void);
 void buffer_free(DirBuffer *);
 BOOL buffer_freedir(DirBuffer *, BOOL);
+const char *buffer_layout_path(DirBuffer *);
 #ifdef USE_64BIT
 DirEntry *create_file_entry(DirBuffer *,
 							BPTR,

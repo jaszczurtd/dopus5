@@ -85,6 +85,10 @@ failing GUI step leaves a screenshot in `logs/shots`.
   extraction after an interrupted archive read (`xadreader.c`), the
   progress of FTP transfers with a clock of the test (`ftpprogress.c`),
   messages for errors of an FTP server and PASV addresses (`ftperrors.c`),
+  the file of an icon in a program group (`groupfile.c`), the record of an
+  AppIcon with a long name (`appiconlabel.c`), an abort while Get Sizes
+  counts entries (`getsizes.c`), a toolbar that changes while a lister opens
+  or its bank loads another file (`toolbar.c`),
   the process that wakes a lister when its helper sent something (`wake.c`),
   `WaitSelect()` with timeouts and signals (`waitselect.c`) and the text,
   memory, list and edit functions of dopus5.library with full buffers and
@@ -171,7 +175,7 @@ and add the test that precedes the one you check.
 | `lister-look` | the look GTK drawn by DOpus with `DOPUS_GTK_LISTER=opus`, with a light and a dark theme: row height, clicks on the middle, the first and the last line of a row, the space before an entry (in both lists of a dual lister), the mark of the keyboard selection, the status text after a resize, the preview separator; the colours of rows, field titles, path field and scroll bar; a change of the theme and of Look of listers while DOpus runs, also in the view by icon and the dual lister (starts through `run-dopus`) |
 | `update` | the check for a new version against a fake GitHub: the request, one bubble per release closed after 30 s, a click opening the release page, the ETag and 304 after a restart, an hour between checks, the Environment option (starts DOpus itself) |
 | `priority` | DOpus, its threads and helpers in a scope of the user's systemd with the highest CPU weight, from a shared cgroup and from a scope of its own; a program of the user in a scope of its own (starts through `run-dopus`; skipped without the user's systemd) |
-| `scenario` | a second lister, copy with dates, delete (also of names with `:`), makedir, tar and LHA extraction with dates and permissions, comments longer than a file can have, Skip and Skip All, Replace All over a read-only file, conflicting file and folder names, preservation of existing files after a cancelled ZIP password prompt or an encrypted 7z error, the type-ahead field |
+| `scenario` | a second lister, copy with dates, delete (also of names with `:`), makedir, tar and LHA extraction with dates and permissions, comments longer than a file can have, Skip and Skip All, Replace All over a read-only file, conflicting file and folder names, preservation of existing files after a cancelled ZIP password prompt or an encrypted 7z error, an entry opened from an archive beside a file of its name in `/tmp`, the type-ahead field |
 | `replace` | the replace requester and its keys, Keep Both, Replace If Newer, Pause and Resume in the progress window |
 | `dialog` | requesters as GTK dialogs over their lister |
 | `rename` | renaming with and without the `.info` file |
@@ -221,10 +225,10 @@ and add the test that precedes the one you check.
 | `environment` | the GTK Environment editor, saving and reloading the preview setting, Terminal page, colours and fonts switch, the three looks of listers, Set... of Default Format, the codes of Status Text, Test of a sound, the option Auto snapshot in environments saved by earlier versions, on AROS and since then |
 | `banks` | the GTK editors of banks and file types; an icon group as a GTK panel and as a window of DOpus, with typed names, the mouse wheel and a dragged icon stored while the window of the group keeps its place |
 | `ftp` | the FTP bank and its GTK windows |
-| `ftp-transfer` | Copy of a 48 MB file from and to an FTP server (`tests/ftp-server.c`) whose replies come 50 ms late, Try Again after a refused data connection in both directions, Move of a directory with an empty file both ways, also when Skip leaves that file out, `FTPQuit`, also for a lister of the root directory of the server, the saved options in the first connection |
+| `ftp-transfer` | Copy of a 48 MB file from and to an FTP server (`tests/ftp-server.c`) whose replies come 50 ms late, Try Again after a refused data connection in both directions, Move of a directory with an empty file both ways, also when Skip leaves that file out, `FTPQuit`, also for a lister of the root directory of the server and for one that has lost its connection, with and without "Retry lost connections", the saved options in the first connection, Move to a full disk, after a lost connection and after a reset one, which keep the file on the server, and `FTPQuit FORCE` in the middle of a Move, which keeps the source in both directions |
 | `scripts` | the GTK Scripts editor; the Function Editor of `EditCommand`, also the Intuition one, which opens again after an environment is loaded |
 | `clipboard` | Cut, Copy, Paste (from clipboard), selection opacity, file URIs and images (`tests/clipboard-peer.c`) |
-| `dual` | a dual lister opened without listers, a Linux path typed into a panel and shown in both path fields, a directory made in its other panel going in by name, the Empty Trash button of the Trash view in a panel, and that view showing a file the other panel deletes |
+| `dual` | a dual lister opened without listers, a Linux path typed into a panel and shown in both path fields, a directory made in its other panel going in by name, the Empty Trash button of the Trash view in a panel, and that view showing a file the other panel deletes, an archive opened in one of two panels with the same directory, and Save Layout with both panels |
 | `tray` | the icon in the tray of a panel that comes up later and again: its picture and menu, New Lister, Environment..., About..., Quit... with Cancel, a click on the icon with listers (behind another window with `--wm`) and with none (runs last) |
 
 Helpers: `lib.sh` holds the shared steps, `windows.sh` finds DOpus windows,

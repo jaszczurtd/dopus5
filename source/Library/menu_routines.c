@@ -28,6 +28,27 @@ For more information on Directory Opus for Windows please see:
 							  Build a menu strip
  ****************************************************************************/
 
+// Does a menu item have a text (not a bar or a missing label)?
+static BOOL menu_has_text(const struct NewMenu *menu)
+{
+	return menu->nm_Label && menu->nm_Label != NM_BARLABEL;
+}
+
+// Set the mutual exclude values of the items of a level
+static void menu_fix_excludes(struct NewMenu *menu, ULONG exclude)
+{
+	UBYTE type = menu->nm_Type;
+	short count;
+
+	// A sub-menu only interrupts the level
+	for (count = 0; menu->nm_Type == type || menu->nm_Type == NM_SUB; menu++, count++)
+	{
+		// Checkable item? Store the value without its own bit
+		if (exclude & (1 << count))
+			menu->nm_MutualExclude = exclude & ~(1 << count);
+	}
+}
+
 struct Menu *LIBFUNC L_BuildMenuStrip(REG(a0, const MenuData *menudata), REG(a1, struct DOpusLocale *locale))
 {
 	short count;
@@ -105,37 +126,14 @@ struct Menu *LIBFUNC L_BuildMenuStrip(REG(a0, const MenuData *menudata), REG(a1,
 		// End of a level?
 		if (data->type == NM_TITLE || data->type == NM_END || (data->type == NM_ITEM && level == 1))
 		{
-			// Valid level?
-			if (level > -1)
+			// Unwind open submenu/item levels cleanly
+			do
 			{
-				short num, count;
-
-				// Go from start of level, fix mutual exclude values
-				for (num = level_start[level], count = 0;; num++, count++)
-				{
-					// End of level?
-					if (new_menu[num].nm_Type != new_menu[level_start[level]].nm_Type)
-					{
-						// Unless we're only interrupted by a sub-menu, we break
-						if (new_menu[num].nm_Type != NM_SUB)
-							break;
-					}
-
-					// Checkable item?
-					if (exclude_total[level] & (1 << count))
-					{
-						// Store mutual exclude value
-						new_menu[num].nm_MutualExclude = exclude_total[level];
-
-						// Clear the menu's own bit
-						new_menu[num].nm_MutualExclude &= ~(1 << count);
-					}
-				}
-
-				// Clear exclude
-				exclude_total[level] = 0;
-				--level;
-			}
+				if (level < 0)
+					break;
+				menu_fix_excludes(new_menu + level_start[level], exclude_total[level]);
+				exclude_total[level--] = 0;
+			} while (data->type != NM_ITEM);
 		}
 
 		// Break if this was the last
@@ -210,7 +208,7 @@ struct Menu *LIBFUNC L_BuildMenuStrip(REG(a0, const MenuData *menudata), REG(a1,
 		}
 
 		// Automatic command sequence?
-		else if (data->flags & MENUFLAG_COMM_SEQ)
+		else if (data->flags & MENUFLAG_COMM_SEQ && menu_has_text(&new_menu[count]))
 		{
 			short a, twice, k;
 			char key, menkey;

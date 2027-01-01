@@ -361,6 +361,66 @@ static BOOL button_has_custom_backfill(struct gpRender *render)
 	return (window->WLayer->BackFill && window->WLayer->BackFill != LAYERS_BACKFILL);
 }
 
+// Text of a string field, cut to the size of its buffer
+static void string_field_set(struct StringInfo *si, const char *text)
+{
+	if (!si || !si->Buffer || si->MaxChars < 1)
+		return;
+
+	if (text)
+		stccpy(si->Buffer, (char *)text, si->MaxChars);
+	else
+		*si->Buffer = 0;
+}
+
+// New contents of a string or view gadget
+static void button_set_contents(struct Gadget *gadget, ButtonData *data, struct TagItem *tag)
+{
+	char number[24];
+
+	switch (tag->ti_Tag)
+	{
+	case GTIN_Number:
+		snprintf(number, sizeof(number), "%ld", (long)tag->ti_Data);
+		string_field_set((struct StringInfo *)gadget->SpecialInfo, number);
+		break;
+
+	case GTNM_Number:
+		data->value = tag->ti_Data;
+		data->flags |= BUTTONF_VIEW_NUM;
+		break;
+
+	case GTTX_Text:
+		// Only valid on view gadgets (BUTTONF_STRING does not free data->data)
+		if (!(data->flags & BUTTONF_VIEW))
+			break;
+
+		FreeVec(data->data);
+		data->data = 0;
+		data->flags &= ~BUTTONF_VIEW_NUM;
+		if (tag->ti_Data && (data->data = AllocVec(strlen((char *)tag->ti_Data) + 1, 0)))
+			strcpy(data->data, (char *)tag->ti_Data);
+		break;
+
+	default:
+		string_field_set((struct StringInfo *)gadget->SpecialInfo, (char *)tag->ti_Data);
+	}
+}
+
+// Fill the edges of a gauge around its bar
+static void gauge_fill_edges(struct RastPort *rp, struct IBox *box)
+{
+	short right = box->Left + box->Width, bottom = box->Top + box->Height;
+
+	RectFill(rp, box->Left + 1, box->Top, box->Left + 3, bottom - 2);
+	RectFill(rp, right - 4, box->Top, right - 2, bottom - 2);
+	if (box->Width >= 9)
+	{
+		RectFill(rp, box->Left + 4, box->Top, right - 5, box->Top + 1);
+		RectFill(rp, box->Left + 4, bottom - 3, right - 5, bottom - 2);
+	}
+}
+
 // Button dispatcher
 IPTR LIBFUNC button_dispatch(REG(a0, Class *cl), REG(a2, Object *obj), REG(a1, Msg msg))
 {
@@ -392,7 +452,7 @@ IPTR LIBFUNC button_dispatch(REG(a0, Class *cl), REG(a2, Object *obj), REG(a1, M
 		// String gadget?
 		if (cl->cl_UserData == CLASS_STRINGGAD)
 		{
-			short bufsize = 42;
+			long bufsize = 42;
 			struct TagItem *tag;
 			short got_buffers = 0;
 
@@ -414,7 +474,11 @@ IPTR LIBFUNC button_dispatch(REG(a0, Class *cl), REG(a2, Object *obj), REG(a1, M
 				// Find buffer size needed
 				else if ((tag = FindTagItem(GTST_MaxChars, tags)) || (tag = FindTagItem(GTIN_MaxChars, tags)) ||
 						 (tag = FindTagItem(STRINGA_MaxChars, tags)))
-					bufsize = tag->ti_Data + 1;
+					bufsize = (long)tag->ti_Data + 1;
+				if (bufsize < 1)
+					bufsize = 1;
+				if (bufsize > 32766)
+					bufsize = 32766;
 
 				// Allocate buffer
 				if (!(buffer = AllocVec((bufsize + 1) * 3, MEMF_CLEAR)))
@@ -659,41 +723,7 @@ IPTR LIBFUNC button_dispatch(REG(a0, Class *cl), REG(a2, Object *obj), REG(a1, M
 				if (data->flags & BUTTONF_STRING)
 					string_selection_anchor((StringData *)data, -1);
 #endif
-				// Number?
-				if (tag->ti_Tag == GTIN_Number)
-				{
-					// Build number string
-					lsprintf(((struct StringInfo *)gadget->SpecialInfo)->Buffer, "%ld", tag->ti_Data);
-				}
-
-				// View number?
-				else if (tag->ti_Tag == GTNM_Number)
-				{
-					// Store value
-					data->value = tag->ti_Data;
-					data->flags |= BUTTONF_VIEW_NUM;
-				}
-
-				// String?
-				else if (tag->ti_Tag == GTTX_Text)
-				{
-					// Free existing text
-					FreeVec(data->data);
-
-					// Allocate new text
-					if ((data->data = AllocVec(strlen((char *)tag->ti_Data) + 1, 0)))
-						strcpy(data->data, (char *)tag->ti_Data);
-				}
-
-				// Store string value
-				else if (tag->ti_Data)
-					stccpy(((struct StringInfo *)gadget->SpecialInfo)->Buffer,
-						   (char *)tag->ti_Data,
-						   ((struct StringInfo *)gadget->SpecialInfo)->MaxChars);
-
-				// Clear buffer
-				else
-					*((struct StringInfo *)gadget->SpecialInfo)->Buffer = 0;
+				button_set_contents(gadget, data, tag);
 
 				// Trigger redraw
 				redraw = 1;
@@ -723,7 +753,7 @@ IPTR LIBFUNC button_dispatch(REG(a0, Class *cl), REG(a2, Object *obj), REG(a1, M
 				retval = DoSuperMethodA(cl, obj, msg);
 
 			// Redraw needed?
-			if (redraw)
+			if (msg->MethodID == OM_SET && redraw)
 			{
 				struct RastPort *rp;
 
@@ -1400,10 +1430,7 @@ void button_render(Class *cl, struct Gadget *gadget, ButtonData *data, struct gp
 
 		// Fill interior
 		SetAPen(rp, bgpen);
-		RectFill(rp, box.Left + 1, box.Top, box.Left + 3, box.Top + box.Height - 2);
-		RectFill(rp, box.Left + box.Width - 4, box.Top, box.Left + box.Width - 2, box.Top + box.Height - 2);
-		RectFill(rp, box.Left + 4, box.Top, box.Width - 5, box.Top + 1);
-		RectFill(rp, box.Left + 4, box.Top + box.Height - 3, box.Width - 5, box.Top + box.Height - 2);
+		gauge_fill_edges(rp, &box);
 
 		// Shift box in to get interior
 		box.Left += 4;

@@ -74,6 +74,43 @@ fi
 step "Lister/Dual Lister of the menu of the screen toggles the active lister" $r
 pause 1
 
+# A click on the desktop closes the menu of a lister and leaves no lister
+# active: Dual Lister then toggles the source lister (the left one, locked),
+# not the lister whose menu was open
+desktop_closes_menu() {
+    local before popup WINDOW X Y WIDTH HEIGHT
+    eval "$(window_shell "$1")"
+    before=$(windows_now)
+    xd mousemove $((X + WIDTH / 2)) $((Y + HEIGHT / 2)) click 3
+    wait_until "$(scaled 8)" opened "$before" || return 1
+    popup=$(new_windows "$before" | head -n 1)
+    pause 0.5
+    xd mousemove 150 700 click 1
+    wait_until "$(scaled 8)" gone "$popup" && wait_screen "$(scaled 10)" 1
+}
+r=1 changed=
+right_lister && read -r right _ <<< "$(lister_window right)"
+if [[ -n ${right:-} ]] && activate_lister left && remote_cmd "Set lock on" && activate_lister right &&
+    desktop_closes_menu "$right"; then
+    single=$(xwd_sum -id "$left") right_sum=$(xwd_sum -id "$right")
+    screen_menu 70 80 196
+    toggled() {
+        wait_screen "$(scaled 5)" 1
+        changed=
+        [[ $(xwd_sum -id "$left") == "$single" ]] || changed=left
+        [[ $(xwd_sum -id "$right") == "$right_sum" ]] || changed+=right
+        [[ -n $changed ]]
+    }
+    if wait_until "$(scaled 10)" toggled; then
+        [[ $changed == left ]] && r=0
+        screen_menu 70 80 196
+        wait_until "$(scaled 10)" back
+    fi
+fi
+step "after a click on the desktop closed the menu of a lister, Dual Lister takes the source lister" $r \
+    "(toggled: ${changed:-none})"
+activate_lister left && remote_cmd "Set lock off"
+
 # A normal directory has no Amiga .info. Its folder image must appear in
 # the same lister when a View As item is picked, then vanish in Name mode.
 V=$TEST_WORK/menus-view

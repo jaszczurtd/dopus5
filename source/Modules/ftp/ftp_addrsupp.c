@@ -198,95 +198,93 @@ void cleanup_config(BPTR cfp)
 		Close(cfp);
 }
 
+// A line of the address book. too_long is set when its fields do not fit
+struct entry_line
+{
+	char text[1024];
+	size_t length;
+	BOOL too_long;
+};
+
+static void entry_line_add(struct entry_line *line, const char *text, size_t length)
+{
+	if (line->too_long || length >= sizeof(line->text) - line->length)
+	{
+		line->too_long = TRUE;
+		return;
+	}
+
+	memcpy(line->text + line->length, text, length);
+	line->length += length;
+}
+
+static void entry_line_add_text(struct entry_line *line, const char *text)
+{
+	entry_line_add(line, text, strlen(text));
+}
+
+// Add a keyword and its value, in quotes for ReadArgs() if needed
+static void entry_line_add_field(struct entry_line *line, const char *keyword, const char *value)
+{
+	BOOL quote = strpbrk(value, " \t\r\n\"*") != 0;
+
+	entry_line_add_text(line, " ");
+	entry_line_add_text(line, keyword);
+	entry_line_add_text(line, quote ? " \"" : " ");
+
+	for (; *value; ++value)
+	{
+		if (*value == '"' || *value == '*')
+			entry_line_add_text(line, "*");
+		entry_line_add(line, (*value == '\r' || *value == '\n') ? " " : value, 1);
+	}
+
+	if (quote)
+		entry_line_add_text(line, "\"");
+}
+
 /******************
  *
  *	Write the config plus site details
- *	Remember to make sure that the buf len does not exceed 512 bytes
  *
  * these two fns return TRUE if write OK, FALSE if failure
  */
 
 static BOOL write_entry(BPTR cf, struct site_entry *e)
 {
-	static char num[16];
-	char buf[LINEBUFLEN]; /* Buffer for each line writen */
+	struct entry_line line = {{0}};
+	char num[16];
 
-	char *p;
-
-	*buf = 0;
-
-	strcpy(buf, e->se_anon ? "ANON " : "ACCT ");
+	entry_line_add_text(&line, e->se_anon ? "ANON" : "ACCT");
 
 	if (*e->se_name && strcmp(e->se_name, e->se_host))
-	{
-		strcat(buf, "NAME ");
+		entry_line_add_field(&line, "NAME", e->se_name);
 
-		// check if user has puts in spaces!
-
-		if ((p = strchr(e->se_name, ' ')))
-			strcat(buf, "\"");
-
-		strcat(buf, e->se_name);
-
-		if (p)
-			strcat(buf, "\"");
-
-		strcat(buf, " ");
-	}
-
-	strcat(buf, "HOST ");
-	strcat(buf, e->se_host);
-	strcat(buf, " ");
+	entry_line_add_field(&line, "HOST", e->se_host);
 
 	if (e->se_protocol != FTP_PROTOCOL_FTP)
-	{
-		strcat(buf, "PROTO ");
-		strcat(buf, ftp_protocol_name(e->se_protocol));
-		strcat(buf, " ");
-	}
+		entry_line_add_field(&line, "PROTO", ftp_protocol_name(e->se_protocol));
 
 	if (e->se_port != ftp_protocol_default_port(e->se_protocol))
 	{
-		sprintf(num, "%ld", (long)e->se_port);  // se_port is LONG
-		// stcul_d(num, e->se_port);
-		strcat(buf, "PORT ");
-		strcat(buf, num);
-		strcat(buf, " ");
+		snprintf(num, sizeof(num), "%ld", (long)e->se_port);
+		entry_line_add_field(&line, "PORT", num);
 	}
 
 	if (!e->se_anon)
 	{
-		strcat(buf, "USER ");
-		strcat(buf, e->se_user);
-		strcat(buf, " ");
+		entry_line_add_field(&line, "USER", e->se_user);
 
 		if (*e->se_pass)
-		{
-			strcat(buf, "PASS ");
-			strcat(buf, e->se_pass);
-			strcat(buf, " ");
-		}
+			entry_line_add_field(&line, "PASS", e->se_pass);
 	}
 
 	if (*e->se_path)
-	{
-		strcat(buf, "DIR ");
+		entry_line_add_field(&line, "DIR", e->se_path);
 
-		if ((p = strchr(e->se_path, ' ')))
-			strcat(buf, "\"");
+	entry_line_add_text(&line, "\n");
 
-		strcat(buf, e->se_path);
-
-		if (p)
-			strcat(buf, "\"");
-	}
-
-	strcat(buf, "\n");
-
-	if (Write(cf, buf, strlen(buf)) < 0)
-		return (FALSE);
-
-	return (TRUE);
+	return !line.too_long && Write(cf, line.text, line.length) >= 0;
 }
 
 static BOOL write_site_protocol(APTR iff, LONG protocol)
@@ -348,7 +346,7 @@ static BOOL do_filereq(struct display_globals *dg, struct Window *win, char *pat
 	BOOL ok;
 
 	char *ptr = 0;
-	char file[40];
+	char file[256];
 
 #ifdef DOPUS_AXRT
 	if (!win && dg->dg_native_file)
@@ -368,7 +366,7 @@ static BOOL do_filereq(struct display_globals *dg, struct Window *win, char *pat
 	// Get filename
 	else if ((ptr = FilePart(path)))
 	{
-		strcpy(file, ptr);
+		stccpy(file, ptr, sizeof(file));
 		*ptr = 0;
 		ptr = file;
 	}
@@ -388,7 +386,7 @@ static BOOL do_filereq(struct display_globals *dg, struct Window *win, char *pat
 							 TAG_END)))
 	{
 		// Get new path
-		strcpy(path, DATA(win)->request->fr_Drawer);
+		stccpy(path, DATA(win)->request->fr_Drawer, 256);
 		AddPart(path, DATA(win)->request->fr_File, 256);
 	}
 
@@ -501,10 +499,9 @@ static struct ftp_config *do_read_options_iff(char *filename, int opt_type, LONG
 
 				if (chunk == ID_OPTIONS)
 				{
-					if ((chunksize < size) && (size - chunksize == 84))
+					if (chunksize == size - 84)
 					{
 						if ((ok = (chunksize == IFFReadChunkBytes(iff, (char *)conf, chunksize))))
-							;
 						{
 							char patterns[82] = {'\0'};
 							int i = 0;
@@ -535,6 +532,9 @@ static struct ftp_config *do_read_options_iff(char *filename, int opt_type, LONG
 
 			if (ok)
 			{
+				conf->oc_logname[sizeof(conf->oc_logname) - 1] = 0;
+				conf->oc_anonpass[sizeof(conf->oc_anonpass) - 1] = 0;
+				conf->oc_env.e_toolbar[sizeof(conf->oc_env.e_toolbar) - 1] = 0;
 #ifdef __AROS__
 				conf->bitfield1 = AROS_LONG2BE(conf->bitfield1);
 
@@ -799,10 +799,9 @@ static Att_List *do_read_sites_iff(struct opusftp_globals *og, char *filename, L
 
 				// Adjustment for changed ListFormat size
 				chunksize = (int)IFFChunkSize(iff);
-				if ((chunksize < size) && (size - chunksize == 84))
+				if (chunksize == size - 84)
 				{
 					if (!(err = (chunksize != IFFReadChunkBytes(iff, (char *)e, chunksize))))
-						;
 					{
 						char patterns[82] = {'\0'};
 						int i = 0;
@@ -821,6 +820,12 @@ static Att_List *do_read_sites_iff(struct opusftp_globals *og, char *filename, L
 
 				if (!err)
 				{
+					e->se_name[sizeof(e->se_name) - 1] = 0;
+					e->se_host[sizeof(e->se_host) - 1] = 0;
+					e->se_user[sizeof(e->se_user) - 1] = 0;
+					e->se_pass[sizeof(e->se_pass) - 1] = 0;
+					e->se_path[sizeof(e->se_path) - 1] = 0;
+					e->se_env_private.e_toolbar[sizeof(e->se_env_private.e_toolbar) - 1] = 0;
 #ifdef __AROS__
 					e->se_anon = AROS_BE2WORD(e->se_anon);
 					e->se_port = AROS_BE2LONG(e->se_port);
@@ -1245,6 +1250,8 @@ static BOOL read_addrbook(struct opusftp_globals *ogp, IPCData *ipc)
 	return (ok);
 }
 
+#define IMPORT_LINEBUFLEN 1024
+
 static Att_List *do_import_sites(struct opusftp_globals *og, char *path)
 {
 	FuncArgs *fa;
@@ -1254,7 +1261,7 @@ static Att_List *do_import_sites(struct opusftp_globals *og, char *path)
 	char *buf;
 	Att_List *list = NULL;
 
-	if (!(buf = AllocVec(TMPBUFLEN, MEMF_CLEAR)))
+	if (!(buf = AllocVec(IMPORT_LINEBUFLEN, MEMF_CLEAR)))
 	{
 		DisplayBeep(NULL);
 		return (NULL);
@@ -1264,7 +1271,7 @@ static Att_List *do_import_sites(struct opusftp_globals *og, char *path)
 	{
 		if ((cf = Open(path, MODE_OLDFILE)))
 		{
-			while (FGets(cf, buf, TMPBUFLEN))
+			while (FGets(cf, buf, IMPORT_LINEBUFLEN))
 			{
 				if (*buf == '#' || *buf == '\n')
 					continue;

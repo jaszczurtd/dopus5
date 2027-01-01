@@ -27,8 +27,6 @@
 	#define HANDLER_KEYS "quotes"
 #endif
 
-char *viewcmds = "Read Play Show HexRead AnsiRead IconInfo";
-
 LIBFUNC ULONG ASM SAVEDS L_ProgressHook(REG(a0, struct Hook *), REG(a2, int skip), REG(a1, struct xadProgressInfo *));
 
 // xadmaster calls the progress hook through CallHookPkt(), which needs
@@ -588,6 +586,52 @@ void FreePort(struct xoData *data)
 ///
 
 /// Temp Files
+// Completes the start of a path with a name that no other drawer has. Never
+// reuse a drawer left by another run, even if it looks empty.
+static BOOL XADMakeDrawer(char *path)
+{
+	size_t length = strlen(path);
+	unsigned int i;
+	BPTR dir;
+
+	for (i = 0; i < 1024; ++i)
+	{
+		sprintf(path + length, "%lx-%u", (unsigned long)(IPTR)FindTask(NULL), i);
+		if ((dir = CreateDir(path)))
+		{
+			UnLock(dir);
+			return TRUE;
+		}
+		if (IoErr() != ERROR_OBJECT_EXISTS)
+			break;
+	}
+	return FALSE;
+}
+
+// An entry is unpacked into a drawer of its own: T: belongs to every program
+// (it is /tmp on Linux), and may hold a file of the same name.
+static struct TempFile *XADNewTemp(struct xoData *data, const char *name)
+{
+	struct TempFile *tf = AllocVec(sizeof(struct TempFile), MEMF_ANY);
+
+	if (!tf)
+	{
+		ErrorReq(data, xadGetErrorText(XADERR_NOMEMORY));
+		return NULL;
+	}
+	strcpy(tf->FileName, "T:xad");
+	if (!XADMakeDrawer(tf->FileName))
+	{
+		ErrorReq(data, xadGetErrorText(XADERR_MAKEDIR));
+		FreeVec(tf);
+		return NULL;
+	}
+	tf->drawer_length = strlen(tf->FileName);
+	snprintf(tf->FileName + tf->drawer_length, sizeof(tf->FileName) - tf->drawer_length, "/%s", name);
+	AddTail((struct List *)&data->Temp, (struct Node *)tf);
+	return tf;
+}
+
 void RemoveTemp(struct xoData *data)
 {
 	struct TempFile *tf;
@@ -595,12 +639,31 @@ void RemoveTemp(struct xoData *data)
 	while ((tf = (struct TempFile *)RemHead((struct List *)&data->Temp)))
 	{
 		DeleteFile(tf->FileName);
+		tf->FileName[tf->drawer_length] = 0;
+		DeleteFile(tf->FileName);
 		FreeVec(tf);
 	}
 }
 ///
 
 /// Events
+// Append a quoted argument for ReadArgs(), where * starts an escape sequence in quotes
+static void append_quoted(char *buf, size_t size, const char *arg)
+{
+	size_t pos = strlen(buf);
+
+	// Room for two characters, the closing quote and the terminator
+	buf[pos++] = '"';
+	for (; *arg && pos + 4 <= size; ++arg)
+	{
+		if (*arg == '*' || *arg == '"')
+			buf[pos++] = '*';
+		buf[pos++] = *arg;
+	}
+	buf[pos++] = '"';
+	buf[pos] = 0;
+}
+
 void LaunchCommand(struct xoData *data, char *cmd, char *name, char *qual)
 {
 	DOpusCallbackInfo *infoptr = &data->hook;
@@ -629,7 +692,14 @@ void LaunchCommand(struct xoData *data, char *cmd, char *name, char *qual)
 	sprintf(data->buf, "dopus remtrap %s %s", cmd, data->mp_name);
 	DC_CALL4(infoptr, dc_SendCommand, DC_REGA0, IPCDATA(data->ipc), DC_REGA1, data->buf, DC_REGA2, NULL, DC_REGD0, 0);
 
-	sprintf(data->buf, "command %s %s %s", cmd, qual, name);
+	// Play has arguments after the name, the other commands take the rest of the line
+	if (!stricmp(cmd, "Play"))
+	{
+		snprintf(data->buf, XAD_BUFFER_SIZE, "command %s %s ", cmd, qual);
+		append_quoted(data->buf, XAD_BUFFER_SIZE, name);
+	}
+	else
+		sprintf(data->buf, "command %s %s %s", cmd, qual, name);
 	DC_CALL4(infoptr, dc_SendCommand, DC_REGA0, IPCDATA(data->ipc), DC_REGA1, data->buf, DC_REGA2, NULL, DC_REGD0, 0);
 
 	sprintf(data->buf, "dopus addtrap %s %s", cmd, data->mp_name);
@@ -643,7 +713,8 @@ void _scandir(struct xoData *data, char *listh, char *path)
 {
 	DOpusCallbackInfo *infoptr = &data->hook;
 
-	sprintf(data->buf, "command source %s ScanDir %s", listh, path);
+	snprintf(data->buf, XAD_BUFFER_SIZE, "command source %s ScanDir ", listh);
+	append_quoted(data->buf, XAD_BUFFER_SIZE, path);
 	DC_CALL4(infoptr, dc_SendCommand, DC_REGA0, IPCDATA(data->ipc), DC_REGA1, data->buf, DC_REGA2, NULL, DC_REGD0, 0);
 	// data->hook.dc_SendCommand(IPCDATA(data->ipc),data->buf,NULL,NULL);
 }
@@ -659,12 +730,53 @@ void _cd(struct xoData *data, struct Tree *cur)
 	ChangeDir(data, cur);
 }
 
+// hook: the progress window, or NULL
+static xadERROR XADWriteFile(struct xoData *data, struct Hook *hook, char *name, struct xadFileInfo *xfi)
+{
+	struct TagItem tags[] = {{XAD_ENTRYNUMBER, xfi->xfi_EntryNumber},
+							 {XAD_OUTFILENAME, (IPTR)name},
+							 {XAD_MAKEDIRECTORY, TRUE},
+							 {hook ? XAD_PROGRESSHOOK : TAG_IGNORE, (IPTR)hook},
+							 {XAD_OVERWRITE, FALSE},
+							 {TAG_IGNORE, (IPTR)data->password},
+							 {TAG_DONE, 0}};
+	xadERROR err;
+
+	do
+	{
+		tags[5].ti_Tag = *data->password ? XAD_PASSWORD : TAG_IGNORE;
+#if !defined(__AROS__) && !defined(__MORPHOS__)
+		if (data->ArcMode == XADCF_DISKARCHIVER)
+			err = xadDiskFileUnArcA(data->ArcInf, tags);
+		else
+#endif
+			err = xadFileUnArcA(data->ArcInf, tags);
+		if (hook && CheckProgressAbort(data->ptr))
+			return XADERR_BREAK;
+		if (err != XADERR_PASSWORD)
+			return err;
+	} while (PasswordReq(data));
+	return XADERR_BREAK;
+}
+
+// Unpacks an entry for the command that opens it
+static void XADOpenEntry(struct xoData *data, struct Tree *entry, char *command, char *qual)
+{
+	struct TempFile *tf = XADNewTemp(data, (char *)entry->fib.fib_FileName);
+	xadERROR err;
+
+	if (!tf)
+		return;
+	err = XADWriteFile(data, NULL, tf->FileName, entry->xfi);
+	if (!err)
+		LaunchCommand(data, command, tf->FileName, qual);
+	else if (err != XADERR_BREAK)
+		ErrorReq(data, xadGetErrorText(err));
+}
+
 void _doubleclick(struct xoData *data, char *name, char *qual)
 {
 	struct Tree *tmp = data->cur->Child;
-	struct TempFile *tf;
-	xadERROR err;
-	BOOL retry;
 
 	while (tmp && strcmp(tmp->fib.fib_FileName, name))
 		tmp = tmp->Next;
@@ -678,49 +790,8 @@ void _doubleclick(struct xoData *data, char *name, char *qual)
 		AddPart(data->listpath, tmp->fib.fib_FileName, 512);
 		_cd(data, tmp);
 	}
-	else if ((tf = AllocVec(sizeof(struct TempFile), MEMF_ANY)))
-	{
-		AddTail((struct List *)&data->Temp, (struct Node *)tf);
-		sprintf(tf->FileName, "T:%s", name);
-		do
-		{
-			retry = FALSE;
-#if !defined(__AROS__) && !defined(__MORPHOS__)
-			if (data->ArcMode == XADCF_DISKARCHIVER)
-			{
-				err = xadDiskFileUnArc(data->ArcInf,
-									   XAD_ENTRYNUMBER,
-									   tmp->xfi->xfi_EntryNumber,
-									   XAD_OUTFILENAME,
-									   (IPTR)tf->FileName,
-									   XAD_OVERWRITE,
-									   TRUE,
-									   (*data->password) ? XAD_PASSWORD : TAG_IGNORE,
-									   (IPTR)data->password,
-									   TAG_DONE);
-			}
-			else
-#endif
-			{
-				err = xadFileUnArc(data->ArcInf,
-								   XAD_ENTRYNUMBER,
-								   tmp->xfi->xfi_EntryNumber,
-								   XAD_OUTFILENAME,
-								   (IPTR)tf->FileName,
-								   XAD_OVERWRITE,
-								   TRUE,
-								   (*data->password) ? XAD_PASSWORD : TAG_IGNORE,
-								   (IPTR)data->password,
-								   TAG_DONE);
-			}
-			if (err == XADERR_PASSWORD)
-				retry = PasswordReq(data);
-		} while (retry);
-		if (!err)
-			LaunchCommand(data, "DoubleClick", tf->FileName, qual);
-		else
-			ErrorReq(data, xadGetErrorText(err));
-	}
+	else
+		XADOpenEntry(data, tmp, "DoubleClick", qual);
 }
 
 void _parent(struct xoData *data)
@@ -768,78 +839,19 @@ void _root(struct xoData *data)
 
 void _viewcommand(struct xoData *data, char *com, char *name)
 {
-	struct Tree *tmp = data->cur->Child;
-	struct TempFile *tf;
+	struct Tree *tmp;
 	DOpusCallbackInfo *infoptr = &data->hook;
-	xadERROR err;
-	BOOL retry;
 
-	while (tmp)
+	for (tmp = data->cur->Child; tmp; tmp = tmp->Next)
 	{
-		while (tmp && (sprintf(data->buf, "\"%s\"", tmp->fib.fib_FileName)) && (!strstr(name, data->buf)))
-			tmp = tmp->Next;
-		if (!tmp)
-			break;
-		{
-			if ((tf = AllocVec(sizeof(struct TempFile), MEMF_ANY)))
-			{
-				AddTail((struct List *)&data->Temp, (struct Node *)tf);
-				sprintf(tf->FileName, "T:%s", tmp->fib.fib_FileName);
-				do
-				{
-					retry = FALSE;
-#if !defined(__AROS__) && !defined(__MORPHOS__)
-					if (data->ArcMode == XADCF_DISKARCHIVER)
-					{
-						err = xadDiskFileUnArc(data->ArcInf,
-											   XAD_ENTRYNUMBER,
-											   tmp->xfi->xfi_EntryNumber,
-											   XAD_OUTFILENAME,
-											   (IPTR)tf->FileName,
-											   XAD_OVERWRITE,
-											   TRUE,
-											   (*data->password) ? XAD_PASSWORD : TAG_IGNORE,
-											   (IPTR)data->password,
-											   TAG_DONE);
-					}
-					else
-#endif
-					{
-						err = xadFileUnArc(data->ArcInf,
-										   XAD_ENTRYNUMBER,
-										   tmp->xfi->xfi_EntryNumber,
-										   XAD_OUTFILENAME,
-										   (IPTR)tf->FileName,
-										   XAD_OVERWRITE,
-										   TRUE,
-										   (*data->password) ? XAD_PASSWORD : TAG_IGNORE,
-										   (IPTR)data->password,
-										   TAG_DONE);
-					}
-					if (err == XADERR_PASSWORD)
-						retry = PasswordReq(data);
-				} while (retry);
-				sprintf(data->buf, "lister select %s \"%s\" off", data->lists, tmp->fib.fib_FileName);
-				DC_CALL4(infoptr,
-						 dc_SendCommand,
-						 DC_REGA0,
-						 IPCDATA(data->ipc),
-						 DC_REGA1,
-						 data->buf,
-						 DC_REGA2,
-						 NULL,
-						 DC_REGD0,
-						 0);
-				DC_CALL2(infoptr, dc_RefreshLister, DC_REGA0, (APTR)data->listh, DC_REGD0, 0);
-				/*data->hook.dc_SendCommand(IPCDATA(data->ipc),data->buf,NULL,NULL);
-				data->hook.dc_RefreshLister(data->listh, NULL);*/
-				if (!err)
-					LaunchCommand(data, com, tf->FileName, "");
-				else
-					ErrorReq(data, xadGetErrorText(err));
-			}
-			tmp = tmp->Next;
-		}
+		sprintf(data->buf, "\"%s\"", tmp->fib.fib_FileName);
+		if (tmp->fib.fib_DirEntryType > 0 || !strstr(name, data->buf))
+			continue;
+		sprintf(data->buf, "lister select %s \"%s\" off", data->lists, tmp->fib.fib_FileName);
+		DC_CALL4(
+			infoptr, dc_SendCommand, DC_REGA0, IPCDATA(data->ipc), DC_REGA1, data->buf, DC_REGA2, NULL, DC_REGD0, 0);
+		DC_CALL2(infoptr, dc_RefreshLister, DC_REGA0, (APTR)data->listh, DC_REGD0, 0);
+		XADOpenEntry(data, tmp, com, "");
 	}
 }
 
@@ -853,34 +865,6 @@ ULONG countchar(char *buf)
 	return (c);
 }
 
-static xadERROR XADWriteFile(struct xoData *data, struct Hook *hook, char *name, struct xadFileInfo *xfi)
-{
-	struct TagItem tags[] = {{XAD_ENTRYNUMBER, xfi->xfi_EntryNumber},
-							 {XAD_OUTFILENAME, (IPTR)name},
-							 {XAD_MAKEDIRECTORY, TRUE},
-							 {XAD_PROGRESSHOOK, (IPTR)hook},
-							 {XAD_OVERWRITE, FALSE},
-							 {TAG_IGNORE, (IPTR)data->password},
-							 {TAG_DONE, 0}};
-	xadERROR err;
-
-	do
-	{
-		tags[5].ti_Tag = *data->password ? XAD_PASSWORD : TAG_IGNORE;
-#if !defined(__AROS__) && !defined(__MORPHOS__)
-		if (data->ArcMode == XADCF_DISKARCHIVER)
-			err = xadDiskFileUnArcA(data->ArcInf, tags);
-		else
-#endif
-			err = xadFileUnArcA(data->ArcInf, tags);
-		if (CheckProgressAbort(data->ptr))
-			return XADERR_BREAK;
-		if (err != XADERR_PASSWORD)
-			return err;
-	} while (PasswordReq(data));
-	return XADERR_BREAK;
-}
-
 struct XADReplacement
 {
 	char output[XAD_BUFFER_SIZE], backup[XAD_BUFFER_SIZE];
@@ -891,29 +875,18 @@ struct XADReplacement
 #endif
 };
 
-// The private drawer reserves both names on the destination volume. Never
-// reuse a drawer left by another run, even if it looks empty.
+// The private drawer reserves both names on the destination volume.
 static BOOL XADReserveDrawer(struct XADReplacement *files, char *name)
 {
-	unsigned int i;
-	BPTR dir;
 	size_t prefix = (const char *)FilePart(name) - name;
 
 	memcpy(files->output, name, prefix);
-	for (i = 0; i < 16; ++i)
-	{
-		sprintf(files->output + prefix, ".xad%lx-%u", (unsigned long)(IPTR)FindTask(NULL), i);
-		if ((dir = CreateDir(files->output)))
-		{
-			UnLock(dir);
-			files->drawer_length = strlen(files->output);
-			strcpy(files->output + files->drawer_length, "/new");
-			return TRUE;
-		}
-		if (IoErr() != ERROR_OBJECT_EXISTS)
-			break;
-	}
-	return FALSE;
+	strcpy(files->output + prefix, ".xad");
+	if (!XADMakeDrawer(files->output))
+		return FALSE;
+	files->drawer_length = strlen(files->output);
+	strcpy(files->output + files->drawer_length, "/new");
+	return TRUE;
 }
 
 static BOOL XADUnchanged(char *name, struct FileInfoBlock *before)
@@ -1240,9 +1213,10 @@ BOOL _path(struct xoData *data, char *path)
 		path++;
 		listerpath++;
 	}
-	if (*path != ':')
+	// The name of a volume can be the start of the name of the archive
+	if (*path != ':' || *listerpath != ':')
 	{
-		sprintf(data->buf, "lister read %s %s", data->lists, old);
+		sprintf(data->buf, "lister read %s \"%s\"", data->lists, old);
 		DC_CALL4(
 			infoptr, dc_SendCommand, DC_REGA0, IPCDATA(data->ipc), DC_REGA1, data->buf, DC_REGA2, NULL, DC_REGD0, 0);
 		// data->hook.dc_SendCommand(IPCDATA(data->ipc),data->buf,NULL,NULL);
@@ -1258,11 +1232,9 @@ BOOL _path(struct xoData *data, char *path)
 	{
 		tmp = cur;
 		path++;
-		for (x = 0; *path && *path != '/' && x < sizeof(buf) - 1; x++)
-			buf[x] = *path++;
-		buf[x] = 0;
+		x = strcspn(path, "/");
 
-		if ((*path && *path != '/') || !cur->Child)
+		if (x >= sizeof(buf) || !cur->Child)
 		{
 			ErrorReq(data, DOpusGetString(locale, MSG_NO_PATH_ERR));
 			_cd(data, tmp);
@@ -1270,6 +1242,9 @@ BOOL _path(struct xoData *data, char *path)
 		}
 		else
 		{
+			memcpy(buf, path, x);
+			buf[x] = 0;
+			path += x;
 			cur = cur->Child;
 			while ((cur->fib.fib_DirEntryType < 0) || stricmp(cur->fib.fib_FileName, buf))
 			{
@@ -1427,6 +1402,66 @@ BOOL ExtractF(struct xoData *data)
 	return (over);
 }
 
+static BOOL XADIsViewCommand(const char *command)
+{
+	static const char *const commands[] = {"Read", "Play", "Show", "HexRead", "AnsiRead", "IconInfo"};
+	size_t i;
+
+	for (i = 0; i < sizeof(commands) / sizeof(*commands); ++i)
+	{
+		if (!stricmp(command, commands[i]))
+			return TRUE;
+	}
+	return FALSE;
+}
+
+// Runs a command on the picked files. A command without a destination has no
+// path for it in the message.
+static void XADFilesTrap(struct xoData *data, char *command, char **arg)
+{
+	BOOL copy_as = !stricmp(command, "copyas") || !stricmp(command, "moveas");
+	BOOL drop = !strcmp(command, "dropfrom");
+	char *dest = drop ? arg[5] : arg[7];
+
+	if (!stricmp(command, "doubleclick"))
+		_doubleclick(data, arg[2], arg[6] ? arg[6] : "");
+	else if (XADIsViewCommand(command))
+		_viewcommand(data, command, arg[2]);
+	else if ((drop || copy_as || !stricmp(command, "copy") || !stricmp(command, "move")) && arg[3] && dest)
+	{
+		_copy(data, arg[2], dest, copy_as);
+		_scandir(data, arg[3], dest);
+	}
+}
+
+// TRUE when the lister no longer shows the archive. Opus sends custom handlers
+// ARexx messages; on 64-bit a DosPacket overlay is shifted by one argument
+static BOOL XADHandleTrap(struct xoData *data, struct RexxMsg *msg)
+{
+	char **arg = (char **)msg->rm_Args;
+	char *command = arg[0];
+	DOpusCallbackInfo *infoptr = &data->hook;
+
+	if (!command)
+		return FALSE;
+	if (!strcmp(command, "inactive"))
+	{
+		sprintf(data->buf, "dopus remtrap * %s", data->mp_name);
+		DC_CALL4(
+			infoptr, dc_SendCommand, DC_REGA0, IPCDATA(data->ipc), DC_REGA1, data->buf, DC_REGA2, NULL, DC_REGD0, 0);
+		return TRUE;
+	}
+	if (!stricmp(command, "parent"))
+		_parent(data);
+	else if (!stricmp(command, "root"))
+		_root(data);
+	else if (arg[2] && !strcmp(command, "path"))
+		return _path(data, arg[2]);
+	else if (arg[2])
+		XADFilesTrap(data, command, arg);
+	return FALSE;
+}
+
 /// Main
 int LIBFUNC L_Module_Entry(REG(a0, char *args),
 						   REG(a1, struct Screen *screen),
@@ -1449,7 +1484,6 @@ int LIBFUNC L_Module_Entry(REG(a0, char *args),
 
 	struct RexxMsg *pkt;
 	BOOL over = FALSE;
-	char *a0, *a2, *a3, *a5, *a6, *a7;
 
 	root.xfi = root.entry = root.Next = root.Child = NULL;
 	data.ipc = ipc;
@@ -1865,66 +1899,7 @@ int LIBFUNC L_Module_Entry(REG(a0, char *args),
 						WaitMessage(&data);
 						while ((!over) && (pkt = NextMessage(&data)))
 						{
-							// Opus sends custom handlers ARexx messages; on 64-bit
-							// a DosPacket overlay is shifted by one argument
-							a0 = (char *)pkt->rm_Args[0];
-							a2 = (char *)pkt->rm_Args[2];
-							a3 = (char *)pkt->rm_Args[3];
-							a5 = (char *)pkt->rm_Args[5];
-							a6 = (char *)pkt->rm_Args[6];
-							a7 = (char *)pkt->rm_Args[7];
-
-							if (!strcmp(a0, "inactive"))
-							{
-								sprintf(buf, "dopus remtrap * %s", data.mp_name);
-								DC_CALL4(infoptr,
-										 dc_SendCommand,
-										 DC_REGA0,
-										 IPCDATA(ipc),
-										 DC_REGA1,
-										 buf,
-										 DC_REGA2,
-										 NULL,
-										 DC_REGD0,
-										 0);
-								// data.hook.dc_SendCommand(IPCDATA(ipc), buf, NULL, NULL);
-								over = TRUE;
-							}
-							else if (!stricmp(a0, "doubleclick"))
-							{
-								_doubleclick(&data, a2, a6);
-							}
-							else if (!stricmp(a0, "parent"))
-							{
-								_parent(&data);
-							}
-							else if (!stricmp(a0, "root"))
-							{
-								_root(&data);
-							}
-							else if (!strcmp(a0, "path"))
-							{
-								over = _path(&data, a2);
-							}
-							else if (strstr(viewcmds, a0))
-							{
-								_viewcommand(&data, a0, a2);
-							}
-							else if (!strcmp(a0, "dropfrom"))
-							{
-								_copy(&data, a2, a5, FALSE);
-								_scandir(&data, a3, a5);
-							}
-							else if ((!stricmp(a0, "copy")) || (!stricmp(a0, "move")))
-							{
-								_copy(&data, a2, a7, FALSE);
-								_scandir(&data, a3, a7);
-							}
-							else if ((!stricmp(a0, "copyas")) || (!stricmp(a0, "moveas")))
-							{
-								_copy(&data, a2, a7, TRUE);
-								_scandir(&data, a3, a7);
-							}
+							over = XADHandleTrap(&data, pkt);
 							ReplyMsg((struct Message *)pkt);
 						}
 					}

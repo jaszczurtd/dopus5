@@ -663,9 +663,7 @@ struct Window *WhichWindow(struct Screen *screen, short x, short y, unsigned sho
 // See if a path is just a device
 BOOL isdevice(char *path)
 {
-	if (path[strlen(path) - 1] == ':')
-		return 1;
-	return 0;
+	return *path && path[strlen(path) - 1] == ':';
 }
 
 // Get final path from a pathname, cut to the size of the buffer
@@ -846,28 +844,68 @@ static struct Library *open_module_file(char *name, short ver)
 	return lib;
 }
 
+// Libraries a module does not open without, other than those Opus needs to start
+// (keep in step with libinit_extra_init() of the modules)
+static const struct
+{
+	const char *module;
+	const char *library;
+	short version;
+} module_libs[] = {
+	{"diskinfo.module", "mathieeesingbas.library", 37},
+	{"diskinfo.module", "mathieeesingtrans.library", 37},
+	{"diskinfo.module", "mathieeedoubbas.library", 37},
+	{"diskinfo.module", "mathieeedoubtrans.library", 37},
+#ifdef __MORPHOS__
+	{"icon.module", "cybergraphics.library", 51},
+#endif
+	{"xadopus.module", "xadmaster.library", 7},
+};
+
+// A module did not open. Return the library it could not open, or the module
+static char *module_failed_name(char *name)
+{
+	struct Library *lib;
+	short a;
+
+	for (a = 0; a < (short)(sizeof(module_libs) / sizeof(module_libs[0])); a++)
+	{
+		if (stricmp(name, module_libs[a].module) != 0)
+			continue;
+		if (!(lib = OpenLibrary((char *)module_libs[a].library, module_libs[a].version)))
+			return (char *)module_libs[a].library;
+		CloseLibrary(lib);
+	}
+
+	return name;
+}
+
+// Version to open a module with: our own ones have to be as new as the program
+short module_open_version(const char *name)
+{
+	short a;
+
+	for (a = 0; dopus_modules[a]; a++)
+	{
+		if (stricmp(name, dopus_modules[a]) == 0)
+			return LIB_VERSION;
+	}
+	return 0;
+}
+
 // Open a module
 struct Library *OpenModule(char *name)
 {
 	struct Library *lib = NULL;
-	short a, ver = 0, known_module = 0;
+	short ver = module_open_version(name);
 
-	// See if this is one of our modules
-	for (a = 0; dopus_modules[a]; a++)
-		if (stricmp(name, dopus_modules[a]) == 0)
-		{
-			// Need newest version
-			ver = LIB_VERSION;
-			known_module = 1;
-			break;
-		}
 	// Prefer an already-resident module instance, so modules with global
 	// state do not silently split between path aliases.
-	if (!known_module || !(lib = OpenLibrary(name, ver)))
+	if (!ver || !(lib = OpenLibrary(name, ver)))
 		lib = open_module_file(name, ver);
 
 #ifdef __AROS__
-	if (!lib && known_module && ver && stricmp(name, "ftp.module") == 0)
+	if (!lib && ver && stricmp(name, "ftp.module") == 0)
 	{
 		// AROS can fail the versioned open for ftp.module even though the module is usable.
 		// The FTP worker keeps itself resident with an unversioned open, so mirror that here.
@@ -879,7 +917,7 @@ struct Library *OpenModule(char *name)
 	if (!lib)
 	{
 		// Show error
-		error_request(GUI->window, 1, GetString(&locale, MSG_OPENING), -1, name, 0);
+		error_request(GUI->window, 1, GetString(&locale, MSG_OPENING), -1, module_failed_name(name), 0);
 	}
 
 	return lib;

@@ -275,10 +275,7 @@ static int lister_login(struct ftp_node *node,
 	char info[256 + 1];
 	int retval;
 
-	strcpy(info, GetString(locale, MSG_FTP_LOGGING_IN));
-	strcat(info, " ");
-	strcat(info, user);
-	strcat(info, "...");
+	snprintf(info, sizeof(info), "%s %s...", GetString(locale, MSG_FTP_LOGGING_IN), user ? user : "");
 
 	lister_prog_info(node, info);
 
@@ -527,7 +524,7 @@ char *lister_server_error_text(struct opusftp_globals *og, struct ftp_node *node
 	if (!node || !*node->fn_ftp.fi_serverr)
 		return NULL;
 
-	if ((errmsg = strchr(node->fn_ftp.fi_serverr + 4, '\r')))
+	if (strlen(node->fn_ftp.fi_serverr) > 4 && (errmsg = strchr(node->fn_ftp.fi_serverr + 4, '\r')))
 		*errmsg = 0;
 
 	if (!og->og_oc.oc_log_debug && isdigit((unsigned char)node->fn_ftp.fi_serverr[0]) &&
@@ -1395,7 +1392,7 @@ static int opus_lostconn(struct opusftp_globals *og, struct ftp_node *ftpnode)
 		retval = 1;
 
 	// Show reconnect requester?
-	else if (!og->og_noreq)
+	else if (!og->og_noreq && !DOPUS_ATOMIC_LOAD(og->og_quitting))
 	{
 		ftpnode->fn_ftp.fi_errno &= ~FTPERR_XFER_MASK;
 
@@ -1427,7 +1424,28 @@ static int opus_lostconn(struct opusftp_globals *og, struct ftp_node *ftpnode)
 
 	lostconn(&ftpnode->fn_ftp);
 
-	return retval;
+	// A quit message closes the requester, too, with -1
+	return retval == 1 && !DOPUS_ATOMIC_LOAD(og->og_quitting);
+}
+
+/********************************/
+
+// Leave the server, politely unless the connection was lost
+static void lister_log_out(struct ftp_node *ftpnode, BOOL lost)
+{
+	if (lost)
+	{
+		lostconn(&ftpnode->fn_ftp);
+		return;
+	}
+
+	if (ftpnode->fn_protocol == FTP_PROTOCOL_SFTP)
+		ftp_sftp_session_cleanup(&ftpnode->fn_sftp);
+	else if (ftpnode->fn_flags & LST_LOGGEDIN)
+		logout(&ftpnode->fn_ftp);
+
+	if (ftpnode->fn_protocol != FTP_PROTOCOL_SFTP && ftpnode->fn_flags & LST_CONNECTED)
+		disconnect_host(&ftpnode->fn_ftp);
 }
 
 /********************************/
@@ -1493,16 +1511,8 @@ void lister_disconnect(struct opusftp_globals *og, struct msg_loop_data *mld)
 	}
 
 	// Otherwise log out politely now
-	else if (*mld->mld_ftpreply != 421)
-	{
-		if (ftpnode->fn_protocol == FTP_PROTOCOL_SFTP)
-			ftp_sftp_session_cleanup(&ftpnode->fn_sftp);
-		else if (ftpnode->fn_flags & LST_LOGGEDIN)
-			logout(&ftpnode->fn_ftp);
-
-		if (ftpnode->fn_protocol != FTP_PROTOCOL_SFTP && ftpnode->fn_flags & LST_CONNECTED)
-			disconnect_host(&ftpnode->fn_ftp);
-	}
+	else
+		lister_log_out(ftpnode, *mld->mld_ftpreply == 421);
 
 	// Just in case it's busy
 	rexx_lst_unlock(opus, ftpnode->fn_handle);
@@ -1605,9 +1615,9 @@ void lister_reconnect(struct opusftp_globals *og, struct msg_loop_data *mld)
 
 	D(bug("lister_reconnect()\n"));
 
-	// Valid?
+	// Valid, and not told to quit?
 
-	if (!og || !mld)
+	if (!og || !mld || mld->mld_quitmsg || DOPUS_ATOMIC_LOAD(og->og_quitting))
 		return;
 
 	// Build command string user:pass@host:port/path

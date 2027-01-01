@@ -80,23 +80,81 @@ static BOOL rexx_lister_busy(Lister *lister, struct RexxMsg *msg, BOOL busy, BOO
 	return TRUE;
 }
 
+// Do both panels of a dual lister show the buffer of the active one?
+static BOOL rexx_lister_is_shared(Lister *lister, DirBuffer *buffer)
+{
+	short side = lister_dual_active_index(lister);
+
+	return side >= 0 && lister_dual_side_buffer(lister, side ^ 1) == buffer;
+}
+
+// An empty buffer for the active panel. NULL and the error in rc when the
+// lister had none or was gone
+static DirBuffer *rexx_lister_new_buffer(Lister *lister, long *rc)
+{
+	if (!rexx_lister_ask(lister, LISTER_BUFFER_FIND_EMPTY, 0, 0, 0, rc))
+	{
+		if (!*rc)
+			*rc = RXERR_NO_MEMORY;
+		return 0;
+	}
+	if (rexx_lister_valid(lister))
+		return lister_dual_active_buffer(lister);
+	*rc = RXERR_INVALID_HANDLE;
+	return 0;
+}
+
+static void rexx_lister_give_buffer(Lister *lister, DirBuffer *buffer, const char *handler, ULONG flags)
+{
+	buffer_lock(buffer, TRUE);
+	strcpy(buffer->buf_CustomHandler, handler);
+	buffer->cust_flags = flags;
+	buffer->buf_OwnerLister = lister;
+	buffer_unlock(buffer);
+}
+
+// A handler is about to replace the contents of the active panel. If it was set
+// on a directory that both panels show, it moves to a buffer of its own and the
+// other panel keeps the directory. Otherwise this is the buffer of the panel.
+// NULL as for rexx_lister_new_buffer()
+static DirBuffer *rexx_lister_own_buffer(Lister *lister, long *rc)
+{
+	DirBuffer *old = lister_dual_active_buffer(lister), *buffer = old;
+
+	if (!(old->cust_flags & CUSTF_SHARED))
+		return old;
+	if (rexx_lister_is_shared(lister, old) && !(buffer = rexx_lister_new_buffer(lister, rc)))
+		return 0;
+
+	old->cust_flags &= ~CUSTF_SHARED;
+	if (buffer != old)
+	{
+		rexx_lister_give_buffer(lister, buffer, old->buf_CustomHandler, old->cust_flags);
+
+		buffer_lock(old, TRUE);
+		old->buf_CustomHandler[0] = 0;
+		old->cust_flags = 0;
+		buffer_unlock(old);
+	}
+	return buffer;
+}
+
 // An empty buffer for the lister, with the custom handler and flags of the
 // current one. The two sides of a dual lister may need a new buffer.
 static long rexx_lister_empty(Lister *lister)
 {
+	DirBuffer *buffer;
 	char handler[32];
-	long flags, rc = 0;
+	ULONG flags;
+	long rc = 0;
 
-	strcpy(handler, lister->cur_buffer->buf_CustomHandler);
-	flags = lister->cur_buffer->cust_flags;
-	if (!rexx_lister_ask(lister, LISTER_BUFFER_FIND_EMPTY, 0, 0, 0, &rc))
-		return rc ? rc : RXERR_NO_MEMORY;
-	if (!rexx_lister_valid(lister))
-		return RXERR_INVALID_HANDLE;
-	strcpy(lister->cur_buffer->buf_CustomHandler, handler);
-	lister->cur_buffer->cust_flags = flags;
-	lister->cur_buffer->buf_OwnerLister = lister;
-	return 0;
+	if (!(buffer = rexx_lister_own_buffer(lister, &rc)))
+		return rc;
+	strcpy(handler, buffer->buf_CustomHandler);
+	flags = buffer->cust_flags;
+	if ((buffer = rexx_lister_new_buffer(lister, &rc)))
+		rexx_lister_give_buffer(lister, buffer, handler, flags);
+	return rc;
 }
 
 static long rexx_progress_name(Lister *lister, const char *name)
@@ -314,10 +372,115 @@ void rexx_lister_new(struct RexxMsg *msg, char *args)
 	}
 }
 
+// Change the format of the active panel
+static long rexx_lister_set_format(Lister *lister, short command, short id, char *args)
+{
+	short side = lister_dual_active_index(lister);
+	ListFormat format;
+	long rc;
+
+	lister_dual_get_format(lister, side, &format);
+	if (!(rc = rexx_set_format(command, id, &format, args)))
+		lister_dual_set_format(lister, side, &format);
+	return rc;
+}
+
+// Start of the last word of the first len characters
+static long rexx_last_word(const char *args, long len)
+{
+	while (len > 0 && isspace((unsigned char)args[len - 1]))
+		--len;
+	while (len > 0 && !isspace((unsigned char)args[len - 1]))
+		--len;
+	return len;
+}
+
+// Do the arguments end with "var <name>" or "stem <name>"? Gets the name, that of a
+// stem with its period, and returns the kind of result
+static short rexx_result_variable(char *args, char *varname, short size)
+{
+	char *ptr = args + rexx_last_word(args, rexx_last_word(args, strlen(args)));
+	short type = RETURN_RESULT;
+
+	// Var or stem? Not as the first word
+	if (ptr == args)
+		return type;
+	if (strnicmp(ptr, "var ", 4) == 0)
+		type = RETURN_VAR;
+	else if (strnicmp(ptr, "stem ", 5) == 0)
+		type = RETURN_STEM;
+	else
+		return type;
+
+	// Get variable name (reserve 1 byte for trailing '.' on stems)
+	ptr += 3 + type;
+	rexx_skip_space(&ptr);
+	if (!rexx_parse_word(&ptr, varname, size - (type == RETURN_STEM)))
+		return RETURN_RESULT;
+
+	// Check stem has a period
+	if (type == RETURN_STEM && varname[0] && varname[strlen(varname) - 1] != '.')
+		strcat(varname, ".");
+	return type;
+}
+
+// Flags for the keywords after the name of a handler
+static const ULONG handler_flags[] = {
+	[SETHF_QUOTES] = CUSTF_WANT_QUOTES,
+	[SETHF_FULLPATH] = CUSTF_WANT_FULLPATH,
+	[SETHF_EDITING] = CUSTF_EDITING,
+	[SETHF_NOPOPUPS] = CUSTF_NOPOPUPS,
+	[SETHF_GAUGE] = CUSTF_GAUGE,
+	[SETHF_SUBDROP] = CUSTF_SUBDROP,
+	[SETHF_INHERIT] = CUSTF_INHERIT,
+	[SETHF_LEAVEGAUGE] = CUSTF_LEAVEGAUGE,
+	[SETHF_SYNCTRAPS] = CUSTF_SYNCTRAPS,
+#ifdef DOPUS_AXRT
+	[SETHF_PREVIEW] = CUSTF_PREVIEW,
+#endif
+};
+
+// Set the custom handler of a buffer: <name> [<keyword> ...]
+static void rexx_lister_set_handler(Lister *lister, DirBuffer *buffer, char *args)
+{
+	char handler[32];
+	BOOL shared;
+	short key;
+
+	// Get handler name
+	rexx_skip_space(&args);
+	rexx_parse_word(&args, handler, 32);
+
+	buffer_lock(buffer, TRUE);
+
+	// The other panel of a dual lister may show this directory too. The
+	// handler may only want to watch it, so keep it for now
+	shared = handler[0] && rexx_lister_is_shared(lister, buffer) &&
+			 (buffer->cust_flags & CUSTF_SHARED || strcmp(buffer->buf_CustomHandler, handler) != 0);
+
+	// Store handler name
+	strcpy(buffer->buf_CustomHandler, handler);
+
+	// Set lister pointer in buffer
+	buffer->buf_OwnerLister = lister;
+
+	// Get flags
+	buffer->cust_flags = (shared) ? CUSTF_SHARED : 0;
+	rexx_skip_space(&args);
+	while ((key = rexx_match_keyword(&args, custhandler_keys, 0)) != -1)
+		buffer->cust_flags |= handler_flags[key];
+
+	buffer_unlock(buffer);
+
+	// Check that the gauge display is ok
+	IPC_Command(lister->ipc, LISTER_SET_GAUGE, 0, 0, 0, 0);
+}
+
 // Rexx lister command
 BOOL rexx_lister_cmd(struct RexxMsg *msg, short command, char *args)
 {
 	Lister *lister = 0;
+	DirBuffer *dirbuf = 0;
 	long rc;
 	char result[768];
 	char varname[40];
@@ -344,38 +507,7 @@ BOOL rexx_lister_cmd(struct RexxMsg *msg, short command, char *args)
 		lister = (Lister *)rexx_parse_iptr(&args, 0, 0);
 
 	// See if variable or stem is specified
-	for (id = strlen(args), val = 0; id > 0 && val < 2; id--)
-		if (isspace((unsigned char)args[id]))
-			++val;
-
-	// Get two spaces?
-	if (val == 2)
-	{
-		char *ptr = args + id + 2;
-
-		// Var or stem?
-		if (strnicmp(ptr, "var ", 4) == 0)
-			var_flag = RETURN_VAR;
-		else if (strnicmp(ptr, "stem ", 5) == 0)
-			var_flag = RETURN_STEM;
-
-		// Get variable name
-		if (var_flag)
-		{
-			// Get name
-			ptr += 3 + var_flag;
-			rexx_skip_space(&ptr);
-			rexx_parse_word(&ptr, varname, 40);
-
-			// Stem?
-			if (var_flag == RETURN_STEM)
-			{
-				// Check stem has a period
-				if (varname[0] && varname[strlen(varname) - 1] != '.')
-					strcat(varname, ".");
-			}
-		}
-	}
+	var_flag = rexx_result_variable(args, varname, sizeof(varname));
 
 	// Lister handle null?
 	if (!lister && !all_listers)
@@ -444,6 +576,10 @@ BOOL rexx_lister_cmd(struct RexxMsg *msg, short command, char *args)
 	// No, it's okay
 	else
 	{
+		// The lister may show either panel of a dual lister at any moment
+		if (lister && command != RXCMD_FREECACHES)
+			dirbuf = lister_dual_active_buffer(lister);
+
 		// Look at command
 		switch (command)
 		{
@@ -475,7 +611,7 @@ BOOL rexx_lister_cmd(struct RexxMsg *msg, short command, char *args)
 				flags = GETDIRF_CANMOVEEMPTY | GETDIRF_CANCHECKBUFS;
 
 			// Return old path
-			strcpy(result, lister->cur_buffer->buf_Path);
+			strcpy(result, dirbuf->buf_Path);
 
 			// Read this path
 			function_launch(FUNCTION_READ_DIRECTORY, 0, 0, flags, lister, 0, path, 0, 0, 0, 0);
@@ -533,7 +669,7 @@ BOOL rexx_lister_cmd(struct RexxMsg *msg, short command, char *args)
 		case RXCMD_QUERY:
 
 			// Lock current buffer
-			buffer_lock(lister->cur_buffer, FALSE);
+			buffer_lock(dirbuf, FALSE);
 
 			// Get query item
 			id = rexx_get_command(&args);
@@ -541,7 +677,7 @@ BOOL rexx_lister_cmd(struct RexxMsg *msg, short command, char *args)
 			{
 			// Path
 			case RXCMD_PATH:
-				strcpy(result, lister->cur_buffer->buf_Path);
+				strcpy(result, dirbuf->buf_Path);
 				break;
 
 			// Label
@@ -569,8 +705,8 @@ BOOL rexx_lister_cmd(struct RexxMsg *msg, short command, char *args)
 						 box->Width,
 						 box->Height,
 						 (lister->flags & LISTERF_LOCK_POS) ? " locked" : 0,
-						 lister->cur_buffer->buf_TotalEntries[0],
-						 lister->cur_buffer->buf_HorizLength,
+						 dirbuf->buf_TotalEntries[0],
+						 dirbuf->buf_HorizLength,
 						 lister->text_width,
 						 lister->text_height);
 			}
@@ -583,7 +719,7 @@ BOOL rexx_lister_cmd(struct RexxMsg *msg, short command, char *args)
 
 			// Handler
 			case RXCMD_HANDLER:
-				strcpy(result, lister->cur_buffer->buf_CustomHandler);
+				strcpy(result, dirbuf->buf_CustomHandler);
 				break;
 
 			// Visible
@@ -600,63 +736,62 @@ BOOL rexx_lister_cmd(struct RexxMsg *msg, short command, char *args)
 			case RXCMD_SELENTRIES:
 			case RXCMD_FIRSTSEL:
 				rexx_skip_space(&args);
-				rexx_lister_file_return(msg, lister->cur_buffer, id, args[0], var_flag, varname);
+				rexx_lister_file_return(msg, dirbuf, id, args[0], var_flag, varname);
 				rc = -1;
 				break;
 
 			// File count
 			case RXCMD_NUMFILES:
-				lsprintf(result, "%ld", lister->cur_buffer->buf_TotalFiles[0]);
+				lsprintf(result, "%ld", dirbuf->buf_TotalFiles[0]);
 				break;
 
 			// Dir count
 			case RXCMD_NUMDIRS:
-				lsprintf(result, "%ld", lister->cur_buffer->buf_TotalDirs[0]);
+				lsprintf(result, "%ld", dirbuf->buf_TotalDirs[0]);
 				break;
 
 			// Entry count
 			case RXCMD_NUMENTRIES:
-				lsprintf(result, "%ld", lister->cur_buffer->buf_TotalEntries[0]);
+				lsprintf(result, "%ld", dirbuf->buf_TotalEntries[0]);
 				break;
 
 			// Byte count
 			case RXCMD_NUMBYTES:
 #ifdef USE_64BIT
-				ItoaU64(&lister->cur_buffer->buf_TotalBytes[0], result, sizeof(result), 0);
+				ItoaU64(&dirbuf->buf_TotalBytes[0], result, sizeof(result), 0);
 #else
-				lsprintf(result, "%ld", lister->cur_buffer->buf_TotalBytes[0]);
+				lsprintf(result, "%ld", dirbuf->buf_TotalBytes[0]);
 #endif
 				break;
 
 			// Selected file count
 			case RXCMD_NUMSELFILES:
-				lsprintf(result, "%ld", lister->cur_buffer->buf_SelectedFiles[0]);
+				lsprintf(result, "%ld", dirbuf->buf_SelectedFiles[0]);
 				break;
 
 			// Selected dir count
 			case RXCMD_NUMSELDIRS:
-				lsprintf(result, "%ld", lister->cur_buffer->buf_SelectedDirs[0]);
+				lsprintf(result, "%ld", dirbuf->buf_SelectedDirs[0]);
 				break;
 
 			// Selected entry count
 			case RXCMD_NUMSELENTRIES:
-				lsprintf(
-					result, "%ld", lister->cur_buffer->buf_SelectedFiles[0] + lister->cur_buffer->buf_SelectedDirs[0]);
+				lsprintf(result, "%ld", dirbuf->buf_SelectedFiles[0] + dirbuf->buf_SelectedDirs[0]);
 				break;
 
 			// Selected byte count
 			case RXCMD_NUMSELBYTES:
 #ifdef USE_64BIT
-				ItoaU64(&lister->cur_buffer->buf_SelectedBytes[0], result, sizeof(result), 0);
+				ItoaU64(&dirbuf->buf_SelectedBytes[0], result, sizeof(result), 0);
 #else
-				lsprintf(result, "%ld", lister->cur_buffer->buf_SelectedBytes[0]);
+				lsprintf(result, "%ld", dirbuf->buf_SelectedBytes[0]);
 #endif
 				break;
 
 			// Entry information
 			case RXCMD_ENTRY:
 				rexx_skip_space(&args);
-				rexx_lister_entry_info(msg, lister->cur_buffer, args, var_flag, varname);
+				rexx_lister_entry_info(msg, dirbuf, args, var_flag, varname);
 				rc = -1;
 				break;
 
@@ -667,7 +802,7 @@ BOOL rexx_lister_cmd(struct RexxMsg *msg, short command, char *args)
 			case RXCMD_FLAGS:
 			case RXCMD_HIDE:
 			case RXCMD_SHOW:
-				rexx_query_format(id, &lister->cur_buffer->buf_ListFormat, result);
+				rexx_query_format(id, &dirbuf->buf_ListFormat, result);
 				break;
 
 			// Abort
@@ -729,11 +864,11 @@ BOOL rexx_lister_cmd(struct RexxMsg *msg, short command, char *args)
 				{
 					// Lock state?
 					if (val == 0)
-						val = (lister->cur_buffer->more_flags & DWF_LOCK_STATE) ? 1 : 0;
+						val = (dirbuf->more_flags & DWF_LOCK_STATE) ? 1 : 0;
 
 					// Lock format
 					else
-						val = (lister->cur_buffer->more_flags & DWF_LOCK_FORMAT) ? 1 : 0;
+						val = (dirbuf->more_flags & DWF_LOCK_FORMAT) ? 1 : 0;
 
 					// Build string
 					lsprintf(result, "%ld", val);
@@ -744,22 +879,22 @@ BOOL rexx_lister_cmd(struct RexxMsg *msg, short command, char *args)
 
 			// Case sensitivity
 			case RXCMD_CASE:
-				lsprintf(result, "%ld", (lister->cur_buffer->more_flags & DWF_CASE) ? 1 : 0);
+				lsprintf(result, "%ld", (dirbuf->more_flags & DWF_CASE) ? 1 : 0);
 				break;
 
 			// Name length
 			case RXCMD_NAMELENGTH:
-				lsprintf(result, "%ld", lister->cur_buffer->name_field_size);
+				lsprintf(result, "%ld", dirbuf->name_field_size);
 				break;
 
 			// Comment length
 			case RXCMD_COMMENTLENGTH:
-				lsprintf(result, "%ld", lister->cur_buffer->comment_field_size);
+				lsprintf(result, "%ld", dirbuf->comment_field_size);
 				break;
 
 			// Movement
 			case RXCMD_MOVEMENT:
-				lsprintf(result, "%ld %ld", lister->cur_buffer->buf_VertOffset, lister->cur_buffer->buf_HorizOffset);
+				lsprintf(result, "%ld %ld", dirbuf->buf_VertOffset, dirbuf->buf_HorizOffset);
 				break;
 
 			// Window pointer
@@ -777,15 +912,13 @@ BOOL rexx_lister_cmd(struct RexxMsg *msg, short command, char *args)
 			case RXCMD_HEADER:
 
 				// Lock current buffer
-				buffer_lock(lister->cur_buffer, FALSE);
+				buffer_lock(dirbuf, FALSE);
 
 				// Return title as the result
-				strcpy(
-					result,
-					(id == RXCMD_TITLE) ? lister->cur_buffer->buf_CustomTitle : lister->cur_buffer->buf_CustomHeader);
+				strcpy(result, (id == RXCMD_TITLE) ? dirbuf->buf_CustomTitle : dirbuf->buf_CustomHeader);
 
 				// Unlock buffer
-				buffer_unlock(lister->cur_buffer);
+				buffer_unlock(dirbuf);
 				break;
 
 			// Query value
@@ -819,7 +952,7 @@ BOOL rexx_lister_cmd(struct RexxMsg *msg, short command, char *args)
 			}
 
 			// Unlock buffer
-			buffer_unlock(lister->cur_buffer);
+			buffer_unlock(dirbuf);
 			break;
 
 		// Clear lister
@@ -836,15 +969,17 @@ BOOL rexx_lister_cmd(struct RexxMsg *msg, short command, char *args)
 
 				// Check we're not showing a special buffer
 				check_special_buffer(lister, 1);
+				if (!(dirbuf = rexx_lister_own_buffer(lister, &rc)))
+					break;
 
 				// Lock current buffer
-				buffer_lock(lister->cur_buffer, TRUE);
+				buffer_lock(dirbuf, TRUE);
 
 				// Free contents of buffer
-				buffer_freedir(lister->cur_buffer, 0);
+				buffer_freedir(dirbuf, 0);
 
 				// Unlock buffer
-				buffer_unlock(lister->cur_buffer);
+				buffer_unlock(dirbuf);
 				break;
 
 			// Clear progress indicator
@@ -864,8 +999,8 @@ BOOL rexx_lister_cmd(struct RexxMsg *msg, short command, char *args)
 			// Flags
 			case RXCMD_FLAGS:
 				rexx_skip_space(&args);
-				if (!(rc = rexx_set_format(command, id, &lister->format, args)))
-					lister->cur_buffer->flags &= ~DWF_SPECIAL_SORT;
+				if (!(rc = rexx_lister_set_format(lister, command, id, args)))
+					dirbuf->flags &= ~DWF_SPECIAL_SORT;
 				break;
 
 			// Clear value
@@ -915,20 +1050,23 @@ BOOL rexx_lister_cmd(struct RexxMsg *msg, short command, char *args)
 
 				// Get pointer to path
 				rexx_skip_space(&args);
+				if (!(dirbuf = rexx_lister_own_buffer(lister, &rc)))
+					break;
 
 				// Lock current buffer
-				buffer_lock(lister->cur_buffer, TRUE);
+				buffer_lock(dirbuf, TRUE);
 
 				// Copy path string
-				strcpy(lister->cur_buffer->buf_Path, args);
-				strcpy(lister->cur_buffer->buf_ExpandedPath, args);
-				strcpy(lister->cur_buffer->buf_ObjectName, FilePart(args));
+				stccpy(dirbuf->buf_Path, args, sizeof(dirbuf->buf_Path));
+				stccpy(dirbuf->buf_ExpandedPath, args, sizeof(dirbuf->buf_ExpandedPath));
+				if (dirbuf->buf_ObjectName)
+					stccpy(dirbuf->buf_ObjectName, FilePart(args), 256);
 
 				// Update path field
 				lister_update_pathfield(lister);
 
 				// Unlock buffer
-				buffer_unlock(lister->cur_buffer);
+				buffer_unlock(dirbuf);
 				break;
 
 			// Label
@@ -938,7 +1076,7 @@ BOOL rexx_lister_cmd(struct RexxMsg *msg, short command, char *args)
 				rexx_skip_space(&args);
 
 				// Copy label
-				stccpy(lister->cur_buffer->buf_CustomLabel, args, 31);
+				stccpy(dirbuf->buf_CustomLabel, args, 31);
 
 				// Do we have an appicon?
 				if (lister->appicon)
@@ -993,73 +1131,9 @@ BOOL rexx_lister_cmd(struct RexxMsg *msg, short command, char *args)
 				break;
 
 			// Handler
-			case RXCMD_HANDLER: {
-				// Lock current buffer
-				buffer_lock(lister->cur_buffer, TRUE);
-
-				// Store handler name
-				rexx_skip_space(&args);
-				rexx_parse_word(&args, lister->cur_buffer->buf_CustomHandler, 32);
-
-				// Set lister pointer in buffer
-				lister->cur_buffer->buf_OwnerLister = lister;
-
-				// Get flags
-				lister->cur_buffer->cust_flags = 0;
-				rexx_skip_space(&args);
-
-				// Want quotes?
-				while ((val = rexx_match_keyword(&args, custhandler_keys, 0)) != -1)
-				{
-					// Quotes
-					if (val == SETHF_QUOTES)
-						lister->cur_buffer->cust_flags |= CUSTF_WANT_QUOTES;
-
-					// Full paths
-					else if (val == SETHF_FULLPATH)
-						lister->cur_buffer->cust_flags |= CUSTF_WANT_FULLPATH;
-
-					// Support editing
-					else if (val == SETHF_EDITING)
-						lister->cur_buffer->cust_flags |= CUSTF_EDITING;
-
-					// No popups
-					else if (val == SETHF_NOPOPUPS)
-						lister->cur_buffer->cust_flags |= CUSTF_NOPOPUPS;
-
-					// Gauge
-					else if (val == SETHF_GAUGE)
-						lister->cur_buffer->cust_flags |= CUSTF_GAUGE;
-
-					// No sub-drops
-					else if (val == SETHF_SUBDROP)
-						lister->cur_buffer->cust_flags |= CUSTF_SUBDROP;
-
-					// Support inherit
-					else if (val == SETHF_INHERIT)
-						lister->cur_buffer->cust_flags |= CUSTF_INHERIT;
-
-					// Don't remove the fuel gauge
-					else if (val == SETHF_LEAVEGAUGE)
-						lister->cur_buffer->cust_flags |= CUSTF_LEAVEGAUGE;
-
-					// Sync trap messages
-					else if (val == SETHF_SYNCTRAPS)
-						lister->cur_buffer->cust_flags |= CUSTF_SYNCTRAPS;
-#ifdef DOPUS_AXRT
-					// Shows Preview its entries
-					else if (val == SETHF_PREVIEW)
-						lister->cur_buffer->cust_flags |= CUSTF_PREVIEW;
-#endif
-				}
-
-				// Unlock buffer
-				buffer_unlock(lister->cur_buffer);
-
-				// Check that the gauge display is ok
-				IPC_Command(lister->ipc, LISTER_SET_GAUGE, 0, 0, 0, 0);
-			}
-			break;
+			case RXCMD_HANDLER:
+				rexx_lister_set_handler(lister, dirbuf, args);
+				break;
 
 			// Busy
 			case RXCMD_BUSY: {
@@ -1113,8 +1187,8 @@ BOOL rexx_lister_cmd(struct RexxMsg *msg, short command, char *args)
 			case RXCMD_SHOW:
 			case RXCMD_DEFAULT:
 				rexx_skip_space(&args);
-				if (!(rc = rexx_set_format(command, id, &lister->format, args)))
-					lister->cur_buffer->flags &= ~DWF_SPECIAL_SORT;
+				if (!(rc = rexx_lister_set_format(lister, command, id, args)))
+					dirbuf->flags &= ~DWF_SPECIAL_SORT;
 				break;
 
 			// Custom title/header
@@ -1122,21 +1196,19 @@ BOOL rexx_lister_cmd(struct RexxMsg *msg, short command, char *args)
 			case RXCMD_HEADER:
 
 				// Lock current buffer
-				buffer_lock(lister->cur_buffer, TRUE);
+				buffer_lock(dirbuf, TRUE);
 
 				// Return old title as the result
-				strcpy(
-					result,
-					(id == RXCMD_TITLE) ? lister->cur_buffer->buf_CustomTitle : lister->cur_buffer->buf_CustomHeader);
+				strcpy(result, (id == RXCMD_TITLE) ? dirbuf->buf_CustomTitle : dirbuf->buf_CustomHeader);
 
 				// Copy title
 				rexx_skip_space(&args);
-				stccpy((id == RXCMD_TITLE) ? lister->cur_buffer->buf_CustomTitle : lister->cur_buffer->buf_CustomHeader,
+				stccpy((id == RXCMD_TITLE) ? dirbuf->buf_CustomTitle : dirbuf->buf_CustomHeader,
 					   args,
 					   (id == RXCMD_TITLE) ? 31 : 80);
 
 				// Unlock buffer
-				buffer_unlock(lister->cur_buffer);
+				buffer_unlock(dirbuf);
 				break;
 
 			// Field title
@@ -1150,11 +1222,11 @@ BOOL rexx_lister_cmd(struct RexxMsg *msg, short command, char *args)
 				{
 					// Turn on?
 					if (val % 2)
-						lister->cur_buffer->more_flags &= ~DWF_HIDE_TITLE;
+						dirbuf->more_flags &= ~DWF_HIDE_TITLE;
 
 					// Turn off
 					else
-						lister->cur_buffer->more_flags |= DWF_HIDE_TITLE;
+						dirbuf->more_flags |= DWF_HIDE_TITLE;
 					break;
 				}
 
@@ -1169,18 +1241,17 @@ BOOL rexx_lister_cmd(struct RexxMsg *msg, short command, char *args)
 					rexx_skip_space(&args);
 
 					// Free existing label
-					FreeMemH(lister->cur_buffer->buf_TitleFields[val]);
-					lister->cur_buffer->buf_TitleFields[val] = 0;
+					FreeMemH(dirbuf->buf_TitleFields[val]);
+					dirbuf->buf_TitleFields[val] = 0;
 
 					// Valid label?
 					if (label[0])
 					{
 						// Allocate label copy
-						if ((lister->cur_buffer->buf_TitleFields[val] =
-								 AllocMemH(lister->cur_buffer->memory, strlen(label) + 1)))
+						if ((dirbuf->buf_TitleFields[val] = AllocMemH(dirbuf->memory, strlen(label) + 1)))
 						{
 							// Copy label
-							strcpy(lister->cur_buffer->buf_TitleFields[val], label);
+							strcpy(dirbuf->buf_TitleFields[val], label);
 						}
 					}
 				}
@@ -1304,11 +1375,11 @@ BOOL rexx_lister_cmd(struct RexxMsg *msg, short command, char *args)
 						{
 							// Turn on?
 							if (state % 2)
-								lister->cur_buffer->more_flags |= DWF_LOCK_STATE;
+								dirbuf->more_flags |= DWF_LOCK_STATE;
 
 							// Turn off
 							else
-								lister->cur_buffer->more_flags &= ~DWF_LOCK_STATE;
+								dirbuf->more_flags &= ~DWF_LOCK_STATE;
 						}
 
 						// Format
@@ -1316,11 +1387,11 @@ BOOL rexx_lister_cmd(struct RexxMsg *msg, short command, char *args)
 						{
 							// Turn on?
 							if (state % 2)
-								lister->cur_buffer->more_flags |= DWF_LOCK_FORMAT;
+								dirbuf->more_flags |= DWF_LOCK_FORMAT;
 
 							// Turn off
 							else
-								lister->cur_buffer->more_flags &= ~DWF_LOCK_FORMAT;
+								dirbuf->more_flags &= ~DWF_LOCK_FORMAT;
 						}
 					}
 				}
@@ -1350,11 +1421,11 @@ BOOL rexx_lister_cmd(struct RexxMsg *msg, short command, char *args)
 				{
 					// Turn on?
 					if (val % 2)
-						lister->cur_buffer->more_flags |= DWF_CASE;
+						dirbuf->more_flags |= DWF_CASE;
 
 					// Turn off
 					else
-						lister->cur_buffer->more_flags &= ~DWF_CASE;
+						dirbuf->more_flags &= ~DWF_CASE;
 				}
 				break;
 
@@ -1374,7 +1445,7 @@ BOOL rexx_lister_cmd(struct RexxMsg *msg, short command, char *args)
 					++val;
 
 				// Store value in buffer
-				lister->cur_buffer->name_field_size = val;
+				dirbuf->name_field_size = val;
 				break;
 
 			// Comment length
@@ -1393,7 +1464,7 @@ BOOL rexx_lister_cmd(struct RexxMsg *msg, short command, char *args)
 					++val;
 
 				// Store value in buffer
-				lister->cur_buffer->comment_field_size = val;
+				dirbuf->comment_field_size = val;
 				break;
 
 			// Set value
@@ -1484,7 +1555,7 @@ BOOL rexx_lister_cmd(struct RexxMsg *msg, short command, char *args)
 			if (rexx_lister_movement(lister, args))
 			{
 				// Return current position
-				lsprintf(result, "%ld %ld", lister->cur_buffer->buf_VertOffset, lister->cur_buffer->buf_HorizOffset);
+				lsprintf(result, "%ld %ld", dirbuf->buf_VertOffset, dirbuf->buf_HorizOffset);
 			}
 			else
 				rc = RXERR_INVALID_SET;
@@ -1503,8 +1574,7 @@ BOOL rexx_lister_cmd(struct RexxMsg *msg, short command, char *args)
 			rexx_skip_space(&args);
 
 			// Find the cached path
-			found = rexx_lister_ask(
-				lister, LISTER_FIND_CACHED_BUFFER, (IPTR)lister->cur_buffer->buf_CustomHandler, args, 0, &rc);
+			found = rexx_lister_ask(lister, LISTER_FIND_CACHED_BUFFER, (IPTR)dirbuf->buf_CustomHandler, args, 0, &rc);
 			lsprintf(result, "%ld", found);
 		}
 		break;
@@ -1517,13 +1587,12 @@ BOOL rexx_lister_cmd(struct RexxMsg *msg, short command, char *args)
 			rexx_skip_space(&args);
 			dest_lister = (Lister *)rexx_parse_iptr(&args, 0, 0);
 
-			// Check it's valid
-			if (rexx_lister_valid(dest_lister))
-			{
-				// Copy buffer
-				IPC_Command(dest_lister->ipc, LISTER_COPY_BUFFER, 0, lister->cur_buffer, 0, 0);
-			}
+			// A copy onto itself would clear the source first
+			if (dest_lister == lister)
+				break;
 
+			if (rexx_lister_valid(dest_lister))
+				rexx_lister_ask(dest_lister, LISTER_COPY_BUFFER, 0, dirbuf, 0, &rc);
 			else
 				rc = RXERR_INVALID_HANDLE;
 		}
@@ -1566,10 +1635,11 @@ BOOL rexx_lister_cmd(struct RexxMsg *msg, short command, char *args)
 			// Allocate requester argument packet
 			if ((req = AllocVec(sizeof(RexxRequester) + strlen(args), MEMF_CLEAR)))
 			{
-				// Store message
+				// Store message (open on screen rather than holding a raw lister window
+				// pointer across an asynchronous requester that could outlive the lister)
 				req->msg = msg;
 				req->command = command;
-				req->window = lister->window;
+				req->window = 0;
 
 				// Copy arguments
 				strcpy(req->args, args);
@@ -2605,7 +2675,7 @@ BOOL rexx_lister_movement(Lister *lister, char *args)
 {
 	short val, refresh = 0;
 	long vert, horiz, delta;
-	DirBuffer *buffer = lister->cur_buffer;
+	DirBuffer *buffer = lister_dual_active_buffer(lister);
 
 	// Get current offsets
 	vert = buffer->buf_VertOffset;

@@ -23,10 +23,46 @@ For more information on Directory Opus for Windows please see:
 
 #include "dopus.h"
 
+// Leave out a file dropped on the desktop, unless it is an icon or a disk. The
+// buffer for its path holds 512 characters
+static BOOL desktop_drop_leave_out(BackdropInfo *info, DOpusAppMessage *msg, short arg, BOOL dopus_msg, char *name)
+{
+	ULONG flags = (environment->env->env_flags & ENVF_BENIFY) ? BLOF_PERMANENT : 0;
+	short x = msg->da_Msg.am_MouseX, y = msg->da_Msg.am_MouseY;
+	BackdropObject *icon;
+
+	// Get path name
+	GetWBArgPath(&msg->da_Msg.am_ArgList[arg], name, 512);
+	if (!*name || isicon(name) || isdevice(name))
+		return 0;
+
+	// Drop from DOpus?
+	if (dopus_msg)
+	{
+		// Adjust position for icon offset
+		x += msg->da_DragOffset.x + msg->da_DropPos[arg].x;
+		y += msg->da_DragOffset.y + msg->da_DropPos[arg].y;
+	}
+
+	// Strip trailing /
+	if (name[strlen(name) - 1] == '/')
+		name[strlen(name) - 1] = 0;
+
+	// Leave this out
+	if (!(icon = backdrop_leave_out(info, name, flags, x, y)))
+		return 0;
+	backdrop_place_object(info, icon);
+
+	// Save for permanent leftout
+	if (flags)
+		backdrop_save_leftouts(info);
+	return 1;
+}
+
 void desktop_drop(BackdropInfo *info, DOpusAppMessage *msg, UWORD qual)
 {
 	BackdropObject *drop_obj;
-	short ok = 0, x, y;
+	short ok = 0;
 	char *name, *source_path;
 	short arg, action = DESKTOP_POPUP_LEFTOUT;
 	struct ArgArray *array = 0;
@@ -45,10 +81,13 @@ void desktop_drop(BackdropInfo *info, DOpusAppMessage *msg, UWORD qual)
 			char pathname[256];
 
 			// Get path of first file
-			GetWBArgPath(&msg->da_Msg.am_ArgList[0], pathname, 256);
+			if (msg->da_Msg.am_NumArgs > 0)
+			{
+				GetWBArgPath(&msg->da_Msg.am_ArgList[0], pathname, 256);
 
-			// Replace the image
-			backdrop_replace_icon_image(info, pathname, drop_obj);
+				// Replace the image
+				backdrop_replace_icon_image(info, pathname, drop_obj);
+			}
 
 			// Reply the message
 			ReplyAppMessage(msg);
@@ -75,7 +114,10 @@ void desktop_drop(BackdropInfo *info, DOpusAppMessage *msg, UWORD qual)
 
 	// Get buffer
 	if (!(name = AllocVec(1024, MEMF_CLEAR)))
+	{
+		ReplyAppMessage(msg);
 		return;
+	}
 	source_path = name + 512;
 
 	// Popup menu?
@@ -100,6 +142,7 @@ void desktop_drop(BackdropInfo *info, DOpusAppMessage *msg, UWORD qual)
 		{
 			// Cancelled
 			FreeVec(name);
+			ReplyAppMessage(msg);
 			return;
 		}
 
@@ -111,6 +154,7 @@ void desktop_drop(BackdropInfo *info, DOpusAppMessage *msg, UWORD qual)
 
 			// Cancelled
 			FreeVec(name);
+			ReplyAppMessage(msg);
 			return;
 		}
 
@@ -136,48 +180,8 @@ void desktop_drop(BackdropInfo *info, DOpusAppMessage *msg, UWORD qual)
 		// Leave out?
 		case DESKTOP_POPUP_LEFTOUT:
 
-			// Get path name
-			GetWBArgPath(&msg->da_Msg.am_ArgList[arg], name, 512);
-
-			// Ignore if it's an icon or a disk
-			if (!(isicon(name)) && name[strlen(name) - 1] != ':')
-			{
-				short len, perm = 0;
-				BackdropObject *icon;
-
-				// Permanent?
-				if (environment->env->env_flags & ENVF_BENIFY)
-					perm = 1;
-
-				// Get position
-				x = msg->da_Msg.am_MouseX;
-				y = msg->da_Msg.am_MouseY;
-
-				// Drop from DOpus?
-				if (check)
-				{
-					// Adjust position for icon offset
-					x += msg->da_DragOffset.x + msg->da_DropPos[arg].x;
-					y += msg->da_DragOffset.y + msg->da_DropPos[arg].y;
-				}
-
-				// Strip trailing /
-				len = strlen(name) - 1;
-				if (name[len] == '/')
-					name[len] = 0;
-
-				// Leave this out
-				if ((icon = backdrop_leave_out(info, name, (perm) ? BLOF_PERMANENT : 0, x, y)))
-				{
-					// Position it
-					backdrop_place_object(info, icon);
-
-					// Save for permanent leftout
-					if (perm)
-						backdrop_save_leftouts(info);
-					ok = 1;
-				}
-			}
+			if (desktop_drop_leave_out(info, msg, arg, check, name))
+				ok = 1;
 			break;
 
 		// Copy/Move
@@ -266,6 +270,35 @@ void desktop_drop(BackdropInfo *info, DOpusAppMessage *msg, UWORD qual)
 	ReplyAppMessage(msg);
 }
 
+// Pass a message on to an AppIcon. FALSE if it has no port to take it
+static BOOL drop_on_appicon(BackdropInfo *info, DOpusAppMessage **msg, BackdropObject *drop_obj)
+{
+	struct MsgPort *port;
+
+	// Is the icon busy?
+	if (drop_obj->flags & BDOF_BUSY)
+	{
+		DisplayBeep(info->window->WScreen);
+		return 1;
+	}
+
+	// Turn message into an AppIcon one
+	(*msg)->da_Msg.am_Type = MTYPE_APPICON;
+
+	// Get port and info
+	if (!(port = WB_AppWindowData(
+			  (struct AppWindow *)drop_obj->misc_data, &(*msg)->da_Msg.am_ID, &(*msg)->da_Msg.am_UserData)))
+		return 0;
+
+	// Send the message on, with our reply port
+	(*msg)->da_Msg.am_Message.mn_ReplyPort = GUI->appmsg_port;
+	PutMsg(port, (struct Message *)*msg);
+
+	// Zero message pointer
+	*msg = 0;
+	return 1;
+}
+
 // Handle drop on an object
 BOOL desktop_drop_on_object(BackdropInfo *info, DOpusAppMessage **msg, BackdropObject *drop_obj, UWORD qual)
 {
@@ -278,36 +311,7 @@ BOOL desktop_drop_on_object(BackdropInfo *info, DOpusAppMessage **msg, BackdropO
 
 	// Was it an AppIcon?
 	if (drop_obj->type == BDO_APP_ICON)
-	{
-		// Is the icon busy?
-		if (drop_obj->flags & BDOF_BUSY)
-		{
-			// Flash error
-			DisplayBeep(info->window->WScreen);
-		}
-
-		// Otherwise, pass message on
-		else
-		{
-			struct MsgPort *port;
-
-			// Turn message into an AppIcon one
-			(*msg)->da_Msg.am_Type = MTYPE_APPICON;
-
-			// Get port and info
-			port = WB_AppWindowData(
-				(struct AppWindow *)drop_obj->misc_data, &(*msg)->da_Msg.am_ID, &(*msg)->da_Msg.am_UserData);
-
-			// Fix reply port
-			(*msg)->da_Msg.am_Message.mn_ReplyPort = GUI->appmsg_port;
-
-			// Send the message on
-			PutMsg(port, (struct Message *)*msg);
-
-			// Zero message pointer
-			*msg = 0;
-		}
-	}
+		ret = drop_on_appicon(info, msg, drop_obj);
 
 	// Was it a group?
 	else if (drop_obj->type == BDO_GROUP)
@@ -411,7 +415,7 @@ BOOL desktop_drop_on_object(BackdropInfo *info, DOpusAppMessage **msg, BackdropO
 		struct ArgArray *arg_array;
 
 		// Get arg array
-		if ((arg_array = AppArgArray(*msg, AAF_ALLOW_DIRS)))
+		if ((*msg)->da_Msg.am_NumArgs > 0 && (arg_array = AppArgArray(*msg, AAF_ALLOW_DIRS)))
 		{
 			BPTR lock;
 
@@ -480,6 +484,8 @@ BOOL desktop_drop_on_object(BackdropInfo *info, DOpusAppMessage **msg, BackdropO
 									0,
 									(Buttons *)CopyAppMessage(*msg, global_memory_pool));
 				}
+				else
+					FreeArgArray(arg_array);
 		}
 	}
 	else

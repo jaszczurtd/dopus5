@@ -775,6 +775,13 @@ typedef struct
 #define DLSTF_DEV_BRIEF (1 << 12)	 // Brief device list
 #define DLSTF_INVISIBLE (1 << 13)	 // Opens invisible
 #define DLSTF_NOACTIVE (1 << 14)	 // No activate
+#define DLSTF_DUAL_RIGHT (1 << 16)	 // Right panel is the active one
+#ifdef DOPUS_AXRT
+	// Files saved on Linux already have DLSTF_AXRT_SHOW_ALL_SET (Program/lister.h) in bit 15
+	#define DLSTF_DUAL (1 << 17)
+#else
+	#define DLSTF_DUAL (1 << 15)  // Dual lister; second path and format follow the path
+#endif
 
 // Error codes
 #define ERROR_OLD_CONFIG (-1)
@@ -876,6 +883,8 @@ typedef struct
 	struct Node node;
 	CFG_LSTR lister;  // Lister definition
 	char *path;		  // Path to load
+	char *dual_path;  // Path of the inactive panel (DLSTF_DUAL)
+	ListFormat dual_format;	 // Format of the inactive panel (DLSTF_DUAL)
 } Cfg_Lister;
 
 // List of filetypes (for storage)

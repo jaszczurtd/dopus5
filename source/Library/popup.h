@@ -122,6 +122,7 @@ typedef struct
 	short sep_height;			   // Height of separators
 	short item_h_pad;			   // Horizontal padding
 	BOOL was_active;			   // Was window active?
+	struct IntuiMessage *inactive_msg;	// Parent window was made inactive
 	TimerHandle *timer;			   // A timer
 
 	UWORD *bullet_data;	 // Bullet image
@@ -139,7 +140,8 @@ typedef struct
 	short tick_count;				  // Number of ticks on current selection
 
 	ULONG wait_bits;
-	BOOL locked;  // Locked open
+	BOOL locked;		  // Locked open
+	BOOL port_installed;  // TRUE once parent_window->UserPort points to data->port
 } PopUpData;
 
 #ifndef __amigaos3__

@@ -4,7 +4,10 @@
 # server, and Copy in both directions with a file larger than 42 MB, whose
 # percentage the module computes in another way (Modules/ftp/ftp_lister_xfer.c).
 # When the server refuses the data connection, Copy asks whether to try again,
-# and Move keeps the file.
+# and Move keeps the file. Move also keeps a file on the server that arrived in
+# part: the disk here (a small tmpfs in the mount namespace of DOpus,
+# tests/mountns.py) is full, the data ends with an error, or the server falls
+# silent in the middle. FTPQuit FORCE in the middle of a Move keeps the source.
 # A lister of the root directory of the server closes, too, whose icon would
 # have an empty name. The first connection of the module uses the saved options.
 # shellcheck source=lib.sh
@@ -12,12 +15,20 @@
 W=$TEST_WORK/ftp
 TITLE=FTP:127.0.0.1
 DELAY=${FTP_DELAY:-50}
+MOUNTNS=$(dirname "${BASH_SOURCE[0]}")/mountns.py
 
 rm -rf "$W"; mkdir -p "$W/server/pub" "$W/local"
 head -c 48M /dev/urandom > "$W/server/pub/down.bin"
 head -c 48M /dev/urandom > "$W/local/up.bin"
 echo down > "$W/server/pub/down.txt"
 echo up > "$W/local/up.txt"
+head -c 3000 /dev/urandom > "$W/server/pub/move.txt"
+head -c 3000 /dev/urandom > "$W/server/pub/late.txt"
+head -c 200K /dev/urandom > "$W/server/pub/half.bin"
+head -c 200K /dev/urandom > "$W/server/pub/part.bin"
+head -c 200K /dev/urandom > "$W/server/pub/reset.bin"
+head -c 200K /dev/urandom > "$W/server/pub/stall.bin"
+head -c 16M /dev/urandom > "$W/local/push.bin"
 : > "$W/server/pub/down.empty"
 : > "$W/local/up.empty"
 : > "$W/local/next.empty"
@@ -130,6 +141,50 @@ step "Move sends empty files and deletes them here" $r
 if has_dialog; then answer_dialog a; fi
 wait_screen "$(scaled 10)" 1
 
+# kept <file> [<command>]: Move of a file of the server opens a requester. Skip, or
+# the command, closes it, and the server still has the file
+kept() {
+    transfer "$(ftp_lister)" "$(local_lister)" "$1" Move && wait_until "$(scaled 30)" new_dialog &&
+        [[ -e $W/server/pub/$1 ]] || return 1
+    if [[ -n ${2:-} ]]; then remote_cmd "$2"; else answer_dialog s; fi && wait_until "$(scaled 20)" no_dialog &&
+        [[ -e $W/server/pub/$1 ]]
+}
+# the lister of the server covers the path field of the other one
+local_dir() { make_source "$(local_lister)" && goto_dir left "$1"; }
+select_none() { make_source "$(ftp_lister)" && remote_cmd None && wait_screen "$(scaled 10)" 1; }
+r=1
+fetched() { cmp -s "$W/move.txt" "$W/local/move.txt" && [[ ! -e $W/server/pub/move.txt ]] && no_dialog; }
+cp "$W/server/pub/move.txt" "$W/move.txt"
+select_none && transfer "$(ftp_lister)" "$(local_lister)" move.txt Move && wait_until "$(scaled 20)" fetched && r=0
+alive || r=1
+step "Move fetches a file and deletes it on the server" $r
+if has_dialog; then answer_dialog a; fi
+wait_screen "$(scaled 10)" 1
+
+# The file fits in the buffer of the module, which writes it only at the end
+if python3 "$MOUNTNS" "$DOPUS_PID" mount "$W/full"; then
+    cat /dev/zero > "/proc/$DOPUS_PID/root$W/full/filler" 2> /dev/null
+    r=1
+    local_dir "$W/full" && select_none && kept late.txt && r=0
+    alive || r=1
+    step "Move to a full disk keeps the file on the server" $r
+    if has_dialog; then answer_dialog a; fi
+    select_none
+    local_dir "$W/local"
+    wait_until "$(scaled 20)" python3 "$MOUNTNS" "$DOPUS_PID" umount "$W/full"
+else
+    echo "SKIP Move to a full disk: no mount namespace"
+fi
+
+r=1
+touch "$W/log.reset"
+select_none && kept reset.bin && grep -q '^done RETR 102400 ' "$W/log" && r=0
+rm -f "$W/log.reset"
+alive || r=1
+step "Move keeps a file whose data ended with an error, whatever the server reports" $r
+if has_dialog; then answer_dialog a; fi
+wait_screen "$(scaled 10)" 1
+
 r=1; connect && wait_screen "$(scaled 10)" 1 && r=0
 alive || r=1
 step "a second lister shows the root directory of the server" $r
@@ -152,6 +207,67 @@ rm -f "$config"
 pause 2
 ftp_quit && alive || r=1
 step "the first connection uses the saved options" $r "($(grep -c '^RETR INDEX' "$W/log") times INDEX)"
+
+# The module waits TIMEOUT seconds for the reply after the data. FTPQuit closes
+# the requester then, and the lister must not connect again any more
+r=1
+echo TIMEOUT=3 > "$config"
+touch "$W/log.cut"
+connect DIR=pub && wait_screen "$(scaled 10)" 1 && kept half.bin FTPQuit && grep -q '^cut RETR' "$W/log" && r=0
+rm -f "$W/log.cut" "$config"
+alive || r=1
+step "Move keeps a file of which only a part arrived" $r "($(tail -n 5 "$W/log" | tr '\n' ' '))"
+if has_dialog; then answer_dialog a; fi
+r=1; wait_until "$(scaled 20)" no_ftp_lister && wait_until "$(scaled 20)" module_gone && alive && r=0
+step "FTP Quit closes a lister that has lost its connection" $r
+
+# With "Retry lost connections" off, the module asks before it connects again.
+# FTPQuit closes that requester, too, which must not mean Reconnect
+options='Edit Default FTP Options'
+saved_options=$TEST_WORK/../run/DOpus5/System/ftp_options
+options_open() { focus_gtk_window "$(gtk_window_named "$options")"; }
+ask_first() {
+    remote_cmd "FTPOptions DEFAULT" && wait_until "$(scaled 12)" options_open || return 1
+    gtk_env_find "retry lost"
+    xd key Tab space alt+s
+    wait_until "$(scaled 10)" test -s "$saved_options" && wait_until "$(scaled 10)" no_dialog
+}
+r=1
+echo TIMEOUT=3 > "$config"
+touch "$W/log.cut"
+activate_lister left
+ask_first && connect DIR=pub && wait_screen "$(scaled 10)" 1 && kept part.bin &&
+    wait_until "$(scaled 20)" new_dialog && remote_cmd FTPQuit && wait_until "$(scaled 20)" no_ftp_lister &&
+    wait_until "$(scaled 20)" module_gone && no_dialog && r=0
+rm -f "$W/log.cut" "$config" "$saved_options"
+alive || r=1
+step "FTP Quit closes a lister that asks whether to connect again" $r
+if has_dialog; then answer_dialog Escape; fi
+
+# quit_in_move <source lister> <destination lister> <command> <file>: FTPQuit
+# FORCE while the server has stopped in the middle of that Move. It ends the
+# transfer as the Abort button does
+quit_in_move() {
+    transfer "$1" "$2" "$4" Move && wait_until "$(scaled 20)" grep -q "^$3 $4" "$W/log" || return 1
+    pause 2
+    ftp_quit && grep -q "^done $3 -1 " "$W/log"
+}
+touch "$W/log.stall"
+r=1
+activate_lister left
+connect DIR=pub && wait_screen "$(scaled 10)" 1 &&
+    quit_in_move "$(ftp_lister)" "$(local_lister)" RETR stall.bin && [[ -e $W/server/pub/stall.bin ]] && r=0
+alive || r=1
+step "FTPQuit FORCE in the middle of a Move from the server keeps the file" $r "($(tail -n 5 "$W/log" | tr '\n' ' '))"
+if has_dialog; then answer_dialog a; fi
+r=1
+activate_lister left
+connect DIR=pub && wait_screen "$(scaled 10)" 1 &&
+    quit_in_move "$(local_lister)" "$(ftp_lister)" STOR push.bin && [[ -e $W/local/push.bin ]] && r=0
+rm -f "$W/log.stall"
+alive || r=1
+step "FTPQuit FORCE in the middle of a Move to the server keeps the file" $r "($(tail -n 5 "$W/log" | tr '\n' ' '))"
+if has_dialog; then answer_dialog a; fi
 grep '^done' "$W/log"
 goto_dir left "$TEST_WORK"
 rm -rf "$W/server" "$W/local"

@@ -73,7 +73,9 @@ struct Window *lister_open_window(Lister *lister, struct Screen *screen)
 	short margin = lister_look_path_margin();
 
 	// If lister is already open, return
-	if (!lister || lister->window)
+	if (!lister)
+		return 0;
+	if (lister->window)
 		return lister->window;
 
 	// Is lister meant to be iconified?
@@ -268,7 +270,10 @@ struct Window *lister_open_window(Lister *lister, struct Screen *screen)
 							 TRUE,
 #endif
 							 TAG_END)))
+	{
+		BOOPSIFree(&lister->backdrop_info->boopsi_list);
 		return 0;
+	}
 
 	// Fix title gadgets
 	FixTitleGadgets(lister->window);
@@ -612,8 +617,14 @@ void lister_close_window(Lister *lister, BOOL run_script)
 		}
 
 		// Remove AppWindow
-		RemoveAppWindow(lister->appwindow);
+		if (lister->appwindow)
+			RemoveAppWindow(lister->appwindow);
 		lister->appwindow = 0;
+		lister->down_gadget = 0;
+		lister->tool_sel = -1;
+		lister->tool_sel_button = 0;
+		lister->tool_selected = 0;
+		lister->tool_button = 0;
 
 		// Remember window coordinates
 		StoreWindowDims(lister->window, &lister->dimensions);
@@ -925,7 +936,9 @@ void lister_build_icon_name(Lister *lister)
 
 		// Otherwise copy object name
 		else
-			strcpy(name_ptr, lister->cur_buffer->buf_ObjectName);
+			stccpy(name_ptr,
+				   lister->cur_buffer->buf_ObjectName,
+				   sizeof(lister->icon_name) - (name_ptr - lister->icon_name) - 1);
 
 		// Get name pointer
 		if (!*name_ptr)
@@ -942,7 +955,7 @@ void lister_build_icon_name(Lister *lister)
 
 			// Copy string
 			if (ptr)
-				strcpy(name_ptr, ptr);
+				stccpy(name_ptr, ptr, sizeof(lister->icon_name) - (name_ptr - lister->icon_name) - 1);
 		}
 
 		// Is lister busy?

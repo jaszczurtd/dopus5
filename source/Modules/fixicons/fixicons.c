@@ -22,6 +22,7 @@ For more information on Directory Opus for Windows please see:
 */
 
 #include "fixicons.h"
+#include <dopus/bounded_string.h>
 
 char *version = "$VER: fixicons.module 68.0 (3.10.98)";
 
@@ -137,28 +138,32 @@ BPTR open_temp_file(char *filename, IPCData *ipc)
 void print_result(BPTR outfile, char *path, BOOL result, ULONG flags)
 {
 	int i, f = 0;
-	char buf[512] = "";
+	char buf[512];
 
-	strcpy(buf, GetString(locale, result ? MSG_FIXED : MSG_COULDNT_FIX));
-	lsprintf(buf + strlen(buf), " %s.info", (IPTR)path);
+	bounded_copy(buf, sizeof(buf), GetString(locale, result ? MSG_FIXED : MSG_COULDNT_FIX));
+	bounded_append(buf, sizeof(buf), " ");
+	bounded_append(buf, sizeof(buf), path);
+	bounded_append(buf, sizeof(buf), ".info");
 
 	if (flags)
 	{
-		strcat(buf, "\t(");
+		bounded_append(buf, sizeof(buf), "\t(");
 
 		for (i = 1; i <= 5; ++i)
 		{
 			if (flags & (1 << i))
 			{
-				lsprintf(buf + strlen(buf), "%s%s", (IPTR)(f ? ", " : ""), (IPTR)GetString(locale, MSG_ANB + i - 1));
+				if (f)
+					bounded_append(buf, sizeof(buf), ", ");
+				bounded_append(buf, sizeof(buf), GetString(locale, MSG_ANB + i - 1));
 				f = 1;
 			}
 		}
 
-		strcat(buf, ")");
+		bounded_append(buf, sizeof(buf), ")");
 	}
 
-	strcat(buf, "\n");
+	bounded_append(buf, sizeof(buf), "\n");
 
 	FPuts(outfile, buf);
 }

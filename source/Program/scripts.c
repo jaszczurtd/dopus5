@@ -219,6 +219,34 @@ BOOL RunScript_Name(char *name, char *data)
 	return 0;
 }
 
+// Play the sound of a script
+static void play_script_sound(Cfg_SoundEntry *sound)
+{
+	Cfg_Function *func;
+	char command[400], *name = sound->dse_Sound;
+	short vol = sound->dse_Volume;
+
+	// Get the random sound, if there is one
+	if (sound->dse_Random[0])
+	{
+		name = sound->dse_Random;
+		if (sound->dse_RandomVolume)
+			vol = sound->dse_RandomVolume;
+	}
+
+	// A quote would end the name of the file in the command
+	if (strchr(name, '"'))
+		return;
+
+	// Build command
+	snprintf(command, sizeof(command), "play \"%s\" quiet vol %ld", name, (long)vol);
+	if ((func = new_default_function(command, 0)))
+	{
+		func->function.flags2 |= FUNCF2_FREE_FUNCTION;
+		function_launch(FUNCTION_RUN_FUNCTION, func, 0, FUNCF_NO_SOURCE, 0, 0, 0, 0, 0, 0, 0);
+	}
+}
+
 BOOL RunScript_Node(Att_Node *node, char *data)
 {
 	Cfg_ButtonFunction *func;
@@ -238,23 +266,7 @@ BOOL RunScript_Node(Att_Node *node, char *data)
 			// Don't play other sounds before the startup script
 			if (!(environment->env->settings.general_flags & GENERALF_EXCLUSIVE_STARTUP_SND) ||
 				(GUI->flags & GUIF_DONE_STARTUP) || (node->data & SCRIPTF_STARTUP))
-			{
-				Cfg_Function *func;
-				char command[400], *ptr;
-				short vol;
-
-				// Get sound pointer
-				ptr = (sound->dse_Random[0]) ? sound->dse_Random : sound->dse_Sound;
-				vol = (sound->dse_Random[0] && sound->dse_RandomVolume) ? sound->dse_RandomVolume : sound->dse_Volume;
-
-				// Build command
-				lsprintf(command, "play \"%s\" quiet vol %ld", ptr, vol);
-				if ((func = new_default_function(command, 0)))
-				{
-					func->function.flags2 |= FUNCF2_FREE_FUNCTION;
-					function_launch(FUNCTION_RUN_FUNCTION, func, 0, FUNCF_NO_SOURCE, 0, 0, 0, 0, 0, 0, 0);
-				}
-			}
+				play_script_sound(sound);
 		}
 	}
 

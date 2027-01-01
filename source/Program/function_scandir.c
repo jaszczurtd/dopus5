@@ -194,7 +194,7 @@ DOPUS_FUNC(function_scandir)
 		{
 			BPTR lock;
 
-			// A new lister has no panels
+			// The new lister reads into its active panel
 			side = 0;
 
 			// Got a path and can lock it?
@@ -221,7 +221,8 @@ DOPUS_FUNC(function_scandir)
 			}
 
 			// Send initialise command
-			IPC_Command(lister->ipc, LISTER_INIT, LISTERF_MAKE_SOURCE, GUI->screen_pointer, 0, 0);
+			IPC_Command(
+				lister->ipc, LISTER_INIT, LISTERF_MAKE_SOURCE | lister_dual_init_flag(), GUI->screen_pointer, 0, 0);
 		}
 	}
 

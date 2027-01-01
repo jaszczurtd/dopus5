@@ -648,6 +648,14 @@ int xfer_update(void *update_arg, unsigned int total, unsigned int bytes)
 
 /********************************/
 
+// Does this result of recursive_copy() mean a complete copy, for Move with the source deleted?
+static BOOL transfer_complete(int success, ULONG flags)
+{
+	return success >= ((flags & XFER_MOVE) ? 3 : 2);
+}
+
+/********************************/
+
 //
 //	Gets called every so often by the pseudo-low-level recursive_getput() function
 //	Updates the progress bar
@@ -1383,9 +1391,7 @@ void lister_xfer(struct ftp_node *remotenode, IPCMessage *msg)
 							if ((success = recursive_copy(&l->hc, l->startdirname, l->fulldirname, &ei, dest_list)))
 							{
 								// Get result for ARexx
-								if (success == 3 && xm->xm_flags & XFER_MOVE)
-									rexx_result = 1;
-								else if (success == 2 && !(xm->xm_flags & XFER_MOVE))
+								if (transfer_complete(success, xm->xm_flags))
 									rexx_result = 1;
 
 								if (desthandle && !(xm->xm_flags & XFER_SUBDIR))
@@ -1434,7 +1440,8 @@ void lister_xfer(struct ftp_node *remotenode, IPCMessage *msg)
 												 comment ? comment : "");
 
 									// Re-add entry to source if needed
-									if (msg->command == IPC_PUT && l->hc.hc_options & COPY_ARC)
+									if (msg->command == IPC_PUT && l->hc.hc_options & COPY_ARC &&
+										!(prognode->fn_flags & LST_ABORT))
 										rexx_lst_add(remotenode->fn_opus,
 													 srchandle,
 													 ei.ei_name,
@@ -1450,7 +1457,7 @@ void lister_xfer(struct ftp_node *remotenode, IPCMessage *msg)
 								{
 									if (success == 3 && xm->xm_flags & XFER_MOVE)
 										rexx_lst_remove(remotenode->fn_opus, srchandle, ei.ei_name);
-									else if (success == 2 && !(xm->xm_flags & XFER_MOVE))
+									else if (success >= 2 && !(xm->xm_flags & XFER_MOVE))
 										rexx_lst_select(remotenode->fn_opus, srchandle, ei.ei_name, 0);
 								}
 							}
@@ -2375,9 +2382,7 @@ void lister_getput(struct ftp_node *thisnode, IPCMessage *msg)
 							if ((success = recursive_copy(hc, startdirname, fulldirname, &ei, 0)))
 							{
 								// Set ARexx result
-								if (success == 3 && xm->xm_flags & XFER_MOVE)
-									rexx_result = 1;
-								else if (success == 2 && !(xm->xm_flags & XFER_MOVE))
+								if (transfer_complete(success, xm->xm_flags))
 									rexx_result = 1;
 
 								// Add entry to destination
@@ -2398,7 +2403,7 @@ void lister_getput(struct ftp_node *thisnode, IPCMessage *msg)
 								{
 									if (success == 3 && xm->xm_flags & XFER_MOVE)
 										rexx_lst_remove(thisnode->fn_opus, srchandle, ei.ei_name);
-									else if (success == 2 && !(xm->xm_flags & XFER_MOVE))
+									else if (success >= 2 && !(xm->xm_flags & XFER_MOVE))
 										rexx_lst_select(thisnode->fn_opus, srchandle, ei.ei_name, 0);
 								}
 							}

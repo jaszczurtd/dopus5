@@ -527,6 +527,33 @@ static char *lister_row_date(Lister *lister, DirEntry *entry, short line, char *
 }
 #endif
 
+// Draw the display buffer in a whole row, from offset, width characters wide.
+// In a very wide lister, or one scrolled far, the buffer ends before the row
+static void lister_draw_text(Lister *lister, short offset, short width, short x, short y)
+{
+	struct RastPort *rp = &lister->text_area.rast;
+	short text_top = lister_row_text_top(lister);
+	short row_top = y - rp->TxBaseline;
+	short row_bottom = row_top + lister->row_height - 1;
+	short right = x + width * rp->TxWidth - 1;
+	short length = MAXDISPLAYLENGTH - 1 - offset;
+
+	if (width <= 0)
+		return;
+	length = (length < 0) ? 0 : (length > width) ? width : length;
+
+	Move(rp, x, y + text_top);
+	Text(rp, lister->display_buf + offset, length);
+
+	SetAPen(rp, rp->BgPen);
+	if (length < width)
+		RectFill(rp, x + length * rp->TxWidth, row_top, right, row_bottom);
+	if (text_top > 0)
+		RectFill(rp, x, row_top, right, row_top + text_top - 1);
+	if (row_top + text_top + rp->TxHeight <= row_bottom)
+		RectFill(rp, x, row_top + text_top + rp->TxHeight, right, row_bottom);
+}
+
 // Draw the text of one row of an entry (sub: the row within the entry)
 static void lister_draw_entry(Lister *lister,
 							  DirEntry *entry,
@@ -642,20 +669,7 @@ static void lister_draw_entry(Lister *lister,
 			ClipBlit(row, PEXTRA, margin, rp, x, row_top, width * rp->TxWidth, row_height, 0xc0);
 		}
 		else if (!partial)
-		{
-			short text_top = lister_row_text_top(lister);
-
-			Move(rp, x, y + text_top);
-			Text(rp, lister->display_buf + offset, width);
-			if (lister->row_height > rp->TxHeight && width > 0)
-			{
-				SetAPen(rp, rp->BgPen);
-				if (text_top > 0)
-					RectFill(rp, x, row_top, x + width * rp->TxWidth - 1, row_top + text_top - 1);
-				if (row_top + text_top + rp->TxHeight <= row_bottom)
-					RectFill(rp, x, row_top + text_top + rp->TxHeight, x + width * rp->TxWidth - 1, row_bottom);
-			}
-		}
+			lister_draw_text(lister, offset, width, x, y);
 		else if (width > 0)
 		{
 			SetAPen(rp, rp->BgPen);
@@ -1078,6 +1092,31 @@ void builddisplaystring(DirEntry *entry,
 	builddisplayrow(entry, display_buf, capacity, lister, buffer, sub, sub <= 0, 0, entry->de_DateBuf);
 }
 
+// Position after a tab in a display string, within the display buffer. A column in
+// pixels can follow, between two \b; -1 if the second one is missing
+static short display_tab_pos(Lister *lister, char **text, short pos)
+{
+	char *ptr = *text + 1;
+	long column;
+
+	// Column position?
+	if (*ptr == '\b')
+	{
+		column = atoi(++ptr) / lister->text_area.rast.TxWidth;
+		if (!(ptr = strchr(ptr, '\b')))
+			return -1;
+		*text = ptr;
+	}
+
+	// Advance to next tab
+	else
+		column = ((pos + LISTER_TABSIZE) / LISTER_TABSIZE) * LISTER_TABSIZE;
+
+	if (column < 0)
+		return 0;
+	return (column < MAXDISPLAYLENGTH) ? column : MAXDISPLAYLENGTH - 1;
+}
+
 static void builddisplayrow(DirEntry *entry,
 							char *display_buf,
 							size_t capacity,
@@ -1119,32 +1158,12 @@ static void builddisplayrow(DirEntry *entry,
 			// Tab?
 			if (*ptr == '\t')
 			{
-				// Column position?
-				if (*(ptr + 1) == '\b')
-				{
-					short col;
-
-					// Get column
-					col = atoi(ptr + 2);
-					for (ptr += 2; *ptr && *ptr != '\b'; ptr++)
-						;
-
-					// Advance to column position
-					col /= lister->text_area.rast.TxWidth;
-					pos = col;
-				}
-
-				// Normal tab
-				else
-				{
-					// Advance to next tab
-					pos = ((pos + LISTER_TABSIZE) / LISTER_TABSIZE) * LISTER_TABSIZE;
-				}
+				if ((pos = display_tab_pos(lister, &ptr, pos)) < 0)
+					break;
 			}
 
-			// Normal character (within the buffer: a column position or a
-			// long string may lie past its end)
-			else if (pos >= 0 && pos < MAXDISPLAYLENGTH - 1)
+			// Normal character, within the buffer
+			else if (pos < MAXDISPLAYLENGTH - 1)
 				display_buf[pos++] = *ptr;
 		}
 
@@ -1180,6 +1199,8 @@ static void builddisplayrow(DirEntry *entry,
 
 		display_item = buffer->buf_ListFormat.display_pos[item];
 		if (display_item < 0 || display_item >= DISPLAY_LAST)
+			break;
+		if (buf_ptr >= end_ptr)
 			break;
 
 		// Look at item type
@@ -1261,7 +1282,7 @@ static void builddisplayrow(DirEntry *entry,
 				src_ptr = size_buf;
 
 				// Pad with spaces
-				while (len > size_len + 1)
+				while (len > size_len + 1 && buf_ptr < end_ptr)
 				{
 					DISPLAY_PUT(' ');
 					--len;
@@ -1361,7 +1382,7 @@ static void builddisplayrow(DirEntry *entry,
 					version_len = strlen((src_ptr = version_buf));
 
 					// Pad with spaces on left
-					while (len > version_len + 1)
+					while (len > version_len + 1 && buf_ptr < end_ptr)
 					{
 						DISPLAY_PUT(' ');
 						--len;

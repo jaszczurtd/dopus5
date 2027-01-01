@@ -336,7 +336,7 @@ void backdrop_show_drag(BackdropInfo *, BackdropObject *, short, short);
 void backdrop_check_pos(BackdropInfo *);
 void backdrop_info(BackdropInfo *, BOOL, BackdropObject *);
 void backdrop_snapshot(BackdropInfo *, BOOL, BOOL, BackdropObject *);
-void backdrop_auto_snapshot(BackdropInfo *, BOOL moved);
+void backdrop_auto_snapshot(BackdropInfo *);
 void backdrop_select_all(BackdropInfo *, short);
 BOOL backdrop_type_select(BackdropInfo *, struct IntuiMessage *, BOOL);
 BOOL backdrop_typed_function(BackdropInfo *, struct IntuiMessage *);
@@ -412,6 +412,7 @@ void backdrop_make_visible(BackdropInfo *info, BackdropObject *object);
 #define BAPPF_ID(id) (id & ~(BAPPF_MENU | BAPPF_HELP))
 
 void backdrop_appicon_message(BackdropObject *object, unsigned short flags);
+void backdrop_send_appmessage(struct AppWindow *, DOpusAppMessage *);
 
 ULONG backdrop_image_checksum(BackdropObject *object, short which);
 void backdrop_get_masks(BackdropObject *object);
@@ -487,7 +488,7 @@ short backdrop_check_icons_ok(BackdropInfo *info);
 
 BOOL backdrop_handle_button(BackdropInfo *info, struct IntuiMessage *msg, unsigned short flags);
 
-void backdrop_erase_icon(BackdropInfo *info, BackdropObject *object, UWORD flags);
+void backdrop_erase_icon(BackdropInfo *info, BackdropObject *object);
 
 #ifdef DOPUS_AXRT
 void backdrop_trash_progress(BackdropInfo *info, short progress);
@@ -553,6 +554,7 @@ enum {
 
 #define WBSHOWFLAG_SHOWALL (1 << 1)
 #define WBSHOWFLAG_ACTION (1 << 28)
+#define WBSHOWFLAG_DUAL (1 << 29)  // Dual lister (name mode)
 
 void popup_default_menu(BackdropInfo *, PopUpHandle *, short *);
 BOOL popup_lister_view_menu(Lister *, PopUpHandle *);

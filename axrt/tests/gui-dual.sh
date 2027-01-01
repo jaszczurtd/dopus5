@@ -16,6 +16,8 @@
 # path into the drawer of the other panel adds the folder to that panel's
 # list (add_file_entry()), which nothing reads again; with Always sort
 # folders by name and the files by date, newest first, it goes in by name.
+# An archive opens in one panel while the other one keeps the drawer of the
+# archive. Settings/Save Layout keeps both panels in the environment file.
 # shellcheck source=lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 M=$TEST_WORK/dual-panel
@@ -44,6 +46,18 @@ if wait_until "$(scaled 20)" opened; then
     fi
 fi
 step "a path typed into the right panel of a new dual lister on the device list" $r
+
+# The panel owns the buffer that path went into: FreeCaches frees only the
+# buffers that no lister shows
+if (( r == 0 )); then
+    r=1
+    : > "$TEST_WORK/lp.out"
+    remote_cmd FreeCaches; pause 1
+    remote_cmd PrintDir
+    wait_until "$(scaled 10)" grep -q '^files-only ' "$TEST_WORK/lp.out" && alive && shows && r=0
+    step "FreeCaches leaves the directory of that panel alone" $r \
+        "($(tr '\n' '|' < "$TEST_WORK/lp.out" 2>/dev/null | head -c 200))"
+fi
 
 # Repaint one folder by selecting it after a panel with only files was active.
 folder_centre() {
@@ -135,13 +149,13 @@ order() {
     wait_until "$(scaled 10)" test -s "$W/order" && cat "$W/order"
     press None
 }
+active_is() { [[ $(xd getwindowname "$dual" 2>/dev/null) == *"$1" ]]; }
 # panel <left|right> <title end>: a click in the empty part of the list of
 # that panel makes it the active one, its drawer in the title
 panel() {
     local x=$((X + WIDTH / 4))
     [[ $1 == right ]] && x=$((X + WIDTH * 3 / 4))
     xd mousemove "$x" $((Y + HEIGHT * 2 / 3)) click 1; pause 0.5
-    active_is() { [[ $(xd getwindowname "$dual" 2>/dev/null) == *"$1" ]]; }
     wait_until "$(scaled 10)" active_is "$2"
 }
 drawer_shown() { [[ $(xd getwindowname "$dual" 2>/dev/null) == *drawer ]]; }
@@ -222,5 +236,85 @@ if (( r == 0 )) && trash_keeps; then
 else
     echo "SKIP a Delete beside the Trash view: the view is not in the right panel, or the disk is too full for the Trash"
 fi
+
+# Both panels on the drawer of an archive: the panel where it opens gets a
+# list of its own
+D="$TEST_WORK/dual layout"
+rm -rf "$D"; mkdir -p "$D/shared drawer" "$D/left panel" "$D/right panel"
+echo entry > "$D/entry.txt"
+echo left > "$D/left panel/in-left.txt"; echo right > "$D/right panel/in-right.txt"
+python3 "$(dirname "${BASH_SOURCE[0]}")/lha.py" --root "$D" "$D/shared drawer/pack.lha" "$D/entry.txt"
+# show <left|right> <drawer>: the drawer in the path field of that panel, which
+# leaves a view like the Trash, too
+show() {
+    local x=$((X + WIDTH / 4))
+    [[ $1 == right ]] && x=$((X + WIDTH * 3 / 4))
+    xd mousemove "$x" $((Y + HEIGHT - 35)) click 1; pause 0.5
+    guard || return 1
+    xd key ctrl+x; xd type --delay 40 "$(aros_path "$2")"; xd key Return
+    wait_until "$(scaled 10)" active_is "${2##*/}" && wait_screen "$(scaled 10)" 1
+}
+panel_lists() { dual_rows && grep -q "^$1 " "$TEST_WORK/lp.out"; }
+panel_title() { xd getwindowname "$dual" 2>/dev/null; }
+r=1
+if [[ -n ${dual:-} ]] && show left "$D/shared drawer" && show right "$D/shared drawer" &&
+    panel left 'shared drawer'; then
+    xd mousemove $((X + 60)) $((Y + 99)) click --repeat 2 --delay 100 1
+    wait_until "$(scaled 15)" active_is 'XADopus: pack.lha' && wait_screen "$(scaled 10)" 1 &&
+        panel right 'shared drawer' && panel_lists pack.lha && ! grep -q '^entry.txt ' "$TEST_WORK/lp.out" && r=0
+fi
+step "an archive opened in one of two panels with its drawer leaves the other panel as it was" $r \
+    "($(panel_title): $(tr '\n' '|' < "$TEST_WORK/lp.out" 2>/dev/null | head -c 300))"
+
+# Settings/Save Layout, Lister/Close All, and the saved environment again
+ENV_FILE=$(realpath -m "$TEST_WORK/../run/DOpus5/Environment/default")
+r=1
+if [[ -n ${dual:-} ]] && cp -p "$ENV_FILE" "$D/environment" && show left "$D/left panel" &&
+    show right "$D/right panel"; then
+    saved() { ! cmp -s "$ENV_FILE" "$D/environment" && grep -qa 'right panel' "$ENV_FILE"; }
+    reopened() { dual=$(named_window 'right panel$' | cut -d' ' -f1); [[ -n $dual ]]; }
+    stage="Save Layout"
+    screen_menu 158 196 281
+    if wait_until "$(scaled 20)" saved; then
+        pause 1
+        screen_menu 70 80 116
+        wait_until "$(scaled 20)" gone_all
+        stage="LoadEnvironment"
+        remote_cmd "LoadEnvironment \"$(aros_path "$ENV_FILE")\""
+        if wait_until "$(scaled 30)" reopened && wait_screen "$(scaled 30)" 2; then
+            eval "$(window_shell "$dual")"
+            stage="the panels"
+            wait_until "$(scaled 10)" panel_lists in-right.txt && panel left 'left panel' &&
+                wait_until "$(scaled 10)" panel_lists in-left.txt && [[ -z $(named_window 'left panel$' | grep -v "^$dual ") ]] &&
+                r=0
+        fi
+    fi
+    cp -p "$D/environment" "$ENV_FILE"
+fi
+step "Save Layout keeps both panels of a dual lister, which the environment opens again" $r \
+    "(${stage:-?}: $(panel_title), $(tr '\n' '|' < "$TEST_WORK/lp.out" 2>/dev/null | head -c 200))"
+
+# The cache list in a panel that showed the device list from its start, which
+# has no buffer behind that list
+screen_menu 70 80 116
+wait_until "$(scaled 20)" gone_all
+before=$(windows_now)
+screen_menu 70 80 196
+r=1 stage="a new dual lister"
+if wait_until "$(scaled 20)" opened; then
+    pause 3
+    dual=$(new_windows "$before" | head -n 1)
+    eval "$(window_shell "$dual")"
+    stage="the left panel"
+    if show left "$D/left panel" && show left "$D/right panel"; then
+        stage="the cache list"
+        xd mousemove $((X + WIDTH * 3 / 4)) $((Y + HEIGHT * 2 / 3)) click 1; pause 0.5
+        remote_cmd CacheList
+        cached() { dual_rows && grep -q '/left panel' "$TEST_WORK/lp.out"; }
+        wait_until "$(scaled 10)" cached && r=0
+    fi
+fi
+step "the cache list in a panel that showed the device list from its start" $r \
+    "($stage: $(tr '\n' '|' < "$TEST_WORK/lp.out" 2>/dev/null | head -c 200))"
 
 finish gui-dual

@@ -25,6 +25,34 @@ For more information on Directory Opus for Windows please see:
 
 #include <proto/module.h>
 
+// Run an ARexx module; its command line is built in the buffer
+static void function_run_rexx_module(CommandList *command,
+									 char *args,
+									 PathNode *source,
+									 PathNode *dest,
+									 char *buffer,
+									 int buf_size)
+{
+	char src_buf[32], dst_buf[32];
+
+	rexx_format_iptr(src_buf, (IPTR)((source) ? source->lister : 0));
+	rexx_format_iptr(dst_buf, (IPTR)((dest) ? dest->lister : 0));
+
+	// Get rexx function to run
+	snprintf(buffer,
+			 buf_size,
+			 "DOpus5:Modules/%s %s %s %s %s %s",
+			 command->stuff.module_name,
+			 GUI->rexx_port_name,
+			 command->name,
+			 src_buf,
+			 dst_buf,
+			 args ? args : "");
+
+	// Run rexx thing
+	rexx_send_command(buffer, TRUE);
+}
+
 int function_internal_command(CommandList *command, char *args, FunctionHandle *handle, InstructionParsed *instruction)
 {
 	short ret = 1;
@@ -179,18 +207,8 @@ int function_internal_command(CommandList *command, char *args, FunctionHandle *
 		// Rexx script?
 		else if (sufcmp(command->stuff.module_name, ".dopus5"))
 		{
-			// Get rexx function to run
-			lsprintf(buffer,
-					 "DOpus5:Modules/%s %s %s %ld %ld %s",
-					 command->stuff.module_name,
-					 GUI->rexx_port_name,
-					 command->name,
-					 source_n ? (IPTR)source_n->lister : 0,
-					 dest_n ? (IPTR)dest_n->lister : 0,
-					 args);
-
-			// Run rexx thing
-			rexx_send_command(buffer, TRUE);
+			function_run_rexx_module(
+				command, args, source_n, dest_n, buffer, (handle) ? (int)sizeof(handle->work_buffer) : 512);
 		}
 
 		// Open module

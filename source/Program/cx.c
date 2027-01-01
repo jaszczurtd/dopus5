@@ -245,6 +245,25 @@ void cx_hotkey(long id, BOOL repeat)
 	#define CX_LOCK_LAYERS(li) (LockLayerInfo(li), TRUE)
 #endif
 
+// Is this a double-click, close enough to the last click of the button?
+static BOOL cx_double_click(struct InputEvent *ie, short which, short x, short y)
+{
+	if (GUI->dc_button != ie->ie_Code)
+		return FALSE;
+
+#ifdef __amigaos4__
+	if (!DoubleClick(
+			GUI->dc_seconds[which], GUI->dc_micros[which], ie->ie_TimeStamp.Seconds, ie->ie_TimeStamp.Microseconds))
+#else
+	if (!DoubleClick(
+			GUI->dc_seconds[which], GUI->dc_micros[which], ie->ie_TimeStamp.tv_secs, ie->ie_TimeStamp.tv_micro))
+#endif
+		return FALSE;
+
+	return x >= GUI->dc_pos[which].x - 5 && x <= GUI->dc_pos[which].x + 5 && y >= GUI->dc_pos[which].y - 5 &&
+		   y <= GUI->dc_pos[which].y + 5;
+}
+
 // Right mousebutton filter
 STATIC void SAVEDS cx_right_button(register CxMsg *cxm, CxObj *co)
 {
@@ -277,45 +296,33 @@ STATIC void SAVEDS cx_right_button(register CxMsg *cxm, CxObj *co)
 
 			// Get button number and mouse position
 			which = ie->ie_Code - IECODE_LBUTTON;
+			if (which < 0 || which >= 3)
+				return;
 			mousex = IntuitionBase->MouseX;
 			mousey = IntuitionBase->MouseY;
 
 			// Test for double-click
-			if (GUI->dc_button == ie->ie_Code &&
-#ifdef __amigaos4__
-				DoubleClick(GUI->dc_seconds[which],
-							GUI->dc_micros[which],
-							ie->ie_TimeStamp.Seconds,
-							ie->ie_TimeStamp.Microseconds))
-#else
-				DoubleClick(
-					GUI->dc_seconds[which], GUI->dc_micros[which], ie->ie_TimeStamp.tv_secs, ie->ie_TimeStamp.tv_micro))
-#endif
+			if (cx_double_click(ie, which, mousex, mousey))
 			{
-				// Close enough to original position?
-				if (mousex >= GUI->dc_pos[which].x - 5 && mousex <= GUI->dc_pos[which].x + 5 &&
-					mousey >= GUI->dc_pos[which].y - 5 && mousey <= GUI->dc_pos[which].y + 5)
+				// Middle button?
+				if (ie->ie_Code == IECODE_MBUTTON)
 				{
-					// Middle button?
-					if (ie->ie_Code == IECODE_MBUTTON)
+					// Run script
+					if (RunScript(SCRIPT_MID_DOUBLECLICK, 0))
 					{
-						// Run script
-						if (RunScript(SCRIPT_MID_DOUBLECLICK, 0))
-						{
-							// We ran a script
-							GUI->dc_seconds[2] = 0;
-							GUI->last_double_click = 0;
+						// We ran a script
+						GUI->dc_seconds[2] = 0;
+						GUI->last_double_click = 0;
 
-							// Eat the event
-							DisposeCxMsg(cxm);
-							return;
-						}
+						// Eat the event
+						DisposeCxMsg(cxm);
+						return;
 					}
-
-					// Save double-click result
-					GUI->last_double_click = ie->ie_Code;
-					store = 0;
 				}
+
+				// Save double-click result
+				GUI->last_double_click = ie->ie_Code;
+				store = 0;
 			}
 
 			// Store doubleclick info
@@ -451,7 +458,7 @@ STATIC void SAVEDS cx_right_button(register CxMsg *cxm, CxObj *co)
 											{
 												// If editing mode is not enabled, don't trap middle
 												if (!(environment->env->lister_options & LISTEROPTF_EDIT_MID) ||
-													DOPUS_ATOMIC_LOAD(GUI->flags) & LISTERF_VIEW_ICONS ||
+													(lister->flags & LISTERF_VIEW_ICONS) ||
 													(lister->cur_buffer->buf_CustomHandler[0] &&
 													 !(lister->cur_buffer->cust_flags & CUSTF_EDITING)))
 													window = 0;

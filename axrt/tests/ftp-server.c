@@ -8,7 +8,13 @@
  * late, as over a network. It logs every command, and
  * "done <command> <bytes> bytes <milliseconds> ms" after a transfer. The
  * commands of the data connection that the file <log>.refuse names get an
- * error. Prints "port <n>" once it listens and runs until it is killed.
+ * error. While the file <log>.cut exists, the data connection of RETR closes
+ * after half of the file, and no reply follows, as on a network that fails.
+ * While <log>.reset exists, it is reset there, and the reply reports success.
+ * While <log>.stall exists, RETR stops there and STOR at its start until the
+ * client closes the data connection.
+ * The reply to RETR names the size, as that of most servers.
+ * Prints "port <n>" once it listens and runs until it is killed.
  */
 #define _GNU_SOURCE
 #include <arpa/inet.h>
@@ -16,6 +22,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <poll.h>
 #include <signal.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -38,6 +45,7 @@ struct session
 
 static const char *root;
 static char refuse_path[PATH_MAX];
+static const char *log_path;
 static FILE *log_file;
 static int delay;
 
@@ -148,15 +156,21 @@ static int write_all(int fd, const char *data, size_t length)
 	return 1;
 }
 
-// Everything from one side to the other; the bytes, or -1
-static long long pump(int from, int to)
+// At most limit bytes from one side to the other; the bytes, or -1
+static long long pump(int from, int to, long long limit)
 {
 	static char buffer[65536];
 	long long total = 0;
-	ssize_t got;
+	ssize_t got = 0;
 
-	while ((got = read(from, buffer, sizeof(buffer))) > 0)
+	while (total < limit)
 	{
+		size_t room = sizeof(buffer);
+
+		if (limit - total < (long long)room)
+			room = limit - total;
+		if ((got = read(from, buffer, room)) <= 0)
+			break;
 		if (!write_all(to, buffer, got))
 			return -1;
 		total += got;
@@ -164,28 +178,58 @@ static long long pump(int from, int to)
 	return got < 0 ? -1 : total;
 }
 
+// Whether the test asks for that failure with the file <log>.<failure>
+static int asked(const char *failure)
+{
+	char path[PATH_MAX];
+
+	snprintf(path, sizeof(path), "%s.%s", log_path, failure);
+	return !access(path, F_OK);
+}
+
 static void transfer(struct session *s, const char *command, const char *arg, int flags)
 {
 	char path[PATH_MAX];
 	struct timespec start, end;
-	long long total;
+	long long total, limit = LLONG_MAX, size;
 	int file, data;
 	int storing = flags & O_CREAT;
+	int cut = !storing && asked("cut");
+	int reset = !storing && asked("reset");
+	int stall = asked("stall");
 
 	if (!host_path(s, arg, path) || (file = open(path, flags | O_CLOEXEC, 0644)) < 0)
 	{
 		reply(s, "550 %s: %s", arg, strerror(errno));
 		return;
 	}
+	size = lseek(file, 0, SEEK_END);
+	if (cut || reset || stall)
+		limit = size / 2;
 	lseek(file, s->rest, SEEK_SET);
 	s->rest = 0;
-	reply(s, "150 Here it comes");
+	if (storing)
+		reply(s, "150 Here it comes");
+	else
+		reply(s, "150 Here comes %s (%lld bytes)", arg, size);
 	data = data_connection(s);
 	clock_gettime(CLOCK_MONOTONIC, &start);
-	total = storing ? pump(data, file) : pump(file, data);
+	total = storing ? pump(data, file, limit) : pump(file, data, limit);
 	clock_gettime(CLOCK_MONOTONIC, &end);
+	if (stall)
+	{
+		poll(&(struct pollfd){.fd = data, .events = POLLRDHUP}, 1, 60000);
+		total = -1;
+	}
+	if (reset)
+		setsockopt(data, SOL_SOCKET, SO_LINGER, &(struct linger){.l_onoff = 1}, sizeof(struct linger));
 	close(file);
 	close(data);
+	if (cut)
+	{
+		fprintf(log_file, "cut %s\n", command);
+		return;
+	}
 	fprintf(log_file,
 			"done %s %lld bytes %lld ms\n",
 			command,
@@ -268,6 +312,16 @@ static void file_size(struct session *s, const char *arg)
 		reply(s, "550 No such file");
 }
 
+static void delete_file(struct session *s, const char *arg)
+{
+	char path[PATH_MAX];
+
+	if (host_path(s, arg, path) && !unlink(path))
+		reply(s, "250 OK");
+	else
+		reply(s, "550 %s: %s", arg, strerror(errno));
+}
+
 // The commands with a fixed answer
 static void simple_command(struct session *s, const char *command)
 {
@@ -334,6 +388,8 @@ static void run_command(struct session *s, const char *command, const char *arg)
 		reply(s, "257 \"%s\"", *s->cwd ? s->cwd : "/");
 	else if (!strcmp(command, "SIZE"))
 		file_size(s, arg);
+	else if (!strcmp(command, "DELE"))
+		delete_file(s, arg);
 	else if (!strcmp(command, "REST"))
 	{
 		s->rest = atoll(arg);
@@ -379,6 +435,7 @@ int main(int argc, char **argv)
 	if (argc == 4)
 		delay = atoi(argv[3]);
 	snprintf(refuse_path, sizeof(refuse_path), "%s.refuse", argv[2]);
+	log_path = argv[2];
 	setvbuf(log_file, NULL, _IOLBF, 0);
 	signal(SIGCHLD, SIG_IGN);
 	signal(SIGPIPE, SIG_IGN);

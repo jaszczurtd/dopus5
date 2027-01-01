@@ -32,10 +32,6 @@ For more information on Directory Opus for Windows please see:
 	#define IMAGE_ARGB
 #endif
 
-#ifndef __amigaos3__
-	#pragma pack(2)
-#endif
-
 typedef struct
 {
 	struct Node node;  // Image path in ln_Name
@@ -71,10 +67,6 @@ typedef struct
 		struct BitMap		*dt_object_bm;		// Datatypes bitmap
 	*/
 } Image_Data;
-
-#ifndef __amigaos3__
-	#pragma pack()
-#endif
 
 #define IMAGEF_SEL_IMAGE (1 << 0)	// Selected imagery
 #define IMAGEF_ILBM (1 << 1)		// Image from ILBM

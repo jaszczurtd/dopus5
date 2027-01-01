@@ -33,6 +33,7 @@ For more information on Directory Opus for Windows please see:
 */
 
 #include "icon.h"
+#include <dopus/bounded_string.h>
 #ifdef DOPUS_AXRT
 	#include "icon_disk_linux.h"
 	#include "icon_amiga_linux.h"
@@ -365,19 +366,30 @@ void icon_free(icon_data *data)
 // build window title
 void build_title(icon_data *data)
 {
+	char *tmp;
+
+	data->title[0] = 0;
+	if (!(tmp = AllocVec(1024, MEMF_CLEAR)))
+		return;
+
 	// Build title
-	lsprintf(data->title,
+	lsprintf(tmp,
 			 GetString(locale, MSG_ICON_TITLE),
 			 (IPTR)(GetString(locale, data->icon_mode ? MSG_ICON_NEWICON : MSG_ICON_OLDICON)),
 			 (IPTR)data->object_name,
 			 (IPTR)GetString(locale, icon_type_labels[data->label + 1]));
 
+	bounded_copy(data->title, sizeof(data->title), tmp);
+
 	// Got an author?
 	if (*data->author)
 	{
 		// Add to title buffer
-		lsprintf(data->title + strlen(data->title), GetString(locale, MSG_AUTHOR), (IPTR)data->author);
+		lsprintf(tmp, GetString(locale, MSG_AUTHOR), (IPTR)data->author);
+		bounded_append(data->title, sizeof(data->title), tmp);
 	}
+
+	FreeVec(tmp);
 }
 
 // The euro quotes around the author of an icon: Latin-1 bytes, or UTF-8 on
@@ -1903,25 +1915,32 @@ BOOL icon_edit_reload(icon_data *data)
 // Edit icon with custom editor
 BOOL icon_edit_external(icon_data *data)
 {
-	char command[256];
+	char *command;
+	size_t cmd_size;
 	BOOL ok = FALSE;
 
 	if (icon_save_temp(data, data->name))
 	{
-		lsprintf(command, "%s %s", (IPTR)data->edit_command, (IPTR)data->tempname);
-
-		if (WB_LaunchNotify(command,
-							data->screen,
-							1,			// wait,
-							4096,		// stack,
-							0,			// default_tool,
-							0,			// process
-							data->ipc,	// notify_ipc,
-							0))			// flags
+		cmd_size = strlen(data->edit_command) + strlen(data->tempname) + 2;
+		if ((command = AllocVec(cmd_size, MEMF_ANY)))
 		{
-			ok = TRUE;
-			data->busy = TRUE;
-			SetWindowBusy(data->window);
+			snprintf(command, cmd_size, "%s %s", data->edit_command, data->tempname);
+
+			if (WB_LaunchNotify(command,
+								data->screen,
+								1,			// wait,
+								4096,		// stack,
+								0,			// default_tool,
+								0,			// process
+								data->ipc,	// notify_ipc,
+								0))			// flags
+			{
+				ok = TRUE;
+				data->busy = TRUE;
+				SetWindowBusy(data->window);
+			}
+
+			FreeVec(command);
 		}
 	}
 
@@ -1929,6 +1948,20 @@ BOOL icon_edit_external(icon_data *data)
 		DisplayBeep(data->screen);
 
 	return ok;
+}
+
+// Find a window which reports to a process
+static struct Window *window_of_process(struct Screen *screen, APTR process)
+{
+	struct Window *window;
+
+	for (window = screen->FirstWindow; window; window = window->NextWindow)
+	{
+		if (window->UserPort && window->UserPort->mp_SigTask == process)
+			break;
+	}
+
+	return window;
 }
 
 // Edit icon image
@@ -2002,11 +2035,7 @@ BOOL icon_edit(icon_data *data)
 		{
 			Forbid();
 
-			for (window = screen->FirstWindow; window; window = window->NextWindow)
-				if (process == window->UserPort->mp_SigTask)
-					break;
-
-			if (window)
+			if ((window = window_of_process(screen, process)))
 				if (icon_save_temp(data, data->name))
 					if (icon_send_appmsg(data, window, data->tempname))
 						ok = TRUE;
@@ -2430,6 +2459,21 @@ static short icon_info_native(icon_data *data, char *name, struct Node *next)
 }
 #endif
 
+// Strip a .info suffix from the name of an object, and add the icon name of a disk
+static void icon_object_name(char *name, size_t size)
+{
+	size_t length = strlen(name);
+
+	if (length > 5 && stricmp(name + length - 5, ".info") == 0)
+	{
+		length -= 5;
+		name[length] = 0;
+	}
+
+	if (length > 0 && name[length - 1] == ':')
+		bounded_append(name, size, "Disk");
+}
+
 // Resolve an ordinary object, including its Workbench information preference.
 static void icon_load_object(icon_data *data, char *name)
 {
@@ -2528,11 +2572,7 @@ static void icon_load_object(icon_data *data, char *name)
 			strcpy(data->path, "???");
 	}
 
-	// Strip .info suffix if applicable
-	if ((a = strlen(data->name)) > 5 && stricmp(data->name + a - 5, ".info") == 0)
-		data->name[a - 5] = 0;
-	if (data->name[strlen(data->name) - 1] == ':')
-		strcat(data->name, "Disk");
+	icon_object_name(data->name, sizeof(data->name));
 
 #ifdef __AROS__
 	// maybe it's the Ram Disk?

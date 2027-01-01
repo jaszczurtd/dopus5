@@ -387,6 +387,7 @@ long rexx_lister_newprogress(Lister *lister, char *args, IPTR *);
 
 void rexx_set_lister_mode(Lister *lister, char *args);
 void rexx_send_command(char *command, BOOL);
+void rexx_run_copy_script(const char *script, const char *path, Lister *lister);
 
 #define HA_String 0x01
 #define HA_Value 0x02

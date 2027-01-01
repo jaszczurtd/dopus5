@@ -499,6 +499,13 @@ enum { MAINWINDOW_ICONS, MAINWINDOW_DEVICES, MAINWINDOW_EMPTY };
 #define DLSTF_DEV_BRIEF (1 << 12)	 // Brief device list
 #define DLSTF_INVISIBLE (1 << 13)	 // Opens invisible
 #define DLSTF_NOACTIVE (1 << 14)	 // No activate
+#define DLSTF_DUAL_RIGHT (1 << 16)	 // Right panel is the active one
+#ifdef DOPUS_AXRT
+	// Files saved on Linux already have DLSTF_AXRT_SHOW_ALL_SET (Program/lister.h) in bit 15
+	#define DLSTF_DUAL (1 << 17)
+#else
+	#define DLSTF_DUAL (1 << 15)  // Dual lister; second path and format follow the path
+#endif
 
 // Error codes
 #define ERROR_OLD_CONFIG (-1)
@@ -2042,6 +2049,11 @@ typedef struct _DOpusAppMessage
 #define LIBDF_THIN_BORDERS (1 << 9)
 #define LIBDF_USING_OS35 (1 << 10)	// gjp
 
+// Mouse wheel lines per notch, stored in the library flags (0 = not set)
+#define LIBDF_WHEEL_LINES_SHIFT 16
+#define LIBDF_WHEEL_LINES_MASK (0xffUL << LIBDF_WHEEL_LINES_SHIFT)
+#define LIBDF_WHEEL_LINES(lines) ((ULONG)((lines) > 255 ? 255 : (lines)) << LIBDF_WHEEL_LINES_SHIFT)
+
 // Args
 typedef struct
 {
@@ -2278,6 +2290,8 @@ typedef struct
 	struct Node node;
 	CFG_LSTR lister;  // Lister definition
 	char *path;		  // Path to load
+	char *dual_path;  // Path of the inactive panel (DLSTF_DUAL)
+	ListFormat dual_format;	 // Format of the inactive panel (DLSTF_DUAL)
 } Cfg_Lister;
 
 // THIS STRUCTURE IS DUPLICATED IN Program/dopus_config.h

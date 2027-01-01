@@ -30,16 +30,16 @@ unsigned long Config_Environment(Cfg_Environment *,
 int Config_Buttons(ButtonsStartup *, IPCData *, IPCData *, struct Screen *, IPTR);
 short Config_Filetypes(struct Screen *, IPCData *, IPCData *, IPTR, char *);
 ULONG Config_ListerButtons(char *, IPCData *, IPCData *, struct Screen *, Cfg_ButtonBank *, IPTR, LONG);
-ULONG Config_Menu(char *,
-				  IPCData *,
-				  IPCData *,
-				  struct Screen *,
-				  Cfg_ButtonBank *,
-				  char *,
-				  IPTR,
-				  char *,
-				  short,
-				  Att_List *);
+IPTR Config_Menu(char *,
+				 IPCData *,
+				 IPCData *,
+				 struct Screen *,
+				 Cfg_ButtonBank *,
+				 char *,
+				 IPTR,
+				 char *,
+				 short,
+				 Att_List *);
 BOOL ConvertConfig(char *, struct Screen *, IPCData *);
 IPTR Config_Menus(IPCData *, IPCData *, struct Screen *, Cfg_ButtonBank *, IPTR, ULONG, char *);
 Cfg_Function *Config_EditFunction(IPCData *, IPCData *, struct Window *, Cfg_Function *, APTR, IPTR);
@@ -95,6 +95,7 @@ Cfg_Filetype *EditFiletype(Cfg_Filetype *, struct Window *, IPCData *, IPCData *
 #define CONFIG_CHANGE_THIN_BORDERS (1 << 7)	   // Change thin borders setting
 #define CONFIG_CHANGE_THEMES (1 << 8)		   // Themes path changed
 #define CONFIG_CHANGE_SOUNDS (1 << 9)		   // Sounds changed
+#define CONFIG_CHANGE_WHEEL_LINES (1 << 10)	   // Mouse wheel lines changed
 
 // Messages for the button editor
 enum {

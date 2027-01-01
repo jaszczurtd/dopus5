@@ -201,13 +201,29 @@ ULONG lister_command(Lister *lister, ULONG command, ULONG flags, APTR data, APTR
 	return 0;
 }
 
+// The path of a buffer for a saved layout. That of an FTP site or an archive can't be
+// read again, so it is left empty
+const char *buffer_layout_path(DirBuffer *buffer)
+{
+	return (buffer->buf_CustomHandler[0]) ? "" : buffer->buf_Path;
+}
+
+// Copy a path for a lister definition, 0 if it is empty
+char *lister_copy_path(const char *path)
+{
+	char *copy;
+
+	if (!path[0] || !(copy = AllocMemH(0, strlen(path) + 1)))
+		return 0;
+	strcpy(copy, path);
+	return copy;
+}
+
 // Update lister data
 void lister_update(Lister *lister)
 {
 	if (lister && lister->lister)
 	{
-		char *path;
-
 		// If lister is open, get current position
 		if (lister_valid_window(lister))
 			StoreWindowDims(lister->window, &lister->dimensions);
@@ -272,17 +288,19 @@ void lister_update(Lister *lister)
 		// Update position in configuration structure
 		lister->lister->lister.pos[0] = lister->dimensions.wd_Normal;
 
-		// Update list format
-		lister->lister->lister.format = lister->format;
-
 		// Free current path
 		FreeMemH(lister->lister->path);
 		lister->lister->path = 0;
 
-		// Get current path
-		path = lister->cur_buffer->buf_Path;
-		if (path[0] && (lister->lister->path = AllocMemH(0, strlen(path) + 1)))
-			strcpy(lister->lister->path, path);
+		// A dual lister stores the path and format of both panels
+		if (!lister_dual_store(lister, lister->lister))
+		{
+			// Update list format
+			lister->lister->lister.format = lister->format;
+
+			// Get current path
+			lister->lister->path = lister_copy_path(buffer_layout_path(lister->cur_buffer));
+		}
 
 		// Is lister iconified?
 		if (lister->flags & LISTERF_ICONIFIED)
@@ -767,6 +785,15 @@ BOOL lister_check_valid(Lister *lister)
 	return FALSE;
 }
 
+// A directory snapshotted as a dual lister opens as one
+void lister_init_dual_mode(Cfg_Lister *cfg, short mode)
+{
+	if (!(mode & LISTERMODE_DUAL))
+		return;
+	cfg->lister.flags |= DLSTF_DUAL;
+	cfg->dual_format = cfg->lister.format;
+}
+
 // Open a new lister for a path
 Lister *lister_open_new(char *path, BackdropObject *object, struct Window *parent, Lister *lister)
 {
@@ -774,6 +801,7 @@ Lister *lister_open_new(char *path, BackdropObject *object, struct Window *paren
 	short mode;
 	position_rec *pos;
 	BPTR lock;
+	struct DiskObject *icon;
 	char *full_path, device[40], *ptr;
 
 	// Allocate buffer for full path
@@ -805,16 +833,15 @@ Lister *lister_open_new(char *path, BackdropObject *object, struct Window *paren
 	// Check path is terminated
 	AddPart(full_path, "", 512);
 
+	// A stand-in for a missing icon knows nothing about this drawer, so a snapshot
+	// in the position list goes first
+	icon = (object) ? object->icon : 0;
+	if (icon && object->flags & BDOF_FAKE_ICON && HaveListerPosition(full_path))
+		icon = 0;
+
 	// Get position
-	pos = GetListerPosition(full_path,
-							device,
-							(object) ? object->icon : 0,
-							&cfg->lister.pos[0],
-							&mode,
-							&cfg->lister.format,
-							parent,
-							lister,
-							0);
+	pos =
+		GetListerPosition(full_path, device, icon, &cfg->lister.pos[0], &mode, &cfg->lister.format, parent, lister, 0);
 #ifdef DOPUS_AXRT
 	// From an icon of the desktop
 	if (object && !lister)
@@ -823,6 +850,8 @@ Lister *lister_open_new(char *path, BackdropObject *object, struct Window *paren
 
 	// Free buffer
 	FreeVec(full_path);
+
+	lister_init_dual_mode(cfg, mode);
 
 	// Create new lister
 	if (!(lister = lister_new(cfg)))

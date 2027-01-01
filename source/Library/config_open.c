@@ -92,14 +92,19 @@ short LIBFUNC L_ReadSettings(REG(a0, CFG_SETS *settings), REG(a1, char *name))
 			{
 			// Settings
 			case ID_SETS: {
-				short size;
+				long size;
 
 				// Right type of file at least
 				ok = 1;
 
 				// Get size to read
 				size = L_IFFChunkSize(iff);
-				if (size > sizeof(CFG_SETS))
+				if (size < 0)
+				{
+					success = READCFG_FAIL;
+					break;
+				}
+				if (size > (long)sizeof(CFG_SETS))
 					size = sizeof(CFG_SETS);
 
 				// Read info
@@ -152,6 +157,29 @@ short LIBFUNC L_ReadSettings(REG(a0, CFG_SETS *settings), REG(a1, char *name))
 	return success;
 }
 
+// A chunk with nothing but a file name. FALSE if it is empty
+static BOOL read_name_chunk(struct _IFFHandle *iff, char *name, long size)
+{
+	long got = L_IFFReadChunkBytes(iff, name, size - 1);
+
+	name[(got > 0) ? got : 0] = 0;
+	return got > 0;
+}
+
+// Read a path of a dual lister; an empty one means the panel shows no directory
+static char *read_dual_path(string_handle *handle)
+{
+	char *path;
+
+	if ((path = read_config_string(0, handle)) && !path[0])
+	{
+		L_FreeMemH(path);
+		path = 0;
+	}
+
+	return path;
+}
+
 // Read a lister definition
 Cfg_Lister *LIBFUNC L_ReadListerDef(REG(a0, struct _IFFHandle *iff), REG(d0, ULONG id))
 {
@@ -167,7 +195,12 @@ Cfg_Lister *LIBFUNC L_ReadListerDef(REG(a0, struct _IFFHandle *iff), REG(d0, ULO
 		if (id == ID_DLST)
 		{
 			// Read lister data
-			L_IFFReadChunkBytes(iff, &old, sizeof(CFG_DLST));
+			memset(&old, 0, sizeof(CFG_DLST));
+			if (L_IFFReadChunkBytes(iff, &old, sizeof(CFG_DLST)) < 0)
+			{
+				L_FreeListerDef(lister);
+				return NULL;
+			}
 
 			// Convert to new
 			lister->lister.pos[0] = old.pos;
@@ -189,8 +222,11 @@ Cfg_Lister *LIBFUNC L_ReadListerDef(REG(a0, struct _IFFHandle *iff), REG(d0, ULO
 					return NULL;
 				}
 			}
-			else
-				L_IFFReadChunkBytes(iff, &lister->lister, sizeof(CFG_LSTR));
+			else if (L_IFFReadChunkBytes(iff, &lister->lister, sizeof(CFG_LSTR)) < 0)
+			{
+				L_FreeListerDef(lister);
+				return NULL;
+			}
 
 #ifdef __AROS__
 			lister->lister.icon_x = AROS_BE2LONG(lister->lister.icon_x);
@@ -211,11 +247,62 @@ Cfg_Lister *LIBFUNC L_ReadListerDef(REG(a0, struct _IFFHandle *iff), REG(d0, ULO
 #endif
 		// Read lister path
 		init_config_string(iff, &handle);
-		lister->path = read_config_string(0, &handle);
+		if (lister->lister.flags & DLSTF_DUAL)
+		{
+			// Path of the active panel, then path and format of the other one
+			lister->path = read_dual_path(&handle);
+			lister->dual_path = read_dual_path(&handle);
+			if (handle.pointer && handle.size >= (long)sizeof(ListFormat))
+				CopyMem(handle.pointer, (char *)&lister->dual_format, sizeof(ListFormat));
+			else
+				lister->dual_format = lister->lister.format;
+		}
+		else
+			lister->path = read_config_string(0, &handle);
 		free_config_string(&handle);
 	}
 
 	return lister;
+}
+
+// Create a button bank from its window definition
+static Cfg_ButtonBank *read_bank_window(struct _IFFHandle *iff, char *name, BOOL old_format)
+{
+	Cfg_ButtonBank *bank;
+
+	if (!(bank = L_NewButtonBank(0, 0)))
+		return 0;
+
+	// Get bank path name
+	if (!(NameFromFH(L_FHFromBuf(L_IFFFileHandle(iff)), bank->path, 256)))
+		stccpy(bank->path, name, sizeof(bank->path));
+
+	// Read bank data
+	if (!old_format)
+	{
+		memset(&bank->window, 0, sizeof(CFG_BTNW));
+		L_IFFReadChunkBytes(iff, &bank->window, sizeof(CFG_BTNW));
+	}
+	else if (!convert_button_window(iff, &bank->window))
+	{
+		L_CloseButtonBank(bank);
+		return 0;
+	}
+	bank->window.name[sizeof(bank->window.name) - 1] = 0;
+	bank->window.font_name[sizeof(bank->window.font_name) - 1] = 0;
+#ifdef __AROS__
+	bank->window.pos.Left = AROS_BE2WORD(bank->window.pos.Left);
+	bank->window.pos.Top = AROS_BE2WORD(bank->window.pos.Top);
+	bank->window.pos.Width = AROS_BE2WORD(bank->window.pos.Width);
+	bank->window.pos.Height = AROS_BE2WORD(bank->window.pos.Height);
+	bank->window.columns = AROS_BE2WORD(bank->window.columns);
+	bank->window.rows = AROS_BE2WORD(bank->window.rows);
+	bank->window.flags = AROS_BE2LONG(bank->window.flags);
+#endif
+
+	// Clear 'toolbar' flag
+	bank->window.flags &= ~BTNWF_TOOLBAR;
+	return bank;
 }
 
 // Read a button bank
@@ -296,13 +383,9 @@ Cfg_ButtonBank *LIBFUNC L_OpenButtonBank(REG(a0, char *name))
 
 	if (iff)
 	{
-		APTR file;
 		Cfg_Button *current_button;
 		Cfg_ButtonFunction *current_func = 0;
 		ULONG chunk;
-
-		// Get file handle
-		file = L_IFFFileHandle(iff);
 
 		// Parse file
 		while ((chunk = L_IFFNextChunk(iff, 0)))
@@ -313,44 +396,18 @@ Cfg_ButtonBank *LIBFUNC L_OpenButtonBank(REG(a0, char *name))
 			// Window definition
 			case ID_BTNW:
 
-				// Allocate button bank
-				if ((current_bank = L_NewButtonBank(0, 0)))
-				{
-					// Get bank path name
-					if (!(NameFromFH(L_FHFromBuf(file), current_bank->path, 256)))
-						strcpy(current_bank->path, name);
+				// Ignore duplicate window definitions
+				if (current_bank)
+					break;
 
-					// Read bank data
-					if (iff_button_id == ID_OPUS)
-					{
-						if (!convert_button_window(iff, &current_bank->window))
-						{
-							L_CloseButtonBank(current_bank);
-							current_bank = 0;
-							goto bank_cleanup;
-						}
-					}
-					else
-						L_IFFReadChunkBytes(iff, &current_bank->window, sizeof(CFG_BTNW));
-#ifdef __AROS__
-					current_bank->window.pos.Left = AROS_BE2WORD(current_bank->window.pos.Left);
-					current_bank->window.pos.Top = AROS_BE2WORD(current_bank->window.pos.Top);
-					current_bank->window.pos.Width = AROS_BE2WORD(current_bank->window.pos.Width);
-					current_bank->window.pos.Height = AROS_BE2WORD(current_bank->window.pos.Height);
-					current_bank->window.columns = AROS_BE2WORD(current_bank->window.columns);
-					current_bank->window.rows = AROS_BE2WORD(current_bank->window.rows);
-					current_bank->window.flags = AROS_BE2LONG(current_bank->window.flags);
-#endif
-
-					// Clear 'toolbar' flag
-					current_bank->window.flags &= ~BTNWF_TOOLBAR;
-				}
+				if (!(current_bank = read_bank_window(iff, name, (BOOL)(iff_button_id == ID_OPUS))))
+					goto bank_cleanup;
 				break;
 
 			// Background picture
 			case ID_BPIC:
 				if (current_bank)
-					L_IFFReadChunkBytes(iff, current_bank->backpic, sizeof(current_bank->backpic));
+					read_name_chunk(iff, current_bank->backpic, sizeof(current_bank->backpic));
 				break;
 
 			// Button definition
@@ -388,11 +445,19 @@ Cfg_ButtonBank *LIBFUNC L_OpenButtonBank(REG(a0, char *name))
 			// Start menu info
 			case ID_STRT:
 
+				// Do we have a current bank?
+				if (!current_bank || current_bank->startmenu)
+					break;
+
 				// Allocate information
 				if ((current_bank->startmenu = L_AllocMemH(current_bank->memory, sizeof(CFG_STRT))))
 				{
 					// Read data
+					memset(current_bank->startmenu, 0, sizeof(CFG_STRT));
 					L_IFFReadChunkBytes(iff, current_bank->startmenu, sizeof(CFG_STRT));
+					current_bank->startmenu->label[sizeof(current_bank->startmenu->label) - 1] = 0;
+					current_bank->startmenu->image[sizeof(current_bank->startmenu->image) - 1] = 0;
+					current_bank->startmenu->label_fontname[sizeof(current_bank->startmenu->label_fontname) - 1] = 0;
 
 #ifdef __AROS__
 					current_bank->startmenu->flags = AROS_BE2LONG(current_bank->startmenu->flags);
@@ -454,6 +519,22 @@ bank_cleanup:
 	return current_bank;
 }
 
+// Number of functions of a button: no more than the names which the chunk can hold
+static short button_function_count(const CFG_BUTN *button, long size)
+{
+	long count = 3, names = size;
+
+	if (button->flags & BUTNF_NEW_FORMAT)
+	{
+		count = button->count;
+		names = size / 2;
+	}
+
+	if (count > names)
+		count = names;
+	return (count > 0) ? (short)count : 0;
+}
+
 // Read a button
 Cfg_Button *LIBFUNC L_ReadButton(REG(a0, struct _IFFHandle *iff), REG(a1, APTR memory))
 {
@@ -483,14 +564,9 @@ Cfg_Button *LIBFUNC L_ReadButton(REG(a0, struct _IFFHandle *iff), REG(a1, APTR m
 		L_IFFReadChunkBytes(iff, &button->button, sizeof(CFG_BUTN));
 #endif
 
-		// Old style button?
-		if (!(button->button.flags & BUTNF_NEW_FORMAT))
-			count = 3;
-		else
-			count = button->button.count;
-
 		// Read button names
 		init_config_string(iff, &handle);
+		count = button_function_count(&button->button, handle.size);
 		for (a = 0; a < count; a++)
 		{
 			Cfg_ButtonFunction *func;
@@ -945,7 +1021,7 @@ static Cfg_ButtonBank *aros_open_button_bank_raw(char *raw_name, char *path_name
 			UBYTE *chunk_data = chunk + 8;
 
 			offset += 8;
-			if (offset + chunk_size > (ULONG)file_size)
+			if (chunk_size > (ULONG)file_size - offset)
 				break;
 
 			if (aros_raw_id(chunk, "BTNW"))
@@ -1058,7 +1134,7 @@ Cfg_FiletypeList *LIBFUNC L_ReadFiletypes(REG(a0, char *name), REG(a1, APTR memo
 					NewList(&list->filetype_list);
 
 					// Copy path
-					strcpy(list->path, name);
+					stccpy(list->path, name, sizeof(list->path));
 
 					// Get file date
 					if (L_ExamineBuf(L_IFFFileHandle(iff), fib))
@@ -1073,6 +1149,8 @@ Cfg_FiletypeList *LIBFUNC L_ReadFiletypes(REG(a0, char *name), REG(a1, APTR memo
 
 					// Read filetype data
 					L_IFFReadChunkBytes(iff, &type->type, sizeof(CFG_TYPE));
+					type->type.name[sizeof(type->type.name) - 1] = 0;
+					type->type.id[sizeof(type->type.id) - 1] = 0;
 
 #ifdef __AROS__
 					type->type.flags = AROS_BE2WORD(type->type.flags);
@@ -1149,7 +1227,8 @@ Cfg_Function *LIBFUNC L_ReadFunction(REG(a0, struct _IFFHandle *iff),
 		AddTail(func_list, &func->node);
 
 	// Read function data
-	L_IFFReadChunkBytes(iff, &func->function, sizeof(CFG_FUNC));
+	if (L_IFFReadChunkBytes(iff, &func->function, sizeof(CFG_FUNC)) < 0)
+		return func;
 
 #ifdef __AROS__
 	func->function.flags = AROS_BE2LONG(func->function.flags);
@@ -1221,7 +1300,7 @@ void init_config_string(struct _IFFHandle *iff, string_handle *handle)
 	handle->error = 0;
 
 	// See how much is left to read
-	if ((handle->size = L_IFFChunkRemain(iff)) < 1)
+	if ((handle->size = L_IFFChunkRemain(iff)) < 1 || handle->size >= 0x7fffffffL)
 	{
 		handle->size = 0;
 		return;
@@ -1278,7 +1357,7 @@ short read_config_short(string_handle *handle)
 		return 0;
 
 	// Get value
-	value = (handle->pointer[0] << 16) | handle->pointer[1];
+	value = (short)(((unsigned char)handle->pointer[0] << 8) | (unsigned char)handle->pointer[1]);
 
 	// Bump pointer, decrement size
 	handle->pointer += 2;
@@ -1410,11 +1489,71 @@ static void env_move_look_bit(CFG_ENVR *env)
 }
 #endif
 
+// Read the settings from the file which a chunk names
+static void env_read_settings(struct _IFFHandle *iff, struct OpenEnvironmentData *data)
+{
+	char name[256];
+
+	if (read_name_chunk(iff, name, sizeof(name)))
+		L_ReadSettings(&data->env.settings, name);
+}
+
+// Read information about a desktop item
+static void env_read_desktop(struct _IFFHandle *iff, struct OpenEnvironmentData *data)
+{
+	long size = L_IFFChunkSize(iff);
+	Cfg_Desktop *desk;
+
+	if (size < (long)sizeof(CFG_DESK) || size > 4096)
+		return;
+
+	// Allocate desktop entry (extra byte guarantees NUL for string payloads)
+	if (!(desk = L_AllocMemH(data->memory, (ULONG)size + offsetof(Cfg_Desktop, data) + 1)))
+		return;
+
+	// Read data
+	if (L_IFFReadChunkBytes(iff, &desk->data, size) != size)
+	{
+		L_FreeMemH(desk);
+		return;
+	}
+	((char *)desk)[offsetof(Cfg_Desktop, data) + size] = 0;
+
+#ifdef __AROS__
+	desk->data.dt_Type = AROS_BE2WORD(desk->data.dt_Type);
+	desk->data.dt_Size = AROS_BE2WORD(desk->data.dt_Size);
+	desk->data.dt_Flags = AROS_BE2LONG(desk->data.dt_Flags);
+	if (desk->data.dt_Type != DESKTOP_HIDE_BAD && desk->data.dt_Type != DESKTOP_HIDE)
+		desk->data.dt_Data = AROS_BE2LONG(desk->data.dt_Data);
+#endif
+	if (desk->data.dt_Size < sizeof(CFG_DESK) || desk->data.dt_Size > (ULONG)size)
+		desk->data.dt_Size = (UWORD)size;
+
+	AddTail((struct List *)&data->desktop, (struct Node *)desk);
+}
+
+// Read an entry of the path list
+static void env_read_path(struct _IFFHandle *iff, struct OpenEnvironmentData *data)
+{
+	long size = L_IFFChunkSize(iff);
+	struct MinNode *node;
+
+	if (size < 1 || size >= 0x7fff0000L)
+		return;
+
+	if (!(node = L_AllocMemH(data->memory, (ULONG)size + sizeof(struct MinNode) + 1)))
+		return;
+
+	if (read_name_chunk(iff, (char *)(node + 1), size + 1))
+		AddTail((struct List *)&data->pathlist, (struct Node *)node);
+	else
+		L_FreeMemH(node);
+}
+
 BOOL LIBFUNC L_OpenEnvironment(REG(a0, char *name), REG(a1, struct OpenEnvironmentData *data))
 {
 	APTR iff;
 	ULONG chunk;
-	char buf[256];
 
 	// Initialise
 	NewList((struct List *)&data->desktop);
@@ -1572,43 +1711,42 @@ BOOL LIBFUNC L_OpenEnvironment(REG(a0, char *name), REG(a1, struct OpenEnvironme
 		case ID_SETS:
 			if (!(data->flags & OEDF_SETS))
 				break;
-			L_IFFReadChunkBytes(iff, buf, 256);
-			L_ReadSettings(&data->env.settings, buf);
+			env_read_settings(iff, data);
 			break;
 
 		// Toolbar file name
 		case ID_TBAR:
 			if (!(data->flags & OEDF_TBAR))
 				break;
-			L_IFFReadChunkBytes(iff, data->toolbar_path, 256);
+			read_name_chunk(iff, data->toolbar_path, sizeof(data->toolbar_path));
 			break;
 
 		// Lister menu file name
 		case ID_LMEN:
 			if (!(data->flags & OEDF_LMEN))
 				break;
-			L_IFFReadChunkBytes(iff, data->menu_path, 256);
+			read_name_chunk(iff, data->menu_path, sizeof(data->menu_path));
 			break;
 
 		// Menu file name
 		case ID_UMEN:
 			if (!(data->flags & OEDF_UMEN))
 				break;
-			L_IFFReadChunkBytes(iff, data->user_menu_path, 256);
+			read_name_chunk(iff, data->user_menu_path, sizeof(data->user_menu_path));
 			break;
 
 		// Scripts file name
 		case ID_SCRP:
 			if (!(data->flags & OEDF_SCRP))
 				break;
-			L_IFFReadChunkBytes(iff, data->scripts_path, 256);
+			read_name_chunk(iff, data->scripts_path, sizeof(data->scripts_path));
 			break;
 
 		// Hotkeys name
 		case ID_HKEY:
 			if (!(data->flags & OEDF_HKEY))
 				break;
-			L_IFFReadChunkBytes(iff, data->hotkeys_path, 256);
+			read_name_chunk(iff, data->hotkeys_path, sizeof(data->hotkeys_path));
 			break;
 
 		// Button bank to open
@@ -1631,42 +1769,13 @@ BOOL LIBFUNC L_OpenEnvironment(REG(a0, char *name), REG(a1, struct OpenEnvironme
 		// Desktop information
 		case ID_DESK:
 			if (data->flags & OEDF_DESK)
-			{
-				Cfg_Desktop *desk;
-
-				// Allocate desktop entry
-				if ((desk = L_AllocMemH(data->memory, L_IFFChunkSize(iff) + sizeof(struct MinNode))))
-				{
-					// Read data
-					L_IFFReadChunkBytes(iff, &desk->data, L_IFFChunkSize(iff));
-
-#ifdef __AROS__
-					desk->data.dt_Type = AROS_BE2WORD(desk->data.dt_Type);
-					desk->data.dt_Size = AROS_BE2WORD(desk->data.dt_Size);
-					desk->data.dt_Flags = AROS_BE2LONG(desk->data.dt_Flags);
-					if (desk->data.dt_Type != DESKTOP_HIDE_BAD && desk->data.dt_Type != DESKTOP_HIDE)
-						desk->data.dt_Data = AROS_BE2LONG(desk->data.dt_Data);
-#endif
-
-					AddTail((struct List *)&data->desktop, (struct Node *)desk);
-				}
-			}
+				env_read_desktop(iff, data);
 			break;
 
 		// Path list entry
 		case ID_PATH:
 			if (data->flags & OEDF_PATH)
-			{
-				struct MinNode *node;
-
-				// Allocate entry
-				if ((node = L_AllocMemH(data->memory, L_IFFChunkSize(iff) + sizeof(struct MinNode) + 1)))
-				{
-					// Read data, add to list
-					L_IFFReadChunkBytes(iff, (char *)(node + 1), L_IFFChunkSize(iff));
-					AddTail((struct List *)&data->pathlist, (struct Node *)node);
-				}
-			}
+				env_read_path(iff, data);
 			break;
 
 		// Sound list entry
@@ -1767,10 +1876,12 @@ void env_read_open_bank(APTR iff, struct OpenEnvironmentData *data, ULONG id)
 	if ((node = L_AllocMemH(data->volatile_memory, sizeof(ButtonBankNode))))
 	{
 		ULONG pad[5];
+		long got;
 
 		// Read padding if new version
 		if (id == ID_BANK || id == ID_STRT)
 		{
+			memset(pad, 0, sizeof(pad));
 			L_IFFReadChunkBytes(iff, pad, sizeof(pad));
 			node->icon_pos_x = pad[2];
 			node->icon_pos_y = pad[3];
@@ -1795,17 +1906,22 @@ void env_read_open_bank(APTR iff, struct OpenEnvironmentData *data, ULONG id)
 #endif
 
 		// Get path of button bank
-		L_IFFReadChunkBytes(iff, path, 256);
+		got = L_IFFReadChunkBytes(iff, path, sizeof(path) - 1);
+		path[(got > 0) ? got : 0] = 0;
 
 		// Store in node
 		if ((node->node.ln_Name = L_AllocMemH(data->volatile_memory, strlen(path) + 1)))
+		{
 			strcpy(node->node.ln_Name, path);
 
-		// Link to list
-		if (id == ID_STRT)
-			AddTail((struct List *)&data->startmenus, (struct Node *)node);
+			// Link to list
+			if (id == ID_STRT)
+				AddTail((struct List *)&data->startmenus, (struct Node *)node);
+			else
+				AddTail((struct List *)&data->buttons, (struct Node *)node);
+		}
 		else
-			AddTail((struct List *)&data->buttons, (struct Node *)node);
+			L_FreeMemH(node);
 	}
 }
 
@@ -2027,6 +2143,9 @@ int convert_open_lister(struct _IFFHandle *iff, CFG_LSTR *lister)
 	lister->flags = oldlister->flags;
 	CopyMem(oldlister->pad, lister->pad, sizeof(lister->pad));
 
+	lister->format.show_pattern[sizeof(lister->format.show_pattern) - 1] = '\0';
+	lister->format.hide_pattern[sizeof(lister->format.hide_pattern) - 1] = '\0';
+
 	if (lister->format.show_pattern[0] != '\0')
 		ParsePatternNoCase(lister->format.show_pattern, (UBYTE *)lister->format.show_pattern_p, 80);
 	else
@@ -2054,6 +2173,7 @@ int convert_button_window(struct _IFFHandle *iff, CFG_BTNW *butwin)
 
 	for (i = 0; i < 32; i++)
 		butwin->name[i] = oldbutwin->name[i];
+	butwin->name[31] = 0;
 
 	butwin->font_size = oldbutwin->font_size;
 	butwin->pos.Left = oldbutwin->pos.Left;
@@ -2063,6 +2183,7 @@ int convert_button_window(struct _IFFHandle *iff, CFG_BTNW *butwin)
 
 	for (i = 0; i < 31; i++)
 		butwin->font_name[i] = oldbutwin->font_name[i];
+	butwin->font_name[31] = 0;
 
 	butwin->columns = oldbutwin->columns;
 	butwin->rows = oldbutwin->rows;

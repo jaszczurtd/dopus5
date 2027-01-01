@@ -153,6 +153,7 @@ static int mod_init(EXT_FUNC(func_callback), IPCData *opus_ipc, IPCData *functio
 	og.og_ftp_launched = TRUE;
 #endif
 	og.og_noreq = FALSE;
+	DOPUS_ATOMIC_STORE(og.og_quitting, FALSE);
 
 	// Setup global variables
 

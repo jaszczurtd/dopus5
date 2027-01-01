@@ -95,7 +95,7 @@ static void popup_mouse_move(PopUpData *data, short x, short y)
 						for (old = which + 1; old <= data->menu_current; old++)
 						{
 							// Remove wait bit
-							data->wait_bits &= ~(1 << data->menu_list[old].window->UserPort->mp_SigBit);
+							data->wait_bits &= ~(1UL << data->menu_list[old].window->UserPort->mp_SigBit);
 
 							// Close menu display
 							popup_close_display(&data->menu_list[old]);
@@ -161,6 +161,18 @@ static BOOL popup_escape_repeat(struct IntuiMessage *msg, BOOL *repeating)
 	return FALSE;
 }
 #endif
+
+// Pens for the items and the selected item
+static void popup_get_pens(PopUpData *data)
+{
+	const UWORD *pens = data->drawinfo->dri_Pens;
+	BOOL backfill = data->menu->flags & POPUPMF_BACKFILL && data->menu->backfill;
+
+	data->fpen = (data->menu->flags & POPUPMF_USE_PEN) ? POPUPMF_GET_PEN(data->menu->flags) : pens[TEXTPEN];
+	data->bpen = pens[BACKGROUNDPEN];
+	data->fpen_sel = pens[(backfill) ? HIGHLIGHTTEXTPEN : FILLTEXTPEN];
+	data->bpen_sel = (backfill) ? data->bpen : pens[FILLPEN];
+}
 
 // Do a pop-up menu
 UWORD LIBFUNC L_DoPopUpMenu(REG(a0, struct Window *window),
@@ -446,7 +458,7 @@ UWORD LIBFUNC L_DoPopUpMenu(REG(a0, struct Window *window),
 			data->bullet_data[i] = AROS_BE2WORD(data->bullet_data[i]);
 		}
 
-		if (sub == SUB_SMALL_LO || bullet == SUB_SMALL_LO)
+		if (sub == SUB_SMALL_LO || sub == SUB_SMALL_HI)
 			numwords = 5;
 		else if (sub == SUB_BIG_LO)
 			numwords = 7;
@@ -461,14 +473,12 @@ UWORD LIBFUNC L_DoPopUpMenu(REG(a0, struct Window *window),
 #endif
 
 	// Get drawinfo and pens to use
-	data->drawinfo = GetScreenDrawInfo(window->WScreen);
-	data->fpen = (menu->flags & POPUPMF_USE_PEN) ? POPUPMF_GET_PEN(menu->flags) : data->drawinfo->dri_Pens[TEXTPEN];
-	data->bpen = data->drawinfo->dri_Pens[BACKGROUNDPEN];
-	data->fpen_sel = (data->menu->flags & POPUPMF_BACKFILL && data->menu->backfill)
-						 ? data->drawinfo->dri_Pens[HIGHLIGHTTEXTPEN]
-						 : data->drawinfo->dri_Pens[FILLTEXTPEN];
-	data->bpen_sel =
-		(data->menu->flags & POPUPMF_BACKFILL && data->menu->backfill) ? data->bpen : data->drawinfo->dri_Pens[FILLPEN];
+	if (!(data->drawinfo = GetScreenDrawInfo(window->WScreen)))
+	{
+		popup_cleanup(data);
+		return (UWORD)-1;
+	}
+	popup_get_pens(data);
 
 	// Save window's port and flags
 	data->old_port = window->UserPort;
@@ -502,6 +512,7 @@ UWORD LIBFUNC L_DoPopUpMenu(REG(a0, struct Window *window),
 
 	// Install port, set flags
 	window->UserPort = data->port;
+	data->port_installed = TRUE;
 	ModifyIDCMP(window,
 				IDCMP_CHANGEWINDOW | IDCMP_MOUSEBUTTONS | IDCMP_MOUSEMOVE | IDCMP_NEWSIZE | IDCMP_INACTIVEWINDOW |
 					IDCMP_RAWKEY | IDCMP_REFRESHWINDOW);
@@ -614,13 +625,14 @@ UWORD LIBFUNC L_DoPopUpMenu(REG(a0, struct Window *window),
 				for (item = (PopUpItem *)data->menu_list[data->menu_current].item_list->mlh_Head, count = 0;
 					 item->node.mln_Succ && count < data->menu_list[data->menu_current].top_item;
 					 item = (PopUpItem *)item->node.mln_Succ, count++)
+					;
 
-					// Failure?
-					if (!item->node.mln_Succ)
-					{
-						data->menu_list[data->menu_current].scroll_dir = 0;
-						break;
-					}
+				// Failure?
+				if (!item->node.mln_Succ)
+				{
+					data->menu_list[data->menu_current].scroll_dir = 0;
+					break;
+				}
 
 				// Scrolling up?
 				if (data->menu_list[data->menu_current].scroll_dir == -1)
@@ -691,11 +703,13 @@ UWORD LIBFUNC L_DoPopUpMenu(REG(a0, struct Window *window),
 				// Got callback?
 				if (data->menu->flags & POPUPMF_REFRESH && data->menu->callback)
 				{
+					ULONG msg_class = msg->Class;
+
 					// Reply
 					ReplyMsg((struct Message *)msg);
 
 					// Call callback
-					REFCALL(data->menu->callback, msg->Class, window, (APTR)data->menu->userdata);
+					REFCALL(data->menu->callback, msg_class, window, (APTR)data->menu->userdata);
 				}
 
 				// Otherwise, pass it on for later
@@ -708,9 +722,12 @@ UWORD LIBFUNC L_DoPopUpMenu(REG(a0, struct Window *window),
 				continue;
 			}
 
-			// Copy the message and reply
+			// Copy the message and reply; popup_cleanup() deals with a deactivation
 			msg_copy = *msg;
-			ReplyMsg((struct Message *)msg);
+			if (msg->Class == IDCMP_INACTIVEWINDOW && !data->inactive_msg)
+				data->inactive_msg = msg;
+			else
+				ReplyMsg((struct Message *)msg);
 
 			if (msg_copy.Class == IDCMP_INTUITICKS)
 				continue;
@@ -868,11 +885,52 @@ static BOOL popup_keeps_input(PopUpData *data)
 	return active == data->parent_window;
 }
 
+// Give the parent window its port and flags back; stays_active is set if it gets
+// the input back
+static void popup_restore_port(PopUpData *data, BOOL stays_active)
+{
+	struct Window *window = data->parent_window;
+	struct IntuiMessage *msg, *next;
+
+	Forbid();
+
+	// Our port goes away: reply to what it still holds for the window
+	for (msg = (struct IntuiMessage *)data->port->mp_MsgList.lh_Head; msg->ExecMessage.mn_Node.ln_Succ; msg = next)
+	{
+		next = (struct IntuiMessage *)msg->ExecMessage.mn_Node.ln_Succ;
+		if (msg->IDCMPWindow == window)
+		{
+			Remove((struct Node *)msg);
+			if (msg->Class == IDCMP_INACTIVEWINDOW && !data->inactive_msg)
+				data->inactive_msg = msg;
+			else
+				ReplyMsg((struct Message *)msg);
+		}
+	}
+
+	// A window that stays inactive has to know about it
+	if (data->inactive_msg)
+	{
+		if (!stays_active && data->old_port && data->old_idcmp & IDCMP_INACTIVEWINDOW)
+			PutMsg(data->old_port, (struct Message *)data->inactive_msg);
+		else
+			ReplyMsg((struct Message *)data->inactive_msg);
+	}
+
+	window->UserPort = data->old_port;
+	DOPUS_WINDOW_RESTORE_FLAGS(window, data->old_flags, WFLG_REPORTMOUSE | WFLG_RMBTRAP);
+	Permit();
+
+	// Without IDCMP flags Intuition would free the port, which other windows use
+	if (data->old_idcmp || !data->old_port)
+		ModifyIDCMP(window, data->old_port ? data->old_idcmp : 0);
+}
+
 // Cleanup popup menus
 void popup_cleanup(PopUpData *data)
 {
-	short a, b = 0;
-	BOOL reactivate = data->was_active && popup_keeps_input(data);
+	short a;
+	BOOL reactivate = data->was_active && data->menu_list[0].window && popup_keeps_input(data);
 
 	// Free DrawInfo
 	if (data->drawinfo)
@@ -889,12 +947,8 @@ void popup_cleanup(PopUpData *data)
 	{
 		struct Message *msg;
 
-		// Install the old port
-		Forbid();
-		data->parent_window->UserPort = data->old_port;
-		ModifyIDCMP(data->parent_window, data->old_idcmp);
-		DOPUS_WINDOW_RESTORE_FLAGS(data->parent_window, data->old_flags, WFLG_REPORTMOUSE | WFLG_RMBTRAP);
-		Permit();
+		if (data->port_installed)
+			popup_restore_port(data, reactivate);
 
 		// Flush port
 		while ((msg = GetMsg(data->port)))
@@ -908,14 +962,11 @@ void popup_cleanup(PopUpData *data)
 	for (a = MENU_DEPTH - 1; a >= 0; a--)
 	{
 		if (data->menu_list[a].window)
-		{
 			popup_close_display(&data->menu_list[a]);
-			b = 1;
-		}
 	}
 
 	// If parent window was active, reactivate it
-	if (b && reactivate)
+	if (reactivate)
 		ActivateWindow(data->parent_window);
 
 	// Free data
@@ -1796,6 +1847,7 @@ BOOL popup_init_list(PopUpData *data, short which)
 							 data->menu->backfill,
 							 TAG_END)))
 	{
+		popup_close_display(&data->menu_list[which]);
 		return 0;
 	}
 
@@ -1848,6 +1900,15 @@ void popup_close_display(PopUpList *list)
 		list->bottom_bitmap = 0;
 	}
 	list->sel_item = 0;
+	list->item_count = 0;
+	list->sep_count = 0;
+	list->top_item = 0;
+	list->bottom_item = 0;
+	list->scroll = 0;
+	list->scroll_dir = 0;
+	list->h_pad_left_extra = 0;
+	list->bottom_y = 0;
+	list->sel_item_y = 0;
 }
 
 void LIBFUNC L_GetPopUpImageSize(REG(a0, struct Window *window),

@@ -278,7 +278,7 @@ BOOL LIBFUNC L_GetDeviceUnit(REG(a0, BPTR dol_Startup), REG(a1, char *device), R
 	devptr = (char *)BADDR(fssm->fssm_Device);
 
 	// Valid memory?
-	if (TypeOfMem(devptr) == 0 || *devptr == 0)
+	if (!devptr || TypeOfMem(devptr) == 0 || *devptr == 0)
 		return 0;
 
 	// Get envec pointer
@@ -287,13 +287,9 @@ BOOL LIBFUNC L_GetDeviceUnit(REG(a0, BPTR dol_Startup), REG(a1, char *device), R
 	// Check if it's valid
 	if (*(UBYTE *)fssm == 0 && de && (de->de_TableSize & 0xffffff00) == 0)
 	{
-		// Skip invalid characters
-		while (*devptr && *devptr < ' ')
-			++devptr;
-
 		// Assume it's valid
 		if (device)
-			stccpy(device, devptr, 32);
+			L_BtoCStr(fssm->fssm_Device, device, 32);
 		if (unit)
 			*unit = fssm->fssm_Unit;
 

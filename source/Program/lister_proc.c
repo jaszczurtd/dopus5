@@ -520,6 +520,18 @@ static void lister_redraw_host_resize(Lister *lister)
 }
 #endif
 
+// Make a new lister a dual lister, from a saved layout or by default
+static void lister_init_dual(Lister *lister, Cfg_Lister *cfg, BOOL dual)
+{
+	if (cfg->lister.flags & DLSTF_DUAL)
+	{
+		if (lister_dual_enter(lister))
+			lister_dual_restore(lister, cfg);
+	}
+	else if (dual)
+		lister_dual_enter(lister);
+}
+
 IPC_EntryCode(lister_code)
 {
 	Lister *lister;
@@ -1034,13 +1046,11 @@ IPC_EntryCode(lister_code)
 #ifdef DOPUS_AXRT
 							initial_view = session_init_panels(lister, initial_view);
 #endif
+							lister_init_dual(lister, cfg, flags & LISTERF_DUAL);
+
 							// Need to open?
 							if (open && data)
 							{
-								// Dual lister default?
-								if (flags & LISTERF_DUAL)
-									lister_dual_enter(lister);
-
 								// Open window
 								lister_open(lister, (struct Screen *)data);
 
@@ -1101,29 +1111,17 @@ IPC_EntryCode(lister_code)
 								else
 									func = def_function_devicelist;
 
-								// Dual lister default?
-								if (flags & LISTERF_DUAL)
-									lister_dual_enter(lister);
-
 								// Launch function
 								lister_launch_special_pair(lister, func);
 							}
 
 							// Cache list?
 							else if (initial_view & DLSTF_CACHE_LIST)
-							{
-								// Dual lister default?
-								if (flags & LISTERF_DUAL)
-									lister_dual_enter(lister);
-
 								lister_launch_special_pair(lister, def_function_cachelist);
-							}
-							else
-							{
-								// Dual lister default?
-								if (flags & LISTERF_DUAL)
-									lister_dual_enter(lister);
-							}
+
+							// Nothing to read in the active panel, so the other one need not wait
+							else if (!cfg->path)
+								lister_dual_read_restored(lister);
 
 #ifdef DOPUS_AXRT
 							if (!cfg->path && !(initial_view & (DLSTF_DEVICE_LIST | DLSTF_CACHE_LIST)))
@@ -1365,7 +1363,7 @@ IPC_EntryCode(lister_code)
 #ifdef DOPUS_AXRT
 						lister->host_notify_reading = 0;
 						// Watch the first directory before starting the other panel's read.
-						if (lister->session_panel && !lister->session_panel_reading && !pending_quit)
+						if (!lister->session_panel_reading && !pending_quit)
 							lister_host_notify_update(lister);
 #endif
 
@@ -1382,6 +1380,11 @@ IPC_EntryCode(lister_code)
 								quit_flag = 1;
 								DOPUS_ATOMIC_OR(lister->flags, LISTERF_BUSY);
 							}
+
+							// Second panel of a saved layout. Wait for a function to end; at startup
+							// display_lock_all() unlocks listers before the first panel is read
+							else if (!flags && lister_dual_read_restored(lister))
+								;
 
 							// Pending rescan (after a function that waits for the lister)
 							else if ((lister->flags & LISTERF_RESCAN)
@@ -1754,6 +1757,15 @@ IPC_EntryCode(lister_code)
 				// Wildcard selection
 				case LISTER_SELECT_WILD: {
 					SelectWildData *select = (SelectWildData *)data;
+
+					// A new lister has nothing to select until its first directory is read.
+					// Don't wait for a busy lister, the sender may be the one that locked it
+					if (lister->flags2 & LISTERF2_UNAVAILABLE &&
+						lister_new_waiter(lister, lmsg, 0, LISTERWAIT_AUTO_CMD))
+					{
+						lmsg = 0;
+						break;
+					}
 
 					if (select && lmsg->data_free == select)
 					{
@@ -2434,10 +2446,21 @@ IPC_EntryCode(lister_code)
 	lister_cleanup(lister, 1);
 }
 
+// Remember where a lister was that closes, unless only Snapshot does that
+static void lister_keep_position(Lister *lister)
+{
+	if (!(environment->env->lister_options & LISTEROPTF_SNAPSHOT))
+		PositionUpdate(lister, 0);
+}
+
 // Cleanup a lister
 void lister_cleanup(Lister *lister, BOOL bye)
 {
 	struct Node *node;
+
+	// Update our position, while we still know if this is a dual lister
+	if (bye)
+		lister_keep_position(lister);
 
 	// Detach from any dual lister state
 	lister_dual_detach_closing(lister);
@@ -2453,14 +2476,7 @@ void lister_cleanup(Lister *lister, BOOL bye)
 
 	// Send goodbye message?
 	if (bye)
-	{
-		// Update our position
-		if (!(environment->env->lister_options & LISTEROPTF_SNAPSHOT))
-			PositionUpdate(lister, 0);
-
-		// Send goodbye message
 		IPC_Goodbye(lister->ipc, &main_ipc, WINDOW_LISTER);
-	}
 
 	// Is lister iconified?
 	if (lister->appicon)

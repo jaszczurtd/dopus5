@@ -36,6 +36,89 @@ static unsigned char FAR palette_layout[8][3][2] = {
 	/* 128 */ {{16, 8}, {32, 4}, {4, 32}},
 	/* 256 */ {{16, 16}, {32, 8}, {8, 32}}};
 
+// Set the number of pens. Returns TRUE if it is a new one
+static BOOL palette_set_count(PaletteData *data, long count)
+{
+	if (count > 256)
+		count = 256;
+	else if (count < 0)
+		count = 0;
+
+	if (data->pen_count == count)
+		return FALSE;
+
+	data->pen_count = count;
+	if (data->pen_sel >= count)
+		data->pen_sel = count - 1;
+	if (data->pen_sel < 0)
+		data->pen_sel = 0;
+	return TRUE;
+}
+
+// Number of pens of a depth
+static long palette_depth_count(long depth)
+{
+	if (depth < 0)
+		return 1;
+	return (depth > 8) ? 256 : 1 << depth;
+}
+
+// Use a default pen array for the current number of pens
+static BOOL palette_default_pens(PaletteData *data)
+{
+	short *pens, a;
+
+	if (!(pens = AllocVec(sizeof(short) * (data->pen_count + 1), 0)))
+		return FALSE;
+
+	for (a = 0; a < data->pen_count; a++)
+		pens[a] = a;
+	FreeVec(data->def_pen_array);
+	data->def_pen_array = pens;
+	data->pen_array = pens;
+	return TRUE;
+}
+
+// The number of pens has changed: a default array follows it, without memory the old number stays
+static void palette_resize_default(PaletteData *data, short old_count)
+{
+	if (!data->pen_array || data->pen_array != data->def_pen_array || palette_default_pens(data))
+		return;
+
+	if (data->pen_count > old_count)
+		palette_set_count(data, old_count);
+}
+
+// Select a pen unless it is disabled
+static BOOL palette_select_pen(PaletteData *data, long pen)
+{
+	ULONG rem;
+
+	if (pen < 0)
+		return FALSE;
+
+	// Map to top of palette
+	if (pen >= data->pen_count)
+	{
+		L_DivideU(pen, data->pen_count, &rem, (struct Library *)UtilityBase);
+		pen = rem;
+	}
+
+	if (data->pen_array[pen] == -1)
+		return FALSE;
+
+	data->pen_sel = pen;
+	return TRUE;
+}
+
+static IPTR palette_selected_colour(const PaletteData *data)
+{
+	if (!data->pen_array || data->pen_sel < 0 || data->pen_sel >= data->pen_count)
+		return (IPTR)-1;
+
+	return (IPTR)data->pen_array[data->pen_sel];
+}
+
 // Palette dispatcher
 IPTR ASM SAVEDS palette_dispatch(REG(a0, Class *cl), REG(a2, Object *obj), REG(a1, Msg msg))
 {
@@ -120,58 +203,32 @@ IPTR ASM SAVEDS palette_dispatch(REG(a0, Class *cl), REG(a2, Object *obj), REG(a
 		struct TagItem *tags, *tag;
 		BOOL redraw = 0, recalc = 0;
 		short bias = 0, colors, which = -1;
+		short old_count = data->pen_count;
 
 		// Get taglist
 		tags = ((struct opSet *)msg)->ops_AttrList;
 
-		// Number of pens
+		// Number of pens, or depth
 		if ((tag = FindTagItem(GTPA_NumColors, tags)))
-		{
-			if (data->pen_count != tag->ti_Data)
-			{
-				data->pen_count = tag->ti_Data;
-				if (data->pen_sel >= data->pen_count)
-					data->pen_sel = data->pen_count - 1;
-				if (data->pen_sel < 0)
-					data->pen_sel = 0;
-				recalc = 1;
-			}
-		}
-
-		// Depth
+			recalc = palette_set_count(data, tag->ti_Data);
 		else if ((tag = FindTagItem(GTPA_Depth, tags)))
-		{
-			if (data->pen_count != 1 << tag->ti_Data)
-			{
-				data->pen_count = 1 << tag->ti_Data;
-				recalc = 1;
-			}
-		}
+			recalc = palette_set_count(data, palette_depth_count(tag->ti_Data));
 
 		// Pen array
 		if ((tag = FindTagItem(GTPA_ColorTable, tags)) && data->pen_array != (short *)tag->ti_Data)
 		{
-			// Get pointer
-			if (!(data->pen_array = (short *)tag->ti_Data))
+			// Get pointer, or default array
+			if (!(data->pen_array = (short *)tag->ti_Data) && !palette_default_pens(data))
 			{
-				short a;
-
-				// Get default array
-				if (data->def_pen_array)
-					FreeVec(data->def_pen_array);
-				if (!(data->def_pen_array = AllocVec(sizeof(short) * data->pen_count, 0)))
-				{
-					retval = 0;
-					break;
-				}
-
-				// Initialise array
-				for (a = 0; a < data->pen_count; a++)
-					data->def_pen_array[a] = a;
-				data->pen_array = data->def_pen_array;
+				if (msg->MethodID == OM_NEW)
+					DisposeObject((Object *)retval);
+				retval = 0;
+				break;
 			}
 			recalc = 1;
 		}
+		else if (recalc)
+			palette_resize_default(data, old_count);
 
 		// Need to recalculate?
 		if (recalc || msg->MethodID == OM_NEW)
@@ -187,7 +244,7 @@ IPTR ASM SAVEDS palette_dispatch(REG(a0, Class *cl), REG(a2, Object *obj), REG(a
 				bias = 2;
 
 			// Next power-of-2 number of colours
-			for (colors = 0; colors < 8; colors++)
+			for (colors = 0; colors < 7; colors++)
 				if ((2 << colors) >= data->pen_count)
 					break;
 
@@ -237,24 +294,7 @@ IPTR ASM SAVEDS palette_dispatch(REG(a0, Class *cl), REG(a2, Object *obj), REG(a
 			// Pen selection
 			if ((tag = FindTagItem(DPG_Pen, tags)))
 			{
-				ULONG rem;
-				short old_pen;
-
-				// Get pen
-				old_pen = data->pen_sel;
-				data->pen_sel = tag->ti_Data;
-
-				// Map to top of palette
-				if (data->pen_sel >= data->pen_count && data->pen_count > 0)
-				{
-					L_DivideU(data->pen_sel, data->pen_count, &rem, (struct Library *)UtilityBase);
-					data->pen_sel = rem;
-				}
-
-				// Check pen isn't disabled
-				if (data->pen_array[data->pen_sel] == -1)
-					data->pen_sel = old_pen;
-				else
+				if (palette_select_pen(data, tag->ti_Data))
 					redraw = 2;
 			}
 
@@ -357,7 +397,7 @@ IPTR ASM SAVEDS palette_dispatch(REG(a0, Class *cl), REG(a2, Object *obj), REG(a
 		}
 
 		// Need a redraw?
-		if ((msg->MethodID == OM_SET && redraw) || recalc)
+		if (msg->MethodID == OM_SET && (redraw || recalc))
 		{
 			struct RastPort *rp;
 
@@ -392,10 +432,7 @@ IPTR ASM SAVEDS palette_dispatch(REG(a0, Class *cl), REG(a2, Object *obj), REG(a
 		{
 		// Selected color
 		case GTPA_Color:
-			if (data->pen_array)
-				*get->opg_Storage = (ULONG)data->pen_array[data->pen_sel];
-			else
-				*get->opg_Storage = (IPTR)-1;
+			*get->opg_Storage = palette_selected_colour(data);
 			break;
 
 		// Selected pen
@@ -469,7 +506,7 @@ IPTR ASM SAVEDS palette_dispatch(REG(a0, Class *cl), REG(a2, Object *obj), REG(a
 						pen = UMult32(row, data->pen_cols) + col;
 
 						// Valid pen?
-						if (data->pen_array && data->pen_array[pen] != -1 && pen < data->pen_count)
+						if (data->pen_array && pen < data->pen_count && data->pen_array[pen] != -1)
 						{
 							// Different from previous selection?
 							if (data->last_sel != pen)
@@ -689,7 +726,7 @@ void palette_render(Class *cl, struct Gadget *gadget, PaletteData *data, struct 
 				if (draw_one == -1 || draw_one == pen)
 				{
 					// Is this a real entry?
-					if (data->pen_array[pen] != -1 && pen < data->pen_count)
+					if (pen < data->pen_count && data->pen_array[pen] != -1)
 					{
 						// Set pen
 						SetAPen(rp, data->pen_array[pen]);

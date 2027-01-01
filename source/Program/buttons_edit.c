@@ -193,6 +193,31 @@ void buttons_show_drag(Buttons *buttons, short x, short y)
 				  buttons->window->TopEdge + (y - buttons->drag_y_offset));
 }
 
+// Send a copy of the dragged button to the editor or bank under the mouse
+static short buttons_send_dragged(Buttons *buttons, IPCData *ipc, short x, short y)
+{
+	Cfg_Button *button;
+	Point *pos;
+
+	// Copy current button
+	if (!(button = CopyButton(buttons->button_drag_button, 0, -1)))
+		return 0;
+
+	// Store position (screen relative)
+	if ((pos = AllocVec(sizeof(Point), 0)))
+	{
+		pos->x = x + buttons->window->LeftEdge;
+		pos->y = y + buttons->window->TopEdge;
+	}
+
+	// Send button; both are still ours if IPC_Command fails
+	if (IPC_Command(ipc, BUTTONEDIT_CLIP_BUTTON, 0, button, pos, 0))
+		return 1;
+	FreeButton(button);
+	FreeVec(pos);
+	return 0;
+}
+
 // Stop dragging a button
 void buttons_stop_drag(Buttons *buttons, short x, short y)
 {
@@ -254,25 +279,7 @@ void buttons_stop_drag(Buttons *buttons, short x, short y)
 	{
 		// Button editor or another button bank?
 		if (id == WINDOW_BUTTON_CONFIG || id == WINDOW_BUTTONS || id == WINDOW_FUNCTION_EDITOR)
-		{
-			Cfg_Button *button;
-			Point *pos;
-
-			// Store position (screen relative)
-			if ((pos = AllocVec(sizeof(Point), 0)))
-			{
-				pos->x = x + buttons->window->LeftEdge;
-				pos->y = y + buttons->window->TopEdge;
-			}
-
-			// Copy current button
-			if ((button = CopyButton(buttons->button_drag_button, 0, -1)))
-			{
-				// Send button
-				IPC_Command(ipc, BUTTONEDIT_CLIP_BUTTON, 0, button, pos, 0);
-				ok = 1;
-			}
-		}
+			ok = buttons_send_dragged(buttons, ipc, x, y);
 
 		// Permit now we've sent the message
 		Permit();
@@ -283,8 +290,8 @@ void buttons_stop_drag(Buttons *buttons, short x, short y)
 	{
 		Cfg_Button *swap;
 
-		// Lock bank
-		GetSemaphore(&buttons->bank->lock, SEMF_SHARED, 0);
+		// Lock bank exclusively while swapping nodes
+		GetSemaphore(&buttons->bank->lock, SEMF_EXCLUSIVE, 0);
 
 		// Get swap button
 		if ((swap = button_from_point(buttons, &x, &y)))
@@ -311,6 +318,100 @@ void buttons_stop_drag(Buttons *buttons, short x, short y)
 	// Failed?
 	if (!ok)
 		DisplayBeep(buttons->window->WScreen);
+}
+
+// Copy the list of button banks. More than fit in the buffer go to memory that
+// the caller frees; without memory only the first ones are copied
+static short buttons_edit_list_banks(IPCData ***banks, short max)
+{
+	IPCData *ipc, **copy;
+	short count = 0, num;
+
+	lock_listlock(&GUI->buttons_list, FALSE);
+	for (ipc = (IPCData *)GUI->buttons_list.list.lh_Head; ipc->node.mln_Succ; ipc = (IPCData *)ipc->node.mln_Succ)
+		++count;
+	if (count > max)
+	{
+		if ((copy = AllocVec(count * sizeof(IPCData *), 0)))
+			*banks = copy;
+		else
+			count = max;
+	}
+	for (num = 0, ipc = (IPCData *)GUI->buttons_list.list.lh_Head; num < count; ipc = (IPCData *)ipc->node.mln_Succ)
+		(*banks)[num++] = ipc;
+	unlock_listlock(&GUI->buttons_list);
+	return count;
+}
+
+// Get the flags and the bank of a button bank; FALSE if it has gone
+static BOOL buttons_edit_check_bank(IPCData *bank_ipc, long ret, ULONG *flags, Cfg_ButtonBank **bank)
+{
+	IPCData *ipc;
+	BOOL found;
+
+	lock_listlock(&GUI->buttons_list, FALSE);
+	for (ipc = (IPCData *)GUI->buttons_list.list.lh_Head; ipc->node.mln_Succ && ipc != bank_ipc;
+		 ipc = (IPCData *)ipc->node.mln_Succ)
+		;
+	if ((found = (ipc == bank_ipc)))
+	{
+		// Get buttons pointer
+		Buttons *buttons = IPCDATA(ipc);
+
+		*flags = buttons->flags;
+		*bank = buttons->bank;
+
+		// Ok? Clear 'new' flag
+		if (ret && !(buttons->flags & BUTTONF_TOOLBAR))
+			buttons->flags &= ~BUTTONF_NEW_BANK;
+	}
+	unlock_listlock(&GUI->buttons_list);
+	return found;
+}
+
+// Tell a button bank that the editor is done. The editor waits for the bank,
+// and a bank that quits needs the list exclusively before it answers, so the
+// list is not held while a command waits
+static void buttons_edit_finish_bank(IPCData *ipc, long ret)
+{
+	Cfg_ButtonBank *bank;
+	ULONG flags;
+	IPTR res;
+
+	// Still there?
+	if (!buttons_edit_check_bank(ipc, ret, &flags, &bank))
+		return;
+
+	// Not toolbar buttons?
+	if (!(flags & BUTTONF_TOOLBAR))
+	{
+		// Buttons been changed? Tell bank to save itself
+		if ((ret & CONFIG_SAVE) && (flags & BUTTONF_CHANGED))
+			IPC_SafeCommand(ipc, BUTTONS_SAVE, 0, 0, 0, REPLY_NO_PORT, &GUI->buttons_list);
+		return;
+	}
+
+	// Hide bank
+	IPC_SafeCommand(ipc, IPC_HIDE, 0, 0, 0, REPLY_NO_PORT, &GUI->buttons_list);
+
+	// Need to save?
+	if (ret & CONFIG_SAVE)
+		IPC_SafeCommand(ipc, BUTTONS_SAVE, 0, 0, 0, REPLY_NO_PORT, &GUI->buttons_list);
+
+	// Use? Steal the bank pointer first, so the main process gets a bank that
+	// the quitting bank does not free
+	if (ret)
+	{
+		// It may have loaded another bank while it finished the commands above
+		if (!buttons_edit_check_bank(ipc, 0, &flags, &bank))
+			return;
+		res = IPC_SafeCommand(ipc, BUTTONEDIT_NEW_BANK, 1, 0, 0, REPLY_NO_PORT, &GUI->buttons_list);
+		if (res != (IPTR)-1 && res != IPC_ABORT)
+			send_main_reset_cmd(CONFIG_CHANGE_LIST_TOOLBAR, 0, bank);
+	}
+
+	// Close bank
+	IPC_SafeCommand(ipc, IPC_QUIT, 0, 0, 0, 0, &GUI->buttons_list);
 }
 
 // Open the button editor (called from a sub-process)
@@ -446,6 +547,7 @@ void buttons_edit(IPCData *my_ipc, buttons_edit_packet *packet)
 	{
 		if (ConfigOpusBase)
 			CloseLibrary(ConfigOpusBase);
+		GUI->flags &= ~GUIF_BUTTON_EDITOR;
 		return;
 	}
 
@@ -500,86 +602,10 @@ void buttons_edit(IPCData *my_ipc, buttons_edit_packet *packet)
 #endif
 	CloseLibrary(ConfigOpusBase);
 
-	// Tell the button banks. This process waits for them, and a bank that
-	// quits needs the list exclusively before it answers, so the list is held
-	// only to look at a bank, not while a command waits for it
-	lock_listlock(&GUI->buttons_list, FALSE);
-	for (ipc = (IPCData *)GUI->buttons_list.list.lh_Head; ipc->node.mln_Succ; ipc = (IPCData *)ipc->node.mln_Succ)
-		++count;
-	// More than fit on the stack: a copy in memory, without memory the first
-	// banks only
-	if (count > (short)(sizeof(bank_buf) / sizeof(bank_buf[0])) &&
-		!(banks = AllocVec(count * sizeof(IPCData *), 0)))
-	{
-		banks = bank_buf;
-		count = sizeof(bank_buf) / sizeof(bank_buf[0]);
-	}
-	for (num = 0, ipc = (IPCData *)GUI->buttons_list.list.lh_Head; ipc->node.mln_Succ && num < count;
-		 ipc = (IPCData *)ipc->node.mln_Succ)
-		banks[num++] = ipc;
-	unlock_listlock(&GUI->buttons_list);
-
-	// Go through button banks
+	// Tell the button banks
+	count = buttons_edit_list_banks(&banks, sizeof(bank_buf) / sizeof(bank_buf[0]));
 	for (num = 0; num < count; num++)
-	{
-		Cfg_ButtonBank *bank = 0;
-		BOOL listed = 0, toolbar = 0, save = 0;
-
-		// Still there?
-		lock_listlock(&GUI->buttons_list, FALSE);
-		for (ipc = (IPCData *)GUI->buttons_list.list.lh_Head; ipc->node.mln_Succ; ipc = (IPCData *)ipc->node.mln_Succ)
-		{
-			if (ipc == banks[num])
-			{
-				// Get buttons pointer
-				Buttons *other = IPCDATA(ipc);
-
-				listed = 1;
-				toolbar = (other->flags & BUTTONF_TOOLBAR) ? 1 : 0;
-				bank = other->bank;
-
-				// Ok? Save if changed, clear 'new' flag
-				if (!toolbar && ret)
-				{
-					if ((ret & CONFIG_SAVE) && (other->flags & BUTTONF_CHANGED))
-						save = 1;
-					other->flags &= ~BUTTONF_NEW_BANK;
-				}
-				break;
-			}
-		}
-		unlock_listlock(&GUI->buttons_list);
-		if (!listed)
-			continue;
-
-		// Toolbar buttons?
-		if (toolbar)
-		{
-			// Hide bank
-			IPC_SafeCommand(banks[num], IPC_HIDE, 0, 0, 0, REPLY_NO_PORT, &GUI->buttons_list);
-
-			// Need to save?
-			if (ret & CONFIG_SAVE)
-				IPC_SafeCommand(banks[num], BUTTONS_SAVE, 0, 0, 0, REPLY_NO_PORT, &GUI->buttons_list);
-
-			// Use? Steal the bank pointer first, so the main process gets a
-			// bank that the quitting bank does not free
-			if (ret)
-			{
-				IPTR res = IPC_SafeCommand(banks[num], BUTTONEDIT_NEW_BANK, 1, 0, 0, REPLY_NO_PORT, &GUI->buttons_list);
-
-				if (res != (IPTR)-1 && res != IPC_ABORT)
-					send_main_reset_cmd(CONFIG_CHANGE_LIST_TOOLBAR, 0, bank);
-			}
-
-			// Close bank
-			IPC_SafeCommand(banks[num], IPC_QUIT, 0, 0, 0, 0, &GUI->buttons_list);
-		}
-
-		// Tell bank to save itself
-		else if (save)
-			IPC_SafeCommand(banks[num], BUTTONS_SAVE, 0, 0, 0, REPLY_NO_PORT, &GUI->buttons_list);
-	}
+		buttons_edit_finish_bank(banks[num], ret);
 	if (banks != bank_buf)
 		FreeVec(banks);
 }

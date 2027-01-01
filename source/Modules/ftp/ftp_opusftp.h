@@ -350,6 +350,7 @@ struct opusftp_globals
 	int og_ftp_launched;   // flag to stop duplicate running of module
 #endif
 	int og_noreq;		   // TRUE to suppress ALL listers
+	int og_quitting;	   // TRUE once the listers have been told to quit
 
 	struct ListLock og_listerlist;	// List of connected FTP listers
 	int og_listercount;				// Number of connected FTP listers

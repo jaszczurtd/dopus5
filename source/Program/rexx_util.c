@@ -22,6 +22,7 @@ For more information on Directory Opus for Windows please see:
 */
 
 #include "dopus.h"
+#include <dopus/bounded_string.h>
 
 #define is_digit(c) ((c) >= '0' && (c) <= '9')
 #define is_space(c) ((c) == ' ' || (c) == '\t')
@@ -32,6 +33,9 @@ short rexx_get_command(char **commandptr)
 	short cmd;
 	char *command = *commandptr;
 	size_t len;
+
+	if (!command)
+		return 0;
 
 	// Skip whitespaces
 	rexx_skip_space(&command);
@@ -261,25 +265,31 @@ void rexx_set_var(struct RexxMsg *msg, char *stem, char *name, IPTR data, short 
 {
 	char buf[80], buf2[60];
 
+	if (!msg || !stem)
+		return;
+
 	// Long?
 	if (type == RX_LONG)
 	{
-		lsprintf(buf2, "%ld", data);
+		snprintf(buf2, sizeof(buf2), "%ld", (long)data);
 		data = (IPTR)buf2;
 	}
 
 	// Char?
 	else if (type == RX_CHAR)
 	{
-		lsprintf(buf2, "%lc", data);
+		snprintf(buf2, sizeof(buf2), "%c", (int)data);
 		data = (IPTR)buf2;
 	}
 
 	// Build variable name
+	bounded_copy(buf, sizeof(buf), stem);
 	if (name)
-		lsprintf(buf, (stem[strlen(stem) - 1] == '.') ? "%s%s" : "%s.%s", stem, name);
-	else
-		strcpy(buf, stem);
+	{
+		if (*stem && stem[strlen(stem) - 1] != '.')
+			bounded_append(buf, sizeof(buf), ".");
+		bounded_append(buf, sizeof(buf), name);
+	}
 
 	// Set variable
 	SetRexxVarEx(msg, buf, (char *)data, -1);
@@ -290,8 +300,15 @@ BOOL rexx_get_var(struct RexxMsg *msg, char *stem, char *name, char *buffer, sho
 {
 	char buf[80], *ptr;
 
+	if (!msg || !stem || !name || !buffer || size <= 0)
+	{
+		if (buffer && size > 0)
+			*buffer = 0;
+		return 0;
+	}
+
 	// Build variable name
-	lsprintf(buf, "%s%s", stem, name);
+	snprintf(buf, sizeof(buf), "%s%s", stem, name);
 
 	// Get variable
 	if (!(GetRexxVarEx(msg, buf, &ptr)) && ptr)

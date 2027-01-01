@@ -159,6 +159,7 @@ char *sufcmp(char *name, char *suffix);
 
 short misc_check_change(struct Screen *screen, IPCData *ipc, Cfg_ButtonBank *bank, long string);
 
+short module_open_version(const char *name);
 struct Library *OpenModule(char *);
 
 void ChainTagItems(struct TagItem **list, struct TagItem *tags);

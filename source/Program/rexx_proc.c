@@ -559,8 +559,8 @@ BOOL rexx_process_msg(struct RexxMsg *msg, struct MsgPort *reply, long *count)
 // Set REXX return codes
 void rexx_set_return(struct RexxMsg *msg, long rc, char *result)
 {
-	// Can only set result string if valid, asked for, and not asynchronous
-	if (result && (!rc || result[0]) && msg->rm_Action & RXFF_RESULT && msg->rm_Node.mn_ReplyPort)
+	// Can only set result string if no error, valid, asked for, and not asynchronous
+	if (!rc && result && msg->rm_Action & RXFF_RESULT && msg->rm_Node.mn_ReplyPort)
 	{
 		long len = strlen(result);
 		while (len > 0 && result[len - 1] == ' ')
@@ -779,6 +779,20 @@ void rexx_send_command(char *command, BOOL wait)
 		strcpy(copy, command);
 		IPC_Command(GUI->rexx_proc, REXXCMD_SEND_MSG, wait, 0, copy, (wait) ? REPLY_NO_PORT : 0);
 	}
+}
+
+// Run a script of the Copy To menu for a file. One cut short would get the wrong
+// file, so a path that does not fit is refused
+void rexx_run_copy_script(const char *script, const char *path, Lister *lister)
+{
+	char command[1200], handle[32];
+
+	rexx_format_iptr(handle, (IPTR)lister);
+	if (snprintf(command, sizeof(command), "%s \"%s\" %s %s", script, path, GUI->rexx_port_name, handle) <
+		(int)sizeof(command))
+		rexx_send_command(command, FALSE);
+	else
+		DisplayBeep(0);
 }
 
 // Send a REXX message

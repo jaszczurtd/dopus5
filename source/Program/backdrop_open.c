@@ -62,7 +62,6 @@ void backdrop_object_open(BackdropInfo *info,
 	if (object->type == BDO_APP_ICON)
 	{
 		DOpusAppMessage *msg;
-		struct MsgPort *port;
 
 		// Is icon busy?
 		if (object->flags & BDOF_BUSY)
@@ -78,11 +77,8 @@ void backdrop_object_open(BackdropInfo *info,
 		// Message type
 		msg->da_Msg.am_Type = MTYPE_APPICON;
 
-		// Get AppInfo
-		port = WB_AppWindowData((struct AppWindow *)object->misc_data, &msg->da_Msg.am_ID, &msg->da_Msg.am_UserData);
-
 		// Send the message
-		PutMsg(port, (struct Message *)msg);
+		backdrop_send_appmessage((struct AppWindow *)object->misc_data, msg);
 		return;
 	}
 
@@ -148,12 +144,12 @@ void backdrop_object_open(BackdropInfo *info,
 				}
 			}
 
-			// Unlock lister list
-			unlock_listlock(&GUI->lister_list);
-
-			// Get one?
+			// Check match before unlocking lister list
 			if (!ipc->node.mln_Succ)
 				ipc = 0;
+
+			// Unlock lister list
+			unlock_listlock(&GUI->lister_list);
 		}
 
 		// Open new lister?

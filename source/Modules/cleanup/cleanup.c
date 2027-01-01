@@ -30,6 +30,47 @@ For more information on Directory Opus for Windows please see:
 
 char *version = "$VER: cleanup.module 68.0 (3.10.98)";
 
+// Size of a chunk if it holds a whole record, otherwise 0
+static long cleanup_chunk_size(ULONG id, long size)
+{
+	long min_size;
+
+	if (id == ID_POSI)
+		min_size = sizeof(position_rec) - sizeof(struct Node);
+	else if (id == ID_LOUT || id == ID_ICON)
+		min_size = sizeof(leftout_record) - sizeof(struct Node);
+	else
+		return 0;
+
+	return (size >= min_size && size < 0x7fff0000L) ? size : 0;
+}
+
+// Read a record, with an extra byte to end the name. 0 if it is of no use or if there
+// is no memory for it, which clears ok
+static struct Node *cleanup_read_record(APTR memory, APTR iff, ULONG id, BOOL *ok)
+{
+	struct Node *entry;
+	long size;
+
+	if (!(size = cleanup_chunk_size(id, IFFChunkSize(iff))))
+		return 0;
+
+	if (!(entry = AllocMemH(memory, (ULONG)size + sizeof(struct Node) + 1)))
+	{
+		*ok = 0;
+		return 0;
+	}
+
+	if (IFFReadChunkBytes(iff, (APTR)(entry + 1), size) != size)
+	{
+		FreeMemH(entry);
+		return 0;
+	}
+
+	((char *)(entry + 1))[size] = 0;
+	return entry;
+}
+
 int LIBFUNC L_Module_Entry(REG(a0, struct List *files),
 						   REG(a1, struct Screen *screen),
 						   REG(a2, IPCData *ipc),
@@ -66,23 +107,13 @@ int LIBFUNC L_Module_Entry(REG(a0, struct List *files),
 			NewList(&list);
 
 			// Read file
-			while ((id = IFFNextChunk(iff, 0)))
+			while (ok && (id = IFFNextChunk(iff, 0)))
 			{
 				struct Node *entry;
 
 				// Valid chunk?
-				if (id != ID_POSI && id != ID_LOUT && id != ID_ICON && id != ID_STRT)
+				if (!(entry = cleanup_read_record(memory, iff, id, &ok)))
 					continue;
-
-				// Allocate record
-				if (!(entry = AllocMemH(memory, IFFChunkSize(iff) + sizeof(struct Node))))
-				{
-					ok = 0;
-					break;
-				}
-
-				// Read chunk data
-				IFFReadChunkBytes(iff, (APTR)(entry + 1), -1);
 
 				// Set type and name pointer
 				if (id == ID_POSI)

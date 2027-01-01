@@ -161,7 +161,9 @@ void FunctionEditor(void)
 			{
 				// Set flag to open window
 				open_window = 1;
+				// The parent is a window, or a screen if the message says so
 				newwin.parent = (struct Window *)submsg->data;
+				newwin.flags &= ~WINDOW_SCREEN_PARENT;
 				newwin.flags |= submsg->flags & WINDOW_SCREEN_PARENT;
 			}
 
@@ -1770,7 +1772,7 @@ void funced_appmsg(FuncEdData *data, struct AppMessage *msg)
 short funced_appmsg_arg(struct WBArg *arg, char *buffer, struct Library *DOSBase)
 {
 	BPTR old, file;
-	long test = 0;
+	ULONG test = 0;
 	D_S(struct FileInfoBlock, fib)
 
 	char buf[40];
@@ -1795,7 +1797,7 @@ short funced_appmsg_arg(struct WBArg *arg, char *buffer, struct Library *DOSBase
 			if ((file = Open(arg->wa_Name, MODE_OLDFILE)))
 			{
 				// Read long
-				Read(file, (char *)&test, sizeof(long));
+				Read(file, (char *)&test, sizeof(ULONG));
 				Close(file);
 #ifdef __AROS__
 				test = AROS_BE2LONG(test);

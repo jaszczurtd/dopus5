@@ -442,11 +442,12 @@ long LIBFUNC L_IFFWriteChunkBytes(REG(a0, IFFHandle *handle), REG(a1, char *data
 	IFFChunkData *chunkdata;
 
 	// Valid handle?
-	if (!handle)
+	if (!handle || size < 0)
 		return 0;
 
 	// Can we buffer this?
-	if (!handle->iff_ChunkOK || !(chunkdata = L_AllocMemH(handle->iff_Memory, sizeof(IFFChunkData) + size)))
+	if (!handle->iff_ChunkOK || (ULONG)size > (ULONG)(~(ULONG)0) - sizeof(IFFChunkData) ||
+		!(chunkdata = L_AllocMemH(handle->iff_Memory, sizeof(IFFChunkData) + size)))
 	{
 		// Were we buffering before?
 		if (handle->iff_ChunkOK)
@@ -589,8 +590,8 @@ long LIBFUNC L_IFFWriteChunk(REG(a0, IFFHandle *handle), REG(a1, char *data), RE
 	foo[0] = chunk;
 	foo[1] = size;
 #ifdef __AROS__
-	foo[0] = AROS_BE2LONG(foo[0]);
-	foo[1] = AROS_BE2LONG(foo[1]);
+	foo[0] = AROS_LONG2BE(foo[0]);
+	foo[1] = AROS_LONG2BE(foo[1]);
 #endif
 
 	// Write header
@@ -619,29 +620,34 @@ long LIBFUNC L_IFFWriteChunk(REG(a0, IFFHandle *handle), REG(a1, char *data), RE
 	return 1;
 }
 
+// Skip the rest of a chunk and its null-pad
+static BOOL iff_skip_chunk(IFFHandle *handle, LONG pos, LONG size)
+{
+	if (pos < size && iff_Seek(handle, size - pos, OFFSET_CURRENT) == -1)
+		return FALSE;
+
+	return !(size % 2) || iff_Seek(handle, 1, OFFSET_CURRENT) != -1;
+}
+
 // Skip to the next chunk
 unsigned long LIBFUNC L_IFFNextChunk(REG(a0, IFFHandle *handle), REG(d0, unsigned long form))
 {
 	// Loop until satisfied
 	FOREVER
 	{
-		// Got a valid chunk currently?
-		if (handle->iff_ChunkOK)
-		{
-			// More to skip?
-			if (handle->iff_ChunkPos < handle->iff_ChunkSize)
-				iff_Seek(handle, handle->iff_ChunkSize - handle->iff_ChunkPos, OFFSET_CURRENT);
+		LONG prev_ok = handle->iff_ChunkOK;
+		LONG prev_pos = handle->iff_ChunkPos;
+		LONG prev_size = handle->iff_ChunkSize;
 
-			// Skip null-pad?
-			if (handle->iff_ChunkSize % 2)
-				iff_Seek(handle, 1, OFFSET_CURRENT);
-		}
-
-		// Clear ID
+		// Clear ID before seeking so any failure leaves no stale chunk state
 		handle->iff_Chunk = 0;
 		handle->iff_ChunkSize = 0;
 		handle->iff_ChunkOK = 0;
 		handle->iff_ChunkPos = 0;
+
+		// Got a valid chunk currently?
+		if (prev_ok && !iff_skip_chunk(handle, prev_pos, prev_size))
+			return 0;
 
 		// Read chunk header
 		{
@@ -654,15 +660,18 @@ unsigned long LIBFUNC L_IFFNextChunk(REG(a0, IFFHandle *handle), REG(d0, unsigne
 			foo[0] = AROS_BE2LONG(foo[0]);
 			foo[1] = AROS_BE2LONG(foo[1]);
 #endif
+			if (foo[1] >= 0x7fffffffUL)
+				return 0;
 			handle->iff_Chunk = foo[0];
-			handle->iff_ChunkSize = foo[1];
+			handle->iff_ChunkSize = (LONG)foo[1];
 		}
 
 		// Is this a FORM?
 		if (handle->iff_Chunk == ID_FORM)
 		{
 			// Skip over FORM ID (won't handle nested FORMs as such)
-			iff_Seek(handle, sizeof(ULONG), OFFSET_CURRENT);
+			if (iff_Seek(handle, sizeof(ULONG), OFFSET_CURRENT) == -1)
+				return 0;
 			continue;
 		}
 
@@ -691,7 +700,7 @@ unsigned long LIBFUNC L_IFFChunkID(REG(a0, IFFHandle *handle))
 // Get size of the current chunk
 long LIBFUNC L_IFFChunkSize(REG(a0, IFFHandle *handle))
 {
-	if (handle->iff_ChunkOK)
+	if (handle && handle->iff_ChunkOK)
 		return handle->iff_ChunkSize;
 	else
 		return -1;
@@ -700,7 +709,7 @@ long LIBFUNC L_IFFChunkSize(REG(a0, IFFHandle *handle))
 // Get the amount left of the current chunk
 long LIBFUNC L_IFFChunkRemain(REG(a0, IFFHandle *handle))
 {
-	if (handle->iff_ChunkOK)
+	if (handle && handle->iff_ChunkOK && handle->iff_ChunkPos < handle->iff_ChunkSize)
 		return handle->iff_ChunkSize - handle->iff_ChunkPos;
 	else
 		return 0;
@@ -709,23 +718,30 @@ long LIBFUNC L_IFFChunkRemain(REG(a0, IFFHandle *handle))
 // Get the current FORM
 unsigned long LIBFUNC L_IFFGetFORM(REG(a0, IFFHandle *handle))
 {
-	return handle->iff_Form;
+	return (handle) ? handle->iff_Form : 0;
 }
 
 // Read data from current chunk
 long LIBFUNC L_IFFReadChunkBytes(REG(a0, IFFHandle *handle), REG(a1, APTR buffer), REG(d0, long size))
 {
+	long remain;
+
 	// Valid chunk?
-	if (!handle->iff_ChunkOK)
+	if (!handle || !buffer || !handle->iff_ChunkOK || size < -1)
 		return -1;
+
+	if (handle->iff_ChunkPos >= handle->iff_ChunkSize)
+		return 0;
+
+	remain = handle->iff_ChunkSize - handle->iff_ChunkPos;
 
 	// Read full amount?
 	if (size == -1)
-		size = handle->iff_ChunkSize - handle->iff_ChunkPos;
+		size = remain;
 
 	// Check we're not trying to read too much
-	else if (size > handle->iff_ChunkSize - handle->iff_ChunkPos)
-		size = handle->iff_ChunkSize - handle->iff_ChunkPos;
+	else if (size > remain)
+		size = remain;
 
 	// Anything to read?
 	if (!size)

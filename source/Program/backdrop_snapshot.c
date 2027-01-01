@@ -288,8 +288,8 @@ static void snapshot_reload(SnapshotPass *pass, BackdropObject *object)
 		object->flags |= BDOF_LISTER_PINNED;
 #endif
 
-	strcpy(name, snapshot_icon_name(object));
-	strcat(name, ".info");
+	// In quotes, as the name can have spaces
+	snprintf(name, sizeof(name), "\"%s.info\"", snapshot_icon_name(object));
 	rexx_lister_reload_file(pass->info->lister, name);
 }
 
@@ -425,13 +425,13 @@ void backdrop_snapshot(BackdropInfo *info, BOOL unsnapshot, BOOL all, BackdropOb
 	snapshot_objects(&pass, all, icon);
 }
 
-// Save the positions of the icons that were just dragged (moved), if the option is on
-void backdrop_auto_snapshot(BackdropInfo *info, BOOL moved)
+// Save the positions of the icons that were just dragged, if the option is on
+void backdrop_auto_snapshot(BackdropInfo *info)
 {
 	SnapshotPass pass = {info, FALSE, TRUE};
 	APTR window_ptr;
 
-	if (!moved || !(environment->env->env_flags & ENVF_AUTO_SNAPSHOT))
+	if (!(environment->env->env_flags & ENVF_AUTO_SNAPSHOT))
 		return;
 
 	if (info->lister && !PositionAutoBuffer(info->lister))

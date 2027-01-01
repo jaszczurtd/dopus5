@@ -1,3 +1,90 @@
+[dopus5 next] Keep the source when an FTP Move did not finish
+FTP module change; version bump deferred.
+
+- Move from an FTP server keeps the file on the server when the connection
+  is lost or times out before the whole file is here, or when the disk is
+  full and the last part can't be written. It used to delete the file on
+  the server and keep only the incomplete copy.
+- Move also keeps the source when the data ends with an error although the
+  server reports success, and when FTPQuit FORCE ends the transfer, in both
+  directions.
+- FTP Quit closes a lister that has lost its connection, also while it asks
+  whether to connect again. The lister used to connect again and stay open
+  without its server.
+
+[dopus5 next] Take over corrections from Directory Opus 5 up to #376
+Program, library and module change; version bump deferred.
+
+- The second panel of a new dual lister keeps its directory when the caches
+  are freed or another lister needs a buffer (#345). Opening the cache list
+  or the device list there no longer ends Opus.
+- Dual Lister of the screen menu no longer changes a lister whose pop-up menu
+  was closed with a click elsewhere, but the source lister (#365).
+- The icon of a program group is no longer lost when its changed file can't
+  take the place of the old one (#347).
+- A lister opened while the toolbar changes no longer uses the old toolbar
+  after it was freed. A bank loaded into the toolbar editor just before Use
+  or Save becomes the toolbar (#354).
+- Abort stops Get Sizes also while it counts a drawer with many entries
+  (#367).
+- An AppIcon with a long name opens at its stored place when the maximum
+  filename length is 30 or 31 (#348).
+- A lister on a drawer with * or " in its name shows what an archive was
+  extracted to (#376). Errors of XAD with quotes are shown whole (#370).
+- An FTP password of 128 characters keeps its last character (#356).
+
+[dopus5 next] Take over fixes of Directory Opus 5 up to #336 and #343
+Program, library and module change; version bump deferred.
+
+FTP:
+- When a server refuses an active data connection, Opus uses passive mode
+  (#298). It no longer waits for a server that never opens the connection
+  (#299).
+- Abort of a download keeps the connection, and the server is told about an
+  aborted upload. Abort stops both servers of a copy between them (#300,
+  #301, #302, #343).
+- Drawers a server can't list are reported with Try Again, Skip and Abort.
+  Copy used to leave them out without a message (#322).
+- Permissions for group and others are read from the listing, also with
+  MLSD and SFTP. Exported address books keep names and passwords with
+  spaces, quotes and asterisks (#311, #322).
+
+Listers:
+- Save Layout and Snapshot keep Dual Lister mode with both drawers, their
+  formats and the active panel (#325, #327). ScanDir NEW and FindFile open
+  dual listers if new listers are to be dual (#326).
+- An FTP site or an archive in one panel no longer changes the other panel
+  on the same drawer, and opens empty from a saved layout (#331).
+- Opus no longer hangs when it quits, or a lister closes, while an FTP site
+  or an ARexx script sends a command to it (#331).
+- Snapshots of drawers and disks without an icon are used, also when they
+  are opened from a list (#328, #329).
+- A lister shows an icon with a space in its name again after Snapshot
+  (#322).
+
+Archives:
+- An entry opened from an archive goes into a drawer of its own in T:, so it
+  never replaces another file there (#312). An entry with a space in its
+  name opens.
+- Paths with spaces reach Opus whole, and the path of a volume whose name
+  starts like the archive opens the volume.
+- Files whose names lead outside the destination are skipped, empty drawers
+  of Zip archives are extracted (#312, #322).
+
+Program and settings:
+- Clean Up of the desktop fills columns again (#320).
+- The scroll bars of the desktop and of icon windows follow deleted icons
+  (#305, #307). Some dragged icons no longer have grey blocks beside them
+  (#308).
+- The mouse wheel scrolls the lists of the configuration windows (#309).
+- Damaged environments, button banks, file types, pictures and position
+  files are refused instead of crashing Opus (#292).
+- Long names, paths, commands and server replies no longer run over the end
+  of their memory in menus, listers, dialogs, ARexx commands, themes and
+  modules (#296, #310, #311, #313, #314, #318).
+- A command that Opus does not know is reported when a module did not open,
+  and Opus tries that module again first (#336).
+
 [dopus5 next] Keep the open Lister menu while the settings change
 Program change; version bump deferred.
 

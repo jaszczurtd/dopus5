@@ -24,6 +24,19 @@ For more information on Directory Opus for Windows please see:
 #include "dopus.h"
 #include "linux_xdnd.h"
 
+// The end of a drag, with the list unlocked
+static void backdrop_icons_moved(BackdropInfo *info, BOOL moved)
+{
+	if (!moved)
+		return;
+
+	// Update virtual size
+	backdrop_calc_virtual(info);
+
+	// Save the new positions, if wanted
+	backdrop_auto_snapshot(info);
+}
+
 BOOL backdrop_handle_button(BackdropInfo *info, struct IntuiMessage *msg, unsigned short flags)
 {
 	BOOL handled = 1;
@@ -595,16 +608,13 @@ BOOL backdrop_handle_button(BackdropInfo *info, struct IntuiMessage *msg, unsign
 
 							// Restore region
 							backdrop_install_clip(info);
-
-							// Update virtual size
-							backdrop_calc_virtual(info);
 							moved = TRUE;
 						}
 
 						// Unlock backdrop list
 						unlock_listlock(&info->objects);
 
-						backdrop_auto_snapshot(info, moved);
+						backdrop_icons_moved(info, moved);
 
 						// Did we move very far?
 						if (x < -4 || x > 4 || y < -4 || y > 4)

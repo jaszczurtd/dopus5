@@ -75,7 +75,7 @@ void backdrop_read_appicons(BackdropInfo *info, short flags)
 			{
 				// Erase icon
 				if (flags & BDAF_SHOW)
-					backdrop_erase_icon(info, object, 0);
+					backdrop_erase_icon(info, object);
 
 				// Remove from list
 				backdrop_remove_object(info, object);
@@ -89,6 +89,19 @@ void backdrop_read_appicons(BackdropInfo *info, short flags)
 	// Unlock backdrop list
 	if (flags & BDAF_LOCK)
 		unlock_listlock(&info->objects);
+}
+
+// Store the name of an AppIcon if it has changed
+static void backdrop_appicon_name(BackdropInfo *info, BackdropObject *object, const char *name)
+{
+	if (!name || strcmp(object->name, name) == 0)
+		return;
+
+	// Erase object label
+	backdrop_render_object(info, object, BRENDERF_CLEAR | BRENDERF_CLIP | BRENDERF_LABEL);
+
+	// Get new name
+	stccpy(object->name, name, GUI->def_filename_length + 1);
 }
 
 // Add an AppIcon backdrop object
@@ -108,14 +121,7 @@ BackdropObject *backdrop_add_appicon(AppEntry *appicon, BackdropInfo *info, shor
 		if (flags & BDAF_CHANGE)
 		{
 			// Has name changed?
-			if (strcmp(object->name, appicon->text))
-			{
-				// Erase object label
-				backdrop_render_object(info, object, BRENDERF_CLEAR | BRENDERF_CLIP | BRENDERF_LABEL);
-
-				// Get new name
-				strcpy(object->name, appicon->text);
-			}
+			backdrop_appicon_name(info, object, appicon->text);
 
 			// Update locked state
 			if (appicon->flags & APPENTF_LOCKED)
@@ -250,7 +256,7 @@ void backdrop_rem_appicon(BackdropInfo *info, AppEntry *icon)
 	if ((object = backdrop_find_appicon(info, icon)))
 	{
 		// Erase object
-		backdrop_erase_icon(info, object, 0);
+		backdrop_erase_icon(info, object);
 
 		// Remove object
 		backdrop_remove_object(info, object);
@@ -374,6 +380,7 @@ DOpusAppMessage *backdrop_appmessage(BackdropInfo *info, BOOL need_obj)
 							strcpy(name, object->name);
 							strcat(name, ".info");
 							SetWBArg(msg, arg, 0, name, global_memory_pool);
+							FreeVec(name);
 						}
 					}
 
@@ -416,11 +423,14 @@ BOOL backdrop_drop_appwindow(BackdropInfo *info, struct Window *window, short x,
 {
 	DOpusAppMessage *msg;
 	struct AppWindow *appwindow;
-	struct MsgPort *port;
 
 	// Not an AppWindow?
 	if (!(appwindow = appwindow_lock(window)))
 		return FALSE;
+
+	// The window can move before the message is ready
+	x -= window->LeftEdge;
+	y -= window->TopEdge;
 	UnlockAppList();
 
 	// Build AppMessage outside the AppList lock; it locks files, which may wait
@@ -439,14 +449,27 @@ BOOL backdrop_drop_appwindow(BackdropInfo *info, struct Window *window, short x,
 
 	// Complete message
 	msg->da_Msg.am_Type = MTYPE_APPWINDOW;
-	msg->da_Msg.am_MouseX = x - window->LeftEdge;
-	msg->da_Msg.am_MouseY = y - window->TopEdge;
-	port = WB_AppWindowData(appwindow, &msg->da_Msg.am_ID, &msg->da_Msg.am_UserData);
+	msg->da_Msg.am_MouseX = x;
+	msg->da_Msg.am_MouseY = y;
 
 	// Send the message
-	PutMsg(port, (struct Message *)msg);
+	backdrop_send_appmessage(appwindow, msg);
 	UnlockAppList();
 	return TRUE;
+}
+
+// Send a message to an AppWindow or AppIcon, or free it if that has no port
+void backdrop_send_appmessage(struct AppWindow *appwindow, DOpusAppMessage *msg)
+{
+	struct MsgPort *port;
+
+	// Get AppInfo
+	port = WB_AppWindowData(appwindow, &msg->da_Msg.am_ID, &msg->da_Msg.am_UserData);
+
+	if (port)
+		PutMsg(port, (struct Message *)msg);
+	else
+		FreeAppMessage(msg);
 }
 
 // Send message to an AppIcon
@@ -507,5 +530,8 @@ void backdrop_appicon_message(BackdropObject *object, unsigned short flags)
 	port = WB_AppWindowData((struct AppWindow *)object->misc_data, &msg->ap_msg.am_ID, &msg->ap_msg.am_UserData);
 
 	// Send the message
-	PutMsg(port, (struct Message *)msg);
+	if (port)
+		PutMsg(port, (struct Message *)msg);
+	else
+		FreeMemH(msg);
 }

@@ -54,15 +54,16 @@
 #define CONFIG_CHANGE_THIN_BORDERS (1 << 7)	   // Change thin borders setting
 #define CONFIG_CHANGE_THEMES (1 << 8)		   // Themes path changed
 #define CONFIG_CHANGE_SOUNDS (1 << 9)		   // Sounds changed
+#define CONFIG_CHANGE_WHEEL_LINES (1 << 10)	   // Mouse wheel lines changed
 #ifdef DOPUS_AXRT
-	#define CONFIG_CHANGE_LINUX_FRAMES (1 << 10)  // Reopen the desktop windows with the new frames
-	#define CONFIG_CHANGE_LINUX_PLACES (1 << 11)  // The places or media of the device list changed
-	#define CONFIG_CHANGE_LINUX_HIDDEN (1 << 12)  // Hidden files and folders shown or hidden
-	#define CONFIG_CHANGE_LINUX_HIDDEN_OPACITY (1 << 13)  // Only the opacity of hidden files and folders
-	#define CONFIG_CHANGE_LINUX_UPDATE (1 << 14)		  // The check for a new version turned on or off
-	#define CONFIG_CHANGE_LINUX_TRASH (1 << 15)			  // The age at which files leave the Trash
-	#define CONFIG_CHANGE_LINUX_PREVIEW (1 << 16)		  // The selection preview turned on or off
-	#define CONFIG_CHANGE_LINUX_HIDDEN_SORT (1 << 17)	  // Only the place of hidden files and folders in a list
+	#define CONFIG_CHANGE_LINUX_FRAMES (1 << 16)		  // Reopen the desktop windows with the new frames
+	#define CONFIG_CHANGE_LINUX_PLACES (1 << 17)		  // The places or media of the device list changed
+	#define CONFIG_CHANGE_LINUX_HIDDEN (1 << 18)		  // Hidden files and folders shown or hidden
+	#define CONFIG_CHANGE_LINUX_HIDDEN_OPACITY (1 << 19)  // Only the opacity of hidden files and folders
+	#define CONFIG_CHANGE_LINUX_UPDATE (1 << 20)		  // The check for a new version turned on or off
+	#define CONFIG_CHANGE_LINUX_TRASH (1 << 21)			  // The age at which files leave the Trash
+	#define CONFIG_CHANGE_LINUX_PREVIEW (1 << 22)		  // The selection preview turned on or off
+	#define CONFIG_CHANGE_LINUX_HIDDEN_SORT (1 << 23)	  // Only the place of hidden files and folders in a list
 #endif
 
 // Messages for the button editor

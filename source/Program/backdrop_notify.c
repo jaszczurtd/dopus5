@@ -23,11 +23,27 @@ For more information on Directory Opus for Windows please see:
 
 #include "dopus.h"
 
+// An icon was stored in a directory. Update the desktop folder, if it is that
+static void backdrop_notify_desktop(char *path)
+{
+	BPTR folder, lock;
+
+	// Lock the desktop folder and the changed directory
+	if ((folder = Lock(environment->env->desktop_location, ACCESS_READ)) && (lock = Lock(path, ACCESS_READ)))
+	{
+		// Same directory?
+		if (SameLock(folder, lock) == LOCK_SAME)
+			misc_startup("dopus_desktop_update", MENU_UPDATE_DESKTOP, GUI->window, 0, TRUE);
+		UnLock(lock);
+	}
+	UnLock(folder);
+}
+
 // Got a notify message from PutDiskObject()
 BOOL backdrop_check_notify(BackdropInfo *info, DOpusNotify *notify, Lister *lister)
 {
 	char *name_buf;
-	BOOL disk = 0, ret = 0;
+	BOOL disk = 0, ret = 0, recalc = 0;
 	struct List *search;
 	BackdropObject *object;
 
@@ -186,7 +202,7 @@ BOOL backdrop_check_notify(BackdropInfo *info, DOpusNotify *notify, Lister *list
 			object->icon = old;
 
 			// Erase old object
-			backdrop_erase_icon(info, object, BDSF_RECALC);
+			backdrop_erase_icon(info, object);
 
 			// Is object a disk?
 			if (object->type == BDO_DISK)
@@ -197,6 +213,7 @@ BOOL backdrop_check_notify(BackdropInfo *info, DOpusNotify *notify, Lister *list
 
 			// Remove object from list
 			backdrop_remove_object(info, object);
+			recalc = 1;
 		}
 
 		// Ok to keep going
@@ -215,7 +232,7 @@ BOOL backdrop_check_notify(BackdropInfo *info, DOpusNotify *notify, Lister *list
 			if (old_image1 != new_image1 || old_image2 != new_image2 || old_flags != new_flags)
 			{
 				// Erase old object
-				backdrop_erase_icon(info, object, 0);
+				backdrop_erase_icon(info, object);
 				redraw = 1;
 			}
 
@@ -251,30 +268,14 @@ BOOL backdrop_check_notify(BackdropInfo *info, DOpusNotify *notify, Lister *list
 
 	// Or, on the desktop?
 	else if (info->flags & BDIF_MAIN_DESKTOP)
-	{
-		BPTR lock1, lock2;
-
-		// Lock the desktop folder and the changed directory
-		if ((lock1 = Lock(environment->env->desktop_location, ACCESS_READ)) &&
-			(lock2 = Lock(notify->dn_Name, ACCESS_READ)))
-		{
-			// Same directory?
-			if (SameLock(lock1, lock2) == LOCK_SAME)
-			{
-				// Update the desktop folder
-				misc_startup("dopus_desktop_update", MENU_UPDATE_DESKTOP, GUI->window, 0, TRUE);
-			}
-
-			// Unlock second lock
-			UnLock(lock2);
-		}
-
-		// Unlock first lock
-		UnLock(lock1);
-	}
+		backdrop_notify_desktop(notify->dn_Name);
 
 	// Unlock list
 	unlock_listlock(&info->objects);
+
+	// Icon removed? Update virtual size, now that the list is unlocked and the icon is not in it
+	if (recalc)
+		backdrop_calc_virtual(info);
 
 	// Free message
 	ReplyFreeMsg(notify);

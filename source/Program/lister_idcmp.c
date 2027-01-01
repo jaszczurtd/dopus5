@@ -247,20 +247,21 @@ static void lister_resize_column(Lister *lister)
 {
 	DirBuffer *buffer = lister->cur_buffer;
 	TitleBox *box = &lister->title_boxes[lister->title_click];
-#ifdef DOPUS_AXRT
-	// Empty fields can be skipped. Use the field actually drawn and
-	// measure from its unclipped left edge, even for a stretched title.
+	// Empty fields can be skipped. Use the field actually drawn.
 	short num = box->tb_Item;
 	short left = box->tb_Left;
+	short pos;
+
 	if (num < 0 || num >= DISPLAY_LAST || left < 0)
 		return;
+#ifdef DOPUS_AXRT
+	// Measure from its unclipped left edge, even for a stretched title
 	if (buffer->buf_HorizOffset > box->tb_Position)
 		left -= buffer->buf_HorizOffset - box->tb_Position;
 #else
-	short num = buffer->buf_ListFormat.display_pos[lister->title_click];
-	short left = box->tb_Right - buffer->buf_FieldWidth[num];
+	left = box->tb_Right - buffer->buf_FieldWidth[num];
 #endif
-	short pos = lister->title_drag_x - left + 1;
+	pos = lister->title_drag_x - left + 1;
 #ifdef DOPUS_AXRT
 	if (lister->title_drag_x < box->tb_Right - 1 || lister->title_drag_x > box->tb_Right + 1)
 #else
@@ -397,6 +398,20 @@ static char lister_control_key(struct IntuiMessage *msg)
 static BOOL lister_type_select(Lister *lister, struct IntuiMessage *msg)
 {
 	return lister->flags & LISTERF_VIEW_ICONS && backdrop_type_select(lister->backdrop_info, msg, 1);
+}
+
+// Code for releasing the held button: that of the toolbar button, or the left one
+static UWORD lister_button_up_code(Lister *lister)
+{
+	if (lister->tool_sel != -1 && lister->tool_button)
+		return lister->tool_button | IECODE_UP_PREFIX;
+	return SELECTUP;
+}
+
+// Characters of a field title that fit in a width, which can be nothing
+static short lister_title_fit(struct RastPort *rp, char *text, short width, struct TextExtent *extent)
+{
+	return (width > 0) ? TextFit(rp, text, strlen(text), extent, 0, 1, width, rp->TxHeight) : 0;
 }
 
 void lister_process_msg(Lister *lister, struct IntuiMessage *msg)
@@ -1181,7 +1196,7 @@ void lister_process_msg(Lister *lister, struct IntuiMessage *msg)
 
 					// Get text and length to display
 					text = lister_title_string(lister->cur_buffer, lister->title_boxes[item].tb_ItemNum);
-					tlen = TextFit(rp, text, strlen(text), &extent, 0, 1, RECTWIDTH(&rect) - 8, rp->TxHeight);
+					tlen = lister_title_fit(rp, text, RECTWIDTH(&rect) - 8, &extent);
 
 					// Show text
 					SetAPen(rp, LISTER_DRAW_INFO->dri_Pens[TEXTPEN]);
@@ -1448,9 +1463,9 @@ void lister_process_msg(Lister *lister, struct IntuiMessage *msg)
 		DOPUS_ATOMIC_CLEAR_IF(GUI->current_lister, lister);
 		Permit();
 
-		// Left button up
+		// Release held button (toolbar RMB/MMB or left button)
 		msg->Class = IDCMP_MOUSEBUTTONS;
-		msg->Code = SELECTUP;
+		msg->Code = lister_button_up_code(lister);
 		msg->Qualifier = 0xffff;
 
 		// End a direct edit

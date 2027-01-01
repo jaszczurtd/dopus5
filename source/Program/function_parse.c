@@ -78,7 +78,7 @@ int function_parse_function(FunctionHandle *handle)
 		if (instruction->type == INST_COMMAND)
 		{
 			// Get command
-			if ((command = function_find_internal(&ptr, (handle->function->function.flags2 & FUNCF2_ORIGINAL) ? 1 : 0)))
+			if ((command = command_find(&ptr, (handle->function->function.flags2 & FUNCF2_ORIGINAL) ? 1 : 0)))
 			{
 				// Command that can be overridden by a script?
 				if (command->flags & FUNCF_SCRIPT_OVERRIDE && done_script == -1 && user_depth < MAXPARSEDEPTH)

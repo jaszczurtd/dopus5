@@ -53,12 +53,23 @@ void backdrop_icon_position(BackdropInfo *info, BackdropObject *icon, short x, s
 	}
 }
 
+// How to sort before a cleanup that does not align a selection rectangle.
+// Default ("Cleanup", type==BSORT_NORM) sorts by current position. The row-fill
+// layout walks icons row-major, so ask for horizontal weighting there (i.e. not
+// on the main desktop) so icons that already shared a row stay together. The
+// column-fill paths keep vertical weighting.
+static short backdrop_cleanup_sort(BackdropInfo *info, short type)
+{
+	if (type == BSORT_NORM && !(info->flags & BDIF_MAIN_DESKTOP))
+		return BSORT_HORIZ;
+	return type;
+}
+
 // Clean up object positions
 BOOL backdrop_cleanup(BackdropInfo *info, short type, UWORD flags)
 {
 	struct Rectangle rect, *rect_ptr = 0;
 	BOOL align = 0;
-	short sort_type;
 
 	// If flag is set, see if control is down; if so, we want to align
 	if (flags & CLEANUPF_ALIGN_OK && PeekQualifier() & IEQUALIFIER_CONTROL)
@@ -76,17 +87,8 @@ BOOL backdrop_cleanup(BackdropInfo *info, short type, UWORD flags)
 		return 0;
 	}
 
-	// Default ("Cleanup", type==BSORT_NORM) sorts by current position. The
-	// new row-fill layout walks icons row-major, so when we're going to use
-	// it (i.e. not aligning a selection rect) ask for horizontal weighting
-	// so icons that already shared a row stay together. The legacy align-
-	// in-rect path keeps vertical weighting.
-	sort_type = type;
-	if (!align && type == BSORT_NORM)
-		sort_type = BSORT_HORIZ;
-
 	// Sort objects according to type
-	backdrop_sort_objects(info, sort_type, align);
+	backdrop_sort_objects(info, (align) ? type : backdrop_cleanup_sort(info, type), align);
 
 	// Aligning?
 	if (align)
@@ -533,6 +535,22 @@ static BOOL backdrop_cleanup_objects_grid(BackdropInfo *info, UWORD flags)
 	return ret;
 }
 
+// Icon windows and groups fill rows, sized to the icons in each row and column.
+// Placing only new icons (CHECK_POS) among icons that already have a position uses
+// the uniform grid, which can step around them. The column-fill code of
+// backdrop_cleanup_objects() is for the main desktop and the CTRL+CleanUp
+// align-selection-rectangle case.
+static BOOL backdrop_cleanup_window(BackdropInfo *info, UWORD flags)
+{
+	short rows = -1;
+
+	if (!(flags & CLEANUPF_CHECK_POS) || !backdrop_cleanup_positioned(info))
+		rows = backdrop_cleanup_objects_rows(info, flags);
+	if (rows >= 0)
+		return (BOOL)rows;
+	return backdrop_cleanup_objects_grid(info, flags);
+}
+
 // Cleanup backdrop objects
 BOOL backdrop_cleanup_objects(BackdropInfo *info, struct Rectangle *rect, UWORD flags)
 {
@@ -549,22 +567,17 @@ BOOL backdrop_cleanup_objects(BackdropInfo *info, struct Rectangle *rect, UWORD 
 
 	// flags&=~CLEANUPF_CHECK_POS;
 
-	// No rectangle supplied?
-	if (!rect)
+	// Main desktop? Fill columns, using the whole window
+	if (!rect && info->flags & BDIF_MAIN_DESKTOP)
 	{
-		short rows = -1;
-
-		// Default cleanup fills rows, sized to the icons in each row and
-		// column. Placing only new icons (CHECK_POS) among icons that
-		// already have a position uses the uniform grid, which can step
-		// around them. The legacy column-fill code below is reserved for
-		// the CTRL+CleanUp align-selection-rectangle case.
-		if (!(flags & CLEANUPF_CHECK_POS) || !backdrop_cleanup_positioned(info))
-			rows = backdrop_cleanup_objects_rows(info, flags);
-		if (rows >= 0)
-			return (BOOL)rows;
-		return backdrop_cleanup_objects_grid(info, flags);
+		rect = &info->size;
+		start_x = CLEANUP_START_X;
+		start_y = CLEANUP_START_Y;
 	}
+
+	// No rectangle supplied?
+	else if (!rect)
+		return backdrop_cleanup_window(info, flags);
 
 	// Otherwise, we're aligning
 	else

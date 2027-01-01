@@ -54,7 +54,7 @@ static short backdrop_linux_trash(BackdropInfo *info)
 				object->linux_trash = state;
 				if (object->icon)
 				{
-					backdrop_erase_icon(info, object, 0);
+					backdrop_erase_icon(info, object);
 					backdrop_get_icon(info, object, GETICON_CD | GETICON_SAVE_POS);
 				}
 				change = BDEVF_DISK_REMOVED;
@@ -80,7 +80,7 @@ static short backdrop_linux_share_changed(BackdropInfo *info, BackdropObject *ob
 	if (!object->icon || object->linux_share == PLACES_ICON_LOCAL ||
 		places_medium_icon(object->device_name, FALSE, 0, 0) == object->linux_share)
 		return 0;
-	backdrop_erase_icon(info, object, 0);
+	backdrop_erase_icon(info, object);
 	backdrop_get_icon(info, object, GETICON_CD | GETICON_SAVE_POS);
 	return BDEVF_DISK_REMOVED;
 }
@@ -357,7 +357,7 @@ short backdrop_get_devices(BackdropInfo *info)
 			{
 				// Erase object
 				if (object->icon)
-					backdrop_erase_icon(info, object, 0);
+					backdrop_erase_icon(info, object);
 
 				// Remove and free object
 				backdrop_remove_object(info, object);

@@ -312,7 +312,12 @@ BOOL buttons_open(Buttons *buttons, struct Screen *screen, short flags)
 			  (buttons->pattern_data.valid) ? WA_BackFill : TAG_IGNORE,
 			  &buttons->pattern,
 			  TAG_END)))
+	{
+		FreePattern(&buttons->pattern_data);
+		BOOPSIFree(&buttons->boopsi_list);
+		buttons->drag_gadget.GadgetRender = 0;
 		return 0;
+	}
 
 	// Show busy pointer
 	SetBusyPointer(buttons->window);
@@ -495,12 +500,24 @@ void buttons_close(Buttons *buttons, short flags)
 		// Make sure window isn't busy
 		buttons_unbusy(buttons);
 
+		// Free any active drag before closing the window
+		if (buttons->drag_info)
+		{
+			FreeDragInfo(buttons->drag_info);
+			buttons->drag_info = 0;
+		}
+
 		// Remove AppWindow
-		RemoveAppWindow(buttons->appwindow);
+		if (buttons->appwindow)
+			RemoveAppWindow(buttons->appwindow);
 		buttons->appwindow = 0;
 
 		// Free DrawInfo
-		FreeScreenDrawInfo(buttons->window->WScreen, buttons->drawinfo);
+		if (buttons->drawinfo)
+		{
+			FreeScreenDrawInfo(buttons->window->WScreen, buttons->drawinfo);
+			buttons->drawinfo = 0;
+		}
 
 		// Free menus
 		display_free_menu(buttons->window);
@@ -582,16 +599,23 @@ BOOL buttons_iconify(Buttons *buttons)
 	if (!(buttons->appicon =
 			  AddAppIconA(WINDOW_BUTTONS, 1, buttons->bank->window.name, buttons->app_port, 0, icon, tags)))
 	{
-		// Failed; free icon if we had one
+		// Failed; free icon if we had one and do not mark iconified
 		if (buttons->appicon_icon)
 		{
 			FreeDiskObjectCopy(buttons->appicon_icon);
 			buttons->appicon_icon = 0;
 		}
+		return 0;
 	}
 
 	buttons->flags |= BUTTONF_ICONIFIED;
 	return 1;
+}
+
+// Height of a horizontal drag bar
+static short buttons_drag_height(void)
+{
+	return (GUI->screen_info & SCRI_LORES) ? DRAG_LO_HEIGHT : DRAG_HI_HEIGHT;
 }
 
 // Fix drag gadget size and position
@@ -621,9 +645,8 @@ BOOL buttons_fix_drag(Buttons *buttons)
 	buttons->drag_gadget.LeftEdge = 0;
 	buttons->drag_gadget.TopEdge = 0;
 	buttons->drag_gadget.Width = (horiz) ? 0 : DRAG_WIDTH;
-	buttons->drag_gadget.Height =
-		(horiz == 1) ? ((GUI->screen_info & SCRI_LORES) ? DRAG_LO_HEIGHT : DRAG_HI_HEIGHT) : 0;
-	if (buttons->bank->window.flags & BTNWF_RIGHT_BELOW)
+	buttons->drag_gadget.Height = (horiz == 1) ? buttons_drag_height() : 0;
+	if (buttons->window && (buttons->bank->window.flags & BTNWF_RIGHT_BELOW))
 	{
 		if (horiz)
 			buttons->drag_gadget.TopEdge = buttons->window->Height - buttons->drag_gadget.Height;
@@ -644,9 +667,7 @@ BOOL buttons_fix_drag(Buttons *buttons)
 		// Fix image size
 		image->Width = (horiz == -1) ? 0 : (horiz) ? buttons->window->Width : DRAG_WIDTH;
 
-		image->Height = (horiz == -1) ? 0
-									  : (horiz) ? ((GUI->screen_info & SCRI_LORES) ? DRAG_LO_HEIGHT : DRAG_HI_HEIGHT)
-												: buttons->window->Height;
+		image->Height = (horiz == -1) ? 0 : (horiz) ? buttons_drag_height() : buttons->window->Height;
 	}
 
 	// Back into the window, where it was

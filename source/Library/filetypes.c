@@ -26,6 +26,34 @@ For more information on Directory Opus for Windows please see:
 
 #include <proto/music.h>
 
+// See if a file is an IFF form or a program
+static void match_handle_identify(MatchHandle *handle)
+{
+	ULONG longs[3];
+
+	// Read first three longwords
+	if (L_ReadBuf(handle->file, (char *)longs, sizeof(longs)) == sizeof(longs))
+	{
+#ifdef __AROS__
+		longs[0] = AROS_BE2LONG(longs[0]);
+		longs[1] = AROS_BE2LONG(longs[1]);
+		longs[2] = AROS_BE2LONG(longs[2]);
+#endif
+		// Store IFF form if appropriate
+		if (longs[0] == ID_FORM)
+			handle->iff_form = longs[2];
+
+			// Executable?
+#ifdef __AROS__
+		else if (longs[0] == 0x7f454c46)
+#else
+		else if ((longs[0] == 0x000003f3) || (longs[0] == 0x7f454c46))
+#endif
+			handle->flags |= MATCHF_EXECUTABLE;
+	}
+	L_SeekBuf(handle->file, 0, OFFSET_BEGINNING);
+}
+
 // Allocate a MatchHandle for a file
 APTR LIBFUNC L_GetMatchHandle(REG(a0, char *name), REG(a6, struct MyLibrary *lib))
 {
@@ -42,8 +70,6 @@ APTR LIBFUNC L_GetMatchHandle(REG(a0, char *name), REG(a6, struct MyLibrary *lib
 	// Allocate handle
 	if ((handle = AllocVec(sizeof(MatchHandle), MEMF_CLEAR)))
 	{
-		ULONG longs[3];
-
 		// Store filename pointer
 		handle->name = name;
 
@@ -158,27 +184,7 @@ APTR LIBFUNC L_GetMatchHandle(REG(a0, char *name), REG(a6, struct MyLibrary *lib
 				return 0;
 			}
 
-			// Read first three longwords
-			L_ReadBuf(handle->file, (char *)longs, sizeof(ULONG) * 3);
-#ifdef __AROS__
-			longs[0] = AROS_BE2LONG(longs[0]);
-			longs[1] = AROS_BE2LONG(longs[1]);
-			longs[2] = AROS_BE2LONG(longs[2]);
-#endif
-			L_SeekBuf(handle->file, 0, OFFSET_BEGINNING);
-
-			// Store IFF form if appropriate
-			if (longs[0] == ID_FORM)
-				handle->iff_form = longs[2];
-
-			// Executable?
-			else
-#ifdef __AROS__
-				if (longs[0] == 0x7f454c46)
-#else
-				if ((longs[0] == 0x000003f3) || (longs[0] == 0x7f454c46))
-#endif
-				handle->flags |= MATCHF_EXECUTABLE;
+			match_handle_identify(handle);
 		}
 	}
 
@@ -206,6 +212,12 @@ void LIBFUNC L_FreeMatchHandle(REG(a0, MatchHandle *handle))
 		// Free handle
 		FreeVec(handle);
 	}
+}
+
+// Seek to skip over the data of a chunk; huge sizes would lead backwards
+static BOOL match_skip_chunk(APTR file, ULONG size)
+{
+	return size < 0x7fffffffUL && L_SeekBuf(file, (long)(size + (size & 1)), OFFSET_CURRENT) != -1;
 }
 
 // See if a file matches a particular type
@@ -478,6 +490,11 @@ BOOL LIBFUNC L_MatchFiletype(REG(a0, MatchHandle *handle), REG(a1, Cfg_Filetype 
 						// Bump pointer
 						if ((ptr = strchr((char *)handle->buffer, ' ')))
 							++ptr;
+						else
+						{
+							match_okay = 0;
+							break;
+						}
 					}
 
 					// Do the search
@@ -591,19 +608,14 @@ BOOL LIBFUNC L_MatchFiletype(REG(a0, MatchHandle *handle), REG(a1, Cfg_Filetype 
 							break;
 						}
 
-						// Match chunk only searches one chunk
-						if (operation == FTOP_MATCHCHUNK)
+						// Match chunk only searches one chunk; otherwise seek to skip over it
+						if (operation == FTOP_MATCHCHUNK || !match_skip_chunk(handle->file, longs[1]))
 						{
 							// Seek back to original position
 							L_SeekBuf(handle->file, old_pos, OFFSET_BEGINNING);
 							match_okay = 0;
 							break;
 						}
-
-						// Seek to skip over chunk
-						if (longs[1] % 2)
-							++longs[1];
-						L_SeekBuf(handle->file, longs[1], OFFSET_CURRENT);
 					}
 				}
 				else
@@ -879,6 +891,49 @@ BOOL LIBFUNC L_MatchFiletype(REG(a0, MatchHandle *handle), REG(a1, Cfg_Filetype 
 	return match_okay;
 }
 
+// Number of bytes to read for a string of characters, 0 if it is empty, broken or too long
+static short match_chars_length(const char *match)
+{
+	long len = strlen(match);
+	short digits = 1;
+
+	// Hex, or binary
+	if (*match == '$')
+		digits = 2;
+	else if (*match == '%')
+		digits = 8;
+
+	// Plain text can have codes which are longer than their byte
+	if (digits == 1)
+		return (len > 256) ? 256 : len;
+
+	--len;
+	if (len % digits || len / digits > 256)
+		return 0;
+
+	return len / digits;
+}
+
+// Character of a backslash code. The position ends on the last character of the code
+static unsigned char match_char_code(const unsigned char *match, short *pos)
+{
+	unsigned char code = 0;
+	short digits;
+
+	// Another backslash means literal backslash
+	if (match[*pos + 1] == '\\')
+	{
+		++*pos;
+		return '\\';
+	}
+
+	// Otherwise, should be a decimal number with up to three digits
+	for (digits = 0; digits < 3 && match[*pos + 1] >= '0' && match[*pos + 1] <= '9'; digits++)
+		code = code * 10 + match[++*pos] - '0';
+
+	return code;
+}
+
 // Match characters for filetype identification
 BOOL filetype_match_chars(MatchHandle *handle, BOOL nocase)
 {
@@ -892,31 +947,9 @@ BOOL filetype_match_chars(MatchHandle *handle, BOOL nocase)
 	// Get length of match string
 	match_len = strlen((char *)handle->buffer);
 
-	// Look at initial character, to find length we need to check for
-	switch (handle->buffer[0])
-	{
-	// Hex
-	case '$':
-		check_len = (match_len - 1) >> 1;
-		break;
-
-	// Binary
-	case '%':
-		check_len = (match_len - 1) >> 3;
-		break;
-
-	// Normal
-	default:
-		check_len = match_len;
-		break;
-	}
-
-	// Can't match more than 256 characters
-	if (check_len > 256)
-		check_len = 256;
-
 	// Read bytes
-	if ((L_ReadBuf(handle->file, (char *)handle->wild_buf, check_len)) < check_len)
+	if (!(check_len = match_chars_length((char *)handle->buffer)) ||
+		L_ReadBuf(handle->file, (char *)handle->wild_buf, check_len) < check_len)
 		return 0;
 
 	// Look at match type
@@ -971,7 +1004,7 @@ BOOL filetype_match_chars(MatchHandle *handle, BOOL nocase)
 	default:
 
 		// Go through match buffer
-		for (match_pos = 0; match_pos < match_len; match_pos++, check_pos++)
+		for (match_pos = 0; match_pos < match_len && check_pos < check_len; match_pos++, check_pos++)
 		{
 			// If not a wildcard, see if it matches
 			if (handle->buffer[match_pos] != '?')
@@ -984,33 +1017,7 @@ BOOL filetype_match_chars(MatchHandle *handle, BOOL nocase)
 					// Get character to match against
 					wild_ch = handle->wild_buf[check_pos];
 
-					// Another backslash means literal backslash
-					if (handle->buffer[match_pos + 1] == '\\')
-					{
-						match_ch = '\\';
-						++match_pos;
-					}
-
-					// Otherwise, should be a decimal number
-					else
-					{
-						short a;
-
-						// Up to three digits
-						for (a = 0; a < 3; a++)
-						{
-							// Is this a number?
-							if (handle->buffer[match_pos + 1] >= '0' && handle->buffer[match_pos + 1] <= '9')
-							{
-								// Add to match character
-								match_ch *= 10;
-								match_ch += handle->buffer[match_pos + 1] - '0';
-								++match_pos;
-							}
-							else
-								break;
-						}
-					}
+					match_ch = match_char_code(handle->buffer, &match_pos);
 				}
 
 				// Otherwise, get characters as normal
@@ -1030,6 +1037,8 @@ BOOL filetype_match_chars(MatchHandle *handle, BOOL nocase)
 					return 0;
 			}
 		}
+		if (match_pos < match_len)
+			return 0;
 		break;
 	}
 

@@ -236,51 +236,74 @@ BOOL group_dereference(BPTR lock, char *name, char *path, Point *position, ULONG
 static BOOL group_write_file(char *name, char *path, ULONG *data)
 {
 	APTR file;
-	long size = 4 + strlen(path) + 1 + sizeof(ULONG) * 2;
+	long len = strlen(path);
+	BOOL ok;
 
 	if (!(file = OpenBuf(name, MODE_NEWFILE, 384)))
 		return 0;
 
 	// Write pointer info, position and flags
-	WriteBuf(file, "GRP\0", 4);
-	WriteBuf(file, path, -1);
-	WriteBuf(file, "\n", 1);
-	WriteBuf(file, (char *)data, sizeof(ULONG) * 2);
+	ok = WriteBuf(file, "GRP\0", 4) == 4 && WriteBuf(file, path, len) == len && WriteBuf(file, "\n", 1) == 1 &&
+		 WriteBuf(file, (char *)data, sizeof(ULONG) * 2) == sizeof(ULONG) * 2;
 
-	// All of it is still in the buffer
-	if (CloseBuf(file) == size)
+	// Most of it is still in the buffer
+	if (CloseBuf(file) >= 0 && ok)
 		return 1;
 
 	DeleteFile(name);
 	return 0;
 }
 
+// Find a name beside a file that no icon of the group has; starts with key
+static void group_unused_name(char *buffer, char *name, ULONG *key)
+{
+	BPTR lock;
+
+	stccpy(buffer, name, 256);
+	for (;;)
+	{
+		lsprintf(FilePart(buffer), "safe%lx", (*key)++);
+		// A new icon is not there yet, but its name is taken
+		if (!stricmp(FilePart(buffer), FilePart(name)))
+			continue;
+		if (!(lock = Lock(buffer, ACCESS_READ)))
+			break;
+		UnLock(lock);
+	}
+}
+
 // Write group data file. The new one gets the place of an existing one when it is
 // complete, as the shortcut must not be lost with it
 BOOL group_write_data(char *name, char *path, short x, short y, ULONG flags)
 {
-	char temp[256 + 16];
-	ULONG data[2];
+	char temp[256 + 16], backup[256 + 16];
+	ULONG data[2], key;
 
 	// Store position and flags
 	data[0] = ((ULONG)(UWORD)x << 16) | (UWORD)y;
 	data[1] = flags;
 
-	stccpy(temp, name, 256);
-	lsprintf(FilePart(temp), "safe%lx", (ULONG)(IPTR)FindTask(0));
+	key = (ULONG)(IPTR)FindTask(0);
+	group_unused_name(temp, name, &key);
 	if (!group_write_file(temp, path, data))
 		return 0;
 
 	if (Rename(temp, name))
 		return 1;
 
-	// Rename() may not replace a file
-	if (!DeleteFile(name))
+	// Rename() may not replace a file; keep the old one until the new one is there
+	group_unused_name(backup, name, &key);
+	if (Rename(name, backup))
 	{
-		DeleteFile(temp);
-		return 0;
+		if (Rename(temp, name))
+		{
+			DeleteFile(backup);
+			return 1;
+		}
+		Rename(backup, name);
 	}
-	return Rename(temp, name) != 0;
+	DeleteFile(temp);
+	return 0;
 }
 
 // Snapshot position in group

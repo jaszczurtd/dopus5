@@ -177,7 +177,7 @@ BOOL backdrop_popup(BackdropInfo *info, short x, short y, UWORD qual, long bpfla
 		else
 		{
 			// Is it a disk?
-			if (!entry && filename[strlen(filename) - 1] == ':')
+			if (!entry && isdevice(filename))
 			{
 				// Get disk information
 				diskinfo = GetDiskInfo(filename, infodata);
@@ -754,22 +754,11 @@ BOOL backdrop_popup(BackdropInfo *info, short x, short y, UWORD qual, long bpfla
 				// Run a rexx command?
 				if (type)
 				{
-					char rexxcmd[512], ipath[256];
+					char ipath[256];
 
 					// Get icon path
 					if (desktop_icon_path(object, ipath, 256, 0))
-					{
-						// Get rexx function to run
-						lsprintf(rexxcmd,
-								 "%s \"%s\" %s %lu",
-								 path,
-								 ipath,
-								 GUI->rexx_port_name,
-								 (unsigned long)(IPTR)info->lister);
-
-						// Run rexx thing
-						rexx_send_command(rexxcmd, FALSE);
-					}
+						rexx_run_copy_script(path, ipath, info->lister);
 				}
 
 				// Get packet
@@ -1013,7 +1002,7 @@ BOOL popup_get_filetype(PopUpHandle *menu,
 {
 	Cfg_FiletypeList *list;
 	Cfg_Filetype *type;
-	BPTR lock, old = 0;
+	BPTR lock = 0, old = 0;
 	char *name;
 	BOOL ftype = 0;
 	PopUpItem *item;
@@ -1183,7 +1172,7 @@ BOOL popup_get_filetype(PopUpHandle *menu,
 	}
 
 	// Restore directory
-	if (old)
+	if (lock)
 		UnLock(CurrentDir(old));
 
 	return ftype;

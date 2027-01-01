@@ -428,8 +428,8 @@ build_probe() {
     if [[ $1 == xadreader ]]; then
         local xad=$repo/source/Modules/xadopus
         extra=(-DDOPUS_AXRT -DARCH=x86_64 -I"$xad" -I"$repo/source/Include" -I"$repo/source" "$xad/XADopus_linux.c" -larchive)
-    elif [[ $1 == ftpprogress || $1 == ftperrors ]]; then
-        # hold sources of the module, whose other functions are missing
+    elif [[ $1 == ftpprogress || $1 == ftperrors || $1 == groupfile || $1 == appiconlabel || $1 == getsizes || $1 == toolbar ]]; then
+        # hold sources of the module or of DOpus, whose other functions are missing
         extra=(-DDOPUS_AXRT -DARCH=x86_64 -Wno-cpp -I"$repo/source/Include" -I"$repo/source/Modules/ftp/init" -I"$repo/source"
             -fno-strict-aliasing "-Wl,-z,lazy,--unresolved-symbols=ignore-all")
     elif [[ $1 == wake ]]; then

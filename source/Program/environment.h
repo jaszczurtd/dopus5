@@ -50,6 +50,7 @@ void environment_set_show_hidden(short mode);
 #endif
 void environment_free(Cfg_Environment *env);
 BOOL environment_open(Cfg_Environment *env, char *name, BOOL, APTR);
+void env_set_wheel_lines(CFG_ENVR *env);
 int environment_save(Cfg_Environment *env, char *name, short, CFG_ENVR *);
 void environment_resolve_missing_banks(Cfg_Environment *env, struct Window *parent);
 IPC_EntryProto(environment_proc, extern);

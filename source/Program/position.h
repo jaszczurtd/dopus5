@@ -105,6 +105,7 @@ typedef struct position_record
 #define LISTERMODE_ICON 1
 #define LISTERMODE_SHOW_ALL 2
 #define LISTERMODE_ICON_ACTION 4
+#define LISTERMODE_DUAL 8
 
 #define POSITIONF_USER (1 << 16)		 // User-edited position
 #define POSITIONF_NEW (1 << 17)			 // New creation
@@ -116,12 +117,13 @@ typedef struct position_record
 #define POSITIONF_TEMP (1 << 23)		 // Temporary entry only
 #define POSITIONF_POSITION (1 << 24)	 // Has position info
 #define POSITIONF_NEW_FLAG (1 << 25)
+#define POSITIONF_DUAL (1 << 26)  // Open as dual lister (name mode)
 
-#define POSITIONF_VIEW (POSITIONF_ICON | POSITIONF_ICON_ACTION | POSITIONF_SHOW_ALL)
+#define POSITIONF_VIEW (POSITIONF_ICON | POSITIONF_ICON_ACTION | POSITIONF_SHOW_ALL | POSITIONF_DUAL)
 
 // In memory only: the session has changed this part of the record (PTYPE_STORED)
-#define POSITIONF_SESSION_PLACE (1 << 26)  // POSITIONF_POSITION, text_dims and icon_dims
-#define POSITIONF_SESSION_VIEW (1 << 27)   // POSITIONF_VIEW
+#define POSITIONF_SESSION_PLACE (1 << 28)  // POSITIONF_POSITION, text_dims and icon_dims
+#define POSITIONF_SESSION_VIEW (1 << 29)   // POSITIONF_VIEW
 #define POSITIONF_SESSION (POSITIONF_SESSION_PLACE | POSITIONF_SESSION_VIEW)
 
 void GetPositions(struct ListLock *list, APTR memory, char *name);
@@ -134,6 +136,8 @@ position_rec *GetListerPosition(char *,
 								struct Window *,
 								struct ListerWindow *,
 								unsigned long);
+struct DiskObject *GetListSnapshotIcon(char *);
+BOOL HaveListerPosition(char *);
 position_rec *PositionUpdate(struct ListerWindow *, short);
 leftout_record *PositionAppIcon(const char *);
 void PositionWindowBox(struct ListerWindow *, struct IBox *);

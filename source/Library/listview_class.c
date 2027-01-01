@@ -37,6 +37,12 @@ static BOOL listview_has_custom_backfill(struct gpRender *render)
 	return (window->WLayer->BackFill && window->WLayer->BackFill != LAYERS_BACKFILL);
 }
 
+// Place in the list of a horizontal position in the gadget
+static short listview_list_x(ListViewData *data, short x)
+{
+	return (data->flags & LVF_SCROLLER_LEFT) ? x - data->scroller_width : x;
+}
+
 // Listview dispatcher
 IPTR LIBFUNC listview_dispatch(REG(a0, Class *cl), REG(a2, Object *obj), REG(a1, Msg msg))
 {
@@ -362,7 +368,7 @@ IPTR LIBFUNC listview_dispatch(REG(a0, Class *cl), REG(a2, Object *obj), REG(a1,
 	case OM_UPDATE:
 	case OM_SET: {
 		struct TagItem *tag, *tags;
-		unsigned short old;
+		short old;
 		struct Node *node;
 		short item;
 		short redraw = 0;
@@ -695,7 +701,7 @@ IPTR LIBFUNC listview_dispatch(REG(a0, Class *cl), REG(a2, Object *obj), REG(a1,
 		{
 		// Selected
 		case DLV_Selected:
-			*get->opg_Storage = (ULONG)data->last_selection;
+			*get->opg_Storage = (IPTR)data->last_selection;
 			break;
 
 		// Top
@@ -727,7 +733,7 @@ IPTR LIBFUNC listview_dispatch(REG(a0, Class *cl), REG(a2, Object *obj), REG(a1,
 			fake.gpi_Mouse.Y = y - gadget->TopEdge;
 
 			// Get selection
-			*get->opg_Storage = (ULONG)listview_get_sel(cl, gadget, data, &fake, 0);
+			*get->opg_Storage = (IPTR)listview_get_sel(cl, gadget, data, &fake, 0);
 		}
 		break;
 
@@ -750,13 +756,8 @@ IPTR LIBFUNC listview_dispatch(REG(a0, Class *cl), REG(a2, Object *obj), REG(a1,
 
 	// Kill an instance
 	case OM_DISPOSE: {
-		APTR object_ptr;
-		Object *object;
-
-		// Free BOOPSI objects
-		object_ptr = data->boopsi_list.lh_Head;
-		while ((object = NextObject((APTR)&object_ptr)))
-			DisposeObject(object);
+		// Free BOOPSI objects in reverse order (gadgets before images)
+		L_BOOPSIFree(&data->boopsi_list);
 
 		// Free font
 		if (data->flags & LVF_GOT_FONT)
@@ -998,9 +999,10 @@ IPTR LIBFUNC listview_dispatch(REG(a0, Class *cl), REG(a2, Object *obj), REG(a1,
 				// No button; mouse moved
 				case IECODE_NOBUTTON: {
 					short sel;
+					short list_x = listview_list_x(data, input->gpi_Mouse.X);
 
 					// Is mouse outside of lister?
-					if (input->gpi_Mouse.X < 0 || input->gpi_Mouse.X >= data->list_dims.Width)
+					if (list_x < 0 || list_x >= data->list_dims.Width)
 					{
 						// Drag notify?
 						if (data->flags & LVF_DRAG_NOTIFY)
@@ -1504,6 +1506,19 @@ void listview_draw_items(Class *cl,
 	}
 }
 
+// Move a column to the right (flag 1) or to the centre (2), but not back over the column before it
+static short listview_tab(short x, short flag, short width, short text_width)
+{
+	short space = text_width - width;
+
+	if (flag == 2)
+		space >>= 1;
+	if (flag && x < space)
+		x = space;
+
+	return (x < text_width) ? x : text_width;
+}
+
 // Draw an item in the listview
 void listview_draw_item(Class *cl,
 						struct Gadget *gadget,
@@ -1665,8 +1680,12 @@ void listview_draw_item(Class *cl,
 						if (name[pos + tabpos] == '\t' || name[pos + tabpos] == '\a' || name[pos + tabpos] == '\v')
 							break;
 
+					// A second column starts after the first, with a gap
+					if (tab_flag)
+						x = last_x + rp->TxWidth;
+
 					// Get text size
-					if (tabpos > 0)
+					if (tabpos > 0 && x < data->text_width)
 					{
 						len = TextFit(rp, name + pos, tabpos, &extent, 0, 1, data->text_width - x, data->text_height);
 						width = extent.te_Width;
@@ -1678,10 +1697,7 @@ void listview_draw_item(Class *cl,
 					}
 
 					// Tab across if needed
-					if (tab_flag == 1)
-						x = data->text_width - width;
-					else if (tab_flag == 2)
-						x = (data->text_width - width) >> 1;
+					x = listview_tab(x, tab_flag, width, data->text_width);
 				}
 
 				// Fill background if needed
@@ -1853,7 +1869,10 @@ void listview_get_dims(Class *cl, ListViewData *data)
 	data->scroller_dims.Height = data->dims.Height - (data->arrow_height << 1);
 
 	// Get number of lines in lister
-	data->lines = UDivMod32((data->list_dims.Height - 2), data->list_font->tf_YSize);
+	if (data->list_dims.Height > 2 && data->list_font->tf_YSize > 0)
+		data->lines = UDivMod32((data->list_dims.Height - 2), data->list_font->tf_YSize);
+	else
+		data->lines = 0;
 
 	// Calculate text area
 	data->text_dims.Width = data->list_dims.Width - ((data->flags & LVF_THIN_BORDER) ? 2 : 4);
@@ -1939,6 +1958,8 @@ char *lv_FilePart(char *name)
 	char *ptr;
 
 	// Get pointer to end of string
+	if (!*name)
+		return name;
 	ptr = name + strlen(name) - 1;
 
 	// String too short?

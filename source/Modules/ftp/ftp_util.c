@@ -42,6 +42,7 @@ For more information on Directory Opus for Windows please see:
 #include "ftp_util.h"
 
 #define min(a, b) (((a) <= (b)) ? (a) : (b))
+#define max(a, b) (((a) >= (b)) ? (a) : (b))
 
 extern struct opusftp_globals og;
 
@@ -494,6 +495,86 @@ int count_entries(char *names)
 	return count;
 }
 
+// Go to the next field of a line. Returns 0 if there is none
+static const char *next_field(const char *p)
+{
+	if (!(p = strchr(p, ' ')))
+		return 0;
+
+	p = stpblk(p);
+	return *p ? p : 0;
+}
+
+// Copy a field and go to the one after it. Returns 0 if there is nothing to copy
+static const char *copy_field(const char *p, char *field, size_t size)
+{
+	return (p = stptok(p, field, size, " ")) ? stpblk(p) : 0;
+}
+
+// . and .. are not supported, and a name must not be empty
+static BOOL entry_name_valid(const char *name)
+{
+	return *name && strcmp(name, ".") && strcmp(name, "..");
+}
+
+// Read the size, which can come after an owner and a group. Returns the start of the date, 0 if there is none
+static const char *unix_parse_size(const char *p, struct entry_info *entry)
+{
+	char own_grp_byt[OGBLEN], grp_byt_mon[GBMLEN], byt_dat[BDLEN];
+
+	// Get next fields (Owner, Group, or Bytes, and Group, Bytes, or Month)
+	if (!(p = copy_field(p, own_grp_byt, OGBLEN)) || !(p = copy_field(p, grp_byt_mon, GBMLEN)))
+		return 0;
+
+	// If not numeric, this is the Month field, so GBM was the Bytes field
+	if (!isdigit((unsigned char)*p))
+	{
+		entry->ei_size = atoi(grp_byt_mon);
+		return p;
+	}
+
+	// Otherwise it's either the Bytes or Date field
+	if (!(p = copy_field(p, byt_dat, BDLEN)))
+		return 0;
+
+	// Is this the Month field? So BD was the Bytes field
+	if (!isdigit((unsigned char)*p))
+	{
+		entry->ei_size = atoi(byt_dat);
+		return p;
+	}
+
+	// Must be hour/min or year, so OGB was the Bytes field. Skip Time
+	entry->ei_size = atoi(own_grp_byt);
+	return next_field(p);
+}
+
+// Read a time like 9:05 or 12:34. Returns FALSE for another field (a year)
+static BOOL unix_parse_time(const char *p, struct ClockData *filedate)
+{
+	size_t digits = strspn(p, "0123456789");
+
+	if (digits < 1 || digits > 2 || p[digits] != ':')
+		return FALSE;
+
+	filedate->hour = atoi(p);
+	filedate->min = atoi(p + digits + 1);
+	return TRUE;
+}
+
+// The name ends at the arrow of a link, or at the end of the line
+static const char *unix_name_end(const char *p)
+{
+	const char *end;
+
+	if ((end = strstr(p, " ->")))
+		return end;
+
+	for (end = p + strlen(p); end > p && (end[-1] == '\n' || end[-1] == '\r'); --end)
+		;
+	return end;
+}
+
 /********************************/
 
 //
@@ -506,10 +587,8 @@ int count_entries(char *names)
 
 int unix_line_to_entryinfo(struct entry_info *entry, const char *line, ULONG flags)
 {
-	char *p, *p2;						 // Pointer to character in line we're parsing
-	char own_grp_byt[OGBLEN + 1] = {0};	 // Could be Owner, Group, or Bytes
-	char grp_byt_mon[GBMLEN + 1] = {0};	 // Could be Group, Bytes, or Month
-	char byt_dat[BDLEN + 1] = {0};		 // Could be Bytes or Date
+	const char *p, *p2;	 // Pointer to character in line we're parsing
+	size_t name_len;
 	int nametail;						 // Last character of file name
 	int commenttail = 0;				 // Last character of file comment
 	IPTR fred_hack;						 // Number of spaces between date and year/time
@@ -584,44 +663,8 @@ int unix_line_to_entryinfo(struct entry_info *entry, const char *line, ULONG fla
 	// Skip to next field
 	p = stpblk(p);
 
-	// Get next field (Owner, Group, or Bytes)
-	p = stptok(p, own_grp_byt, OGBLEN, " ");
-	p = stpblk(p);
-
-	// Get next field (Group, Bytes, or Month)
-	p = stptok(p, grp_byt_mon, GBMLEN, " ");
-	p = stpblk(p);
-
-	// If not numeric, this is the Month field
-	if (!isdigit(*p))
-	{
-		// So GBM was the Bytes field
-		entry->ei_size = atoi(grp_byt_mon);
-	}
-
-	// Otherwise it's either the Bytes or Date field
-	else
-	{
-		// Get it for now, decide later
-		p = stptok(p, byt_dat, BDLEN, " ");
-		p = stpblk(p);
-
-		// Is this the Month field?
-		if (!isdigit(*p))
-		{
-			// So BD was the Bytes field
-			entry->ei_size = atoi(byt_dat);
-		}
-		// Must be hour/min or year
-		else
-		{
-			// So OGB was the Bytes field
-			entry->ei_size = atoi(own_grp_byt);
-
-			// Skip Time
-			p = strchr(p, ' ');
-		}
-	}
+	if (!(p = unix_parse_size(p, entry)) || !*p)
+		return 0;
 
 	// We're now at the Date & Time field
 
@@ -662,7 +705,7 @@ int unix_line_to_entryinfo(struct entry_info *entry, const char *line, ULONG fla
 	fred_hack = (IPTR)p - fred_hack;
 
 	// Hour/Minute format?
-	if (p[1] == ':' || p[2] == ':')
+	if (unix_parse_time(p, &filedate))
 	{
 #ifdef __MORPHOS__
 		struct DateStamp ds;
@@ -685,9 +728,6 @@ int unix_line_to_entryinfo(struct entry_info *entry, const char *line, ULONG fla
 		if (filedate.month > (today->tm_mon + 1))
 			--filedate.year;
 #endif
-
-		filedate.hour = atoi(p);
-		filedate.min = atoi(p + 3);
 	}
 
 	// Just the year then
@@ -721,30 +761,20 @@ int unix_line_to_entryinfo(struct entry_info *entry, const char *line, ULONG fla
 
 	// Time done, get name
 
-	// Link name after file name?
-	if (!(p2 = strstr(p, " ->")))
-	{
-		// No, so find end of line
-		p2 = p + strlen(p);
-		while (*(p2 - 1) == '\n' || *(p2 - 1) == '\r')
-			--p2;
-	}
+	p2 = unix_name_end(p);
 
 	// Special identity character caused by 'ls -F'?
 	nametail = *(p2 - 1);
 
 	// Get everything but that
-	if (strchr("/*@#\n\r", nametail))
-		stccpy(entry->ei_name, p, min(p2 - p, FILENAMELEN + 1));
-	else
-		stccpy(entry->ei_name, p, min(p2 - p + 1, FILENAMELEN + 1));
+	name_len = p2 - p;
+	if (name_len && strchr("/*@#\n\r", nametail))
+		--name_len;
+	stccpy(entry->ei_name, p, min(name_len + 1, FILENAMELEN + 1));
 
-	p = p2;
+	p = stpblk(p2);
 
-	p = stpblk(p);
-
-	// . and .. are not supported!
-	if (!strcmp(entry->ei_name, ".") || !strcmp(entry->ei_name, ".."))
+	if (!entry_name_valid(entry->ei_name))
 		return 0;
 
 	// Hidden entry?
@@ -803,8 +833,9 @@ int nt_line_to_entryinfo(struct entry_info *entry, const char *line, ULONG flags
 		return 0;
 
 	// Valid date format?
-	if (!isdigit(p[0]) || !isdigit(p[1]) || p[2] != '-' || !isdigit(p[3]) || !isdigit(p[4]) || p[5] != '-' ||
-		!isdigit(p[6]) || !isdigit(p[7]))
+	if (!isdigit((unsigned char)p[0]) || !isdigit((unsigned char)p[1]) || p[2] != '-' ||
+		!isdigit((unsigned char)p[3]) || !isdigit((unsigned char)p[4]) || p[5] != '-' ||
+		!isdigit((unsigned char)p[6]) || !isdigit((unsigned char)p[7]))
 		return 0;
 
 	// Get date
@@ -819,8 +850,8 @@ int nt_line_to_entryinfo(struct entry_info *entry, const char *line, ULONG flags
 	p = stpblk(p + 8);
 
 	// Valid time format?
-	if (!isdigit(p[0]) || !isdigit(p[1]) || p[2] != ':' || !isdigit(p[3]) || !isdigit(line[4]) ||
-		(p[5] != 'A' && p[5] != 'P') || p[6] != 'M')
+	if (!isdigit((unsigned char)p[0]) || !isdigit((unsigned char)p[1]) || p[2] != ':' ||
+		!isdigit((unsigned char)p[3]) || !isdigit((unsigned char)p[4]) || (p[5] != 'A' && p[5] != 'P') || p[6] != 'M')
 		return 0;
 
 	// Get time
@@ -839,7 +870,7 @@ int nt_line_to_entryinfo(struct entry_info *entry, const char *line, ULONG flags
 		entry->ei_type = 1;
 		entry->ei_size = 0;
 	}
-	else if (isdigit(*p))
+	else if (isdigit((unsigned char)*p))
 	{
 		entry->ei_type = -1;
 		entry->ei_size = atoi(p);
@@ -848,14 +879,13 @@ int nt_line_to_entryinfo(struct entry_info *entry, const char *line, ULONG flags
 		return 0;
 
 	// Skip to name field
-	p = strchr(p, ' ');
-	p = stpblk(p);
+	if (!(p = next_field(p)))
+		return 0;
 
 	// Get name
 	stptok(p, entry->ei_name, FILENAMELEN, "/*@#\n\r");
 
-	// . and .. are NOT supported!
-	if (!strcmp(entry->ei_name, ".") || !strcmp(entry->ei_name, ".."))
+	if (!entry_name_valid(entry->ei_name))
 		return 0;
 
 	// NT has no protection field
@@ -929,17 +959,28 @@ void fileinfoblock_to_entryinfo(struct entry_info *ei, struct FileInfoBlock *fib
 
 /********************************/
 
+// Copy the name at the end of a MLSD line without the line end
+static void mlsd_copy_name(char *dest, const char *name)
+{
+	size_t length = strlen(name);
+
+	while (length && (name[length - 1] == '\n' || name[length - 1] == '\r'))
+		--length;
+
+	length = min(length, FILENAMELEN);
+	memcpy(dest, name, length);
+	dest[length] = 0;
+}
+
 int mlsd_line_to_entryinfo(struct entry_info *entry, const char *line, ULONG flags)
 {
 	const char *str = line;
 	const char *facts_end;
-	const char *name;
 	// char pair[256];
 	char *pair;
 	struct ClockData filedate = {0};
 	int length;
 	BOOL skip_entry = FALSE;
-	size_t name_len;
 
 	if (!str || !strchr(str, ';') || !(facts_end = strchr(str, ' ')))
 		return 0;
@@ -1035,8 +1076,12 @@ int mlsd_line_to_entryinfo(struct entry_info *entry, const char *line, ULONG fla
 		}
 		else if (!stricmp(factname, "UNIX.mode"))
 		{
-			entry->ei_unixprot = ftp_parse_octal_mode(value);
-			entry->ei_prot = prot_unix_to_amiga(entry->ei_unixprot);
+			// Some servers send 0o644. Keep the defaults if it is not an octal number
+			if (*value && !value[strspn(value, "01234567")])
+			{
+				entry->ei_unixprot = ftp_parse_octal_mode(value);
+				entry->ei_prot = prot_unix_to_amiga(entry->ei_unixprot);
+			}
 			// entry->ei_prot = FIBF_READ|FIBF_WRITE|FIBF_EXECUTE|FIBF_DELETE;
 			D(bug(" -> unix protection bits %d amiga protection bits %d\n", entry->ei_unixprot, entry->ei_prot));
 		}
@@ -1047,20 +1092,10 @@ int mlsd_line_to_entryinfo(struct entry_info *entry, const char *line, ULONG fla
 	if (skip_entry)
 		return 0;
 
-	name = facts_end + 1;
-	name_len = strlen(name);
-	while (name_len && (name[name_len - 1] == '\n' || name[name_len - 1] == '\r'))
-		--name_len;
-	name_len = min(name_len, FILENAMELEN);
-	memcpy(entry->ei_name, name, name_len);
-	entry->ei_name[name_len] = 0;
+	mlsd_copy_name(entry->ei_name, facts_end + 1);
 	D(bug(" -> filename '%s'\n", entry->ei_name));
 
-	if (!entry->ei_name[0])
-		return 0;
-
-	// . and .. are not supported!
-	if (!strcmp(entry->ei_name, ".") || !strcmp(entry->ei_name, ".."))
+	if (!entry_name_valid(entry->ei_name))
 		return 0;
 
 	// Hidden entry?
@@ -1124,6 +1159,11 @@ void final_path(char *path, char *buf)
 		++ptr;
 
 	// Copy into buffer
+	if (end_ptr < ptr)
+	{
+		*buf = 0;
+		return;
+	}
 	len = end_ptr - ptr + 1;
 	strncpy(buf, ptr, len);
 	buf[len] = 0;
@@ -1339,6 +1379,68 @@ BOOL CreateFunctionFile(char *name, short type, char *instruction, char *icon)
 
 /********************************/
 
+#define FTPMOD_MAX_FMT_WIDTH (1UL << 20)
+
+// Go past the flags, the width and the precision of a conversion of RawDoFmt(). Returns the
+// largest number there; arg gets the index of the argument if the conversion names it
+static size_t ftpmod_conversion_width(const char **fmt, int *arg)
+{
+	size_t size = 0, number = 0;
+
+	for (; **fmt && strchr("-+ #.$0123456789lh", **fmt); ++*fmt)
+	{
+		if (**fmt == '$')
+			*arg = (int)number - 1;
+
+		number = isdigit((unsigned char)**fmt) ? min(number * 10 + (**fmt - '0'), FTPMOD_MAX_FMT_WIDTH) : 0;
+		size = max(size, number);
+	}
+
+	return size;
+}
+
+// The most characters that a conversion of RawDoFmt() makes. fmt is behind its
+// '%' and moves to its type; index counts the arguments
+static size_t ftpmod_conversion_size(const char **fmt, const IPTR *args, int argcount, int *index)
+{
+	int arg = -1;
+	size_t size = ftpmod_conversion_width(fmt, &arg);
+
+	if (arg < 0)
+		arg = (*index)++;
+	if (**fmt != 's')
+		return max(size, (size_t)(**fmt == 'b' ? 256 : 32));
+	return (arg < argcount && args[arg]) ? max(size, strlen((const char *)args[arg])) : size;
+}
+
+// Collect the messages which follow each other in a taglist
+static int ftpmod_message_args(struct TagItem *tags, IPTR *args, int max)
+{
+	struct TagItem *tag;
+	int count = 0;
+
+	while (count < max && (tag = NextTagItem(&tags)) && (tag->ti_Tag == AR_Message || tag->ti_Tag == FR_MsgNum))
+		args[count++] = (tag->ti_Tag == FR_MsgNum) ? (IPTR)GetString(locale, tag->ti_Data) : tag->ti_Data;
+
+	return count;
+}
+
+// The size of a buffer for that text of LSprintf()
+static size_t ftpmod_format_size(const char *fmt, const IPTR *args, int argcount)
+{
+	size_t total = strlen(fmt) + 1;
+	int index = 0;
+
+	while ((fmt = strchr(fmt, '%')))
+	{
+		if (*++fmt != '%')
+			total += ftpmod_conversion_size(&fmt, args, argcount, &index);
+		if (*fmt)
+			++fmt;
+	}
+	return total;
+}
+
 //
 //	Show a requester
 //	Will add an OK button if no buttons specified
@@ -1353,16 +1455,17 @@ BOOL CreateFunctionFile(char *name, short type, char *instruction, char *icon)
 int ftpmod_request(struct opusftp_globals *og, IPCData *ipc, struct TagItem *taglist)
 {
 	char buffer[1024 + 1];
+	char *dynbuf = NULL;
 	struct Window *window;
 	struct TagItem /**taglist,*/ *fmttag, *tstate, *msgtags, *tagptr;
 	int tagcount = 0;
-	char *array[16];
+	IPTR array[16] = {0};
 	int i = 0;
 	int result = 1;
 	struct TagItem tags[] = {
 		{TAG_IGNORE, 0},  // Default screen if needed
 		{TAG_IGNORE, 0},  // Default button if needed
-		{TAG_IGNORE, 0},  // String created by sprintf
+		{TAG_IGNORE, 0},  // String created by LSprintf
 		{TAG_MORE, 0},
 	};
 
@@ -1427,19 +1530,19 @@ int ftpmod_request(struct opusftp_globals *og, IPCData *ipc, struct TagItem *tag
 
 				if (tagcount)
 				{
-					tstate = msgtags;
-					while ((tagptr = NextTagItem(&tstate)) &&
-						   (tagptr->ti_Tag == AR_Message || tagptr->ti_Tag == FR_MsgNum))
+					size_t needed;
+					char *outbuf = buffer;
+
+					i = ftpmod_message_args(msgtags, array, sizeof(array) / sizeof(array[0]));
+					needed = ftpmod_format_size((const char *)fmttag->ti_Data, array, i);
+					if (needed > sizeof(buffer))
+						outbuf = dynbuf = AllocVec(needed, MEMF_ANY);
+					if (outbuf)
 					{
-						if (tagptr->ti_Tag == FR_MsgNum)
-							array[i++] = GetString(locale, tagptr->ti_Data);
-						else
-							array[i++] = (char *)tagptr->ti_Data;
+						LSprintf(outbuf, (char *)fmttag->ti_Data, array);
+						tags[2].ti_Tag = AR_Message;
+						tags[2].ti_Data = (IPTR)outbuf;
 					}
-					// vsprintf( buffer, (char *)fmttag->ti_Data, (va_list)array );
-					LSprintf(buffer, (char *)fmttag->ti_Data, array);
-					tags[2].ti_Tag = AR_Message;
-					tags[2].ti_Data = (IPTR)buffer;
 
 					fmttag->ti_Tag = TAG_SKIP;
 					fmttag->ti_Data = tagcount;
@@ -1451,6 +1554,8 @@ int ftpmod_request(struct opusftp_globals *og, IPCData *ipc, struct TagItem *tag
 		tags[3].ti_Data = (IPTR)taglist;
 
 		result = AsyncRequest(ipc, REQTYPE_SIMPLE, window, 0, 0, tags);
+
+		FreeVec(dynbuf);
 
 		// FreeTagItems( taglist );
 	}

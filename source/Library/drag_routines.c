@@ -35,6 +35,44 @@ For more information on Directory Opus for Windows please see:
 
 void lock_layers(DragInfo *drag, BOOL lock);
 
+// Initialise the sprite of a drag image
+static void drag_init_sprite(DragInfo *drag, struct Window *window, short word_width)
+{
+	BOOL custom = (drag->flags & DRAGF_CUSTOM) != 0;
+	long depth = window ? window->WScreen->RastPort.BitMap->Depth : 1;
+
+	if (!custom && depth > 8)
+		depth = 8;
+
+	drag->sprite.Flags = SAVEBACK | OVERLAY;
+	drag->sprite.Width = custom ? drag->width : word_width;
+	drag->sprite.Height = drag->height;
+	drag->sprite.Depth = depth;
+	drag->sprite.PlanePick = (depth >= 16) ? 0xffff : (1 << depth) - 1;
+}
+
+// Build the shadow mask of an image from its planes
+static void drag_mask_from_planes(DragInfo *drag, struct BitMap *bitmap)
+{
+	UWORD *mask = (UWORD *)drag->bob.ImageShadow, *image;
+	short columns = (drag->sprite.Width + 15) >> 4, plane, row, col;
+
+	memset(mask, 0, RASSIZE(drag->sprite.Width, drag->sprite.Height));
+
+	for (plane = 0; plane < bitmap->Depth && plane < 8; plane++)
+	{
+		if (!bitmap->Planes[plane])
+			continue;
+
+		for (row = 0; row < drag->sprite.Height; row++)
+		{
+			image = (UWORD *)(bitmap->Planes[plane] + (long)row * bitmap->BytesPerRow);
+			for (col = 0; col < columns; col++)
+				mask[(long)row * columns + col] |= image[col];
+		}
+	}
+}
+
 // Allocate and initialise a DragInfo structure
 DragInfo *LIBFUNC L_GetDragInfo(REG(a0, struct Window *window),
 								REG(a1, struct RastPort *rast),
@@ -82,27 +120,18 @@ DragInfo *LIBFUNC L_GetDragInfo(REG(a0, struct Window *window),
 	// Get width in words
 	word_width = (drag->width + 15) >> 4;
 
-	// Allowed custom dragging?
-	if (flags & DRAGF_CUSTOM)
+	// Allowed custom dragging, and can we do it?
+	if (real && (flags & DRAGF_CUSTOM) && L_DragCustomOk(window->WScreen->RastPort.BitMap, libbase))
 	{
-		// Check we can do it
-		if (window && L_DragCustomOk(window->WScreen->RastPort.BitMap, libbase))
-		{
-			// Set flag
-			drag->flags |= DRAGF_CUSTOM;
+		// Set flag
+		drag->flags |= DRAGF_CUSTOM;
 
-			// No mask?
-			if (flags & DRAGF_NO_MASK)
-				drag->flags |= DRAGF_NO_MASK;
-		}
+		// No mask?
+		if (flags & DRAGF_NO_MASK)
+			drag->flags |= DRAGF_NO_MASK;
 	}
 
-	// Initialise sprite structure
-	drag->sprite.Flags = SAVEBACK | OVERLAY;
-	drag->sprite.Width = (drag->flags & DRAGF_CUSTOM) ? drag->width : word_width;
-	drag->sprite.Height = drag->height;
-	drag->sprite.Depth = window->WScreen->RastPort.BitMap->Depth;
-	drag->sprite.PlanePick = (1 << drag->sprite.Depth) - 1;
+	drag_init_sprite(drag, window, word_width);
 
 	// Custom rendering?
 	if (drag->flags & DRAGF_CUSTOM)
@@ -191,7 +220,7 @@ DragInfo *LIBFUNC L_GetDragInfo(REG(a0, struct Window *window),
 		SetFont(&drag->drag_rp, window->RPort->Font);
 
 	// Initialise GEL list if necessary
-	if ((flags & DRAGF_NEED_GELS) && !drag->rastport->GelsInfo)
+	if ((flags & DRAGF_NEED_GELS) && drag->rastport && !drag->rastport->GelsInfo)
 	{
 		DragInfoExtra *extra = (DragInfoExtra *)(drag + 1);
 		InitGels(&extra->head, &extra->tail, &extra->info);
@@ -331,7 +360,6 @@ void LIBFUNC L_GetDragMask(REG(a0, DragInfo *drag))
 	{
 		short depth;
 		struct BitMap *imagebm, *tempbm;
-		UWORD *image;
 		BOOL ok = 0;
 
 		// Get image depth
@@ -389,9 +417,9 @@ void LIBFUNC L_GetDragMask(REG(a0, DragInfo *drag))
 				}
 
 				// Convert to 8 bit, masked colour
-				colour0[0] &= mask[0];
-				colour0[1] &= mask[1];
-				colour0[2] &= mask[0];
+				colour0[0] = (colour0[0] >> 24) & mask[0];
+				colour0[1] = (colour0[1] >> 24) & mask[1];
+				colour0[2] = (colour0[2] >> 24) & mask[0];
 
 				// Read the image via direct bitmap memory access. p96ReadPixelArray
 				// has proven unreliable on layerless rastports on some OS3 P96
@@ -750,9 +778,9 @@ void LIBFUNC L_GetDragMask(REG(a0, DragInfo *drag))
 				}
 
 				// Convert to 8 bit, masked colour
-				colour0[0] &= mask[0];
-				colour0[1] &= mask[1];
-				colour0[2] &= mask[0];
+				colour0[0] = (colour0[0] >> 24) & mask[0];
+				colour0[1] = (colour0[1] >> 24) & mask[1];
+				colour0[2] = (colour0[2] >> 24) & mask[0];
 
 				// Read the image via CGX (unlike the P96 path we trust this
 				// call, mirroring master's pre-migration behaviour)
@@ -818,30 +846,11 @@ void LIBFUNC L_GetDragMask(REG(a0, DragInfo *drag))
 		// CGX branches were eligible but their pixel read failed.
 		if (!ok && (tempbm = AllocBitMap(drag->sprite.Width, drag->sprite.Height, depth, BMF_CLEAR, 0)))
 		{
-			short columns;
-
-			// Get plane size
-			columns = (drag->sprite.Width + 15) >> 4;
-
 			// Blit custom image to temporary bitmap
 			BltBitMap(imagebm, 0, 0, tempbm, 0, 0, drag->sprite.Width, drag->sprite.Height, 0xc0, 0xff, 0);
 			WaitBlit();
 
-			// Build mask from image
-			for (plane = 0; plane < depth; plane++)
-			{
-				// Get image pointer
-				image = (UWORD *)tempbm->Planes[plane];
-
-				// Invalid?
-				if (!image)
-					continue;
-
-				// Build image
-				for (row = 0, off = 0, word = 0; row < drag->sprite.Height; row++)
-					for (col = 0; col < columns; col++)
-						((UWORD *)drag->bob.ImageShadow)[word++] |= image[off++];
-			}
+			drag_mask_from_planes(drag, tempbm);
 
 			// Free temporary bitmap
 			FreeBitMap(tempbm);
@@ -1278,11 +1287,14 @@ BOOL LIBFUNC L_InitDragDBuf(REG(a0, DragInfo *drag))
 		return 0;
 
 	// Allocate dbuf buffer
-	if (!(drag->dbuf->BufBuffer =
-			  (WORD *)AllocVec(RASSIZE((drag->sprite.Width << 4), drag->height) * drag->sprite.Depth, MEMF_CHIP)))
+	if (!(drag->dbuf->BufBuffer = (WORD *)AllocVec(
+			  RASSIZE((drag->flags & DRAGF_CUSTOM) ? drag->sprite.Width : (drag->sprite.Width << 4), drag->height) *
+				  drag->sprite.Depth,
+			  MEMF_CHIP)))
 	{
 		// Failed
 		FreeVec(drag->dbuf);
+		drag->dbuf = 0;
 		return 0;
 	}
 
@@ -1523,11 +1535,12 @@ void LIBFUNC L_RemoveDragImage(REG(a0, DragInfo *drag))
 		}
 
 		// Anything to draw?
-		if (w > 0 && h > 0)
+		if (w > 0 && h > 0 && drag->sprite.VSBob && drag->sprite.VSBob->SaveBuffer)
 		{
 			// Restore background
 			BltBitMapRastPort((struct BitMap *)drag->sprite.VSBob->SaveBuffer, x, y, rp, dx, dy, w, h, 0xc0);
 		}
+		drag->sprite.Flags &= ~BACKSAVED;
 	}
 
 	// Remove sprite from list; AROS frees what AddVSprite() allocated for it

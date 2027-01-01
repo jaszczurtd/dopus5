@@ -120,6 +120,19 @@ static ULONG env_lister_refresh_flags(const CFG_ENVR *old, const CFG_ENVR *confi
 }
 #endif
 
+// Changes of the settings for menus and the mouse wheel
+static ULONG env_input_changes(const CFG_ENVR *edited, const CFG_ENVR *current)
+{
+	ULONG flags = 0;
+
+	if (edited->settings.popup_delay != current->settings.popup_delay)
+		flags |= CONFIG_CHANGE_POPUP_DELAY;
+	if (edited->env_wheel_scroll_lines != current->env_wheel_scroll_lines)
+		flags |= CONFIG_CHANGE_WHEEL_LINES;
+
+	return flags;
+}
+
 unsigned long LIBFUNC L_Config_Environment(REG(a0, Cfg_Environment *env),
 										   REG(a1, struct Screen *screen),
 										   REG(a2, UWORD *pen_table),
@@ -341,8 +354,7 @@ unsigned long LIBFUNC L_Config_Environment(REG(a0, Cfg_Environment *env),
 	#endif
 
 	// Build sub-option list, open display. The lists above must exist first:
-	// the window opens straight onto the first page of the sorted list, which
-	// in some languages is Screen Mode and needs mode_list
+	// the window opens straight onto the first page (Display), which needs mode_list
 	if (!(data->options = build_sub_options(_environment_options)) || !(_config_env_open(data, screen)))
 	{
 		_config_env_cleanup(data);
@@ -1723,9 +1735,8 @@ unsigned long LIBFUNC L_Config_Environment(REG(a0, Cfg_Environment *env),
 		env_store_places(data, change_flags);
 	#endif
 
-		// Popup menu delay changed?
-		if (data->config->settings.popup_delay != env->env->settings.popup_delay)
-			change_flags[1] |= CONFIG_CHANGE_POPUP_DELAY;
+		// Popup menu delay or mouse wheel lines changed?
+		change_flags[1] |= env_input_changes(data->config, env->env);
 
 		// See if sounds changed
 		{

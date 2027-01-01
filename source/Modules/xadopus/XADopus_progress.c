@@ -58,6 +58,22 @@ xadERROR XADAskReplace(struct xoData *data, char *name)
 	return (rc == 3 || rc == 4) ? XADERR_SKIP : XADERR_BREAK;
 }
 
+// Copy a text for a requester command, without the characters that end it
+static void copy_request_text(char *buf, size_t size, const char *text)
+{
+	size_t i = 0;
+
+	while (*text && i < size - 1)
+	{
+		char ch = *text++;
+
+		if (ch == '"' || ch == '\r' || ch == '\n')
+			ch = ' ';
+		buf[i++] = ch;
+	}
+	buf[i] = 0;
+}
+
 ULONG LIBFUNC L_ProgressHook(REG(a0, struct Hook *hook), REG(a2, int skip), REG(a1, struct xadProgressInfo *xpi))
 {
 	struct xoData *data = hook->h_Data;
@@ -83,16 +99,22 @@ ULONG LIBFUNC L_ProgressHook(REG(a0, struct Hook *hook), REG(a2, int skip), REG(
 	switch (xpi->xpi_Mode)
 	{
 	case XADPMODE_ERROR: {
+		char safe_err[256];
+		const char *err_text = xadGetErrorText(xpi->xpi_Error);
+
 		// A missing or wrong password of a file: the caller asks for it
 		// (PasswordReq); a disk archive gets no password, so it reports it
 		if (xpi->xpi_Error == XADERR_PASSWORD && !data->disk_unarc)
 			break;
-		sprintf(data->buf,
-				"lister request %s \"%s\" %s|%s",
-				data->lists,
-				xadGetErrorText(xpi->xpi_Error),
-				DOpusGetString(data->locale, MSG_OK),
-				DOpusGetString(data->locale, MSG_ABORT));
+
+		copy_request_text(safe_err, sizeof(safe_err), err_text ? err_text : "");
+		snprintf(data->buf,
+				 XAD_BUFFER_SIZE,
+				 "lister request %s \"%s\" %s|%s",
+				 data->lists,
+				 safe_err,
+				 DOpusGetString(data->locale, MSG_OK),
+				 DOpusGetString(data->locale, MSG_ABORT));
 		if (!DC_CALL4(infoptr,
 					  dc_SendCommand,
 					  DC_REGA0,

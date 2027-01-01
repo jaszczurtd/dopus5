@@ -266,9 +266,6 @@ struct DOpusCommandList
 
 /***************************************************************************/
 
-#ifndef __amigaos3__
-	#pragma pack(2)
-#endif
 struct LibraryHeader
 {
 	struct Library libBase;
@@ -277,9 +274,6 @@ struct LibraryHeader
 	BPTR segList;
 	struct SignalSemaphore libSem;
 };
-#ifndef __amigaos3__
-	#pragma pack()
-#endif
 
 /***************************************************************************/
 

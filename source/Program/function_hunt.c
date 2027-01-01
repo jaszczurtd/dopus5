@@ -206,7 +206,7 @@ DOPUS_FUNC(function_hunt)
 								 handle->work_buffer + 512, 0, 0, function_lister_current(&handle->source_paths))))
 						{
 							// Initialise lister
-							IPC_Command(lister->ipc, LISTER_INIT, 0, GUI->screen_pointer, 0, 0);
+							IPC_Command(lister->ipc, LISTER_INIT, lister_dual_init_flag(), GUI->screen_pointer, 0, 0);
 
 							// Do wildcard selection
 							function_select_file(

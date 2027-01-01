@@ -197,7 +197,7 @@ alive; step "type-ahead field closed by another window" $?
 # an LHA archive (User Menu: View archive and Extract archive go to XAD;
 # tests/lha.py writes it, as Linux systems seldom have an LHA packer)
 L=$M/lha
-rm -rf "$L" "$M/xadlha"; mkdir -p "$L/files/nested" "$M/xadlha" "$M/xad-picked"
+rm -rf "$L" "$M/xadlha"; mkdir -p "$L/files/nested" "$M/xadlha" "$M/xad *picked"
 printf 'archived file\n' > "$L/files/one.txt"; printf 'second file\n' > "$L/files/two words.txt"
 printf 'selected child\n' > "$L/files/nested/child.txt"
 printf 'other child\n' > "$L/files/nested/other.txt"
@@ -267,17 +267,19 @@ fi
 
 # The factory double-click action browses an LHA in its source lister.
 double_row() { xd mousemove "$LIST_X" "$1" click --repeat 2 --delay 100 1; }
-# left_rows: a checksum of the top rows of the left lister. parent
+# left_rows, right_rows: a checksum of the top rows of the lister. parent
 # [<command...>]: the Parent button once the screen stays the same for a
 # second, until the command succeeds (without one: until the top rows
 # change), at most three clicks. xadopus goes to the parent with "lister
 # read", which a lister still locked by Copy drops: Copy unlocks it
 # asynchronously, after its file is there
-left_rows() {
+top_rows() {
     local X Y WIDTH HEIGHT WINDOW
-    eval "$(window_shell "$left")"
+    eval "$(window_shell "$1")"
     screen_part $((X + 6)) $((Y + 95)) $((WIDTH - 40)) 60 | md5sum
 }
+left_rows() { top_rows "$left"; }
+right_rows() { top_rows "$right"; }
 rows_changed() { [[ $(left_rows) != "$1" ]]; }
 parent() {
     local try rows
@@ -293,9 +295,11 @@ parent() {
     done
     return 1
 }
-if goto_dir right "$M/xad-picked" && goto_dir left "$L"; then
+if goto_dir right "$M/xad *picked" && goto_dir left "$L"; then
     before=$(windows_now)
     read -r left _ <<< "$(lister_window left)"
+    read -r right _ <<< "$(lister_window right)"
+    nothing_picked=$(right_rows)
     archive_in_left() {
         [[ $(xd getwindowname "$left") == 'XADopus: test.lha' && $(windows_now) == "$before" ]]
     }
@@ -307,16 +311,39 @@ if goto_dir right "$M/xad-picked" && goto_dir left "$L"; then
         click_row "$ROW1"
         click "$BUTTON_COPY"
         picked_child() {
-            cmp -s "$L/files/nested/child.txt" "$M/xad-picked/child.txt" &&
-                [[ $(find "$M/xad-picked" -mindepth 1 | wc -l) == 1 ]]
+            cmp -s "$L/files/nested/child.txt" "$M/xad *picked/child.txt" &&
+                [[ $(find "$M/xad *picked" -mindepth 1 | wc -l) == 1 ]]
         }
         r=1; wait_until "$(scaled 15)" picked_child && r=0
         step "Copy extracts only the selected file from the LHA subdirectory" $r
+        picked_shown() {
+            [[ $(xd getwindowname "$right") == *'xad *picked' && $(right_rows) != "$nothing_picked" ]]
+        }
+        r=1; wait_until "$(scaled 10)" picked_shown && r=0
+        step "the destination, a drawer with a space and a * in its name, shows it" $r "($(xd getwindowname "$right"))"
 
-        # Parent from the subdirectory and from the archive root.
+        # The entry goes to T: (/tmp) for the program that opens it, where a
+        # file of this name belongs to somebody else.
+        other="/tmp/two words.txt"
+        echo "not of the archive" > "$other"
+        rm -f "$TEST_WORK/xdg-open.log"
+        entry_opened() {
+            opened=$(sed -n '$s/^[^|]*|//p' "$TEST_WORK/xdg-open.log" 2>/dev/null)
+            [[ $opened == */"two words.txt" ]] && cmp -s "$opened" "$L/files/two words.txt"
+        }
+        r=1; parent && double_row "$ROW4" && wait_until "$(scaled 15)" entry_opened &&
+            [[ $(<"$other") == "not of the archive" ]] && r=0
+        step "a double-click on an entry opens a copy of its own and leaves a file of its name in /tmp alone" $r \
+            "(${opened:-nothing opened}: $(<"$other"))"
+
+        # Parent from the archive root; the module deletes the copy with it.
         left_archive() { [[ $(xd getwindowname "$left") == "ROOT (/):"*lha && $(windows_now) == "$before" ]]; }
-        r=1; parent && parent left_archive && r=0
+        entry_gone() { [[ ! -e $opened && ! -e ${opened%/*} ]]; }
+        r=1; parent left_archive && r=0
         step "Parent leaves the LHA and returns to the original directory" $r
+        r=1; wait_until "$(scaled 10)" entry_gone && [[ -e $other ]] && r=0
+        step "the copy of the entry is gone with it" $r "($(ls -d "${opened:-/tmp/none}" "${opened%/*}" 2>/dev/null))"
+        rm -f "$other"
     else
         # Keep this test isolated from the separate-lister ZIP case below.
         if read -r zw zx zy _ <<< "$(named_window '^XADopus: test.lha$')" && [[ -n $zw && $zw != "$left" ]]; then

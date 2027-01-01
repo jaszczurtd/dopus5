@@ -1128,6 +1128,9 @@ short select_select_files(Lister *lister, UWORD qual, short mouse_x, short mouse
 									DirBuffer *dest_buffer;
 									short dest_side;
 
+									// The lister can leave dual mode or change its buffer meanwhile
+									Forbid();
+
 									// A dual lister takes the drop in the panel under the pointer
 									if ((dest_side = lister_dual_side_at(
 											 dest, msg->da_Msg.am_MouseX, msg->da_Msg.am_MouseY)) >= 0)
@@ -1144,6 +1147,7 @@ short select_select_files(Lister *lister, UWORD qual, short mouse_x, short mouse
 
 									// Get path
 									strcpy(pathname, dest_buffer->buf_Path);
+									Permit();
 									dest_path = pathname;
 
 									// Add on sub-directory, or do parent
@@ -1385,15 +1389,9 @@ static void select_entry_menu(Lister *lister, DirEntry *entry, UWORD id)
 
 	// Copy to script
 	case MENU_ICON_COPY_TO_SCRIPT:
-
-		// Get rexx function to run
-		lsprintf(lister->work_buffer + 512, "%s \"%s", lister->work_buffer + 4, lister->cur_buffer->buf_Path);
-		AddPart(lister->work_buffer + 512, entry->de_Node.dn_Name, 512);
-		lsprintf(
-			lister->work_buffer + 512 + strlen(lister->work_buffer + 512), "\" %s %ld", GUI->rexx_port_name, lister);
-
-		// Run rexx thing
-		rexx_send_command(lister->work_buffer + 512, FALSE);
+		stccpy(lister->work_buffer + 512, lister->cur_buffer->buf_Path, 512);
+		if (AddPart(lister->work_buffer + 512, entry->de_Node.dn_Name, 512))
+			rexx_run_copy_script(lister->work_buffer + 4, lister->work_buffer + 512, lister);
 		break;
 
 	// Disk copy
@@ -2588,6 +2586,9 @@ void select_global_wild(Lister *lister, SelectData *data, PathList *dest_list)
 		// If exclusive, deselect this to start with
 		if (data->type & SELECTF_EXCLUSIVE && sel)
 		{
+			// A match is selected again below
+			sel = 0;
+
 			// Icon?
 			if (object && object->state)
 			{

@@ -125,6 +125,16 @@ IPCData *misc_startup(char *name, ULONG command, struct Window *window, APTR dat
 	return 0;
 }
 
+// Length for a string requester; secure ones need twice of it in a short
+static short rexx_string_length(char **args)
+{
+	long len = rexx_parse_number(args, 0, 80);
+
+	if (len < 1)
+		return 80;
+	return (len > 4096) ? 4096 : len;
+}
+
 // Process that handles miscellaneous activities
 IPC_EntryCode(misc_proc)
 {
@@ -983,7 +993,7 @@ IPC_EntryCode(misc_proc)
 						flags |= SRF_SECURE;
 
 					// Get length
-					maxlen = rexx_parse_number(&args, 0, 80);
+					maxlen = rexx_string_length(&args);
 
 					// If secure, we need twice the length
 					if (flags & SRF_SECURE)

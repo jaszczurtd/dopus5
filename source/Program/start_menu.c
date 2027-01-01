@@ -109,7 +109,7 @@ IPC_StartupCode(start_init, StartMenu *, menu, static)
 			menu->data.fpen = 1;
 			menu->data.label_fpen = 1;
 			menu->data.sel_fpen = 2;
-			menu->flags = STRTF_VERSION2;
+			menu->data.flags |= STRTF_VERSION2;
 		}
 	}
 
@@ -435,6 +435,18 @@ void start_cleanup(StartMenu *menu)
 
 #define DRAG_WIDTH 8
 
+// Set the text pen of the pop-up menu
+static void start_set_menu_pen(StartMenu *menu)
+{
+	short fpen = menu->data.fpen;
+
+	if (!menu->menu || !(menu->data.flags & STRTF_VERSION2))
+		return;
+	if (fpen >= 4 && fpen < 252)
+		fpen = GUI->pens[fpen - 4];
+	menu->menu->ph_Menu.flags |= POPUPMF_USE_PEN | POPUPMF_PEN(fpen);
+}
+
 // Show start menu
 void start_show(StartMenu *menu, struct Screen *screen)
 {
@@ -572,8 +584,11 @@ void start_show(StartMenu *menu, struct Screen *screen)
 		menu->y = screen->Height - height;
 
 	// Initialise popup menu to no backfill or pen
-	menu->menu->ph_Menu.flags &= ~(POPUPMF_BACKFILL | POPUPMF_USE_PEN | POPUPMF_PEN(255));
-	menu->menu->ph_Menu.flags |= POPUPMF_ABOVE;
+	if (menu->menu)
+	{
+		menu->menu->ph_Menu.flags &= ~(POPUPMF_BACKFILL | POPUPMF_USE_PEN | POPUPMF_PEN(255));
+		menu->menu->ph_Menu.flags |= POPUPMF_ABOVE;
+	}
 
 	// Load background picture
 	if (menu->bank->backpic[0])
@@ -598,22 +613,14 @@ void start_show(StartMenu *menu, struct Screen *screen)
 		menu->pattern.pattern = &menu->pattern_data;
 
 		// Set popup menu to use hook
-		if (menu->pattern_data.valid)
+		if (menu->pattern_data.valid && menu->menu)
 		{
 			menu->menu->ph_Menu.flags |= POPUPMF_BACKFILL;
 			menu->menu->ph_Menu.backfill = (struct Hook *)&menu->pattern;
 		}
 	}
 
-	// Set menu pen
-	if (menu->data.flags & STRTF_VERSION2)
-	{
-		short fpen;
-		fpen = menu->data.fpen;
-		if (fpen >= 4 && fpen < 252)
-			fpen = GUI->pens[fpen - 4];
-		menu->menu->ph_Menu.flags |= POPUPMF_USE_PEN | POPUPMF_PEN(fpen);
-	}
+	start_set_menu_pen(menu);
 
 	// Open window
 	if (!(menu->window = OpenWindowTags(
@@ -818,7 +825,7 @@ void start_hide(StartMenu *menu)
 			RemoveAppWindow(menu->app_window);
 		menu->app_window = 0;
 
-		// Free pattern
+		// Free pattern even if window failed to open
 		FreePattern(&menu->pattern_data);
 
 		// Free draw info
@@ -831,18 +838,22 @@ void start_hide(StartMenu *menu)
 		// Close window
 		CloseWindow(menu->window);
 		menu->window = 0;
+	}
+	else
+	{
+		FreePattern(&menu->pattern_data);
+	}
 
-		// Close fonts
-		if (menu->font)
-		{
-			CloseFont(menu->font);
-			menu->font = 0;
-		}
-		if (menu->label_font)
-		{
-			CloseFont(menu->label_font);
-			menu->label_font = 0;
-		}
+	// Close fonts even if window failed to open
+	if (menu->font)
+	{
+		CloseFont(menu->font);
+		menu->font = 0;
+	}
+	if (menu->label_font)
+	{
+		CloseFont(menu->label_font);
+		menu->label_font = 0;
 	}
 
 	// Got image?
@@ -1425,10 +1436,20 @@ void start_create_new(BOOL load)
 	}
 }
 
+// Add a function to the pop-up menu
+static void start_new_menu_item(StartMenu *menu, Cfg_ButtonFunction *func)
+{
+	PopUpItem *item;
+
+	if (!menu->menu)
+		return;
+	if ((item = PopUpNewItem(menu->menu, (IPTR)function_label(func), menu->last_id++, POPUPF_STRING)))
+		item->data = func;
+}
+
 // Add a new item to the Start Menu
 void start_add_item(StartMenu *menu, char *pathname)
 {
-	PopUpItem *item;
 	Cfg_Button *button;
 	Cfg_ButtonFunction *func;
 	Cfg_Instruction *ins;
@@ -1543,14 +1564,25 @@ void start_add_item(StartMenu *menu, char *pathname)
 	ClearMemHandle(menu->memory);
 
 	// Build new menu
-	if ((item = PopUpNewItem(menu->menu, (IPTR)function_label(func), menu->last_id++, POPUPF_STRING)))
-		item->data = func;
+	start_new_menu_item(menu, func);
 
 	// Set changed flag
 	menu->changed = 1;
 
 	// Free string
 	FreeVec(string);
+}
+
+// Free the image of a menu item
+static void start_free_item_image(StartMenu *menu, PopUpItem *item)
+{
+	if (!item->image)
+		return;
+
+	FreeRemapImage(item->image, &menu->remap);
+	CloseImage(item->image);
+	item->image = 0;
+	item->flags &= ~POPUPF_IMAGE;
 }
 
 // Remap bank images
@@ -1569,28 +1601,16 @@ void start_remap_bank(StartMenu *menu, struct List *list, BOOL free)
 			// Recurse into sub-menu
 			start_remap_bank(menu, (struct List *)item->data, free);
 
-			// Function present?
-			if (item->flags & POPUPF_USERDATA)
+			// Free or prepare submenu header image
+			if (free)
+				start_free_item_image(menu, item);
+			else if (item->flags & POPUPF_USERDATA)
 				func = (Cfg_ButtonFunction *)item->userdata;
 		}
 
 		// Image to free?
 		else if (free)
-		{
-			// Image?
-			if (item->image)
-			{
-				// Free remap stuff
-				FreeRemapImage(item->image, &menu->remap);
-
-				// Free image
-				CloseImage(item->image);
-
-				// Clear image pointer
-				item->image = 0;
-				item->flags &= ~POPUPF_IMAGE;
-			}
-		}
+			start_free_item_image(menu, item);
 
 		// Valid item; get function pointer
 		else

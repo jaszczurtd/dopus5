@@ -34,6 +34,16 @@ For more information on Directory Opus for Windows please see:
 						 Open a configuration window
  ****************************************************************************/
 
+// IDCMP flag of the mouse wheel, if the system has one
+static ULONG wheel_idcmp(void)
+{
+#ifdef IDCMP_EXTENDEDMOUSE
+	if (DOPUS_NATIVE_WHEEL_SUPPORTED())
+		return IDCMP_EXTENDEDMOUSE;
+#endif
+	return 0;
+}
+
 struct Window *LIBFUNC L_OpenConfigWindow(REG(a0, NewConfigWindow *newwindow), REG(a6, struct MyLibrary *libbase))
 {
 	struct IBox dims;
@@ -307,7 +317,7 @@ struct Window *LIBFUNC L_OpenConfigWindow(REG(a0, NewConfigWindow *newwindow), R
 	ModifyIDCMP(window,
 				IDCMP_CLOSEWINDOW | IDCMP_GADGETDOWN | IDCMP_GADGETUP | IDCMP_IDCMPUPDATE | IDCMP_INACTIVEWINDOW |
 					IDCMP_INTUITICKS | IDCMP_MENUPICK | IDCMP_MOUSEBUTTONS | IDCMP_MOUSEMOVE | IDCMP_NEWSIZE |
-					IDCMP_REFRESHWINDOW | IDCMP_RAWKEY | IDCMP_SIZEVERIFY |
+					IDCMP_REFRESHWINDOW | IDCMP_RAWKEY | IDCMP_SIZEVERIFY | wheel_idcmp() |
 					((flags & WINDOW_AUTO_KEYS) ? IDCMP_VANILLAKEY : 0));
 
 	// Set the window's font and draw mode
@@ -406,6 +416,30 @@ void LIBFUNC L_CloseConfigWindow(REG(a0, struct Window *window), REG(a6, struct 
 				   Calculate an object's position and size
  ****************************************************************************/
 
+// Is a position relative to the last object? (negative ones are POS_CENTER and POS_RIGHT_JUSTIFY)
+static BOOL pos_relative(short pos)
+{
+	return pos >= 0 && (pos & POS_REL_RIGHT);
+}
+
+// Part of the space which a POS_PROPORTION value stands for
+static ULONG pos_proportion(short pos, long space)
+{
+	return (space > 0) ? UDivMod32((pos - POS_PROPORTION) * space, 100) : 0;
+}
+
+// Get overscan size of a screen, its own size if the mode has none
+static void screen_overscan(struct Screen *screen, struct Rectangle *rect)
+{
+	if (QueryOverscan(GetVPModeID(&screen->ViewPort), rect, OSCAN_TEXT))
+		return;
+
+	rect->MinX = 0;
+	rect->MinY = 0;
+	rect->MaxX = screen->Width - 1;
+	rect->MaxY = screen->Height - 1;
+}
+
 int LIBFUNC L_CalcObjectDims(REG(a0, void *parent),
 							 REG(a1, struct TextFont *use_font),
 							 REG(a2, struct IBox *pos),
@@ -473,8 +507,7 @@ int LIBFUNC L_CalcObjectDims(REG(a0, void *parent),
 	{
 		struct Rectangle rect;
 
-		// Get overscan size
-		QueryOverscan(GetVPModeID(&screen->ViewPort), &rect, OSCAN_TEXT);
+		screen_overscan(screen, &rect);
 
 		// Position window relative to display clip
 		if (screen->LeftEdge < 0)
@@ -496,7 +529,7 @@ int LIBFUNC L_CalcObjectDims(REG(a0, void *parent),
 	/****** Calculate left position *******/
 
 	// Relative to last object?
-	if (pos[0].Left & POS_REL_RIGHT)
+	if (pos_relative(pos[0].Left))
 	{
 		short left = pos[0].Left & ~POS_REL_RIGHT;
 
@@ -518,8 +551,7 @@ int LIBFUNC L_CalcObjectDims(REG(a0, void *parent),
 	// Proportion of window space
 	else if (pos[0].Left >= POS_PROPORTION)
 	{
-		div = (pos[0].Left - POS_PROPORTION) * (inner.Width - pos[1].Left);
-		val = UDivMod32(div, 100);
+		val = pos_proportion(pos[0].Left, inner.Width - pos[1].Left);
 		dest_pos->Left = inner.Left + val + pos[1].Left;
 	}
 
@@ -552,7 +584,7 @@ int LIBFUNC L_CalcObjectDims(REG(a0, void *parent),
 	/************ Calculate top position ************/
 
 	// Relative to last object?
-	if (pos[0].Top & POS_REL_RIGHT)
+	if (pos_relative(pos[0].Top))
 	{
 		short top = pos[0].Top & ~POS_REL_RIGHT;
 
@@ -622,8 +654,7 @@ int LIBFUNC L_CalcObjectDims(REG(a0, void *parent),
 		/* a proportion of space */
 		else if (pos[0].Width >= POS_PROPORTION)
 		{
-			div = (pos[0].Width - POS_PROPORTION) * (inner.Width - pos[1].Left);
-			val = UDivMod32(div, 100);
+			val = pos_proportion(pos[0].Width, inner.Width - pos[1].Left);
 			dest_pos->Width = val + pos[1].Width;
 		}
 
@@ -732,7 +763,7 @@ int LIBFUNC L_CalcObjectDims(REG(a0, void *parent),
 	if (dest_pos->Left + dest_pos->Width > inner.Width + inner.Left)
 	{
 		if (flags & WINDOW_LAYOUT_ADJUST && window)
-			sizex = (dest_pos->Left + dest_pos->Width + 4) - inner.Width;
+			sizex = (dest_pos->Left + dest_pos->Width + 4) - (inner.Width + inner.Left);
 		else
 			dest_pos->Left = (inner.Width + inner.Left) - dest_pos->Width;
 	}
@@ -740,7 +771,7 @@ int LIBFUNC L_CalcObjectDims(REG(a0, void *parent),
 	if (dest_pos->Top + dest_pos->Height > inner.Height + inner.Top)
 	{
 		if (flags & WINDOW_LAYOUT_ADJUST && window)
-			sizey = (dest_pos->Top + dest_pos->Height + 4) - inner.Height;
+			sizey = (dest_pos->Top + dest_pos->Height + 4) - (inner.Height + inner.Top);
 		else
 			dest_pos->Top = (inner.Height + inner.Top) - dest_pos->Height;
 	}
@@ -1580,12 +1611,16 @@ ObjectList *LIBFUNC L_AddObjectList(REG(a0, struct Window *window),
 			// Did gadget fail?
 			if (!new_object->gl_info.gl_gadget.gadget)
 			{
-				// It failed, free stuff
+				// It failed, free stuff and clear pointers so cleanup won't double-free
 				FreeGadgets(new_object->gl_info.gl_gadget.context);
 				DisposeObject((Object *)new_object->gl_info.gl_gadget.image);
 				L_FreeMemHandle(new_object->memory);
 				if (taglist)
 					FreeTagItems(taglist);
+				new_object->gl_info.gl_gadget.context = 0;
+				new_object->gl_info.gl_gadget.image = 0;
+				new_object->gl_info.gl_gadget.components = 0;
+				new_object->text = 0;
 				new_object->memory = 0;
 				new_object->tags = 0;
 				break;
@@ -2028,6 +2063,21 @@ void _layout_slider_message(struct IntuiMessage *msg)
 							  Display an object
  ****************************************************************************/
 
+// Change the text of an object
+static void object_set_text(GL_Object *object, const char *txt)
+{
+	// Free existing text
+	L_FreeMemH(object->text);
+
+	// Copy text
+	if ((object->text = alloc_object_memory(&object->memory, strlen(txt) + 1)))
+		strcpy(object->text, txt);
+
+	// Avoid stale underscore index reading past shorter text
+	if (object->type == OD_TEXT)
+		object->gl_info.gl_text.uscore_pos = -1;
+}
+
 void LIBFUNC L_DisplayObject(REG(a0, struct Window *window),
 							 REG(a1, GL_Object *object),
 							 REG(d0, int fg),
@@ -2078,14 +2128,7 @@ void LIBFUNC L_DisplayObject(REG(a0, struct Window *window),
 
 	// Change text?
 	if (txt && (object->text == 0 || (strcmp(txt, object->text) != 0)))
-	{
-		// Free existing text
-		L_FreeMemH(object->text);
-
-		// Copy text
-		if ((object->text = alloc_object_memory(&object->memory, strlen(txt) + 1)))
-			strcpy(object->text, txt);
-	}
+		object_set_text(object, txt);
 
 	// Get text pointer
 	if (!(txt = object->text))

@@ -389,6 +389,26 @@ static void get_index(struct ftp_node *ftpnode)
 
 /********************************/
 
+// List the directory over SFTP. Returns 0 for success, like list()
+static int lister_list_sftp(struct ftp_node *ftpnode, struct update_info *ui)
+{
+	ftpnode->fn_ftp.fi_aborted = 0;
+	*ftpnode->fn_ftp.fi_serverr = 0;
+
+	// For root directory listing, use empty string (no conversion needed)
+	if (ftp_sftp_list(&ftpnode->fn_sftp, "", sftp_list_update, ui))
+		return 0;
+
+	if (ftp_sftp_session_error(&ftpnode->fn_sftp) == FTP_SFTP_ERROR_ABORTED)
+		ftpnode->fn_ftp.fi_aborted = 1;
+	else
+		sprintf(ftpnode->fn_ftp.fi_serverr, "550 %s\r\n", ftp_sftp_error_message(&ftpnode->fn_sftp));
+
+	return -1;
+}
+
+/********************************/
+
 //
 //	Load directory into a lister, updates the path from the ftp_node structure
 //
@@ -480,19 +500,7 @@ int lister_list(struct opusftp_globals *ogp, struct ftp_node *ftpnode, BOOL redo
 			for (;;)
 			{
 				if (ftpnode->fn_protocol == FTP_PROTOCOL_SFTP)
-				{
-					ftpnode->fn_ftp.fi_aborted = 0;
-					*ftpnode->fn_ftp.fi_serverr = 0;
-					// For root directory listing, use empty string (no conversion needed)
-					lsresult = ftp_sftp_list(&ftpnode->fn_sftp, "", sftp_list_update, ui) ? 0 : -1;
-					if (lsresult)
-					{
-						if (ftp_sftp_session_error(&ftpnode->fn_sftp) == FTP_SFTP_ERROR_ABORTED)
-							ftpnode->fn_ftp.fi_aborted = 1;
-						else
-							sprintf(ftpnode->fn_ftp.fi_serverr, "550 %s\r\n", ftp_sftp_error_message(&ftpnode->fn_sftp));
-					}
-				}
+					lsresult = lister_list_sftp(ftpnode, ui);
 				else
 					// Send the LIST command
 					lsresult = list(&ftpnode->fn_ftp, list_update, ui, ftpnode->fn_lscmd, "");
@@ -508,8 +516,12 @@ int lister_list(struct opusftp_globals *ogp, struct ftp_node *ftpnode, BOOL redo
 							  (unsigned long)ui->ui_raw_lines,
 							  (unsigned long)ui->ui_entries);
 
-				if (ftpnode->fn_protocol != FTP_PROTOCOL_SFTP && lsresult && !(ftpnode->fn_ftp.fi_flags & FTP_PASSIVE) &&
-						 !(ftpnode->fn_ftp.fi_flags & FTP_NO_PASV))
+				// Don't try again if the user stopped it
+				if (ftpnode->fn_ftp.fi_aborted)
+					break;
+
+				if (ftpnode->fn_protocol != FTP_PROTOCOL_SFTP && lsresult &&
+					!(ftpnode->fn_ftp.fi_flags & (FTP_PASSIVE | FTP_NO_PASV)))
 				{
 					if (ogp->og_oc.oc_log_debug)
 						logprintf("-- Retrying list in passive mode after failure\n");

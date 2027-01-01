@@ -103,6 +103,16 @@ static void size_stock_lister(Cfg_Environment *env, struct MinList *listers)
 	}
 }
 
+// A saved layout that was not opened yet at the exit keeps both of its panels
+// in the definition.
+static BOOL read_whole(const Cfg_Lister *cfg, LONG size)
+{
+	if (!cfg)
+		return FALSE;
+	return (cfg->lister.flags & DLSTF_DUAL) || size == (LONG)sizeof(CFG_LSTR) ||
+		   (cfg->path && strlen(cfg->path) + 1 == size - sizeof(CFG_LSTR));
+}
+
 // A complete, empty session is distinct from a missing or incomplete one.
 void session_restore_listers(Cfg_Environment *env, struct MinList *listers)
 {
@@ -130,14 +140,13 @@ void session_restore_listers(Cfg_Environment *env, struct MinList *listers)
 			continue;
 		}
 		if (id != ID_LSTR || size < (LONG)sizeof(CFG_LSTR) ||
-			size > (LONG)(sizeof(CFG_LSTR) + sizeof(((DirBuffer *)0)->buf_Path)))
+			size > (LONG)(sizeof(CFG_LSTR) + 2 * sizeof(((DirBuffer *)0)->buf_Path) + sizeof(ListFormat)))
 			break;
 		if (!(node = AllocVec(sizeof(*node), MEMF_CLEAR)))
 			break;
 		AddTail((struct List *)&saved, (struct Node *)node);
 		node->cfg = ReadListerDef(file->iff, ID_LSTR);
-		if (!node->cfg || (size > (LONG)sizeof(CFG_LSTR) &&
-						   (!node->cfg->path || strlen(node->cfg->path) + 1 != size - sizeof(CFG_LSTR))))
+		if (!read_whole(node->cfg, size))
 			break;
 	}
 	BOOL complete = id == ID_DONE && IFFChunkSize(file->iff) == 0 && !IFFNextChunk(file->iff, 0);
@@ -249,7 +258,9 @@ void session_record_lister(Lister *lister)
 		lister_dual_active_side(lister);
 		int active = lister_dual_active_index(lister);
 		lister_update(lister);
-		lister->lister->lister.flags &= ~(DLSTF_DEVICE_LIST | DLSTF_CACHE_LIST | DLSTF_DEV_FULL | DLSTF_DEV_BRIEF);
+		// The other panel gets a chunk of its own, which also knows a list in it
+		lister->lister->lister.flags &=
+			~(DLSTF_DEVICE_LIST | DLSTF_CACHE_LIST | DLSTF_DEV_FULL | DLSTF_DEV_BRIEF | DLSTF_DUAL | DLSTF_DUAL_RIGHT);
 		lister->lister->lister.flags |= view_flags[buffer_view(lister->cur_buffer)];
 		ok = !*lister->cur_buffer->buf_Path || lister->lister->path;
 		if (active >= 0)

@@ -81,6 +81,54 @@ IPTR LIBFUNC image_dispatch(REG(a0, Class *cl), REG(a2, Object *obj), REG(a1, Ms
 	return retval;
 }
 
+// Draw the image of a drawer
+static void image_draw_drawer(struct RastPort *rp, const struct IBox *box, UWORD pen)
+{
+	Point drawer_points[12];
+	unsigned short x, y, w, h, a;
+
+	// Get size and x/y offset
+	if (box->Width < 12 || box->Height < 9)
+		return;
+	w = box->Width - 12;
+	h = box->Height - 9;
+	x = box->Left + 6;
+	y = box->Top + box->Height - 4;
+
+	// Fill in point array
+	drawer_points[0].x = w - 1;
+	drawer_points[0].y = 0;
+	drawer_points[1].x = w - 1;
+	drawer_points[1].y = -h;
+	drawer_points[2].x = w - 3;
+	drawer_points[2].y = -h - 2;
+	drawer_points[3].x = w - 6;	 //
+	drawer_points[3].y = -h - 2;
+	drawer_points[4].x = 4;
+	drawer_points[4].y = -h;
+	drawer_points[5].x = 0;
+	drawer_points[5].y = -h;
+	drawer_points[6].x = 0;
+	drawer_points[6].y = -1;
+	drawer_points[7].x = 1;
+	drawer_points[7].y = -1;
+	drawer_points[8].x = 1;
+	drawer_points[8].y = -h + 1;
+	drawer_points[9].x = 5;
+	drawer_points[9].y = -h + 1;
+	drawer_points[10].x = w - 6;  //
+	drawer_points[10].y = -h + 2;
+	drawer_points[11].x = w - 2;
+	drawer_points[11].y = -h + 2;
+
+	// Draw image
+	SetAPen(rp, pen);
+	SetDrMd(rp, JAM1);
+	Move(rp, x, y);
+	for (a = 0; a < 12; a++)
+		Draw(rp, x + drawer_points[a].x, y + drawer_points[a].y);
+}
+
 // Draw image
 void image_draw(Class *cl, struct Image *image, BoopsiImageData *data, struct impDraw *draw)
 {
@@ -212,50 +260,9 @@ void image_draw(Class *cl, struct Image *image, BoopsiImageData *data, struct im
 		*/
 
 	// Drawer image
-	case IM_DRAWER: {
-		Point drawer_points[12];
-		unsigned short x, y, w, h, a;
-
-		// Get size and x/y offset
-		w = box.Width - 12;
-		h = box.Height - 9;
-		x = box.Left + 6;
-		y = box.Top + box.Height - 4;
-
-		// Fill in point array
-		drawer_points[0].x = w - 1;
-		drawer_points[0].y = 0;
-		drawer_points[1].x = w - 1;
-		drawer_points[1].y = -h;
-		drawer_points[2].x = w - 3;
-		drawer_points[2].y = -h - 2;
-		drawer_points[3].x = w - 6;	 //
-		drawer_points[3].y = -h - 2;
-		drawer_points[4].x = 4;
-		drawer_points[4].y = -h;
-		drawer_points[5].x = 0;
-		drawer_points[5].y = -h;
-		drawer_points[6].x = 0;
-		drawer_points[6].y = -1;
-		drawer_points[7].x = 1;
-		drawer_points[7].y = -1;
-		drawer_points[8].x = 1;
-		drawer_points[8].y = -h + 1;
-		drawer_points[9].x = 5;
-		drawer_points[9].y = -h + 1;
-		drawer_points[10].x = w - 6;  //
-		drawer_points[10].y = -h + 2;
-		drawer_points[11].x = w - 2;
-		drawer_points[11].y = -h + 2;
-
-		// Draw image
-		SetAPen(rp, pens[TEXTPEN]);
-		SetDrMd(rp, JAM1);
-		Move(rp, x, y);
-		for (a = 0; a < 12; a++)
-			Draw(rp, x + drawer_points[a].x, y + drawer_points[a].y);
-	}
-	break;
+	case IM_DRAWER:
+		image_draw_drawer(rp, &box, pens[TEXTPEN]);
+		break;
 
 	// Box with a border
 	case IM_BBOX:

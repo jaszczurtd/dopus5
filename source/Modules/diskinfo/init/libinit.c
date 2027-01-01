@@ -42,6 +42,9 @@ struct Library *MathIeeeDoubTransBase = NULL;
 
 static int libinit_extra_init(void)
 {
+	// libnix presets its library bases to -1, and the cleanup closes what is not NULL
+	MathIeeeSingBasBase = MathIeeeSingTransBase = MathIeeeDoubBasBase = MathIeeeDoubTransBase = NULL;
+
 	if ((MathIeeeSingBasBase = OpenLibrary("mathieeesingbas.library", 37)) &&
 		(MathIeeeSingTransBase = OpenLibrary("mathieeesingtrans.library", 37)) &&
 		(MathIeeeDoubBasBase = OpenLibrary("mathieeedoubbas.library", 37)) &&

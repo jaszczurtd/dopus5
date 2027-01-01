@@ -447,7 +447,7 @@ BOOL backdrop_thumbnail_update(BackdropInfo *info, BackdropObject *object, BOOL 
 	if (sidecar_changed)
 	{
 		if (show && info->window)
-			backdrop_erase_icon(info, object, 0);
+			backdrop_erase_icon(info, object);
 		backdrop_get_icon(info, object, position);
 		if (show && info->window && object->icon)
 			backdrop_render_object(info, object, BRENDERF_CLIP);
@@ -471,7 +471,7 @@ BOOL backdrop_thumbnail_update(BackdropInfo *info, BackdropObject *object, BOOL 
 	{
 		MimeIcon *image = changed > 0 ? load_image(path) : NULL;
 		if (show && info->window)
-			backdrop_erase_icon(info, object, 0);
+			backdrop_erase_icon(info, object);
 		if (image && image->source)
 		{
 			struct DiskObject *old = object->icon;
